@@ -86,6 +86,13 @@ final class CaptureAccountSync {
     private let container: ModelContainer
     private let permit: SessionWorkPermit
     private let handOff: @Sendable () async -> Void
+    /// Reads which captures the ledger records as held. Throws when the ledger
+    /// cannot be read: unknown, never "none held" (V3-08).
+    private let readHeld: @MainActor (String, ModelContext) throws -> Set<String>
+    /// Confirmed local removals whose journal write failed. Kept and journaled
+    /// again on the next pass, never dropped (V3-08). Process memory only: a
+    /// relaunch before the next pass loses them (disclosed).
+    private(set) var owedRemovals: Set<String> = []
 
     /// - Parameter handOff: asks the account's SyncEngine to drain and returns
     ///   when that pass is done (`SyncEngine.drainPendingWork(userId:)`).
@@ -93,20 +100,40 @@ final class CaptureAccountSync {
         accountID: String,
         container: ModelContainer,
         permit: SessionWorkPermit,
+        readHeld: @escaping @MainActor (String, ModelContext) throws -> Set<String> = CaptureAccountSync.heldIDs,
+        drainStatus: SyncStatus? = nil,
         handOff: @escaping @Sendable () async -> Void
     ) {
         self.accountID = accountID
         self.container = container
         self.permit = permit
+        self.readHeld = readHeld
         self.handOff = handOff
         CaptureAccountSyncRegistry.register(self, for: permit)
+        if let drainStatus { observeDrains(of: drainStatus) }
     }
 
     /// The session graph's upload, handing off to that graph's engine.
     convenience init(context: AccountContext, container: ModelContainer, permit: SessionWorkPermit, syncEngine: SyncEngine) {
         let accountID = context.accountID
-        self.init(accountID: accountID, container: container, permit: permit) { [syncEngine] in
+        self.init(accountID: accountID, container: container, permit: permit, drainStatus: syncEngine.status) { [syncEngine] in
             await syncEngine.drainPendingWork(userId: accountID)
+        }
+    }
+
+    /// Re-measures after every pass the engine finishes, not only after this
+    /// type's own upload passes: a foreground or reconnect drain can confirm a
+    /// create or apply a DELETE too (V3-08). Stops when the session closes.
+    private func observeDrains(of status: SyncStatus) {
+        withObservationTracking {
+            _ = status.phase
+            _ = status.lastSyncedDate
+        } onChange: { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, Self.isOpen(self.permit) else { return }
+                self.refreshInAccount()
+                self.observeDrains(of: status)
+            }
         }
     }
 
@@ -128,9 +155,10 @@ final class CaptureAccountSync {
               Self.isOpen(permit) else { return }
         let captures = destination.inbox.all()
         journalCreates(for: captures)
+        journalOwedRemovals()
         journalConfirmedRemovals()
         refreshInAccount()
-        let owed = captures.contains { !inAccountIDs.contains($0.id) } || !removalIDs().isEmpty
+        let owed = captures.contains { !inAccountIDs.contains($0.id) } || !removalIDs().isEmpty || !owedRemovals.isEmpty
         guard owed else { return }
         await handOff()
         // A create confirmed by that pass may unblock a removal the reader made
@@ -139,10 +167,19 @@ final class CaptureAccountSync {
         refreshInAccount()
     }
 
-    /// Drains what a removal journaled, then re-measures.
+    /// Drains what a removal journaled, then re-measures. A removal whose
+    /// journal write failed is journaled again first.
     func handOffAndRefresh() async {
+        journalOwedRemovals()
         await handOff()
         refreshInAccount()
+    }
+
+    /// Journals again every confirmed removal whose journal write failed.
+    private func journalOwedRemovals() {
+        for captureId in owedRemovals.sorted() {
+            _ = journalRemoval(captureId: captureId)
+        }
     }
 
     /// Journals one capture create for each capture that has no open create and
@@ -157,7 +194,7 @@ final class CaptureAccountSync {
             // second was never confirmed — and one confirmed in between is in
             // the second read.
             let open = try Self.openCreateIDs(in: context)
-            let held = Self.heldIDs(accountID: accountID, in: context)
+            let held = try readHeld(accountID, context)
             var journaled = 0
             for capture in captures where !open.contains(capture.id) && !held.contains(capture.id) {
                 context.insert(try PendingMutation.make(
@@ -185,7 +222,9 @@ final class CaptureAccountSync {
     @discardableResult
     func journalRemoval(captureId: String) -> CaptureRemovalJournal {
         let outcome: CaptureRemovalJournal? = commit { context in
-            if Self.heldIDs(accountID: accountID, in: context).contains(captureId) {
+            // A ledger that cannot be read aborts the commit (.notJournaled):
+            // read as "not held", it would drop the DELETE a held capture is owed.
+            if try readHeld(accountID, context).contains(captureId) {
                 try stageDelete(captureId: captureId, in: context)
                 return .deleteJournaled
             }
@@ -199,6 +238,11 @@ final class CaptureAccountSync {
             return .deferredUntilConfirmed
         }
         if outcome == .deleteJournaled, Self.isOpen(permit) { inAccountIDs.remove(captureId) }
+        if outcome == nil, Self.isOpen(permit) {
+            owedRemovals.insert(captureId)
+        } else {
+            owedRemovals.remove(captureId)
+        }
         return outcome ?? .notJournaled
     }
 
@@ -207,7 +251,8 @@ final class CaptureAccountSync {
     /// only where the pass began: a drain is awaited in between.
     func refreshInAccount() {
         guard Self.isOpen(permit) else { return }
-        let measured = Self.heldIDs(accountID: accountID, in: ModelContext(container))
+        // Unreadable keeps the last measurement rather than publishing "none held".
+        guard let measured = try? readHeld(accountID, ModelContext(container)) else { return }
         if measured != inAccountIDs { inAccountIDs = measured }
     }
 
@@ -220,7 +265,7 @@ final class CaptureAccountSync {
         let pending = removalIDs()
         guard !pending.isEmpty else { return 0 }
         return commit { context in
-            let held = Self.heldIDs(accountID: accountID, in: context)
+            let held = try readHeld(accountID, context)
             var journaled = 0
             for captureId in pending {
                 if held.contains(captureId) {
@@ -235,6 +280,9 @@ final class CaptureAccountSync {
         } ?? 0
     }
 
+    /// The recorded deferred removals. An unreadable store reads as none here
+    /// only for the "is anything owed" check; the records themselves stay on
+    /// disk and are journaled by the next pass that can read them.
     private func removalIDs() -> [String] {
         let prefix = removalKey("")
         let descriptor = FetchDescriptor<CachedKeyValue>(predicate: #Predicate { $0.key.starts(with: prefix) })
@@ -294,11 +342,21 @@ final class CaptureAccountSync {
 
     private static func entryID(_ captureId: String) -> String { "capture:\(captureId)" }
 
-    private static func heldIDs(accountID: String, in context: ModelContext) -> Set<String> {
+    /// The captures the ledger records as applied for this account. Unlike
+    /// `MutationOutcomeLedger.appliedSubjects`, a fetch that fails throws.
+    static func heldIDs(accountID: String, in context: ModelContext) throws -> Set<String> {
+        guard !accountID.isEmpty else { return [] }
+        let ledgerPrefix = MutationOutcomeLedger.kindPrefix(userId: accountID, kind: .notebookWrite)
+        let rows = try context.fetch(
+            FetchDescriptor<CachedKeyValue>(predicate: #Predicate { $0.key.starts(with: ledgerPrefix) })
+        )
         let prefix = entryID("")
-        return Set(MutationOutcomeLedger.appliedSubjects(userId: accountID, kind: .notebookWrite, in: context)
-            .filter { $0.hasPrefix(prefix) }
-            .map { String($0.dropFirst(prefix.count)) })
+        return Set(rows.compactMap { row -> String? in
+            guard let record = try? JSONDecoder().decode(MutationOutcomeRecord.self, from: Data(row.value.utf8)),
+                  record.wasApplied else { return nil }
+            let subject = String(row.key.dropFirst(ledgerPrefix.count))
+            return subject.hasPrefix(prefix) ? String(subject.dropFirst(prefix.count)) : nil
+        })
     }
 
     /// The capture ids with a create in this store's journal, whatever its status.
@@ -377,10 +435,15 @@ extension AppModel {
         await sync.upload(from: destination)
     }
 
-    /// The post-removal hook, after the inbox confirmed the removal.
+    /// The post-removal hook, after the inbox confirmed the removal. A removal
+    /// whose journal write failed is kept owed and tried again with the hand-off.
     func journalCaptureRemoval(id: String, from destination: CaptureImportDestination) {
-        guard let sync = destination.accountSync,
-              sync.journalRemoval(captureId: id) == .deleteJournaled else { return }
-        Task { await sync.handOffAndRefresh() }
+        guard let sync = destination.accountSync else { return }
+        switch sync.journalRemoval(captureId: id) {
+        case .deleteJournaled, .notJournaled:
+            Task { await sync.handOffAndRefresh() }
+        case .deferredUntilConfirmed, .nothingOnServer:
+            break
+        }
     }
 }

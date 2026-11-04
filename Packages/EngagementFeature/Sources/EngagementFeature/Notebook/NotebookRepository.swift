@@ -114,19 +114,19 @@ public actor NotebookRepository {
     /// Entries with an open delete are hidden (``hiddenEntryIds``).
     public func fetchEntries(forceRefresh: Bool = false) async throws -> [NotebookEntry] {
         if !forceRefresh, let entry = memEntries, !entry.isStale(ttl: entriesTTL) {
-            return overlaid(entry.value)
+            return try overlaid(entry.value)
         }
         do {
             let entries = try await fetchAllPages()
             memEntries = MemEntry(value: entries, storedAt: Date())
             persistEntriesOnDisk(entries)
-            return overlaid(entries)
+            return try overlaid(entries)
         } catch AppError.offline {
             if let cached = loadEntriesFromDisk() {
                 memEntries = MemEntry(value: cached, storedAt: Date())
-                return overlaid(cached)
+                return try overlaid(cached)
             }
-            if let entry = memEntries { return overlaid(entry.value) }
+            if let entry = memEntries { return try overlaid(entry.value) }
             throw AppError.offline
         }
     }
@@ -171,12 +171,16 @@ public actor NotebookRepository {
     /// is exposed for that decision, and the caller renders it under its
     /// "couldn't refresh" treatment rather than as fresh content.
     public func cachedEntries() -> [NotebookEntry]? {
-        if let entry = memEntries { return overlaid(entry.value) }
-        return loadEntriesFromDisk().map(overlaid)
+        if let entry = memEntries { return try? overlaid(entry.value) }
+        return loadEntriesFromDisk().flatMap { try? overlaid($0) }
     }
 
-    private func overlaid(_ entries: [NotebookEntry]) -> [NotebookEntry] {
-        let hidden = hiddenEntryIds
+    /// The list with every entry whose delete is still open hidden. Throws when
+    /// the journal has never been readable: a list drawn without it would show
+    /// deleted entries and unconfirmed edits as saved (V3-08).
+    private func overlaid(_ entries: [NotebookEntry]) throws -> [NotebookEntry] {
+        guard let rows = journalRows else { throw Self.incompleteRead }
+        let hidden = Self.hiddenEntryIds(in: rows)
         guard !hidden.isEmpty else { return entries }
         return entries.filter { !hidden.contains($0.entryId) }
     }
@@ -350,18 +354,36 @@ public actor NotebookRepository {
 
     // MARK: - Journal reads
 
-    private var journalRows: [NotebookJournalRow] {
+    /// The journal as last read, so a read that fails later still shows the
+    /// pending markers and queued deletes it held (V3-08). Rows only leave the
+    /// journal when the server confirms them, so this can over-state pending
+    /// work for a moment; it can never present unconfirmed work as saved.
+    private var lastReadJournal: [NotebookJournalRow]?
+    /// Replaces the journal read (tests only).
+    private var journalReadOverride: (@Sendable () throws -> [NotebookJournalRow])?
+
+    func overrideJournalReadForTesting(_ read: (@Sendable () throws -> [NotebookJournalRow])?) {
+        journalReadOverride = read
+    }
+
+    /// This account's notebook rows: `[]` with no durable store (nothing can be
+    /// journaled), the rows read now, the rows last read when this read fails,
+    /// or `nil` (unknown, never empty) when the journal has never been readable.
+    private var journalRows: [NotebookJournalRow]? {
         guard let journal else { return [] }
         do {
-            return try journal.rows()
+            let rows = try journalReadOverride?() ?? journal.rows()
+            lastReadJournal = rows
+            return rows
         } catch {
             log.error("Notebook journal unreadable")
-            return []
+            return lastReadJournal
         }
     }
 
-    /// This account's notebook-family rows still in the journal, whatever their state.
-    public var pendingMutationCount: Int { journalRows.count }
+    /// This account's notebook-family rows still in the journal, whatever their
+    /// state; `nil` when the journal cannot be read (unknown, never 0).
+    public var pendingMutationCount: Int? { journalRows?.count }
 
     /// The banner's measurement, published only if the session it was taken
     /// against is still the live one (`nil` otherwise: publish nothing).
@@ -399,19 +421,23 @@ public actor NotebookRepository {
     /// Entries whose delete is still open (queued, in flight, or failed for a
     /// transient reason): hidden from every list this repository returns.
     public var hiddenEntryIds: Set<String> {
-        Set(journalRows.filter(\.isOpenDelete).compactMap(\.deleteEntryId).flatMap(Self.listIds))
+        Self.hiddenEntryIds(in: journalRows ?? [])
+    }
+
+    private static func hiddenEntryIds(in rows: [NotebookJournalRow]) -> Set<String> {
+        Set(rows.filter(\.isOpenDelete).compactMap(\.deleteEntryId).flatMap(listIds))
     }
 
     /// Entries carrying an unconfirmed edit or delete. Anything in this set is
     /// displayed as pending; it must never be presented as saved.
     public var unsyncedEntryIds: Set<String> {
-        Set(journalRows.flatMap { row in (row.editEntryId ?? row.deleteEntryId).map(Self.listIds) ?? [] })
+        Set((journalRows ?? []).flatMap { row in (row.editEntryId ?? row.deleteEntryId).map(Self.listIds) ?? [] })
     }
 
     /// Every entry's still-journaled text (the latest edit), keyed by entry id.
     public var queuedEditContents: [String: String] {
         var byEntry: [String: String] = [:]
-        for row in journalRows {
+        for row in journalRows ?? [] {
             guard let entryId = row.editEntryId, let content = row.editContent else { continue }
             byEntry[entryId] = content
         }
