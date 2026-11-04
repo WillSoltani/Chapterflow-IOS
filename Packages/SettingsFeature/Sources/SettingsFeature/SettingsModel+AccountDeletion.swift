@@ -28,8 +28,11 @@ extension SettingsModel {
         let unsynced = accountErasure?.unsyncedWriteCount(accountID: accountID)
         var bookCount: Int?
         var bytes: Int64?
-        if let provider = downloadInfoProvider {
-            let books = await provider.storedDownloads(userId: accountID)
+        // The measured read (V1-06): an inventory that cannot be read is
+        // "we could not check", never "no downloads". The legacy read turned
+        // it into an empty list, which this surface then showed as 0.
+        if let provider = downloadInfoProvider,
+           case .measured(let books) = await provider.readStoredDownloads(userId: accountID) {
             bookCount = books.count
             bytes = books.reduce(Int64(0)) { $0 + $1.totalBytes }
         }
@@ -148,8 +151,12 @@ extension SettingsModel {
         // Only now does anything local get removed.
         let receipt = await eraseLocalAccountData()
         // Settled only by a receipt that MEASURED every store gone. A partial
-        // purge keeps the debt, and the next launch finishes it.
-        if receipt.isComplete {
+        // purge keeps the debt, and the next launch finishes it. The staged
+        // captures the erasure keeps by policy are not stores it owns: they
+        // are disclosed through the notice below, and never hold the debt
+        // open, or every later launch would purge again for rows it will
+        // never take (CAPTURE-RESIDUE, CL-029).
+        if receipt.ownedStoresErased {
             purgeDebtStore.settle()
         }
         // The receipt's completeness has to cross the sign-out boundary: this
@@ -180,7 +187,11 @@ extension SettingsModel {
     /// receipt reports every store as unremoved rather than pretending.
     private func eraseLocalAccountData() async -> AccountErasureReceipt {
         guard let accountErasure else {
-            return AccountErasureReceipt(erased: [], failed: AccountLocalStore.allCases)
+            return AccountErasureReceipt(
+                erased: [],
+                failed: AccountLocalStore.allCases,
+                unattributedCaptureResidue: nil
+            )
         }
         return await accountErasure.eraseAccountData(accountID: accountContext.accountID)
     }
@@ -222,6 +233,8 @@ extension SettingsModel {
         }
         lifecycleNoticeStore.record(.deactivated)
         isDangerousOperationInProgress = false
-        await onSignOut()
+        // The server confirmed: from here nothing is sent for this account and
+        // its scope never resumes, whatever the local sign-out returns.
+        await onAccountDeactivated()
     }
 }

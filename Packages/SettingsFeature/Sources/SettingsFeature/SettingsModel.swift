@@ -66,6 +66,14 @@ public final class SettingsModel {
     /// blocked, as before.
     @ObservationIgnored public let accountStepUp: AccountStepUp?
 
+    /// Ends the session for an account the server has DEACTIVATED (DEACTIVATE,
+    /// CL-028): a teardown that sends nothing more for the account and never
+    /// resumes it. Not ``onSignOut``: an ordinary sign-out quiesces the scope,
+    /// which unregisters the device through a route that reactivates the
+    /// account, and resumes it when the local sign-out fails. Falls back to
+    /// ``onSignOut`` only where a call site has not wired it (previews, tests).
+    @ObservationIgnored let onAccountDeactivated: () async -> Void
+
     /// Stops this account's background writers — the sync drain above all — and
     /// waits for them. Runs between the server's confirmation and the local
     /// purge, so nothing can post for a deleted account or write rows back into
@@ -204,6 +212,7 @@ public final class SettingsModel {
         purgeDebtStore: any AccountPurgeDebtStoring = NoopAccountPurgeDebtStore(),
         onAccountDeleted: (() async -> Void)? = nil,
         accountStepUp: AccountStepUp? = nil,
+        onAccountDeactivated: (() async -> Void)? = nil,
         aiProcessingConsent: AIProcessingConsent = AIProcessingConsent(),
         exportAccountsRoot: URL? = nil
     ) {
@@ -220,6 +229,7 @@ public final class SettingsModel {
         self.purgeDebtStore = purgeDebtStore
         self.onAccountDeleted = onAccountDeleted ?? onSignOut
         self.accountStepUp = accountStepUp
+        self.onAccountDeactivated = onAccountDeactivated ?? onSignOut
         // Default to an account-scoped service that persists the consent decision
         // for this account (default OFF). Wiring `applyConsent` into the live
         // analytics facade is owned by the composition root (see WP finding).
