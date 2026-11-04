@@ -4991,12 +4991,12 @@
         }
       }
     },
-    "Everything else this library stores on this device is deleted and fetched again when it reopens. Downloaded books need to be downloaded again." : {
+    "Everything else this library stores on this device is deleted. What's saved to your account downloads again when the library reopens; anything else kept only on this device is lost. Downloaded books need to be downloaded again." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Everything else this library stores on this device is deleted and fetched again when it reopens. Downloaded books need to be downloaded again."
+            "value" : "Everything else this library stores on this device is deleted. What's saved to your account downloads again when the library reopens; anything else kept only on this device is lost. Downloaded books need to be downloaded again."
           }
         }
       }
@@ -10599,6 +10599,16 @@
         }
       }
     },
+    "Some Ask conversations, saved quiz answers or imported captures can't be read and may be lost." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some Ask conversations, saved quiz answers or imported captures can't be read and may be lost."
+          }
+        }
+      }
+    },
     "Some of your profile couldn't be loaded. Pull down to try again." : {
       "localizations" : {
         "en" : {
@@ -14036,6 +14046,16 @@
         }
       }
     },
+    "^[%lld Ask conversation](inflect: true) will be kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld Ask conversation](inflect: true) will be kept."
+          }
+        }
+      }
+    },
     "^[%lld book](inflect: true) couldn't be deleted. Try again." : {
       "localizations" : {
         "en" : {
@@ -14126,6 +14146,16 @@
         }
       }
     },
+    "^[%lld held change](inflect: true) will be kept, still held in Settings." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld held change](inflect: true) will be kept, still held in Settings."
+          }
+        }
+      }
+    },
     "^[%lld highlight](inflect: true) in %@ · %@" : {
       "localizations" : {
         "en" : {
@@ -14142,6 +14172,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%1$lld highlight](inflect: true) in %2$@, %3$@. Tap to switch."
+          }
+        }
+      }
+    },
+    "^[%lld imported capture](inflect: true) will be kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld imported capture](inflect: true) will be kept."
           }
         }
       }
@@ -14222,6 +14262,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%lld unsent change](inflect: true) will be kept and sent when the library reopens."
+          }
+        }
+      }
+    },
+    "^[%lld unsubmitted quiz](inflect: true) will be kept, with saved answers." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld unsubmitted quiz](inflect: true) will be kept, with saved answers."
           }
         }
       }
