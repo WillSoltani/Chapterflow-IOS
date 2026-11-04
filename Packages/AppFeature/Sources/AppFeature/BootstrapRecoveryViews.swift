@@ -117,7 +117,7 @@ struct BootstrapFailureView: View {
 
                         if resetFlow != nil {
                             Text("If trying again doesn't help, you can reset the library on this device. You'll see what it keeps before anything is deleted.")
-                                .font(.cfBody)
+                                .font(.cf(.body))
                                 .foregroundStyle(Color.cfSecondaryLabel)
                         }
                     }

@@ -93,6 +93,23 @@ final class StoreResetFlow {
         self.onReset = onReset
     }
 
+    /// The app-level store's offer, or `nil` without a resetter or while
+    /// protected data is unavailable (locked is not corrupt). Measuring reads a
+    /// copy; only the confirmation deletes, and `onReset` starts one fresh
+    /// bootstrap attempt.
+    static func appStore(
+        _ resetter: (any AppStoreResetting)?,
+        protectedDataAvailable: Bool,
+        onReset: @escaping () -> Void
+    ) -> StoreResetFlow? {
+        guard let resetter, protectedDataAvailable else { return nil }
+        return StoreResetFlow(
+            measure: { try await resetter.measureStoreSalvage() },
+            reset: { try await resetter.resetStore(keeping: $0) },
+            onReset: onReset
+        )
+    }
+
     var isBusy: Bool { step == .measuring || step == .resetting }
 
     /// Measures before anything is deleted, then asks.
@@ -216,7 +233,7 @@ struct StoreResetControls: View {
             }
             if flow.step == .failed {
                 Text(StoreResetContent.failure)
-                    .font(.cfFootnote)
+                    .font(.cf(.footnote))
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .accessibilityIdentifier("store-reset-failed")
             }
