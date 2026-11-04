@@ -324,6 +324,18 @@ struct DrainBacklogTests {
         #expect(engine.status.lastSyncedDate == nil)
     }
 
+    /// Invariant 3's end-of-pass rule, read on its own: the base published
+    /// `.error` whenever drainable rows remained, so a backlog that was only long
+    /// (a row written while the pass finished) read as "Sync failed".
+    @Test("a pass that ends with drainable rows and no failure reads syncing; only a failure makes it .error")
+    func endOfPassPhaseNamesAFailureOnlyWhenThereIsOne() {
+        #expect(SyncEngine.finalPhase(drainable: 2, failure: nil) == .syncing, "a backlog still draining is not an error")
+        #expect(SyncEngine.finalPhase(drainable: 2, failure: .server) == .error)
+        #expect(SyncEngine.finalPhase(drainable: 1, failure: .idempotencyInProgress) == .error)
+        #expect(SyncEngine.finalPhase(drainable: 0, failure: nil) == .idle)
+        #expect(SyncEngine.finalPhase(drainable: 0, failure: .server) == .idle, "nothing drainable left is idle")
+    }
+
     // MARK: - W4 hand-off: a `.error` phase keeps its sentence
 
     @Test("a pass that leaves a failed row ends in .error with that failure's code still published")

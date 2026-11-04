@@ -228,6 +228,17 @@ extension SyncEngine {
         }
     }
 
+    /// The phase a pass ends in (invariant 3). `.error` only when drainable rows
+    /// remain because of a failure (a retryable failure, an auth pause or a
+    /// fetch error). Rows left with no failure, such as one written while the
+    /// pass was finishing, are a backlog still draining: `.syncing`, and the
+    /// re-trigger owes them a pass. Quarantined rows are not drainable, so an
+    /// account holding only those is `.idle`.
+    static func finalPhase(drainable: Int, failure: MutationFailureCode?) -> SyncPhase {
+        guard drainable > 0 else { return .idle }
+        return failure == nil ? .syncing : .error
+    }
+
     /// Reads the journal and publishes what the pass left, on every exit but
     /// cancellation.
     ///
@@ -247,12 +258,7 @@ extension SyncEngine {
             return pass.paused ? .paused : .owesRetry
         }
 
-        let finalPhase: SyncPhase
-        if counts.drainable == 0 {
-            finalPhase = .idle
-        } else {
-            finalPhase = failure == nil ? .syncing : .error
-        }
+        let finalPhase = Self.finalPhase(drainable: counts.drainable, failure: failure)
         await updateStatus(
             phase: finalPhase,
             pendingCount: counts.drainable,
