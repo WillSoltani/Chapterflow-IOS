@@ -45,8 +45,8 @@ public struct AccountDeletionDisclosure: Sendable, Equatable {
 /// genuinely unknown, and claiming otherwise would be a state nothing measured.
 public enum AccountDeletionBlock: Sendable, Equatable {
     /// The deployed route requires a sign-in within the last 10 minutes and
-    /// this session's is older (`401 reauth_required`). There is no in-session
-    /// step-up challenge, so the only way forward is a fresh sign-in.
+    /// this session's is older (`401 reauth_required`), and the reader did not
+    /// confirm who they are (cancelled, or the confirmation could not finish).
     case needsFreshSignIn
     /// The session is not usable at all.
     case signedOut
@@ -62,9 +62,9 @@ public enum AccountDeletionBlock: Sendable, Equatable {
         switch self {
         case .needsFreshSignIn:
             return """
-            Deleting an account needs a recent sign-in. Your account has not been \
-            deleted and nothing on this device was removed. Sign out, sign in \
-            again, then try once more.
+            Deleting an account needs a recent sign-in, and who you are was \
+            not confirmed. Your account has not been deleted and nothing on \
+            this device was removed.
             """
         case .signedOut:
             return """
@@ -141,6 +141,10 @@ public enum AccountDeletionStage: Sendable, Equatable {
     case idle
     /// The request is in flight. Nothing is deleted yet, here or on the server.
     case requesting
+    /// The server asked for a recent sign-in: the reader confirms who they are
+    /// in this sheet, for this account, and the deletion is sent once more.
+    /// Nothing is deleted yet.
+    case confirmingIdentity(AccountStepUp)
     /// Nothing happened, for a stated reason.
     case blocked(AccountDeletionBlock)
     /// The SERVER confirmed the deletion, and the local purge produced this

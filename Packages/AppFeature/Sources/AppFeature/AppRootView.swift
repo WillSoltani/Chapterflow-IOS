@@ -221,7 +221,11 @@ public struct AppRootView: View {
 
     @ViewBuilder
     private var gatedContent: some View {
-        authGatedContent
+        if model.presentsLocalAuthDegradedState {
+            LocalAuthDegradedView(reason: model.session.localAuthDegrade) { await model.resetDegradedLocalAuth() }
+        } else {
+            authGatedContent
+        }
     }
 
     @ViewBuilder
@@ -252,10 +256,7 @@ public struct AppRootView: View {
             case .active:
                 if model.hasActiveMatchingSessionScope {
                     mainTabView
-                        .sheet(isPresented: .constant(model.session.authState == .reauthRequired)) {
-                            ReauthView(sessionManager: model.session)
-                                .interactiveDismissDisabled(true)
-                        }
+                        .reauthSurface(model: model)
                         .overlay(alignment: .top) { SessionStatusOverlay(session: model.session) }
                         #if os(iOS)
                         .fullScreenCover(

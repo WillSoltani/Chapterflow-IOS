@@ -1,5 +1,6 @@
-import SwiftUI
+import AuthKit
 import DesignSystem
+import SwiftUI
 
 /// The confirmation surface for permanent account deletion.
 ///
@@ -23,6 +24,8 @@ struct DeleteAccountSheet: View {
             Form {
                 if let completion = stage.completionMessage {
                     Section { Text(completion).font(.cfSubheadline) }
+                } else if case .confirmingIdentity(let stepUp) = stage {
+                    confirmIdentitySection(stepUp)
                 } else {
                     if case .blocked(let block) = stage {
                         blockedSection(block)
@@ -44,6 +47,25 @@ struct DeleteAccountSheet: View {
                 }
             }
             .task { await onPrepare() }
+        }
+    }
+
+    // MARK: - Confirm identity (STEPUP)
+
+    /// The server asked for a recent sign-in. The app's Reauth sheet cannot
+    /// present over this sheet, so the step-up for this account is drawn here,
+    /// and the deletion is sent once more when it succeeds.
+    private func confirmIdentitySection(_ stepUp: AccountStepUp) -> some View {
+        Section {
+            StepUpReauthenticationForm(sessionManager: stepUp.session)
+                .padding(.vertical, .cfSpacing8)
+        } header: {
+            Text("Confirm it's you")
+                .accessibilityAddTraits(.isHeader)
+        } footer: {
+            Text("Your account has not been deleted yet. Once you confirm, the deletion continues.")
+                .font(.cf(.footnote))
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -175,7 +197,11 @@ struct DeleteAccountSheet: View {
                     : "Disabled until you type the confirmation phrase"
             )
         } footer: {
-            Text("Nothing is removed from this device until the server confirms the deletion.")
+            Text("""
+            Nothing is removed from this device until the server confirms the \
+            deletion. If you last signed in more than 10 minutes ago, you'll be \
+            asked to confirm it's you first.
+            """)
                 .font(.cfFootnote)
                 .foregroundStyle(.secondary)
         }

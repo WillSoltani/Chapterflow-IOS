@@ -87,6 +87,9 @@ final class SessionCoordinator {
     @ObservationIgnored private var signOutTask: Task<Bool, Never>?
     private(set) var isCoordinatingSignOut = false
     public private(set) var showsSignOutFailure = false
+    /// Held while a sign-out started from the Reauth surface is unconfirmed,
+    /// so a sign-out that fails leaves that surface up (REAUTH-SIGNOUT, CL-090).
+    private(set) var isHoldingReauthSurface = false
 
     /// Display name resolved from the Cognito id_token JWT; owned here because it
     /// is written and cleared by the session transition, not by presentation.
@@ -115,6 +118,10 @@ final class SessionCoordinator {
     func bind(appModel: AppModel) {
         self.appModel = appModel
         didBindAppModel = true
+        // WIPER (CL-025): a sign-out may only wipe the store of the account
+        // that signs out, so no wiper is bound until a scope activates. The
+        // launch composition's shared-store wiper is never the one that runs.
+        clearUnsyncedRetentionWiper()
         observeAPIObservationSessionTransitions()
     }
 
@@ -260,6 +267,31 @@ final class SessionCoordinator {
 
     func dismissSignOutFailure() {
         showsSignOutFailure = false
+    }
+
+    // MARK: - Reauth surface (STEPUP, REAUTH-SIGNOUT)
+
+    /// Whether the app's Reauth sheet is up: a step-up the shell hosts (not
+    /// one a sheet hosts in place), or a sign-out from it that has not been
+    /// confirmed.
+    var presentsReauthSurface: Bool {
+        environment.session.stepUpPresentation == .sheet || isHoldingReauthSurface
+    }
+
+    /// The Reauth surface's sign-out, through this coordinator's sign-out
+    /// transaction (invariant 16): a failure raises the SignOutFailure alert
+    /// and the surface stays until a sign-out is confirmed.
+    func signOutFromReauthSurface() async {
+        isHoldingReauthSurface = true
+        await signOut()
+        if !showsSignOutFailure { isHoldingReauthSurface = false }
+    }
+
+    /// The reader closed the Reauth surface: nothing is confirmed, nothing is
+    /// replayed, and the session stays as it is.
+    func dismissReauthSurface() {
+        isHoldingReauthSurface = false
+        environment.session.cancelStepUp()
     }
 
     // MARK: - API observation
@@ -415,6 +447,7 @@ final class SessionCoordinator {
             }
             activeSessionScope = scope
             installSessionFeatureModels(for: scope)
+            installUnsyncedRetentionWiper(for: scope)
             #if DEBUG
             if AppModel.isHermeticDeferredAuthUITest() {
                 scope.graph?.preferences.onboardingCompleted = true
@@ -503,6 +536,7 @@ final class SessionCoordinator {
         captureIdentity.clear()
         // Non-navigation presentation state owned by the composition root.
         showsSignOutFailure = false
+        isHoldingReauthSurface = false
         appModel?.resetExtensionInboxPresentation()
         IntentActionStore.shared.pendingRoute = nil
         IntentActionStore.shared.pendingAudioPlay = nil
@@ -523,6 +557,29 @@ final class SessionCoordinator {
         #if os(iOS)
         await environment.platform.backgroundSyncCoordinator.cancelActiveWork()
         #endif
+    }
+
+    // MARK: - Unsynced-retention wiper (WIPER, CL-025)
+
+    /// Binds the sign-out wiper to `scope`'s OWN account store
+    /// (`accounts/<namespace>/ChapterFlow.private.store`) for as long as the
+    /// scope is active. It wipes only that account's rebuildable cache, keeps
+    /// its unsynced writes, and refuses any other account.
+    private func installUnsyncedRetentionWiper(for scope: SessionScope) {
+        guard let persistence = scope.graph?.persistence else { return }
+        let accountID = scope.context.accountID
+        environment.session.unsyncedRetentionWiper = { userId in
+            guard userId == accountID else { return nil }
+            return try UserDataWipe.wipeCacheRetainingUnsyncedWrites(
+                userId: userId,
+                context: persistence.controller.mainContext
+            )
+        }
+    }
+
+    /// No scope is active, so no sign-out may wipe anything.
+    private func clearUnsyncedRetentionWiper() {
+        environment.session.unsyncedRetentionWiper = nil
     }
 
     // MARK: - Active scope authority
@@ -641,6 +698,8 @@ final class SessionCoordinator {
     private func endSessionFeatureModels() {
         sessionFeatureModelsStorage?.endScope()
         sessionFeatureModelsStorage = nil
+        // WIPER (CL-025): the scope's sign-out wiper ends with it.
+        clearUnsyncedRetentionWiper()
     }
 
     private func installSessionFeatureModels(for scope: SessionScope) {

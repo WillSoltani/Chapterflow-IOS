@@ -84,7 +84,7 @@ extension SettingsModel {
         do {
             // Server first. This returns only when the deployed route answered
             // `{ success: true }`; every other answer throws.
-            try await repository.deleteAccount()
+            try await requestServerDeletion()
         } catch is CancellationError {
             // The request was abandoned before it produced an answer, so
             // whether the server committed the deletion is UNKNOWN — and an
@@ -99,6 +99,29 @@ extension SettingsModel {
         }
 
         await completeConfirmedDeletion()
+    }
+
+    /// Sends the deletion, and when the server answers `reauth_required` (a
+    /// sign-in older than its 10-minute window), confirms who the reader is in
+    /// the delete sheet and sends it exactly once more, with the same
+    /// `{ "confirm": "DELETE" }` body (STEPUP, invariant 13). A cancelled,
+    /// failed or expired confirmation replays nothing.
+    private func requestServerDeletion() async throws {
+        do {
+            try await repository.deleteAccount()
+        } catch AppError.reauthRequired {
+            guard let accountStepUp else { throw AppError.reauthRequired }
+            deletionStage = .confirmingIdentity(accountStepUp)
+            do {
+                try await accountStepUp.confirmIdentity()
+            } catch let stepUpError as AppError {
+                throw stepUpError
+            } catch {
+                throw AppError.reauthRequired
+            }
+            deletionStage = .requesting
+            try await repository.deleteAccount()
+        }
     }
 
     /// Everything a server-confirmed deletion owes, in the only order that is

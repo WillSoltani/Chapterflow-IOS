@@ -60,6 +60,12 @@ public final class SettingsModel {
     /// wired the stronger teardown, so the flow still signs out.
     @ObservationIgnored let onAccountDeleted: () async -> Void
 
+    /// In-session re-authentication for THIS account (STEPUP, OD-13). A delete
+    /// the server refuses with `reauth_required` confirms who the reader is in
+    /// the delete sheet, then is sent once more. `nil` leaves such a delete
+    /// blocked, as before.
+    @ObservationIgnored public let accountStepUp: AccountStepUp?
+
     /// Stops this account's background writers — the sync drain above all — and
     /// waits for them. Runs between the server's confirmation and the local
     /// purge, so nothing can post for a deleted account or write rows back into
@@ -197,6 +203,7 @@ public final class SettingsModel {
         accountWorkQuiesce: any AccountWorkQuiescing = NoopAccountWorkQuiescing(),
         purgeDebtStore: any AccountPurgeDebtStoring = NoopAccountPurgeDebtStore(),
         onAccountDeleted: (() async -> Void)? = nil,
+        accountStepUp: AccountStepUp? = nil,
         aiProcessingConsent: AIProcessingConsent = AIProcessingConsent(),
         exportAccountsRoot: URL? = nil
     ) {
@@ -212,6 +219,7 @@ public final class SettingsModel {
         self.accountWorkQuiesce = accountWorkQuiesce
         self.purgeDebtStore = purgeDebtStore
         self.onAccountDeleted = onAccountDeleted ?? onSignOut
+        self.accountStepUp = accountStepUp
         // Default to an account-scoped service that persists the consent decision
         // for this account (default OFF). Wiring `applyConsent` into the live
         // analytics facade is owned by the composition root (see WP finding).

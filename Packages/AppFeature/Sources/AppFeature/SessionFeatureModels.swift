@@ -70,7 +70,8 @@ final class SessionFeatureModels {
         scopeID: UUID,
         graph: SessionPrivateGraph,
         onSignOut: @escaping () async -> Void,
-        onAccountDeleted: @escaping () async -> Void
+        onAccountDeleted: @escaping () async -> Void,
+        accountStepUp: AccountStepUp? = nil
     ) {
         precondition(scopeID == graph.context.instanceID)
         self.scopeID = scopeID
@@ -161,7 +162,10 @@ final class SessionFeatureModels {
             // must not hand a deleted account's session back — the permit stays
             // closed and the signed-out entry surface, which reads the deletion
             // notice, is reached either way.
-            onAccountDeleted: onAccountDeleted
+            onAccountDeleted: onAccountDeleted,
+            // STEPUP (OD-13): a `reauth_required` delete confirms this account
+            // in the delete sheet and replays once.
+            accountStepUp: accountStepUp
         )
         activateEngagement()
     }

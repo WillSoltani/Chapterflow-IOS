@@ -20,7 +20,7 @@ public final class SessionManager {
     /// sign-out (D2-UNSYNCED-SIGNOUT = RETAIN_ENCRYPTED_ACCOUNT_BOUND_AND_WARN),
     /// or `nil` when the last sign-out retained nothing. UI copy is owned by the
     /// presentation layer per DESIGN_LANGUAGE_SPEC.
-    public private(set) var lastUnsyncedRetentionWarning: UnsyncedRetentionWarning?
+    public internal(set) var lastUnsyncedRetentionWarning: UnsyncedRetentionWarning?
 
     /// Injected by the persistence-owning composition layer (AppFeature) so
     /// sign-out can wipe the rebuildable server cache while RETAINING the
@@ -44,9 +44,19 @@ public final class SessionManager {
     @ObservationIgnored var hermeticSignOut: (@MainActor @Sendable () async -> Bool)? = nil
     @ObservationIgnored private(set) var sessionGeneration: UInt64 = 0
     @ObservationIgnored private var restorationTask: Task<Void, Never>?
-    @ObservationIgnored private var signInFlight: SignInFlight?
+    /// Also carries an in-session step-up's re-authentication, so a sign-out
+    /// waits for it exactly as it waits for a sign-in.
+    @ObservationIgnored var signInFlight: SignInFlight?
     @ObservationIgnored var refreshFlight: RefreshFlight?
     @ObservationIgnored var stepUpWaiters: [UUID: StepUpWaiter] = [:]
+    /// In-session step-up (StepUpReauthentication.swift, OD-13): the waiters a
+    /// surface hosts in place, the last attempt's outcome, each waiter's
+    /// deadline, and how long a waiter may wait.
+    var inlineStepUpWaiterIDs: Set<UUID> = []
+    public internal(set) var stepUpAttempt: StepUpAttemptState = .idle
+    @ObservationIgnored var stepUpAttemptPresentation: StepUpPresentation?
+    @ObservationIgnored var stepUpDeadlines: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var stepUpWaiterDeadline: Duration = .seconds(300)
     @ObservationIgnored private(set) var isSigningOut = false
     /// The one time authority for the restore and token-acquisition deadlines.
     @ObservationIgnored var sessionClock: any Clock<Duration> = ContinuousClock()
@@ -116,6 +126,7 @@ public final class SessionManager {
         for waiter in stepUpWaiters.values {
             waiter.continuation.resume(throwing: CancellationError())
         }
+        for deadline in stepUpDeadlines.values { deadline.cancel() }
     }
 
     public func configure() throws {
@@ -276,7 +287,7 @@ public final class SessionManager {
         }
     }
 
-    private func clearSignInFlight(_ id: UUID) {
+    func clearSignInFlight(_ id: UUID) {
         guard signInFlight?.id == id else { return }
         signInFlight = nil
     }

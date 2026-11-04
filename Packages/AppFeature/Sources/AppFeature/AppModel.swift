@@ -155,7 +155,9 @@ public final class AppModel {
                 scopeID: scope.context.instanceID,
                 graph: graph,
                 onSignOut: { [weak model] in await model?.signOut() },
-                onAccountDeleted: { [weak model] in await model?.signOutAfterAccountDeletion() }
+                onAccountDeleted: { [weak model] in await model?.signOutAfterAccountDeletion() },
+                // STEPUP (OD-13): the delete sheet confirms this account in place.
+                accountStepUp: AccountStepUp(session: session, accountID: scope.context.accountID)
             )
         }
         sessionCoordinator = SessionCoordinator(
@@ -284,6 +286,15 @@ public final class AppModel {
         await sessionCoordinator.signOutAfterAccountDeletion()
     }
     public func dismissSignOutFailure() { sessionCoordinator.dismissSignOutFailure() }
+    var presentsReauthSurface: Bool { sessionCoordinator.presentsReauthSurface }
+    func signOutFromReauthSurface() async { await sessionCoordinator.signOutFromReauthSurface() }
+    func dismissReauthSurface() { sessionCoordinator.dismissReauthSurface() }
+    /// DEGRADE (CL-031): a corrupt or unreadable token mirror blocks the
+    /// signed-in shell with one action, `resetDegradedLocalAuth()`.
+    var presentsLocalAuthDegradedState: Bool {
+        environment.session.localAuthDegrade != nil && environment.session.currentIdentity != nil
+    }
+    func resetDegradedLocalAuth() async { await environment.session.resetDegradedLocalAuth() }
     func reconcileCurrentSession() async { await sessionCoordinator.reconcileCurrentSession() }
 
     var activeSessionScope: SessionScope? { sessionCoordinator.activeSessionScope }
