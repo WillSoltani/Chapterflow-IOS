@@ -26,6 +26,10 @@ private enum FutureShapeStore {
             throw ReshapeFailure(step: "open")
         }
         defer { sqlite3_close(database) }
+        // The writing container's connection can still be closing (it holds the
+        // WAL lock for a moment after the last reference goes): wait for it
+        // rather than fail on SQLITE_BUSY.
+        sqlite3_busy_timeout(database, 30_000)
         try execute(database, "ALTER TABLE ZPENDINGMUTATION ADD COLUMN ZFUTURECOLUMN VARCHAR")
         try execute(database, "UPDATE ZPENDINGMUTATION SET ZFUTURECOLUMN = 'from a later build'")
 
@@ -43,7 +47,9 @@ private enum FutureShapeStore {
     }
 
     private static func execute(_ database: OpaquePointer, _ sql: String) throws {
-        guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else { throw ReshapeFailure(step: sql) }
+        guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
+            throw ReshapeFailure(step: "\(sql): \(String(cString: sqlite3_errmsg(database)))")
+        }
     }
 
     private static func readMetadata(_ database: OpaquePointer) throws -> [String: Any] {
@@ -70,7 +76,7 @@ private enum FutureShapeStore {
         let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
         let bound = blob.withUnsafeBytes { sqlite3_bind_blob(statement, 1, $0.baseAddress, Int32($0.count), transient) }
         guard bound == SQLITE_OK, sqlite3_step(statement) == SQLITE_DONE else {
-            throw ReshapeFailure(step: "write Z_METADATA")
+            throw ReshapeFailure(step: "write Z_METADATA: \(String(cString: sqlite3_errmsg(database)))")
         }
     }
 }
@@ -124,7 +130,9 @@ struct StoreResetTests {
         removals: [String] = [],
         annotations: [(String, String)] = []
     ) throws {
-        do {
+        // The pool drains the container's autoreleased Core Data objects here, so
+        // its connection closes before SQLite reshapes the file.
+        try autoreleasepool {
             let controller = try PersistenceController.makeDefault(storage: .privateStore(url))
             let context = ModelContext(controller.container)
             for row in rows {
