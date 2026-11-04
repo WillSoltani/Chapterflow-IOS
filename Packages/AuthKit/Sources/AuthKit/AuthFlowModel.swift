@@ -311,6 +311,33 @@ public final class AuthFlowModel {
         }
     }
 
+    // MARK: - Federated sign-in (Apple, Google)
+
+    /// The external providers this build offers, Apple first. Empty, and so
+    /// drawn as nothing, until the hosted UI is configured (OD-12).
+    public var federatedProviders: [AuthProvider] { authService.federatedSignIn.providers }
+
+    public func performFederatedSignIn(_ provider: AuthProvider) {
+        Task { await _federatedSignIn(provider) }
+    }
+
+    func _federatedSignIn(_ provider: AuthProvider) async {
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            // A closed web sheet is not a failure: no toast, nothing changed.
+            guard try await sessionManager.signIn(with: provider) else { return }
+            if let email = sessionManager.currentIdentity?.email {
+                clearPendingVerification(ifSignedInAs: email)
+            }
+        } catch where error.isCancellation {
+            return
+        } catch {
+            showToast(userMessage(for: error), isError: true)
+        }
+    }
+
     // MARK: - Forgot password
 
     public func performForgotPasswordRequest() {

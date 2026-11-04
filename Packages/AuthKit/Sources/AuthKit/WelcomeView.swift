@@ -3,8 +3,9 @@ import SwiftUI
 
 /// The brand landing screen — the root of the `AuthFlowView` navigation stack.
 ///
-/// Apple remains hidden until the signed provider path is proven in
-/// WP-AUTH-01B. The available paths share the authoritative email session.
+/// Apple and Google appear only when the build configures the Cognito hosted
+/// UI (``FederatedSignInAvailability``); otherwise this is the email-only
+/// screen. Every path commits through the one `SessionManager`.
 public struct WelcomeView: View {
     @Bindable var model: AuthFlowModel
 
@@ -92,6 +93,12 @@ public struct WelcomeView: View {
                     pendingVerificationEntry
                 }
 
+                FederatedSignInButtons(
+                    providers: model.federatedProviders,
+                    isLoading: model.isLoading,
+                    signIn: model.performFederatedSignIn
+                )
+
                 CFPrimaryButton("Create an account") {
                     model.navigate(to: .signUp)
                 }
@@ -130,6 +137,10 @@ public struct WelcomeView: View {
 
 #Preview("Welcome") {
     WelcomeView(model: previewAuthFlowModel())
+}
+
+#Preview("Welcome, Apple and Google configured") {
+    WelcomeView(model: previewAuthFlowModel(federated: true))
 }
 
 #Preview("Welcome, verification pending") {

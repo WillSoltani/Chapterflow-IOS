@@ -37,6 +37,36 @@ final class SignInFlowTests: CFUITestCase {
         XCTAssertFalse(appleButton.exists, "Unavailable Apple sign-in must not expose a false-success control")
     }
 
+    /// FEDERATED (OD-12, invariant 6): with no hosted UI configured, which is
+    /// the hermetic configuration and every build until the keys are wired,
+    /// Welcome and Log In are the email-only screens: no Apple or Google
+    /// control exists to reach the hosted UI.
+    func testWelcomeOffersNoFederatedProviderUnderHermeticConfig() throws {
+        app.terminate()
+
+        let freshApp = XCUIApplication()
+        freshApp.launchEnvironment[TestEnv.stubServer] = "1"
+        freshApp.launchEnvironment[TestEnv.hermeticConfiguration] = "1"
+        freshApp.launch()
+        defer { freshApp.terminate() }
+
+        let providerControl = NSPredicate(
+            format: "identifier BEGINSWITH 'auth.federated.' OR label CONTAINS[c] 'apple' OR label CONTAINS[c] 'google'"
+        )
+        // The email entry is drawn first, so an absent provider control is a
+        // real absence on a rendered screen, not a screen that never appeared.
+        let createAccount = freshApp.buttons["Create an account"]
+        XCTAssertTrue(createAccount.waitForExistence(timeout: 10))
+        XCTAssertFalse(freshApp.buttons.matching(providerControl).firstMatch.exists, "Welcome must be email-only")
+
+        let logIn = freshApp.buttons["Already have an account? Log in"]
+        XCTAssertTrue(logIn.waitForExistence(timeout: 3))
+        logIn.tap()
+        XCTAssertTrue(freshApp.secureTextFields.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(freshApp.buttons["Forgot password?"].waitForExistence(timeout: 3))
+        XCTAssertFalse(freshApp.buttons.matching(providerControl).firstMatch.exists, "Log In must be email-only")
+    }
+
     /// VERIFY (CL-030): a person who signed up and relaunched gets back to the
     /// code screen from Welcome, with Resend on offer, and a dismissed entry
     /// stays gone across a relaunch.

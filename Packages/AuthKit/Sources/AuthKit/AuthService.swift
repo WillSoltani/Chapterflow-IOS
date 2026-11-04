@@ -16,12 +16,16 @@ public final class AuthService {
     private let config: AppConfig
     let sessionClient: any CognitoSessionClient
     let sessionRecords: SessionEndRecords
+    /// The external providers this build may offer (OD-12). Empty unless the
+    /// hosted UI is completely configured.
+    public let federatedSignIn: FederatedSignInAvailability
 
     public init(config: AppConfig, tokenStore: (any TokenStoring)? = nil) {
         self.config = config
         self.tokenStore = tokenStore ?? TokenStore()
         self.sessionClient = AmplifyCognitoSessionClient()
         self.sessionRecords = .device()
+        self.federatedSignIn = FederatedSignInAvailability(config: config)
     }
 
     init(
@@ -34,6 +38,7 @@ public final class AuthService {
         self.tokenStore = tokenStore
         self.sessionClient = sessionClient
         self.sessionRecords = sessionRecords
+        self.federatedSignIn = FederatedSignInAvailability(config: config)
     }
 
     /// Configures the one Amplify/Cognito session implementation.
@@ -90,17 +95,6 @@ public final class AuthService {
         }
     }
 
-    /// The previous native authorization-code exchange created credentials
-    /// outside Amplify and could not be restored or refreshed by the app's
-    /// authoritative session. Apple remains unavailable until WP-AUTH-01B
-    /// provides the signed provider, callback, linking, and revocation proof.
-    public func signInWithApple(
-        authorizationCode _: Data,
-        name _: PersonNameComponents?
-    ) async throws {
-        throw AuthProviderError.unavailable(.apple)
-    }
-
     // MARK: - Session operations consumed only by SessionManager
 
     func signIn(username: String, password: String) async throws -> VerifiedSession {
@@ -119,6 +113,31 @@ public final class AuthService {
                     requestId: nil
                 )
             }
+        } catch {
+            throw mapSessionError(error)
+        }
+    }
+
+    /// Federated sign-in through the Cognito hosted UI. Proves the session
+    /// exactly as email sign-in does (`verify`: the token subject must be the
+    /// current user's) and returns it for `SessionManager` to commit, or `nil`
+    /// when the reader closed the web sheet. A provider the build does not
+    /// offer fails closed before Cognito is touched.
+    func signIn(with provider: AuthProvider) async throws -> VerifiedSession? {
+        guard federatedSignIn.offers(provider) else { throw AuthProviderError.unavailable(provider) }
+        do {
+            switch try await sessionClient.signInWithHostedUI(provider) {
+            case .signedIn:
+                return try await requireVerifiedSession(forceRefresh: false)
+            case .cancelled:
+                return nil
+            case .notSignedIn:
+                // No session to prove; SessionManager ends signed out.
+                throw AppError.authServiceFailure
+            }
+        } catch let error as AuthError where AmplifyFailureShape.cognitoCause(of: error) == .userCancelled {
+            // The same cancel, if it ever arrives thrown rather than returned.
+            return nil
         } catch {
             throw mapSessionError(error)
         }
@@ -271,6 +290,12 @@ private func mapCognitoError(_ error: AWSCognitoAuthError) -> AppError? {
         return .invalidInput(String(localized: "Your password must be reset before signing in."))
     case .invalidParameter:
         return .invalidInput(String(localized: "Check your sign-in details and try again."))
+    case .errorLoadingUI:
+        return .server(
+            code: "hosted_ui_unavailable",
+            message: String(localized: "We couldn't open the sign-in page. Please try again."),
+            requestId: nil
+        )
     default:
         return nil
     }

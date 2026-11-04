@@ -16,9 +16,27 @@ func previewAuthService() -> AuthService {
     ))
 }
 
+/// A preview service whose configuration offers Apple and Google, so a preview
+/// can draw the provider buttons. Real-looking values only: the gate refuses
+/// placeholders, exactly as it does in a build.
 @MainActor
-func previewAuthFlowModel(pendingUsername: String? = nil) -> AuthFlowModel {
-    let service = previewAuthService()
+func previewFederatedAuthService() -> AuthService {
+    AuthService(config: AppConfig(
+        apiBaseURL: "https://api.chapterflow.test",
+        cognitoRegion: "us-east-1",
+        cognitoUserPoolID: "us-east-1_PreviewPool",
+        cognitoClientID: "previewclient1234",
+        cognitoDomain: "auth.chapterflow.test",
+        cognitoFederatedProviders: "SignInWithApple Google",
+        cognitoSignInRedirectURI: "chapterflow://auth/callback",
+        cognitoSignOutRedirectURI: "chapterflow://auth/signout",
+        cognitoOAuthScopes: "openid email profile"
+    ))
+}
+
+@MainActor
+func previewAuthFlowModel(pendingUsername: String? = nil, federated: Bool = false) -> AuthFlowModel {
+    let service = federated ? previewFederatedAuthService() : previewAuthService()
     return AuthFlowModel(
         authService: service,
         sessionManager: SessionManager(authService: service),

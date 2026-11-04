@@ -3,6 +3,9 @@
 @preconcurrency import AWSPluginsCore
 import Foundation
 import Persistence
+#if os(iOS)
+import UIKit
+#endif
 
 /// Immutable app-owned snapshot of Amplify session state.
 struct CognitoSessionSnapshot: Sendable, Equatable {
@@ -50,6 +53,15 @@ enum CognitoSignInOutcome: Sendable, Equatable {
     }
 }
 
+/// How the Cognito hosted UI (`signInWithWebUI`) ended.
+enum CognitoHostedUISignInOutcome: Sendable, Equatable {
+    case signedIn
+    /// The reader closed the web sheet. Not a failure: nothing changed.
+    case cancelled
+    /// Amplify returned without a session (a further step this app does not run).
+    case notSignedIn
+}
+
 enum CognitoSignOutOutcome: Sendable, Equatable {
     case signedOutLocally
     case failedLocally
@@ -63,6 +75,10 @@ protocol CognitoSessionClient: Sendable {
     func fetchSession(forceRefresh: Bool) async throws -> CognitoSessionSnapshot
     func currentUser() async throws -> CognitoUserSnapshot
     func signOut() async -> CognitoSignOutOutcome
+
+    /// Federated sign-in through the Cognito hosted UI for `provider`. A
+    /// cancelled web sheet is the `.cancelled` outcome, never a thrown error.
+    func signInWithHostedUI(_ provider: AuthProvider) async throws -> CognitoHostedUISignInOutcome
 
     func signUp(username: String, password: String, email: String, name: String?) async throws -> SignUpStep
     func confirmSignUp(username: String, code: String) async throws
@@ -111,6 +127,47 @@ struct AmplifyCognitoSessionClient: CognitoSessionClient, Sendable {
             return .failedLocally
         }
         return .signedOutLocally
+    }
+
+    func signInWithHostedUI(_ provider: AuthProvider) async throws -> CognitoHostedUISignInOutcome {
+        let anchor = await Self.presentationAnchor()
+        // A private web session: no Safari cookies are shared or kept, so
+        // Amplify's sign-out never opens a Cognito logout sheet the reader could
+        // dismiss (`InitiateSignOut` skips it for private sessions), and each
+        // sign-in really asks the provider.
+        let options = AuthWebUISignInRequest.Options(
+            pluginOptions: AWSAuthWebUISignInOptions(preferPrivateSession: true)
+        )
+        do {
+            // Amplify maps its provider to Cognito's `identity_provider`
+            // (`SignInWithApple`, `Google`; `AuthProvider+Cognito.swift`). Its
+            // type shares AuthKit's name, so each case is spelled where the
+            // parameter type resolves it.
+            let result: AuthSignInResult
+            switch provider {
+            case .apple:
+                result = try await Amplify.Auth.signInWithWebUI(for: .apple, presentationAnchor: anchor, options: options)
+            case .google:
+                result = try await Amplify.Auth.signInWithWebUI(for: .google, presentationAnchor: anchor, options: options)
+            }
+            return result.isSignedIn ? .signedIn : .notSignedIn
+        } catch let error as AuthError where AmplifyFailureShape.cognitoCause(of: error) == .userCancelled {
+            return .cancelled
+        }
+    }
+
+    /// The key window the web sheet presents over. `nil` lets Amplify use its
+    /// own anchor (the only answer on macOS, where AuthKit's tests run).
+    @MainActor
+    private static func presentationAnchor() -> AuthUIPresentationAnchor? {
+        #if os(iOS)
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .first(where: \.isKeyWindow)
+        #else
+        nil
+        #endif
     }
 
     func signUp(username: String, password: String, email: String, name: String?) async throws -> SignUpStep {

@@ -18,7 +18,8 @@ struct RefreshFlight {
 struct SignInFlight {
     let id: UUID
     let generation: UInt64
-    let task: Task<VerifiedSession, Error>
+    /// `nil` is a sign-in the reader cancelled (the hosted UI's closed sheet).
+    let task: Task<VerifiedSession?, Error>
 }
 
 struct StepUpWaiter {

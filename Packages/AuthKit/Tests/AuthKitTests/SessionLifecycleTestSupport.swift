@@ -291,6 +291,25 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
         signInOutcome = outcome
     }
 
+    // MARK: Hosted UI (W5-SIGNIN-ACCOUNT FEDERATED)
+
+    /// What the next `signInWithHostedUI` answers. A `.signedIn` answer also
+    /// installs `signInSession`, as a real sign-in installs its tokens.
+    private var hostedUIAnswer: Result<CognitoHostedUISignInOutcome, Error> = .success(.signedIn)
+    private(set) var hostedUIProviders: [ChapterFlowAuthProvider] = []
+
+    func signInWithHostedUI(_ provider: ChapterFlowAuthProvider) async throws -> CognitoHostedUISignInOutcome {
+        hostedUIProviders.append(provider)
+        if case .success(.signedIn) = hostedUIAnswer, let signInSession {
+            session = signInSession
+        }
+        return try hostedUIAnswer.get()
+    }
+
+    func answerHostedUI(with answer: Result<CognitoHostedUISignInOutcome, Error>) {
+        hostedUIAnswer = answer
+    }
+
     // MARK: Scripted failures (W4-SESSION-NETWORK)
 
     /// When set, every NON-forced `fetchSession` (restoration) that is not

@@ -148,6 +148,32 @@ public final class SessionManager {
     /// Routes email sign-in through the same verified session boundary used by
     /// restoration and refresh.
     public func signIn(username: String, password: String) async throws {
+        _ = try await runSignIn { service in
+            try await service.signIn(username: username, password: password)
+        }
+    }
+
+    /// Federated sign-in (Apple, Google) through the Cognito hosted UI. Same
+    /// preconditions, generation discipline, `verify` and commit as email
+    /// sign-in: this is the only place a federated session becomes `.signedIn`.
+    ///
+    /// Returns `false` when the reader closed the web sheet: nothing changed
+    /// and nothing is reported. A provider the build does not offer throws
+    /// before any session state moves.
+    @discardableResult
+    public func signIn(with provider: AuthProvider) async throws -> Bool {
+        guard let authService, authService.federatedSignIn.offers(provider) else {
+            throw AuthProviderError.unavailable(provider)
+        }
+        return try await runSignIn { service in try await service.signIn(with: provider) }
+    }
+
+    /// One sign-in flight. `operation` proves a session, or returns `nil` for a
+    /// sign-in the reader cancelled. Anything else that fails leaves the app
+    /// signed out with an empty mirror.
+    private func runSignIn(
+        _ operation: @escaping @MainActor (AuthService) async throws -> VerifiedSession?
+    ) async throws -> Bool {
         // Cognito/Amplify does not support replacing one active user in place.
         // More importantly, A-owned teardown (including APNs unregister) needs
         // A's bearer token. Require the app's existing deterministic sign-out
@@ -164,16 +190,16 @@ public final class SessionManager {
         if authState != .signedOut { authState = .signedOut }
 
         let flightID = UUID()
-        let task = Task { @MainActor [authService] in
-            try await authService.signIn(username: username, password: password)
-        }
+        let task = Task { @MainActor [authService] in try await operation(authService) }
         signInFlight = SignInFlight(id: flightID, generation: generation, task: task)
 
         do {
             let candidate = try await task.value
             clearSignInFlight(flightID)
             guard generation == sessionGeneration else { throw CancellationError() }
+            guard let candidate else { return false }
             try commit(candidate, generation: generation)
+            return true
         } catch {
             clearSignInFlight(flightID)
             guard generation == sessionGeneration else { throw CancellationError() }

@@ -12,6 +12,22 @@ public struct AppConfig: Sendable, Equatable {
     public let cognitoClientID: String
     /// Custom Cognito domain, e.g. `auth.chapterflow.ca` (no https://, no trailing slash).
     public let cognitoDomain: String
+
+    // MARK: - Cognito hosted UI (federated sign-in, OD-12)
+    //
+    // Optional, never required values: an absent or empty key means "not
+    // configured", and the app is then email-only. ``cognitoHostedUI`` decides
+    // whether the four together are a complete, real configuration.
+
+    /// The identity providers the iOS app client offers, as Cognito names them
+    /// (`SignInWithApple`, `Google`), separated by spaces or commas.
+    public let cognitoFederatedProviders: String
+    /// The hosted UI's sign-in callback, e.g. `chapterflow://auth/callback`.
+    public let cognitoSignInRedirectURI: String
+    /// The hosted UI's sign-out callback, e.g. `chapterflow://auth/signout`.
+    public let cognitoSignOutRedirectURI: String
+    /// The OAuth scopes the hosted UI requests, separated by spaces or commas.
+    public let cognitoOAuthScopes: String
     /// Sentry DSN for crash reporting. An empty string disables Sentry entirely
     /// (the default in Debug builds and when the key is absent from Info.plist).
     public let sentryDSN: String
@@ -41,7 +57,11 @@ public struct AppConfig: Sendable, Equatable {
         sentryDSN: String = "",
         storeKitMonthlyProductID: String = "",
         storeKitAnnualProductID: String = "",
-        storeKitAnnualUpfrontProductID: String = ""
+        storeKitAnnualUpfrontProductID: String = "",
+        cognitoFederatedProviders: String = "",
+        cognitoSignInRedirectURI: String = "",
+        cognitoSignOutRedirectURI: String = "",
+        cognitoOAuthScopes: String = ""
     ) {
         self.apiBaseURL = apiBaseURL
         self.cognitoRegion = cognitoRegion
@@ -52,6 +72,10 @@ public struct AppConfig: Sendable, Equatable {
         self.storeKitMonthlyProductID = storeKitMonthlyProductID
         self.storeKitAnnualProductID = storeKitAnnualProductID
         self.storeKitAnnualUpfrontProductID = storeKitAnnualUpfrontProductID
+        self.cognitoFederatedProviders = cognitoFederatedProviders
+        self.cognitoSignInRedirectURI = cognitoSignInRedirectURI
+        self.cognitoSignOutRedirectURI = cognitoSignOutRedirectURI
+        self.cognitoOAuthScopes = cognitoOAuthScopes
         self.missingRequiredFields = []
     }
 
@@ -68,6 +92,12 @@ public struct AppConfig: Sendable, Equatable {
         public static let storeKitMonthlyProductID = "SKMonthlyProductID"
         public static let storeKitAnnualProductID = "SKAnnualProductID"
         public static let storeKitAnnualUpfrontProductID = "SKAnnualUpfrontProductID"
+        /// Hosted-UI keys (OD-12). Not in `Config/Info.plist` yet: until
+        /// W6-RELEASE-HYGIENE adds them, every build reads them as absent.
+        public static let cognitoFederatedProviders = "CognitoFederatedProviders"
+        public static let cognitoSignInRedirectURI = "CognitoSignInRedirectURI"
+        public static let cognitoSignOutRedirectURI = "CognitoSignOutRedirectURI"
+        public static let cognitoOAuthScopes = "CognitoOAuthScopes"
     }
 
     /// Reads configuration from the given bundle's Info.plist.
@@ -105,6 +135,10 @@ public struct AppConfig: Sendable, Equatable {
             storeKitMonthlyProductID: value(InfoKey.storeKitMonthlyProductID),
             storeKitAnnualProductID: value(InfoKey.storeKitAnnualProductID),
             storeKitAnnualUpfrontProductID: value(InfoKey.storeKitAnnualUpfrontProductID),
+            cognitoFederatedProviders: value(InfoKey.cognitoFederatedProviders),
+            cognitoSignInRedirectURI: value(InfoKey.cognitoSignInRedirectURI),
+            cognitoSignOutRedirectURI: value(InfoKey.cognitoSignOutRedirectURI),
+            cognitoOAuthScopes: value(InfoKey.cognitoOAuthScopes),
             missingRequiredFields: missing
         )
     }
@@ -119,6 +153,10 @@ public struct AppConfig: Sendable, Equatable {
         storeKitMonthlyProductID: String,
         storeKitAnnualProductID: String,
         storeKitAnnualUpfrontProductID: String,
+        cognitoFederatedProviders: String,
+        cognitoSignInRedirectURI: String,
+        cognitoSignOutRedirectURI: String,
+        cognitoOAuthScopes: String,
         missingRequiredFields: Set<AppConfigurationField>
     ) {
         self.apiBaseURL = apiBaseURL
@@ -130,6 +168,90 @@ public struct AppConfig: Sendable, Equatable {
         self.storeKitMonthlyProductID = storeKitMonthlyProductID
         self.storeKitAnnualProductID = storeKitAnnualProductID
         self.storeKitAnnualUpfrontProductID = storeKitAnnualUpfrontProductID
+        self.cognitoFederatedProviders = cognitoFederatedProviders
+        self.cognitoSignInRedirectURI = cognitoSignInRedirectURI
+        self.cognitoSignOutRedirectURI = cognitoSignOutRedirectURI
+        self.cognitoOAuthScopes = cognitoOAuthScopes
         self.missingRequiredFields = missingRequiredFields
+    }
+}
+
+// MARK: - Cognito hosted UI
+
+/// A complete, real Cognito hosted-UI configuration: what Amplify needs to run
+/// `signInWithWebUI`, and the providers the app client offers.
+///
+/// Only ``AppConfig/cognitoHostedUI`` builds one, and only from values that are
+/// all present and none a placeholder. Holds no secret: the app client has none.
+public struct CognitoHostedUISettings: Sendable, Equatable {
+    /// The hosted-UI domain, a bare host (`AppConfig.cognitoDomain`).
+    public let domain: String
+    public let appClientID: String
+    public let signInRedirectURI: String
+    public let signOutRedirectURI: String
+    public let scopes: [String]
+    /// Cognito's provider names, in configuration order, without duplicates.
+    public let identityProviders: [String]
+}
+
+public extension AppConfig {
+    /// The URL scheme the app owns (`CFBundleURLSchemes` in `Config/Info.plist`).
+    /// Both hosted-UI callbacks must use it.
+    static let hostedUICallbackScheme = "chapterflow"
+
+    /// The hosted-UI configuration, or `nil` when it is absent, incomplete or a
+    /// placeholder. `nil` means email-only, never an error.
+    ///
+    /// Complete means: the five required API and Cognito values validate (so the
+    /// domain and app client are real), both callbacks are ``hostedUICallbackScheme``
+    /// URLs with a host, the scopes include `openid`, and at least one provider
+    /// is named.
+    var cognitoHostedUI: CognitoHostedUISettings? {
+        guard configurationIssues.isEmpty,
+              let signIn = Self.hostedUICallback(cognitoSignInRedirectURI),
+              let signOut = Self.hostedUICallback(cognitoSignOutRedirectURI) else {
+            return nil
+        }
+        let scopes = Self.configuredList(cognitoOAuthScopes)
+        let providers = Self.configuredList(cognitoFederatedProviders)
+        guard scopes.contains("openid"), !providers.isEmpty else { return nil }
+        return CognitoHostedUISettings(
+            domain: ConfigurationValueInspection.trimmed(cognitoDomain),
+            appClientID: ConfigurationValueInspection.trimmed(cognitoClientID),
+            signInRedirectURI: signIn,
+            signOutRedirectURI: signOut,
+            scopes: scopes,
+            identityProviders: providers
+        )
+    }
+
+    private static func hostedUICallback(_ raw: String) -> String? {
+        let value = ConfigurationValueInspection.trimmed(raw)
+        guard isRealValue(value),
+              let components = URLComponents(string: value),
+              components.scheme?.lowercased() == hostedUICallbackScheme,
+              let host = components.host, !host.isEmpty,
+              components.user == nil, components.password == nil,
+              components.query == nil, components.fragment == nil else {
+            return nil
+        }
+        return value
+    }
+
+    /// Splits a space- or comma-separated value, dropping empties and repeats.
+    /// A placeholder list is no list.
+    private static func configuredList(_ raw: String) -> [String] {
+        guard isRealValue(ConfigurationValueInspection.trimmed(raw)) else { return [] }
+        var seen = Set<String>()
+        return raw
+            .split(whereSeparator: { $0 == "," || $0.isWhitespace })
+            .map(String.init)
+            .filter { seen.insert($0).inserted }
+    }
+
+    /// Present, expanded, and not a template or X-filled placeholder.
+    private static func isRealValue(_ value: String) -> Bool {
+        // The field only labels the issue; the detection is the same for all.
+        ConfigurationValueInspection.preliminaryIssue(for: value, field: .cognitoDomain, isMissing: false) == nil
     }
 }
