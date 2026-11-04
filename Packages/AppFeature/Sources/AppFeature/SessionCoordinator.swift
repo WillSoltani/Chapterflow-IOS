@@ -341,8 +341,9 @@ final class SessionCoordinator {
 
     /// The server refused one of the current account's requests with
     /// `403 account_deleted`: the account was deleted on the web or by an admin
-    /// (CL-026). `SessionManager` has already bound the signal to the current
-    /// account.
+    /// (CL-026). `SessionManager.accountDeletedByServer(forAccountID:)` has
+    /// already bound the signal to the current account; this does not check
+    /// it a second time.
     ///
     /// Synchronous up to the teardown, and the teardown is not awaited here:
     /// the signal arrives inside a request, and the teardown waits for this
@@ -362,7 +363,6 @@ final class SessionCoordinator {
     private func serverReportedAccountDeleted(_ accountID: String) {
         guard !isEndingDeletedAccount,
               let identity = environment.session.currentIdentity,
-              identity.subject == accountID,
               activeSessionFeatureModels?.settings.isDangerousOperationInProgress != true else { return }
         isEndingDeletedAccount = true
         let context = activeSessionScope?.context

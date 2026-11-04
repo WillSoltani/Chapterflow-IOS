@@ -4,7 +4,7 @@ import Foundation
 import Networking
 import os
 import Persistence
-import SettingsFeature
+@testable import SettingsFeature
 import Testing
 @testable import AppFeature
 
@@ -255,6 +255,35 @@ struct AccountEndTeardownTests {
         // The deleted account is not reopened by a later reconcile.
         await model.reconcileCurrentSession()
         #expect(model.activeSessionScope == nil)
+    }
+
+    @Test("a deletion the Settings flow is completing is left to it")
+    func settingsDeletionInProgressOwnsTheEnd() async throws {
+        let identity = try makeIdentity(accountA)
+        let session = SessionManager(
+            tokenStore: InMemoryTokenStore(tokens: makeStackTokens(subject: accountA, marker: "a")),
+            hermeticIdentity: identity
+        )
+        let debts = CountingDebtStore()
+        let notices = NoticeRecorder()
+        let model = try makeAccountEndModel(session: session, scopeBuilder: { context in
+            SessionScope(context: context)
+        }, owedPurge: LiveAccountPurgeDebtSettlement(debts: debts), notices: notices, spotlight: Counter())
+        await model.reconcileCurrentSession()
+        let settings = try #require(model.activeSessionFeatureModels?.settings)
+
+        // The in-session delete records its own debt and the notice its purge
+        // measured, then ends the session itself; a racing 403 starts nothing.
+        settings.isDangerousOperationInProgress = true
+        session.accountDeletedByServer(forAccountID: accountA)
+        #expect(debts.recordCount == 0)
+        #expect(notices.recorded.isEmpty)
+        #expect(model.activeSessionScope != nil)
+
+        settings.isDangerousOperationInProgress = false
+        session.accountDeletedByServer(forAccountID: accountA)
+        #expect(debts.recordCount == 1)
+        #expect(await stackEventually { session.authState == .signedOut && model.activeSessionScope == nil })
     }
 
     // MARK: - LAUNCH-PURGE + SPOTLIGHT
