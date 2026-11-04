@@ -33,6 +33,8 @@ public final class SessionManager {
 
     let tokenStore: any TokenStoring
     let authService: AuthService?
+    /// The device-level notice and mirror-debt records (SessionEndRecords.swift).
+    @ObservationIgnored var sessionRecords: SessionEndRecords = .inert
 
     /// Restoration lifecycle and local-evidence state (SessionManager+Restoration.swift).
     var restorationPhase: SessionRestorationStatus = .idle
@@ -58,6 +60,7 @@ public final class SessionManager {
         self.testRefresher = nil
         self.authState = .unknown
         self.currentIdentity = nil
+        self.sessionRecords = authService.sessionRecords
     }
 
     public init(
@@ -89,6 +92,7 @@ public final class SessionManager {
         self.testRefresher = nil
         self.authState = .signedIn(testIdentity)
         self.currentIdentity = testIdentity
+        self.sessionRecords = authService.sessionRecords
     }
 
     func establishSessionForTesting(
@@ -212,25 +216,37 @@ public final class SessionManager {
         isSigningOut = false
         switch outcome {
         case .signedOutLocally:
+            // A sign-out is success only once a re-read finds the mirror gone.
+            guard deleteMirrorConfirmed() else {
+                // With an identity to hand back, a retry finishes the sign-out.
+                if previousIdentity == nil { sessionRecords.mirrorDebt.record() }
+                handBackSession(previousIdentity)
+                return false
+            }
+            sessionRecords.mirrorDebt.settle()
             // Retain the signed-out account's unsynced writes (account-scoped,
             // data-protected) and surface a typed warning; clear only the
-            // rebuildable cache. The token mirror is always cleared.
+            // rebuildable cache.
             if let previousIdentity, let wiper = unsyncedRetentionWiper {
                 lastUnsyncedRetentionWarning = (try? wiper(previousIdentity.subject)) ?? nil
             } else {
                 lastUnsyncedRetentionWarning = nil
             }
-            try? tokenStore.delete()
             authState = .signedOut
             return true
         case .failedLocally:
-            if let previousIdentity {
-                currentIdentity = previousIdentity
-                authState = .signedIn(previousIdentity)
-            } else {
-                authState = .signedOut
-            }
+            handBackSession(previousIdentity)
             return false
+        }
+    }
+
+    /// A failed sign-out hands the session back, so nothing claims it ended.
+    private func handBackSession(_ identity: SessionIdentity?) {
+        if let identity {
+            currentIdentity = identity
+            authState = .signedIn(identity)
+        } else {
+            authState = .signedOut
         }
     }
 
@@ -241,6 +257,10 @@ public final class SessionManager {
 
     func startRestoration(using service: AuthService) -> Task<Void, Never> {
         guard !isSigningOut else { return Task {} }
+        guard settleMirrorDebt() else {
+            transitionToSignedOut(clearMirror: false)
+            return Task {}
+        }
         let generation = beginNewGeneration()
         currentIdentity = nil
         authState = .unknown
@@ -275,6 +295,7 @@ public final class SessionManager {
         case .success(.none):
             await failClosed(generation: generation, using: service)
         case .failure(let error):
+            if mirrorProvesPriorSession { recordSessionExpiry(after: error) }
             await handleRestorationFailure(error, generation: generation, using: service)
         }
     }
@@ -282,6 +303,8 @@ public final class SessionManager {
     func commit(_ candidate: VerifiedSession, generation: UInt64) throws {
         guard generation == sessionGeneration else { throw CancellationError() }
         try tokenStore.save(candidate.tokens)
+        // The save replaced any item an earlier session end could not delete.
+        sessionRecords.mirrorDebt.settle()
         guard generation == sessionGeneration else { throw CancellationError() }
         noteVerified(candidate)
         currentIdentity = candidate.identity
@@ -293,7 +316,7 @@ public final class SessionManager {
         restorationPhase = .idle
         let closingGeneration = beginNewGeneration()
         isSigningOut = true
-        try? tokenStore.delete()
+        clearMirrorOrRecordDebt()
         currentIdentity = nil
         authState = .signedOut
         _ = await service.signOut()
@@ -306,7 +329,7 @@ public final class SessionManager {
         _ = beginNewGeneration()
         currentIdentity = nil
         authState = .signedOut
-        if clearMirror { try? tokenStore.delete() }
+        if clearMirror { clearMirrorOrRecordDebt() }
     }
 
     @discardableResult
@@ -450,6 +473,7 @@ public final class SessionManager {
     }
 
     private func failRefreshClosed(_ flight: RefreshFlight, error: Error) async {
+        recordSessionExpiry(after: error)
         if let authService {
             await failClosed(generation: flight.generation, using: authService)
         } else {

@@ -15,21 +15,25 @@ public final class AuthService {
 
     private let config: AppConfig
     let sessionClient: any CognitoSessionClient
+    let sessionRecords: SessionEndRecords
 
     public init(config: AppConfig, tokenStore: (any TokenStoring)? = nil) {
         self.config = config
         self.tokenStore = tokenStore ?? TokenStore()
         self.sessionClient = AmplifyCognitoSessionClient()
+        self.sessionRecords = .device()
     }
 
     init(
         config: AppConfig,
         tokenStore: any TokenStoring,
-        sessionClient: any CognitoSessionClient
+        sessionClient: any CognitoSessionClient,
+        sessionRecords: SessionEndRecords = .inert
     ) {
         self.config = config
         self.tokenStore = tokenStore
         self.sessionClient = sessionClient
+        self.sessionRecords = sessionRecords
     }
 
     /// Configures the one Amplify/Cognito session implementation.

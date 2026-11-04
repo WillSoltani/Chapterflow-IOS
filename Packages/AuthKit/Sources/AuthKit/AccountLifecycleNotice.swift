@@ -5,8 +5,8 @@ import Foundation
 /// The one fact the signed-out entry surface may state about the session that
 /// just ended.
 ///
-/// Recorded only after the server confirmed the lifecycle change, and carries no
-/// account identifier, email, or token — it says what happened, never to whom.
+/// Recorded only after the server or Cognito confirmed the change, and carries
+/// no account identifier, email, or token — it says what happened, never to whom.
 public enum AccountLifecycleNotice: String, Sendable, Equatable, CaseIterable {
     /// The account was deleted and cannot be reopened by the user, and the
     /// local purge that followed removed everything it named.
@@ -22,6 +22,10 @@ public enum AccountLifecycleNotice: String, Sendable, Equatable, CaseIterable {
     case deletedWithDataRemaining
     /// The account was deactivated and comes back on the next sign-in.
     case deactivated
+    /// Cognito ended the session: a refresh proved it unrecoverable, or a launch
+    /// found a prior session it could not restore. Never recorded for a sign-out
+    /// the reader asked for, a launch with no session, or a transient failure.
+    case sessionExpired
 
     /// The notice a confirmed deletion earns, given what the purge measured.
     ///
@@ -43,6 +47,8 @@ public enum AccountLifecycleNotice: String, Sendable, Equatable, CaseIterable {
             """
         case .deactivated:
             return "Your account is deactivated. Sign in again to reactivate it."
+        case .sessionExpired:
+            return String(localized: "Your session expired. Sign in again to continue.")
         }
     }
 }
@@ -62,6 +68,15 @@ public protocol AccountLifecycleNoticeStoring: Sendable {
     func record(_ notice: AccountLifecycleNotice)
     /// Returns the pending notice and clears it, or `nil` when there is none.
     func takePending() -> AccountLifecycleNotice?
+}
+
+extension AccountLifecycleNoticeStoring {
+    /// Records the session-expired notice unless a notice is already pending.
+    /// A deletion or deactivation revokes the session, so its teardown can race
+    /// a failing refresh; the expiry must not replace what actually happened.
+    func recordSessionExpiredUnlessPending() {
+        record(takePending() ?? .sessionExpired)
+    }
 }
 
 /// Device-level store. Global-actor isolation is what makes it `Sendable`; it
