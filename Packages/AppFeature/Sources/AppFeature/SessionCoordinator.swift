@@ -108,6 +108,8 @@ final class SessionCoordinator {
     @ObservationIgnored private var sessionTransitionID: UUID?
     @ObservationIgnored private var sessionPreparationGeneration: UInt64 = 0
     @ObservationIgnored private var signOutTask: Task<Bool, Never>?
+    /// What the sign-out transaction in flight is for, while one runs.
+    @ObservationIgnored private var signOutKindInFlight: SessionEndKind?
     private(set) var isCoordinatingSignOut = false
     public private(set) var showsSignOutFailure = false
     /// Held while a sign-out started from the Reauth surface is unconfirmed,
@@ -237,8 +239,10 @@ final class SessionCoordinator {
             await self?.performSignOutTransaction(kind) ?? false
         }
         signOutTask = task
+        signOutKindInFlight = kind
         _ = await task.value
         signOutTask = nil
+        signOutKindInFlight = nil
     }
 
     /// Closes a session whose account the server deleted or deactivated,
@@ -359,9 +363,14 @@ final class SessionCoordinator {
     ///    resumes the scope, whatever the provider's local sign-out returns.
     ///
     /// A deletion the Settings flow is itself completing is left to it: it
-    /// records its own debt and a notice from what its purge measured.
+    /// records its own debt and a notice from what its purge measured. So is
+    /// the deleted-account teardown it then runs: that teardown quiesces the
+    /// scope, whose APNs unregister the server refuses with the same 403, and
+    /// a second debt and a "nothing removed yet" notice would replace the
+    /// notice its purge measured.
     private func serverReportedAccountDeleted(_ accountID: String) {
         guard !isEndingDeletedAccount,
+              signOutKindInFlight != .accountDeleted,
               let identity = environment.session.currentIdentity,
               activeSessionFeatureModels?.settings.isDangerousOperationInProgress != true else { return }
         isEndingDeletedAccount = true

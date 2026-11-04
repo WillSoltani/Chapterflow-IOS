@@ -286,6 +286,47 @@ struct AccountEndTeardownTests {
         #expect(await stackEventually { session.authState == .signedOut && model.activeSessionScope == nil })
     }
 
+    @Test("the 403s a Settings deletion's own teardown draws record nothing over its measured notice")
+    func deletionTeardownsOwnRefusalsRecordNothing() async throws {
+        let identity = try makeIdentity(accountA)
+        let session = SessionManager(
+            tokenStore: InMemoryTokenStore(tokens: makeStackTokens(subject: accountA, marker: "a")),
+            hermeticIdentity: identity
+        )
+        let host = makeStackHost()
+        let log = RequestLog()
+        let urlSession = ScriptedStackURLProtocol.session(host: host) { request in
+            log.record(request)
+            return ScriptedHTTPReply(status: 403, body: DeployedAccountWire.accountDeleted)
+        }
+        let debts = CountingDebtStore()
+        let notices = NoticeRecorder()
+        let teardownPermit = SessionWorkPermit()
+        let context = AccountContext(identity: identity, config: makeTestValidatedConfig())
+        let teardownClient = makeScopedClient(
+            context: context, session: session, permit: teardownPermit, urlSession: urlSession, host: host
+        )
+        let model = try makeAccountEndModel(session: session, scopeBuilder: { context in
+            SessionScope(context: context, operations: SessionScopeOperations(
+                activate: {},
+                quiesce: { _ = try? await teardownClient.sendData(Endpoints.unregisterDevice(apnsToken: "apns-a")) },
+                resume: {},
+                invalidate: {}
+            ))
+        }, owedPurge: LiveAccountPurgeDebtSettlement(debts: debts), notices: notices, spotlight: Counter())
+        await model.reconcileCurrentSession()
+        #expect(model.activeSessionScope != nil)
+
+        // What the Settings flow runs once its purge has recorded a measured
+        // notice: the deleted-account teardown, whose unregister is refused.
+        await model.signOutAfterAccountDeletion()
+
+        #expect(log.all.contains { $0.path == "/book/me/devices/unregister" })
+        #expect(debts.recordCount == 0)
+        #expect(notices.recorded.isEmpty)
+        #expect(session.authState == .signedOut)
+    }
+
     // MARK: - LAUNCH-PURGE + SPOTLIGHT
 
     /// The owed account's namespace on disk, the settlement over it, and the
