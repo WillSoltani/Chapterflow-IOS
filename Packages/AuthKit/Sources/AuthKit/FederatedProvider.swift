@@ -78,10 +78,10 @@ private struct FederatedProviderButton: View {
     let provider: AuthProvider
     let action: () -> Void
 
-    private var title: String {
+    private var title: LocalizedStringResource {
         switch provider {
-        case .apple: String(localized: "Continue with Apple")
-        case .google: String(localized: "Continue with Google")
+        case .apple: "Continue with Apple"
+        case .google: "Continue with Google"
         }
     }
 
@@ -111,7 +111,7 @@ private struct FederatedProviderButton: View {
             )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(title)
+        .accessibilityLabel(Text(title))
         .accessibilityIdentifier("auth.federated.\(provider.rawValue)")
     }
 }
