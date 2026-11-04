@@ -61,7 +61,8 @@ public actor LiveAudioRepository: AudioRepository {
             chapterNumber: chapterNumber,
             sessionId: sessionId,
             listeningSeconds: Double(increment.deltaMs) / 1000,
-            occurredAt: increment.occurredAt
+            occurredAt: increment.occurredAt,
+            timezone: increment.increment.timezone
         )
         // Best-effort: ignore the response body (server returns a session record)
         let _: SessionEventResponse = try await client.send(
@@ -82,6 +83,8 @@ public actor LiveAudioRepository: AudioRepository {
         let sessionId: String
         let deltaMs: Int
         let occurredAt: Date?
+        /// The zone the interval was measured in (H6); absent when unknown.
+        let timezone: String?
     }
 
     public func enqueueUnpostedListeningSession(
@@ -118,7 +121,8 @@ public actor LiveAudioRepository: AudioRepository {
                     chapterNumber: chapterNumber,
                     sessionId: sessionId,
                     deltaMs: post.deltaMs,
-                    occurredAt: post.occurredAt
+                    occurredAt: post.occurredAt,
+                    timezone: post.timezone
                 )
             )
             ctx.insert(mutation)

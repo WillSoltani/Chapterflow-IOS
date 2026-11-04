@@ -327,7 +327,7 @@ extension SyncEngine {
                 chapterId: payload.chapterId,
                 sessionId: payload.sessionId,
                 increment: ReadingSessionIncrement(
-                    deltaMs: deltaMs, occurredAt: payload.occurredAt
+                    deltaMs: deltaMs, occurredAt: payload.occurredAt, timezone: payload.timezone
                 )
             )
         } catch is ReadingSessionContractError {
@@ -369,7 +369,9 @@ extension SyncEngine {
                 // The producer clamped this into the deployed 1…3_600_000 range
                 // before the row was written; the body validates it again.
                 listeningSeconds: Double(deltaMs) / 1000,
-                occurredAt: payload.occurredAt
+                occurredAt: payload.occurredAt,
+                // The zone it was measured in, never the zone at replay (H6).
+                timezone: payload.timezone
             )
         } catch is ReadingSessionContractError {
             // Outside the deployed range: unrepresentable, not transient.

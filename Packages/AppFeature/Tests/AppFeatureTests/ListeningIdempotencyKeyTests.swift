@@ -68,4 +68,50 @@ struct ListeningIdempotencyKeyTests {
         #expect(key.count <= 256)
         #expect(key.rangeOfCharacter(from: .whitespacesAndNewlines.union(.controlCharacters)) == nil)
     }
+
+    /// H6 (invariant 44), the listening half: the zone is captured by the accrual
+    /// when the interval is measured, sent on the direct post, stored in the row
+    /// and replayed verbatim by the real `SyncEngine` after the zone changed. The
+    /// zones differ from the host's, so a send-time read could not pass.
+    @Test("an interval measured in one zone is sent in that zone on the direct post and on the replay, under one key")
+    func listeningIncrementCarriesTheZoneItWasMeasuredIn() async throws {
+        let measured = try #require(TimeZone(identifier: "Asia/Tokyo"))
+        #expect(TimeZone.current.identifier != measured.identifier)
+        let container = try makeContainer()
+        let client = MockAPIClient()
+        await client.setDefault(.failure(.offline))
+        let repository = LiveAudioRepository(client: client, container: container, accountID: "account-a")
+        let start = Date(timeIntervalSince1970: 1_760_000_000)
+        let post = try ReadingDayZone.$override.withValue(measured) {
+            var accrual = ReadingSessionAccrual(startedAt: start)
+            accrual.observeActivity(at: start.addingTimeInterval(30))
+            return try #require(accrual.beginPost(at: start.addingTimeInterval(30)))
+        }
+        #expect(post.timezone == "Asia/Tokyo")
+        let key = ListeningSessionKey.mutationId(
+            bookId: "b-atomic-habits", chapterNumber: 2, sessionId: "player-z", token: post.token
+        )
+        await #expect(throws: AppError.self) {
+            try await repository.postAudioSessionEvent(
+                event: "heartbeat", bookId: "b-atomic-habits", chapterNumber: 2, sessionId: nil,
+                increment: KeyedListeningIncrement(post.increment, idempotencyKey: key)
+            )
+        }
+        #expect(await repository.enqueueUnpostedListeningSession(
+            bookId: "b-atomic-habits", chapterNumber: 2, sessionId: "player-z", post: post
+        ))
+
+        await client.setDefault(.success(Data("{}".utf8)))
+        let engine = SyncEngine(apiClient: client, container: container)
+        await ReadingDayZone.$override.withValue(TimeZone(identifier: "Europe/Paris")) {
+            await engine.drainAndWait(userId: "account-a")
+        }
+        let sent = await client.recordedEndpoints.filter { $0.path == Self.path }
+        #expect(sent.map(\.idempotencyKey) == [key, key])
+        let zones = try sent.map { endpoint -> String? in
+            let body = try JSONSerialization.jsonObject(with: try #require(endpoint.httpBody)) as? [String: Any]
+            return body?["timezone"] as? String
+        }
+        #expect(zones == ["Asia/Tokyo", "Asia/Tokyo"])
+    }
 }

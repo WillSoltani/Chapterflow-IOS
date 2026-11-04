@@ -67,6 +67,9 @@ public struct ReadingSessionPayload: Codable, Sendable {
     public let deltaMs: Int?
     /// When the measured interval ended.
     public let occurredAt: Date?
+    /// The IANA zone the interval was measured in, replayed verbatim (H6). `nil`
+    /// in rows written before it was stored: the server then uses its stored zone.
+    public let timezone: String?
 
     public init(
         event: String,
@@ -74,7 +77,8 @@ public struct ReadingSessionPayload: Codable, Sendable {
         chapterId: String,
         sessionId: String?,
         deltaMs: Int?,
-        occurredAt: Date? = nil
+        occurredAt: Date? = nil,
+        timezone: String? = nil
     ) {
         self.event = event
         self.bookId = bookId
@@ -82,6 +86,7 @@ public struct ReadingSessionPayload: Codable, Sendable {
         self.sessionId = sessionId
         self.deltaMs = deltaMs
         self.occurredAt = occurredAt
+        self.timezone = timezone
     }
 }
 
@@ -122,6 +127,9 @@ public struct ListeningSessionPayload: Codable, Sendable {
     public let deltaMs: Int?
     /// When the measured interval ended.
     public let occurredAt: Date?
+    /// The IANA zone the interval was measured in, replayed verbatim (H6). `nil`
+    /// in rows written before it was stored: the server then uses its stored zone.
+    public let timezone: String?
 
     public init(
         event: String,
@@ -129,7 +137,8 @@ public struct ListeningSessionPayload: Codable, Sendable {
         chapterNumber: Int,
         sessionId: String?,
         deltaMs: Int?,
-        occurredAt: Date? = nil
+        occurredAt: Date? = nil,
+        timezone: String? = nil
     ) {
         self.event = event
         self.bookId = bookId
@@ -137,6 +146,7 @@ public struct ListeningSessionPayload: Codable, Sendable {
         self.sessionId = sessionId
         self.deltaMs = deltaMs
         self.occurredAt = occurredAt
+        self.timezone = timezone
     }
 }
 

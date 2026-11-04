@@ -50,6 +50,8 @@ struct ReadingSessionEventBody: Encodable, Sendable {
     let sessionId: String?
     let deltaMs: Int
     let occurredAt: Date?
+    /// The zone the increment was measured in (H6); omitted when `nil`.
+    let timezone: String?
 
     /// - Throws: ``ReadingSessionContractError/deltaOutOfRange(_:)`` when the
     ///   increment falls outside the deployed 1…3_600_000 range, so a request
@@ -65,6 +67,7 @@ struct ReadingSessionEventBody: Encodable, Sendable {
         self.deltaMs = try ReadingSessionContract.validate(deltaMs: increment.deltaMs)
         // Selects the server-side reading DAY (route.ts:56-60).
         self.occurredAt = increment.occurredAt
+        self.timezone = increment.timezone
     }
 }
 
@@ -79,6 +82,8 @@ struct AudioSessionEventBody: Encodable, Sendable {
     let listeningSeconds: Double?
     let deltaMs: Int
     let occurredAt: Date?
+    /// The zone the increment was measured in (H6); omitted when `nil`.
+    let timezone: String?
     let source: String
 
     /// - Parameter listeningSeconds: INCREMENTAL wall-clock listening since the
@@ -93,7 +98,7 @@ struct AudioSessionEventBody: Encodable, Sendable {
     ///   lifecycle-only event is refused rather than padded with invented time.
     init(
         event: String, bookId: String, chapterNumber: Int,
-        sessionId: String?, listeningSeconds: Double?, occurredAt: Date? = nil
+        sessionId: String?, listeningSeconds: Double?, occurredAt: Date? = nil, timezone: String? = nil
     ) throws {
         self.event = event
         self.bookId = bookId
@@ -104,6 +109,7 @@ struct AudioSessionEventBody: Encodable, Sendable {
             fromIncrementalSeconds: listeningSeconds
         )
         self.occurredAt = occurredAt
+        self.timezone = timezone
         self.source = "audio"
     }
 }
