@@ -7,11 +7,10 @@ import Testing
 // MARK: - Measured budget: the chapter-open annotation fetch (CL-139)
 //
 // `LiveAnnotationRepository.loadAnnotations` runs on the main actor on every
-// chapter open and filters `LocalAnnotation` on `bookId` + `chapterId`, columns
-// with no index (`LocalAnnotation` declares only `@Attribute(.unique)
-// annotationId`). SQLite therefore scans every annotation row on the device to
-// find one chapter's handful, so the open gets slower with every highlight the
-// reader makes anywhere else.
+// chapter open and filters `LocalAnnotation` on `bookId` + `chapterId`. Until
+// schema V9 those columns had no index, so SQLite scanned every annotation row on
+// the device to find one chapter's handful, and the open got slower with every
+// highlight the reader made anywhere else.
 //
 // The budget is a RATIO measured in the same process and run (machine speed
 // cancels, as in every `scripts/perf-budget.sh` suite): the fetch of one
@@ -20,19 +19,15 @@ import Testing
 //
 // Measured (Apple Silicon Mac, `swift test`, in-memory SwiftData store, median
 // of 15 fetches after 3 warm-ups; each run prints a PERF line):
-//   at the wave base 89faf85 (this file copied in, fetch code identical):
+//   without the index, at the wave base 89faf85 (this file copied in, fetch code identical):
 //     no foreign rows 0.62-0.70 ms | 10,000 foreign rows 1.09-1.21 ms | ratio 1.55-1.90 (3 runs)
-//   at W3-NOTEBOOK stage 2 (b2bb7ca/7784e9e):
+//   without the index, at W3-NOTEBOOK stage 2 (b2bb7ca/7784e9e):
 //     no foreign rows 0.64-1.34 ms | 10,000 foreign rows 1.09-2.75 ms | ratio 1.72-2.05 (3 runs)
-// The cost grows with rows the chapter never shows: the defect CL-139 names.
-// TARGET for W5-SYNC-RESILIENCE: ratio <= 1.25 with an index on (bookId,
-// chapterId). It is a target, not a measurement: no such index exists to measure.
-// Adding it is a SwiftData schema change (every `PersistenceSchemaV1…V8` lists
-// the live `LocalAnnotation`), which W5-SYNC-RESILIENCE owns, so this suite does
-// not enforce the target. It ENFORCES `ratioCeiling`: about 2x the measured
-// ratio. That is a regression guard (a fetch that materialised every row, for
-// example, lands far above it), not a claim that the scan is acceptable. W5
-// lowers the ceiling with the index.
+//   with the (bookId, chapterId) index of schema V9 (W5-SYNC-RESILIENCE, V3-08):
+//     no foreign rows 0.674-0.711 ms | 10,000 foreign rows 0.647-0.671 ms | ratio 0.94-1.00 (3 runs)
+// The index makes the fetch independent of rows the chapter never shows, so the
+// ceiling is the W5 target, 1.25: a fetch that scans again lands at 1.55 or
+// above and fails.
 //
 // The headroom does NOT cover a saturated machine. The two phases are measured
 // one after the other, so contention that starts between them lands on one side
@@ -46,7 +41,7 @@ import Testing
 struct AnnotationLoadBudgetTests {
 
     /// Ratio ceiling: cost with 10,000 foreign rows ÷ cost with none.
-    static let ratioCeiling = 4.0
+    static let ratioCeiling = 1.25
     static let foreignRows = 10_000
     static let chapterRows = 20
 
@@ -86,7 +81,7 @@ struct AnnotationLoadBudgetTests {
     }
 
     private func measuredLoad(foreignRows: Int) async throws -> Measurement {
-        let schema = Schema(PersistenceSchemaV8.models)
+        let schema = Schema(PersistenceSchema.liveModels)
         let container = try ModelStoreOpener.open(
             for: schema,
             configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)

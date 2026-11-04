@@ -7,6 +7,14 @@ import SwiftData
 /// SyncEngine is the only network/retry owner.
 @Model
 public final class LocalAnnotation {
+    /// The chapter-open fetch filters on `bookId` + `chapterId`
+    /// (`LiveAnnotationRepository.loadAnnotations`); without this index SQLite
+    /// scans every annotation on the device (CL-139 note 8, V3-08). Added in
+    /// ``FrozenSchemaV9``: an index does not change Core Data's entity version
+    /// hash, so it shipped together with V1-08's `fileSize` change, which does.
+    @available(macOS 15, iOS 18, *)
+    #Index<LocalAnnotation>([\.bookId, \.chapterId])
+
     @Attribute(.unique) public var annotationId: String
     public var bookId: String
     public var chapterId: String

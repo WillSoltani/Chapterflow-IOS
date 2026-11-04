@@ -413,7 +413,9 @@ extension DownloadManager {
         try Task.checkCancellation()
         // Only record a segment the file store can actually hand back.
         guard fileStore.exists(fileKey) else { throw DownloadError.incomplete }
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? Int64) ?? 0
+        // A size the file system will not report is recorded as unknown, never
+        // as a measured 0 (V1-08); the inventory then reads as unmeasured.
+        let fileSize = DownloadFileSize.read(at: destURL)
         try await bg.insertDownloadedSegment(
             segmentId: planned.storageId,
             bookId: bookId,
