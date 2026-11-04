@@ -27,7 +27,7 @@ The worktree was created from the prerequisite-verified iOS revision above. The 
 
 The current worktree removes the ability to publish a production signed-in state from an empty, fallback, or token-mirror-only identity. Email sign-in, restoration, and refresh are being routed through the same Amplify/Cognito session evidence, with `SessionManager` as the sole app lifecycle authority and production token-mirror writer.
 
-The former native Apple authorization-code exchange is not being replaced with another custom session mechanism. Its method now fails with a stable typed provider-unavailable error, and the Apple action is absent from the production auth UI until `WP-AUTH-01B` proves a supported, restorable provider flow.
+The former native Apple authorization-code exchange is not being replaced with another custom session mechanism. Its method now fails with a stable typed provider-unavailable error, and the Apple action is absent from the production auth UI until `WP-AUTH-01B` proves a supported, restorable provider flow. *(Superseded by W5-SIGNIN-ACCOUNT: the method is deleted and Apple and Google go through the Cognito hosted UI behind a configuration gate; see "Federated sign-in as built" below.)*
 
 This slice intentionally does not create `SessionScope`, perform account teardown, implement account deletion, change networking policy, change endpoint contracts, modify persistence schemas, add entitlements, configure Cognito, mutate backend source, deploy anything, or perform release work.
 
@@ -129,6 +129,21 @@ Explicit user sign-out has deliberately different semantics from fail-closed inv
 - The stored JSON token shape and Keychain configuration are unchanged. There is no persistence-schema migration in this slice.
 - The `AuthState.signedIn` payload changes from a display-oriented user summary to validated `SessionIdentity`; dependent app composition is adapted to consume the shared `SessionManager`.
 
+## Federated sign-in as built (W5-SIGNIN-ACCOUNT, OD-12, OD-38)
+
+This supersedes the WP-AUTH-01A decision below wherever they differ. What the code does:
+
+- `AuthService.signInWithApple(authorizationCode:name:)` is deleted (CL-163). `AuthProvider` names `apple` and `google`, the two providers that have a path.
+- Apple and Google sign in through the Cognito hosted UI with Amplify's `signInWithWebUI(for:presentationAnchor:options:)` in a private web session, behind `CognitoSessionClient.signInWithHostedUI`. A closed web sheet is the typed `.cancelled` outcome and shows nothing.
+- `SessionManager.signIn(with:)` is the only federated entry. It shares email sign-in's preconditions, generation discipline, `verify` (the token subject must equal Amplify's current user) and commit, so `SessionManager` stays the one session authority and the only mirror writer. There is no second token or refresh state machine.
+- The gate is `AppConfig.cognitoHostedUI` plus `FederatedSignInAvailability`: the five required Cognito values must validate, both callbacks must be `chapterflow://` URLs, the scopes must include `openid`, and the provider list must name `SignInWithApple`. Google is never offered without Apple. Amplify gets its `Auth.Default.OAuth` block only when a provider is offered.
+- The provider buttons are drawn by the app (`FederatedSignInButtons`), not `SignInWithAppleButton`, so no Sign in with Apple entitlement is needed or added. `FederatedProviderAvailabilityTests.appleSignInEntitlementStaysAbsent` pins its absence in `Config/ChapterFlow.entitlements`.
+
+What is **not** true yet:
+
+- The hosted-UI keys are not in `Config/Info.plist`, so every build reads them as absent and is email-only. W6-RELEASE-HYGIENE wires them; the owner checklist and the exact entries are in `docs/ios/AUTH-FEDERATION-SETUP.md`.
+- No live federated sign-in has run. The Cognito provider setup (OD-12, owner-only) and the W9 device pass evaluate it. The deployment, linking, revocation and signed-device items of the WP-AUTH-01B checklist below are still open; the code items it lists (one entry point, one availability gate, non-erroring cancel) now exist in source.
+
 ## Apple decision for WP-AUTH-01A
 
 ### Decision
@@ -146,8 +161,8 @@ SDK API availability is not deployment proof. The current iOS configuration supp
 Accordingly:
 
 - the manual native authorization-code-to-Cognito-token exchange is removed as a success path;
-- `AuthService.signInWithApple` returns `AuthProviderError.unavailable(.apple)` without calling a token endpoint or writing the mirror;
-- the Apple control and handler are removed from the production auth flow, so there is no dead or misleading button;
+- `AuthService.signInWithApple` returned `AuthProviderError.unavailable(.apple)` without calling a token endpoint or writing the mirror (deleted by W5-SIGNIN-ACCOUNT; an unconfigured provider now fails closed the same way, `ProviderBoundaryTests.unconfiguredProviderFailsClosed`);
+- the Apple control and handler are removed from the production auth flow, so there is no dead or misleading button (W5-SIGNIN-ACCOUNT draws a hosted-UI control only when the gate offers the provider);
 - email/password remains available through the authoritative session path;
 - the old manual exchange must not be restored as a rollback.
 
