@@ -110,13 +110,20 @@ struct SyncSectionTests {
 
     @Test("no sync code reaches the held row, whatever lastError holds")
     func rawFailureCodeNeverRendered() throws {
+        // Every status shape the held row can take: some, all or none of the
+        // held rows retryable, offline or not, with a retry on offer or not.
+        let shapes = [(3, 1), (3, 3), (3, 0), (1, 1)]
         for code in SyncFailureVocabulary.allCodes {
-            let status = status(held: 3, retryable: 1, phase: .error)
-            status.lastError = code
-            let content = try #require(SyncHeldWritesContent(status: status, canRetry: true, isOffline: false))
-            for text in [content.title, content.detail, content.retryAccessibilityLabel].compactMap({ $0 }) {
-                #expect(!text.contains("sync."), "\(code) reached \(text)")
-                #expect(!text.contains(code))
+            for (held, retryable) in shapes {
+                for (canRetry, isOffline) in [(true, false), (true, true), (false, false)] {
+                    let status = status(held: held, retryable: retryable, phase: .error)
+                    status.lastError = code
+                    let content = try #require(SyncHeldWritesContent(status: status, canRetry: canRetry, isOffline: isOffline))
+                    for text in [content.title, content.detail, content.retryAccessibilityLabel].compactMap({ $0 }) {
+                        #expect(!text.contains("sync."), "\(code) reached \(text) (held \(held), retryable \(retryable))")
+                        #expect(!text.contains(code))
+                    }
+                }
             }
         }
     }
