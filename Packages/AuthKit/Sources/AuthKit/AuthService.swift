@@ -13,32 +13,46 @@ import Persistence
 public final class AuthService {
     let tokenStore: any TokenStoring
 
-    private let config: AppConfig
+    /// The configuration Amplify and the provider gate read: the value this
+    /// service was given, with the hosted-UI keys of `hostedUISource` when it
+    /// carries none (see `init(config:tokenStore:)`).
+    let config: AppConfig
     let sessionClient: any CognitoSessionClient
     let sessionRecords: SessionEndRecords
     /// The external providers this build may offer (OD-12). Empty unless the
     /// hosted UI is completely configured.
     public let federatedSignIn: FederatedSignInAvailability
 
-    public init(config: AppConfig, tokenStore: (any TokenStoring)? = nil) {
-        self.config = config
-        self.tokenStore = tokenStore ?? TokenStore()
-        self.sessionClient = AmplifyCognitoSessionClient()
-        self.sessionRecords = .device()
-        self.federatedSignIn = FederatedSignInAvailability(config: config)
+    /// The production service.
+    ///
+    /// The composition root passes the validated value, and `validate()`
+    /// normalizes only the five required values, so that value carries no
+    /// hosted-UI key. The keys are therefore read from the configuration they
+    /// came from, the main bundle's Info.plist (the bundle `AppConfig.fromInfoPlist()`
+    /// reads at launch); a `config` that carries any keeps its own.
+    public convenience init(config: AppConfig, tokenStore: (any TokenStoring)? = nil) {
+        self.init(
+            config: config,
+            tokenStore: tokenStore ?? TokenStore(),
+            sessionClient: AmplifyCognitoSessionClient(),
+            sessionRecords: .device(),
+            hostedUISource: AppConfig.fromInfoPlist(.main)
+        )
     }
 
     init(
         config: AppConfig,
         tokenStore: any TokenStoring,
         sessionClient: any CognitoSessionClient,
-        sessionRecords: SessionEndRecords = .inert
+        sessionRecords: SessionEndRecords = .inert,
+        hostedUISource: AppConfig? = nil
     ) {
-        self.config = config
+        let effective = hostedUISource.map(config.carryingHostedUIKeys(from:)) ?? config
+        self.config = effective
         self.tokenStore = tokenStore
         self.sessionClient = sessionClient
         self.sessionRecords = sessionRecords
-        self.federatedSignIn = FederatedSignInAvailability(config: config)
+        self.federatedSignIn = FederatedSignInAvailability(config: effective)
     }
 
     /// Configures the one Amplify/Cognito session implementation.

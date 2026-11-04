@@ -3,7 +3,7 @@ import Testing
 @testable import CoreKit
 
 /// The hosted-UI keys (OD-12, W5-SIGNIN-ACCOUNT FEDERATED): optional values
-/// whose absence means "email-only", read through the same validated value
+/// whose absence means "email-only", restored onto the validated value
 /// production builds `AuthService` from.
 @Suite("Cognito hosted-UI settings")
 struct CognitoHostedUISettingsTests {
@@ -53,16 +53,59 @@ struct CognitoHostedUISettingsTests {
         #expect(settings.identityProviders == ["SignInWithApple", "Google"])
     }
 
-    @Test("the validated value production uses keeps the hosted-UI keys")
-    func validatedValueKeepsTheKeys() throws {
+    /// `validate()` normalizes only the five required values (its file is
+    /// outside this package's write roots, OWNER_DECISIONS O6.3), so the value
+    /// production builds `AuthService` from has to get the hosted-UI keys back
+    /// from the configuration it was validated from.
+    @Test("the validated value production uses gets the hosted-UI keys back from its source")
+    func validatedValueGetsTheKeysBack() throws {
         let config = Self.config()
         guard case .valid(let validated) = config.validate() else {
             Issue.record("expected a valid configuration")
             return
         }
-        #expect(validated.value == config)
-        #expect(validated.value.cognitoHostedUI == config.cognitoHostedUI)
-        #expect(validated.value.cognitoHostedUI != nil)
+        let restored = validated.value.carryingHostedUIKeys(from: config)
+        #expect(restored == config)
+        #expect(restored.cognitoHostedUI == config.cognitoHostedUI)
+        #expect(restored.cognitoHostedUI != nil)
+    }
+
+    @Test("a value that carries hosted-UI keys keeps its own; a source without keys lends none")
+    func carryingKeepsOwnKeys() {
+        let own = Self.config([AppConfig.InfoKey.cognitoFederatedProviders: "SignInWithApple"])
+        #expect(own.hasHostedUIKeys)
+        #expect(own.carryingHostedUIKeys(from: Self.config()) == own)
+
+        let bare = AppConfig.fromInfoValues(Self.required)
+        #expect(!bare.hasHostedUIKeys)
+        #expect(bare.carryingHostedUIKeys(from: bare) == bare)
+        #expect(bare.carryingHostedUIKeys(from: bare).cognitoHostedUI == nil)
+    }
+
+    @Test("a value whose required values are not the source's gets none of its keys", arguments: [
+        AppConfig.InfoKey.apiBaseURL,
+        AppConfig.InfoKey.cognitoRegion,
+        AppConfig.InfoKey.cognitoUserPoolID,
+        AppConfig.InfoKey.cognitoClientID,
+        AppConfig.InfoKey.cognitoDomain,
+    ])
+    func otherServicesGetNoKeys(_ key: String) {
+        // The hermetic UI-test overlay's synthetic services are such a value.
+        var values = Self.required
+        values[key] = key == AppConfig.InfoKey.apiBaseURL ? "https://api.chapterflow.example" : "us-west-2-other"
+        let other = AppConfig.fromInfoValues(values)
+        #expect(other.carryingHostedUIKeys(from: Self.config()) == other)
+        #expect(!other.carryingHostedUIKeys(from: Self.config()).hasHostedUIKeys)
+    }
+
+    @Test("surrounding whitespace in the source does not stop its keys coming back")
+    func trimmedSourceStillMatches() throws {
+        let padded = Self.config([AppConfig.InfoKey.cognitoDomain: "  auth.chapterflow.test\n"])
+        guard case .valid(let validated) = padded.validate() else {
+            Issue.record("expected a valid configuration")
+            return
+        }
+        #expect(validated.value.carryingHostedUIKeys(from: padded).cognitoHostedUI != nil)
     }
 
     @Test("an incomplete or placeholder configuration is no configuration", arguments: [

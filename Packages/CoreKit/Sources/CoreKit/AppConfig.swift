@@ -225,6 +225,53 @@ public extension AppConfig {
         )
     }
 
+    /// Whether this value carries any hosted-UI key at all.
+    var hasHostedUIKeys: Bool {
+        ![cognitoFederatedProviders, cognitoSignInRedirectURI, cognitoSignOutRedirectURI, cognitoOAuthScopes]
+            .allSatisfy { ConfigurationValueInspection.trimmed($0).isEmpty }
+    }
+
+    /// This value with the four hosted-UI keys taken from `source`, when this
+    /// value carries none of its own and its five required values are
+    /// `source`'s (trimmed); otherwise this value unchanged.
+    ///
+    /// `validate()` normalizes only the five required values, so the validated
+    /// value production builds `AuthService` from carries no hosted-UI key.
+    /// AuthKit restores them from the configuration they were read from (the
+    /// bundle's Info.plist). A value that is not that configuration's own, such
+    /// as the hermetic UI-test overlay's synthetic services, gets nothing, so a
+    /// hermetic launch stays email-only whatever the build carries.
+    /// ``cognitoHostedUI`` then decides, as for any value, whether the keys are
+    /// a complete, real configuration.
+    func carryingHostedUIKeys(from source: AppConfig) -> AppConfig {
+        guard !hasHostedUIKeys, hasRequiredValues(of: source) else { return self }
+        return AppConfig(
+            apiBaseURL: apiBaseURL,
+            cognitoRegion: cognitoRegion,
+            cognitoUserPoolID: cognitoUserPoolID,
+            cognitoClientID: cognitoClientID,
+            cognitoDomain: cognitoDomain,
+            sentryDSN: sentryDSN,
+            storeKitMonthlyProductID: storeKitMonthlyProductID,
+            storeKitAnnualProductID: storeKitAnnualProductID,
+            storeKitAnnualUpfrontProductID: storeKitAnnualUpfrontProductID,
+            cognitoFederatedProviders: source.cognitoFederatedProviders,
+            cognitoSignInRedirectURI: source.cognitoSignInRedirectURI,
+            cognitoSignOutRedirectURI: source.cognitoSignOutRedirectURI,
+            cognitoOAuthScopes: source.cognitoOAuthScopes,
+            missingRequiredFields: missingRequiredFields
+        )
+    }
+
+    private func hasRequiredValues(of source: AppConfig) -> Bool {
+        let trim = ConfigurationValueInspection.trimmed
+        return trim(apiBaseURL) == trim(source.apiBaseURL)
+            && trim(cognitoRegion) == trim(source.cognitoRegion)
+            && trim(cognitoUserPoolID) == trim(source.cognitoUserPoolID)
+            && trim(cognitoClientID) == trim(source.cognitoClientID)
+            && trim(cognitoDomain) == trim(source.cognitoDomain)
+    }
+
     private static func hostedUICallback(_ raw: String) -> String? {
         let value = ConfigurationValueInspection.trimmed(raw)
         guard isRealValue(value),

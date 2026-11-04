@@ -31,8 +31,16 @@ The gate is `AppConfig.cognitoHostedUI` (CoreKit) plus `FederatedSignInAvailabil
   does not know are ignored.
 - No value is empty, unexpanded (`$(…)`), a template value or an X-filled placeholder.
 
-The hermetic UI-test configuration overlay copies only the five required values, so a hermetic
-launch is always email-only, whatever the build carries.
+`AppConfig.validate()` normalizes only the five required values, so the validated value the
+composition root builds `AuthService` from carries none of these keys. The production
+`AuthService(config:)` therefore reads them again from the main bundle's Info.plist
+(`AppConfig.fromInfoPlist(.main)`, the bundle the app reads at launch) and puts them back with
+`AppConfig.carryingHostedUIKeys(from:)`, only onto a value whose five required values are that
+Info.plist's own. Pinned by `HostedUIConfigurationSourceTests` and `CognitoHostedUISettingsTests`.
+
+The hermetic UI-test configuration overlay copies only five synthetic required values, which are
+not the Info.plist's, so a hermetic launch is always email-only, whatever the build carries
+(`HostedUIConfigurationSourceTests.otherServicesStayEmailOnly`).
 
 ## Cognito: iOS app client
 
@@ -78,6 +86,11 @@ COGNITO_OAUTH_SCOPES = openid email profile
 <key>CognitoOAuthScopes</key>
 <string>$(COGNITO_OAUTH_SCOPES)</string>
 ```
+
+Nothing else needs wiring for the keys to reach `AuthService`: it reads them from the same
+Info.plist (see "What the gate checks"). If a later wave makes `AppConfig.validate()` carry the four
+keys itself, the restore becomes a no-op (a value that carries its own keys keeps them) and can be
+removed with its tests.
 
 Providers and scopes are separated by spaces or commas. An empty or absent key means "not
 configured", never an error: these keys are not required values, so they do not reach the

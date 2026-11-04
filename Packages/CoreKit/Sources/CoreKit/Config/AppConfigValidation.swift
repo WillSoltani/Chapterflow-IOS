@@ -25,13 +25,7 @@ public extension AppConfig {
             sentryDSN: sentryDSN,
             storeKitMonthlyProductID: storeKitMonthlyProductID,
             storeKitAnnualProductID: storeKitAnnualProductID,
-            storeKitAnnualUpfrontProductID: storeKitAnnualUpfrontProductID,
-            // Optional hosted-UI keys pass through unchanged: production builds
-            // its AuthService from this validated value.
-            cognitoFederatedProviders: cognitoFederatedProviders,
-            cognitoSignInRedirectURI: cognitoSignInRedirectURI,
-            cognitoSignOutRedirectURI: cognitoSignOutRedirectURI,
-            cognitoOAuthScopes: cognitoOAuthScopes
+            storeKitAnnualUpfrontProductID: storeKitAnnualUpfrontProductID
         )
     }
 }
