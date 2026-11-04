@@ -68,7 +68,7 @@ extension SyncEngine {
 }
 
 /// Opens the injected clock so its own `Instant` type does the arithmetic.
-func sleep(on clock: some Clock<Duration>, for duration: Duration) async throws {
+private func sleep(on clock: some Clock<Duration>, for duration: Duration) async throws {
     try await clock.sleep(until: clock.now.advanced(by: duration), tolerance: nil)
 }
 

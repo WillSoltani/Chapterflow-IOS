@@ -52,10 +52,28 @@ struct BookArtworkURL: Hashable, Sendable {
     }
 }
 
+/// The process's cover cache, for account erasure (CL-176; the call site is a later-wave follow-up).
+public enum BookArtworkCache {
+    public static func eraseAll() async { await BookArtworkLoader.shared.eraseCachedArtwork() }
+}
+
 actor BookArtworkLoader: BookArtworkLoading {
     static let memoryCapacity = 24 * 1_024 * 1_024
     static let diskCapacity = 128 * 1_024 * 1_024
     static let maximumEncodedResponseSize = 8 * 1_024 * 1_024
+
+    /// Where the cover cache's disk store lives (CL-176): a named directory
+    /// under Caches, never `URLCache`'s anonymous default, so erasure can name it.
+    static var diskCacheDirectory: URL {
+        (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory)
+            .appendingPathComponent("com.chapterflow.book-artwork", isDirectory: true)
+    }
+
+    /// The one way this file builds a `URLCache`: always in a named `directory`.
+    static func makeCache(directory: URL = diskCacheDirectory) -> URLCache {
+        URLCache(memoryCapacity: memoryCapacity, diskCapacity: diskCapacity, directory: directory)
+    }
 
     /// Ceiling on decoded thumbnails held in memory.
     ///
@@ -127,14 +145,12 @@ actor BookArtworkLoader: BookArtworkLoading {
     private var inFlight: [BookArtworkURL: InFlight] = [:]
     private var decoded = DecodedThumbnailCache(byteCapacity: BookArtworkLoader.decodedCacheCapacity)
     private var releaseObservers: [any NSObjectProtocol] = []
+    private var eraseGeneration = 0 // bumped by an erase: a fetch begun before it stores nothing
     private var releaseCenter: NotificationCenter?
 
     init(configuration: URLSessionConfiguration? = nil) {
         let resolvedConfiguration = configuration ?? Self.makeConfiguration()
-        let resolvedCache = resolvedConfiguration.urlCache ?? URLCache(
-            memoryCapacity: Self.memoryCapacity,
-            diskCapacity: Self.diskCapacity
-        )
+        let resolvedCache = resolvedConfiguration.urlCache ?? Self.makeCache()
         resolvedConfiguration.urlCache = resolvedCache
         cache = resolvedCache
         transport = BookArtworkTransport(
@@ -171,6 +187,7 @@ actor BookArtworkLoader: BookArtworkLoading {
             cache.removeCachedResponse(for: request)
         }
 
+        let generation = eraseGeneration
         let flight: InFlight
         if let existing = inFlight[artworkURL] {
             flight = existing
@@ -188,6 +205,8 @@ actor BookArtworkLoader: BookArtworkLoading {
                 inFlight[artworkURL] = nil
             }
             try Task.checkCancellation()
+            // An erase ran while this fetch was out: nothing it fetched is kept.
+            guard generation == eraseGeneration else { return nil }
 
             guard let image = Self.downsample(payload.data, to: pixelSize) else {
                 return nil
@@ -264,6 +283,25 @@ actor BookArtworkLoader: BookArtworkLoading {
         decoded.removeAll()
     }
 
+    // MARK: - Erase (CL-176)
+
+    /// Erases every cached cover: responses, bodies, decoded thumbnails, fetches still out.
+    /// `URLCache`'s own SQLite index stays, empty: unlinking it under the live connection
+    /// is the corruption path (`AccountErasureExclusion.appGroupSharedAppStore`).
+    func eraseCachedArtwork() async {
+        eraseGeneration += 1
+        for flight in inFlight.values { flight.task.cancel() }
+        inFlight.removeAll()
+        decoded.removeAll()
+        // A write pending when a removal lands survives it (measured), so a second pass
+        // follows; a bounded, uncancellable wait, not a proof (no completion signal).
+        cache.removeAllCachedResponses()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(100)) { done.resume() }
+        }
+        cache.removeAllCachedResponses()
+    }
+
     /// Starts releasing the decoded store when the system reports memory
     /// pressure, and when the app goes to the background.
     /// Idempotent: a second call keeps the first registration.
@@ -301,13 +339,11 @@ actor BookArtworkLoader: BookArtworkLoading {
 
     static func makeConfiguration(
         cache: URLCache? = nil,
+        directory: URL = diskCacheDirectory,
         protocolClasses: [AnyClass]? = nil
     ) -> URLSessionConfiguration {
         let configuration = URLSessionConfiguration.default
-        configuration.urlCache = cache ?? URLCache(
-            memoryCapacity: memoryCapacity,
-            diskCapacity: diskCapacity
-        )
+        configuration.urlCache = cache ?? makeCache(directory: directory)
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false

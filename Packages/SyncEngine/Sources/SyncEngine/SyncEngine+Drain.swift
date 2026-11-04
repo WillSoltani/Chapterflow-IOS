@@ -250,12 +250,29 @@ extension SyncEngine {
         guard !Task.isCancelled else { return .cancelled }
         let counts = try? await store.outboxCounts(userId: userId)
         guard !Task.isCancelled else { return .cancelled }
-        let failure = pass.paused ? pauseCode : pass.failure
+        return await publishPassEnd(
+            counts: counts,
+            failure: pass.paused ? pauseCode : pass.failure,
+            paused: pass.paused,
+            appliedCount: pass.appliedCount
+        )
+    }
 
+    /// Publishes the end of a pass from the journal counts it read (`nil` when
+    /// they could not be read): the one place the end-of-pass phase is decided.
+    /// `DrainBacklogTests` drives it directly, because a pass that ends clean
+    /// with drainable rows left (one written between the last sweep and the
+    /// count read) cannot be staged deterministically through a whole pass.
+    func publishPassEnd(
+        counts: OutboxCounts?,
+        failure: MutationFailureCode?,
+        paused: Bool,
+        appliedCount: Int
+    ) async -> DrainPassEnd {
         guard let counts else {
             await updateStatus(phase: .error, pendingCount: nil, error: (failure ?? .unknown).rawValue)
             logger.error("SyncEngine: could not read the outbox counts")
-            return pass.paused ? .paused : .owesRetry
+            return paused ? .paused : .owesRetry
         }
 
         let finalPhase = Self.finalPhase(drainable: counts.drainable, failure: failure)
@@ -267,7 +284,7 @@ extension SyncEngine {
         )
 
         guard counts.drainable > 0 else {
-            if pass.appliedCount > 0 {
+            if appliedCount > 0 {
                 let now = Date()
                 await MainActor.run { status.lastSyncedDate = now }
             }
@@ -275,7 +292,7 @@ extension SyncEngine {
             return .drained
         }
         logger.warning("SyncEngine: drain finished with \(counts.drainable) unsynced mutation(s)")
-        return pass.paused ? .paused : .owesRetry
+        return paused ? .paused : .owesRetry
     }
 
     // MARK: - Failure handling

@@ -336,6 +336,40 @@ struct DrainBacklogTests {
         #expect(SyncEngine.finalPhase(drainable: 0, failure: .server) == .idle, "nothing drainable left is idle")
     }
 
+    /// The same rule where the engine publishes it: the end of a pass, from the
+    /// journal counts it read. A clean pass that still finds two drainable rows
+    /// (written after its last sweep) publishes `.syncing` with no failure code
+    /// and owes the re-trigger a pass; the base rule published `.error` here.
+    @Test("the engine publishes a clean pass that leaves drainable rows as syncing, and owes it a retry")
+    @MainActor
+    func engineEndsACleanPassWithDrainableRowsAsSyncing() async throws {
+        let (container, _) = try makeBudgetContext()
+        let engine = SyncEngine(apiClient: DrainStubClient(), container: container)
+        let leftBehind = OutboxCounts(drainable: 2, quarantined: 1, retryExhausted: 1)
+
+        let clean = await engine.publishPassEnd(counts: leftBehind, failure: nil, paused: false, appliedCount: 3)
+        #expect(clean == .owesRetry)
+        #expect(engine.status.phase == .syncing, "a backlog still draining is not Sync failed")
+        #expect(engine.status.pendingCount == 2)
+        #expect(engine.status.lastError == nil)
+        #expect(engine.status.quarantinedCount == 1)
+
+        let failed = await engine.publishPassEnd(counts: leftBehind, failure: .server, paused: false, appliedCount: 0)
+        #expect(failed == .owesRetry)
+        #expect(engine.status.phase == .error)
+        #expect(engine.status.lastError == MutationFailureCode.server.rawValue)
+
+        let drained = await engine.publishPassEnd(
+            counts: OutboxCounts(drainable: 0, quarantined: 1, retryExhausted: 1),
+            failure: nil,
+            paused: false,
+            appliedCount: 1
+        )
+        #expect(drained == .drained)
+        #expect(engine.status.phase == .idle)
+        #expect(engine.status.lastSyncedDate != nil)
+    }
+
     // MARK: - W4 hand-off: a `.error` phase keeps its sentence
 
     @Test("a pass that leaves a failed row ends in .error with that failure's code still published")
