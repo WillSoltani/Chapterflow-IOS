@@ -216,12 +216,14 @@ struct SchemaFreezeTests {
             configurations: ModelConfiguration(schema: schema, url: url)
         )
         let context = ModelContext(container)
-        let uploads = try context.fetch(FetchDescriptor<TestOnlySchemaV10.PendingCommitmentUpload>())
-        #expect(uploads.map(\.uploadId) == ["upload-v9"])
-        // Written by the stage's didMigrate: the stage really ran. An additive
-        // change alone would also open by Core Data's inferred lightweight
-        // migration (it caches the store's model), so only a transform proves it.
-        #expect(uploads.first?.note == "migrated:carried")
+        // Written by the stage's didMigrate from a V9 row: the stage really ran.
+        // An additive change alone would also open by Core Data's inferred
+        // lightweight migration (it caches the store's model), so only a
+        // transform proves it.
+        let probes = try context.fetch(FetchDescriptor<TestOnlySchemaV10.MigrationProbe>())
+        #expect(probes.map(\.probeId) == ["upload-v9"])
+        #expect(probes.first?.note == "migrated:carried")
+        #expect(try context.fetch(FetchDescriptor<FrozenSchemaV8.PendingCommitmentUpload>()).map(\.uploadId) == ["upload-v9"])
         #expect(try context.fetch(FetchDescriptor<FrozenSchemaV8.CachedKeyValue>()).map(\.value) == ["across"])
         #expect(try context.fetch(FetchDescriptor<FrozenSchemaV8.PendingMutation>()).map(\.mutationId) == ["mut-v9"])
     }
@@ -229,43 +231,32 @@ struct SchemaFreezeTests {
 
 // MARK: - A test-only next version
 
-/// V10 as a future change would add it: one entity gains an optional attribute
-/// that a custom stage back-fills; everything else is V9's frozen copies.
+/// V10 as a future change would add it: a new entity that a custom stage fills
+/// from V9 rows; every V9 entity is carried as its frozen copy.
 ///
-/// The changed entity is `PendingCommitmentUpload`, which nothing writes any
-/// more (W2-SURFACES), so no other suite in this process ever materialises one.
-/// A test-only class registered under a live entity name with a different shape
-/// is shared with every suite running concurrently: on an entity they fetch, its
-/// extra key once crashed an unrelated suite (`NSUnknownKeyException`).
+/// The new entity's name, `MigrationProbe`, is one no live model, frozen copy or
+/// other test uses. A test-only class registered under a LIVE entity name with a
+/// different shape is shared with every suite running in this process (SwiftData
+/// registers classes by entity name): on an entity they fetch, its extra key once
+/// crashed an unrelated suite (`NSUnknownKeyException`). An attribute change to an
+/// existing entity is proven on the production plan instead: the V8 to V9 stage
+/// (`CachedDownloadedSegment.fileSize` becomes optional) in
+/// `baseBuildStoreOpensUnderCurrentPlan`.
 enum TestOnlySchemaV10: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(10, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
-        FrozenSchemaV9.models.filter { String(describing: $0) != "PendingCommitmentUpload" } + [PendingCommitmentUpload.self]
+        FrozenSchemaV9.models + [MigrationProbe.self]
     }
 
     @Model
-    final class PendingCommitmentUpload {
-        @Attribute(.unique) var uploadId: String
-        var localCommitmentId: String
-        var operation: String
-        var serverCommitmentId: String?
-        var requestJSON: String
-        var retryCount: Int
-        var nextRetryAt: Date
-        var createdAt: Date
-        var note: String?
+    final class MigrationProbe {
+        @Attribute(.unique) var probeId: String
+        var note: String
 
-        init(uploadId: String) {
-            self.uploadId = uploadId
-            self.localCommitmentId = ""
-            self.operation = ""
-            self.serverCommitmentId = nil
-            self.requestJSON = ""
-            self.retryCount = 0
-            self.nextRetryAt = .distantPast
-            self.createdAt = .distantPast
-            self.note = nil
+        init(probeId: String, note: String) {
+            self.probeId = probeId
+            self.note = note
         }
     }
 }
@@ -282,8 +273,8 @@ enum TestOnlyMigrationPlan: SchemaMigrationPlan {
                 toVersion: TestOnlySchemaV10.self,
                 willMigrate: nil,
                 didMigrate: { context in
-                    for row in try context.fetch(FetchDescriptor<TestOnlySchemaV10.PendingCommitmentUpload>()) {
-                        row.note = "migrated:\(row.requestJSON)"
+                    for row in try context.fetch(FetchDescriptor<FrozenSchemaV8.PendingCommitmentUpload>()) {
+                        context.insert(TestOnlySchemaV10.MigrationProbe(probeId: row.uploadId, note: "migrated:\(row.requestJSON)"))
                     }
                     try context.save()
                 }
