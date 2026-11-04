@@ -62,7 +62,7 @@ extension SyncEngine {
         retriggerTaskID = taskID
         retriggerTask = Task { [weak self] in
             do {
-                try await sleep(on: clock, for: delay)
+                try await clock.sleep(for: delay)
             } catch {
                 return
             }
