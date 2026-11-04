@@ -1,81 +1,76 @@
 import Foundation
+import SQLite3
 import SwiftData
 import Testing
 @testable import Persistence
 
 // MARK: - Consented store reset (CL-063, red-team L)
 
-/// A store a future build wrote: `PendingMutation` gained a column, so its
-/// entity hash matches no version in this build's plan and SwiftData refuses to
-/// open it, while every table is still readable with SQLite. This is the
-/// realistic "will not open" case; a file that is not SQLite at all is the other.
-private enum FutureShapeSchema {
-    static var models: [any PersistentModel.Type] { [PendingMutation.self, CachedKeyValue.self, LocalAnnotation.self] }
-
-    @Model
-    final class PendingMutation {
-        @Attribute(.unique) var mutationId: String
-        var userId: String
-        var kindRaw: String
-        var payloadJSON: String
-        var createdAt: Date
-        var attemptCount: Int
-        var lastError: String?
-        var statusRaw: String
-        var futureColumn: String?
-
-        init(_ row: StoreResetTests.Row) {
-            mutationId = row.mutationId
-            userId = row.userId
-            kindRaw = row.kindRaw
-            payloadJSON = row.payloadJSON
-            createdAt = row.createdAt
-            attemptCount = row.attemptCount
-            lastError = row.lastError
-            statusRaw = row.statusRaw
-            futureColumn = "from a later build"
+/// A store a future build wrote: `PendingMutation` gained a column, so the
+/// model hashes in its metadata match no version in this build's plan and
+/// SwiftData refuses to open it, while every table is still readable with
+/// SQLite. This is the realistic "will not open" case; a file that is not SQLite
+/// at all is the other.
+///
+/// It is written through the LIVE models and then reshaped with SQLite: the
+/// column is added and the entity's hash in `Z_METADATA` is replaced. A
+/// test-only `@Model` reusing the live entity name with a different shape would
+/// share SwiftData's per-name registration with every suite running in this
+/// process, and once crashed an unrelated suite with `NSUnknownKeyException`
+/// ("not key value coding-compliant for the key futureColumn").
+private enum FutureShapeStore {
+    static func reshape(_ url: URL) throws {
+        var handle: OpaquePointer?
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let database = handle else {
+            sqlite3_close(handle)
+            throw ReshapeFailure(step: "open")
         }
+        defer { sqlite3_close(database) }
+        try execute(database, "ALTER TABLE ZPENDINGMUTATION ADD COLUMN ZFUTURECOLUMN VARCHAR")
+        try execute(database, "UPDATE ZPENDINGMUTATION SET ZFUTURECOLUMN = 'from a later build'")
+
+        var metadata = try readMetadata(database)
+        guard var hashes = metadata["NSStoreModelVersionHashes"] as? [String: Any], hashes["PendingMutation"] != nil else {
+            throw ReshapeFailure(step: "metadata has no PendingMutation hash")
+        }
+        hashes["PendingMutation"] = Data(repeating: 0xA5, count: 32)
+        metadata["NSStoreModelVersionHashes"] = hashes
+        try writeMetadata(database, metadata)
     }
 
-    @Model
-    final class CachedKeyValue {
-        @Attribute(.unique) var key: String
-        var value: String
-        var updatedAt: Date
-
-        init(key: String, value: String) {
-            self.key = key
-            self.value = value
-            self.updatedAt = Date(timeIntervalSinceReferenceDate: 800_000_000)
-        }
+    struct ReshapeFailure: Error {
+        let step: String
     }
 
-    @Model
-    final class LocalAnnotation {
-        @Attribute(.unique) var annotationId: String
-        var bookId: String
-        var chapterId: String
-        var type: String
-        var anchorJSON: String?
-        var colorRaw: String?
-        var content: String?
-        var snippet: String?
-        var createdAt: Date
-        var syncState: String
-        var serverEntryId: String?
+    private static func execute(_ database: OpaquePointer, _ sql: String) throws {
+        guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else { throw ReshapeFailure(step: sql) }
+    }
 
-        init(id: String, syncState: String) {
-            annotationId = id
-            bookId = "book-1"
-            chapterId = "chapter-1"
-            type = "note"
-            anchorJSON = nil
-            colorRaw = nil
-            content = "a note for \(id)"
-            snippet = nil
-            createdAt = Date(timeIntervalSinceReferenceDate: 800_000_100)
-            self.syncState = syncState
-            serverEntryId = nil
+    private static func readMetadata(_ database: OpaquePointer) throws -> [String: Any] {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, "SELECT Z_PLIST FROM Z_METADATA", -1, &statement, nil) == SQLITE_OK,
+              let statement else { throw ReshapeFailure(step: "read Z_METADATA") }
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW, let bytes = sqlite3_column_blob(statement, 0) else {
+            throw ReshapeFailure(step: "no Z_METADATA row")
+        }
+        let blob = Data(bytes: bytes, count: Int(sqlite3_column_bytes(statement, 0)))
+        guard let plist = try PropertyListSerialization.propertyList(from: blob, format: nil) as? [String: Any] else {
+            throw ReshapeFailure(step: "Z_PLIST is not a dictionary")
+        }
+        return plist
+    }
+
+    private static func writeMetadata(_ database: OpaquePointer, _ metadata: [String: Any]) throws {
+        let blob = try PropertyListSerialization.data(fromPropertyList: metadata, format: .binary, options: 0)
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, "UPDATE Z_METADATA SET Z_PLIST = ?", -1, &statement, nil) == SQLITE_OK,
+              let statement else { throw ReshapeFailure(step: "prepare Z_METADATA update") }
+        defer { sqlite3_finalize(statement) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        let bound = blob.withUnsafeBytes { sqlite3_bind_blob(statement, 1, $0.baseAddress, Int32($0.count), transient) }
+        guard bound == SQLITE_OK, sqlite3_step(statement) == SQLITE_DONE else {
+            throw ReshapeFailure(step: "write Z_METADATA")
         }
     }
 }
@@ -129,16 +124,47 @@ struct StoreResetTests {
         removals: [String] = [],
         annotations: [(String, String)] = []
     ) throws {
-        let schema = Schema(FutureShapeSchema.models)
-        let container = try ModelStoreOpener.open(for: schema, configurations: ModelConfiguration(schema: schema, url: url))
-        let context = ModelContext(container)
-        for row in rows { context.insert(FutureShapeSchema.PendingMutation(row)) }
-        for id in removals {
-            context.insert(FutureShapeSchema.CachedKeyValue(key: "account.user-1.capture.upload.removed.\(id)", value: id))
+        do {
+            let controller = try PersistenceController.makeDefault(storage: .privateStore(url))
+            let context = ModelContext(controller.container)
+            for row in rows {
+                context.insert(PendingMutation(
+                    mutationId: row.mutationId, userId: row.userId, kindRaw: row.kindRaw, payloadJSON: row.payloadJSON,
+                    createdAt: row.createdAt, attemptCount: row.attemptCount, lastError: row.lastError,
+                    statusRaw: row.statusRaw
+                ))
+            }
+            let markedAt = Date(timeIntervalSinceReferenceDate: 800_000_000)
+            for id in removals {
+                context.insert(CachedKeyValue(key: "account.user-1.capture.upload.removed.\(id)", value: id, updatedAt: markedAt))
+            }
+            context.insert(CachedKeyValue(key: "account.user-1.some.cache", value: "not user work", updatedAt: markedAt))
+            for (id, state) in annotations {
+                context.insert(LocalAnnotation(
+                    annotationId: id, bookId: "book-1", chapterId: "chapter-1", type: "note", anchorJSON: nil,
+                    colorRaw: nil, content: "a note for \(id)", snippet: nil,
+                    createdAt: Date(timeIntervalSinceReferenceDate: 800_000_100), syncState: state, serverEntryId: nil
+                ))
+            }
+            try context.save()
         }
-        context.insert(FutureShapeSchema.CachedKeyValue(key: "account.user-1.some.cache", value: "not user work"))
-        for (id, state) in annotations { context.insert(FutureShapeSchema.LocalAnnotation(id: id, syncState: state)) }
-        try context.save()
+        try FutureShapeStore.reshape(url)
+    }
+
+    /// The reshaped store really is refused by this build, and really holds the
+    /// rows: the premise every test below builds on.
+    @Test("a future-shape store is refused by this build's plan yet readable table by table")
+    func futureShapeStoreIsRefusedButReadable() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "cf-reset-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = root.appending(path: "ChapterFlow.store")
+        try Self.writeFutureStore(at: store, rows: Self.threeRows)
+
+        #expect(throws: (any Error).self) { try PersistenceController.makeDefault(storage: .privateStore(store)) }
+        #expect(StoreFileTestSupport.sqlite(store, "SELECT ZFUTURECOLUMN FROM ZPENDINGMUTATION") == Array(
+            repeating: "from a later build", count: 3
+        ))
     }
 
     // MARK: Invariant 23

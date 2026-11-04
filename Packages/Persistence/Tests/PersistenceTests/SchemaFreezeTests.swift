@@ -202,6 +202,9 @@ struct SchemaFreezeTests {
             let kv = FrozenSchemaV8.CachedKeyValue(key: "carried")
             kv.value = "across"
             context.insert(kv)
+            let upload = FrozenSchemaV8.PendingCommitmentUpload(uploadId: "upload-v9")
+            upload.requestJSON = "carried"
+            context.insert(upload)
             context.insert(FrozenSchemaV8.PendingMutation(mutationId: "mut-v9"))
             try context.save()
         }
@@ -213,38 +216,55 @@ struct SchemaFreezeTests {
             configurations: ModelConfiguration(schema: schema, url: url)
         )
         let context = ModelContext(container)
-        let rows = try context.fetch(FetchDescriptor<TestOnlySchemaV10.CachedKeyValue>())
-        #expect(rows.map(\.value) == ["across"])
+        let uploads = try context.fetch(FetchDescriptor<TestOnlySchemaV10.PendingCommitmentUpload>())
+        #expect(uploads.map(\.uploadId) == ["upload-v9"])
         // Written by the stage's didMigrate: the stage really ran. An additive
         // change alone would also open by Core Data's inferred lightweight
         // migration (it caches the store's model), so only a transform proves it.
-        #expect(rows.first?.note == "migrated:across")
+        #expect(uploads.first?.note == "migrated:carried")
+        #expect(try context.fetch(FetchDescriptor<FrozenSchemaV8.CachedKeyValue>()).map(\.value) == ["across"])
         #expect(try context.fetch(FetchDescriptor<FrozenSchemaV8.PendingMutation>()).map(\.mutationId) == ["mut-v9"])
     }
 }
 
 // MARK: - A test-only next version
 
-/// V10 as a future change would add it: `CachedKeyValue` gains an optional
-/// attribute that a custom stage back-fills; everything else is V9's frozen copies.
+/// V10 as a future change would add it: one entity gains an optional attribute
+/// that a custom stage back-fills; everything else is V9's frozen copies.
+///
+/// The changed entity is `PendingCommitmentUpload`, which nothing writes any
+/// more (W2-SURFACES), so no other suite in this process ever materialises one.
+/// A test-only class registered under a live entity name with a different shape
+/// is shared with every suite running concurrently: on an entity they fetch, its
+/// extra key once crashed an unrelated suite (`NSUnknownKeyException`).
 enum TestOnlySchemaV10: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(10, 0, 0) }
 
     static var models: [any PersistentModel.Type] {
-        FrozenSchemaV9.models.filter { String(describing: $0) != "CachedKeyValue" } + [CachedKeyValue.self]
+        FrozenSchemaV9.models.filter { String(describing: $0) != "PendingCommitmentUpload" } + [PendingCommitmentUpload.self]
     }
 
     @Model
-    final class CachedKeyValue {
-        @Attribute(.unique) var key: String
-        var value: String
-        var updatedAt: Date
+    final class PendingCommitmentUpload {
+        @Attribute(.unique) var uploadId: String
+        var localCommitmentId: String
+        var operation: String
+        var serverCommitmentId: String?
+        var requestJSON: String
+        var retryCount: Int
+        var nextRetryAt: Date
+        var createdAt: Date
         var note: String?
 
-        init(key: String) {
-            self.key = key
-            self.value = ""
-            self.updatedAt = .distantPast
+        init(uploadId: String) {
+            self.uploadId = uploadId
+            self.localCommitmentId = ""
+            self.operation = ""
+            self.serverCommitmentId = nil
+            self.requestJSON = ""
+            self.retryCount = 0
+            self.nextRetryAt = .distantPast
+            self.createdAt = .distantPast
             self.note = nil
         }
     }
@@ -262,8 +282,8 @@ enum TestOnlyMigrationPlan: SchemaMigrationPlan {
                 toVersion: TestOnlySchemaV10.self,
                 willMigrate: nil,
                 didMigrate: { context in
-                    for row in try context.fetch(FetchDescriptor<TestOnlySchemaV10.CachedKeyValue>()) {
-                        row.note = "migrated:\(row.value)"
+                    for row in try context.fetch(FetchDescriptor<TestOnlySchemaV10.PendingCommitmentUpload>()) {
+                        row.note = "migrated:\(row.requestJSON)"
                     }
                     try context.save()
                 }
