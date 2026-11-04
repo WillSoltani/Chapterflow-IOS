@@ -12,9 +12,16 @@ import Testing
 ///
 /// A session restored from local evidence (Cognito unreachable, Amplify's
 /// local user and the token mirror agree) is visibly "offline / not yet
-/// verified" through at most one non-blocking indicator whose copy says
-/// offline and never "Reconnecting…". A verified session shows neither. The
-/// indicator clears on the first authenticated success.
+/// verified" through at most one non-blocking indicator that never says
+/// "Reconnecting…". A verified session shows neither. The indicator clears on
+/// the first authenticated success.
+///
+/// V4-06 (wave 5, W5-SIGNIN-ACCOUNT): "offline" is said only when reachability
+/// MEASURED no network path; otherwise the indicator says only that the
+/// sign-in is not confirmed yet. A restore deadline on a live network or a
+/// local-degrade failure is not "offline". The assertions below that moved
+/// from `.offline` to `.unverified`, or now pass `hasNetworkPath`, are that
+/// declared copy change.
 @Suite("Session indicator")
 @MainActor
 struct SessionIndicatorTests {
@@ -37,7 +44,9 @@ struct SessionIndicatorTests {
         try #require(session.authState == .signedIn(identity))
         try #require(session.isRestoredFromLocalEvidence)
 
-        #expect(SessionStatusIndicator(session: session) == .offline)
+        #expect(SessionStatusIndicator(session: session, hasNetworkPath: false) == .offline)
+        #expect(SessionStatusIndicator(session: session, hasNetworkPath: true) == .unverified)
+        #expect(SessionStatusIndicator(session: session, hasNetworkPath: nil) == .unverified)
         #expect(await cognito.signOutCallCount == 0)
 
         // The first authenticated success through the production stack verifies it.
@@ -52,20 +61,43 @@ struct SessionIndicatorTests {
         let _: StackEcho = try await client.send(Endpoint(method: .get, path: "/book/me/streak"))
 
         #expect(!session.isRestoredFromLocalEvidence)
-        #expect(SessionStatusIndicator(session: session) == nil, "a verified session shows no indicator")
+        #expect(SessionStatusIndicator(session: session, hasNetworkPath: false) == nil, "a verified session shows no indicator")
+        #expect(SessionStatusIndicator(session: session, hasNetworkPath: true) == nil)
         #expect(try store.load() == mirror, "verification by a 2xx keeps the mirror bytes")
     }
 
-    @Test("the indicator resolves to exactly one state, and local evidence always reads offline")
+    @Test("the indicator resolves to exactly one state, and local evidence reads offline only on a measured missing path")
     func resolution() throws {
         let identity = try makeStackIdentity(subject)
-        #expect(SessionStatusIndicator.resolve(authState: .signedIn(identity), isRestoredFromLocalEvidence: true) == .offline)
-        #expect(SessionStatusIndicator.resolve(authState: .reconnecting, isRestoredFromLocalEvidence: true) == .offline,
-                "a local-evidence session never says Reconnecting…")
-        #expect(SessionStatusIndicator.resolve(authState: .reconnecting, isRestoredFromLocalEvidence: false) == .reconnecting)
-        #expect(SessionStatusIndicator.resolve(authState: .signedIn(identity), isRestoredFromLocalEvidence: false) == nil)
-        #expect(SessionStatusIndicator.resolve(authState: .signedOut, isRestoredFromLocalEvidence: false) == nil)
-        #expect(SessionStatusIndicator.resolve(authState: .unknown, isRestoredFromLocalEvidence: false) == nil)
+        for path: Bool? in [false, true, nil] {
+            let local: SessionStatusIndicator = path == false ? .offline : .unverified
+            #expect(SessionStatusIndicator.resolve(
+                authState: .signedIn(identity), isRestoredFromLocalEvidence: true, hasNetworkPath: path
+            ) == local)
+            #expect(SessionStatusIndicator.resolve(
+                authState: .reconnecting, isRestoredFromLocalEvidence: true, hasNetworkPath: path
+            ) == local, "a local-evidence session never says Reconnecting…")
+            #expect(SessionStatusIndicator.resolve(
+                authState: .reconnecting, isRestoredFromLocalEvidence: false, hasNetworkPath: path
+            ) == .reconnecting)
+            #expect(SessionStatusIndicator.resolve(
+                authState: .signedIn(identity), isRestoredFromLocalEvidence: false, hasNetworkPath: path
+            ) == nil)
+            #expect(SessionStatusIndicator.resolve(
+                authState: .signedOut, isRestoredFromLocalEvidence: false, hasNetworkPath: path
+            ) == nil)
+            #expect(SessionStatusIndicator.resolve(
+                authState: .unknown, isRestoredFromLocalEvidence: false, hasNetworkPath: path
+            ) == nil)
+        }
+    }
+
+    @Test("the unverified copy claims neither offline nor reconnecting")
+    func unverifiedCopy() {
+        let copy = String(localized: UnverifiedSessionContent.message)
+        #expect(copy == "Your sign-in isn't confirmed yet.")
+        #expect(!copy.localizedCaseInsensitiveContains("offline"))
+        #expect(!copy.localizedCaseInsensitiveContains("reconnecting"))
     }
 
     @Test("the offline copy says offline and never 'Reconnecting'")
@@ -101,11 +133,15 @@ struct SessionIndicatorTests {
             sessionClient: cognito
         ))
         await offline.restoreSession()
-        try #require(SessionStatusIndicator(session: offline) == .offline)
+        try #require(SessionStatusIndicator(session: offline, hasNetworkPath: false) == .offline)
 
-        let drawnOffline = drawnViewTypeNames(SessionStatusOverlay(session: offline))
+        let drawnOffline = drawnViewTypeNames(SessionStatusOverlay(session: offline, hasNetworkPath: false))
         #expect(drawn(drawnOffline, OfflineSessionBanner.self), "an offline session must see the offline banner: \(drawnOffline)")
         #expect(!drawn(drawnOffline, ReconnectingBanner.self), "never the Reconnecting… pill")
+
+        let drawnUnverified = drawnViewTypeNames(SessionStatusOverlay(session: offline, hasNetworkPath: true))
+        #expect(drawn(drawnUnverified, UnverifiedSessionBanner.self), "a live network path never reads offline: \(drawnUnverified)")
+        #expect(!drawn(drawnUnverified, OfflineSessionBanner.self))
 
         let verified = SessionManager(tokenStore: InMemoryTokenStore())
         try verified.establishSessionForTesting(identity: try makeStackIdentity(subject), tokens: mirror)
