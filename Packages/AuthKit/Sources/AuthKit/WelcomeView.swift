@@ -26,6 +26,22 @@ public struct WelcomeView: View {
         .padding(.horizontal, 24)
     }
 
+    /// What the last sign-out kept on this device because it had not synced
+    /// (D2-UNSYNCED-SIGNOUT): shown once, and only for a measured nonzero count.
+    private func unsyncedRetentionBanner(_ count: Int) -> some View {
+        VStack(spacing: 10) {
+            Text("Not yet synced: ^[\(count) change](inflect: true) from your last session, kept on this device for that account.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("OK") { model.dismissUnsyncedRetentionWarning() }
+                .font(.footnote.weight(.semibold))
+                .accessibilityLabel("Dismiss the unsynced changes notice")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+    }
+
     /// The way back to the code screen for a person who signed up and never
     /// entered their code. They would otherwise be locked out of a new account.
     private var pendingVerificationEntry: some View {
@@ -83,6 +99,11 @@ public struct WelcomeView: View {
             if let notice = model.lifecycleNotice {
                 lifecycleNoticeBanner(notice)
                     .padding(.top, 32)
+            }
+
+            if let count = model.unsyncedRetainedWriteCount {
+                unsyncedRetentionBanner(count)
+                    .padding(.top, 16)
             }
 
             Spacer().frame(height: 60)

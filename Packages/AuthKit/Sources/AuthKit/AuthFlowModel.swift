@@ -100,6 +100,16 @@ public final class AuthFlowModel {
         lifecycleNotice = nil
     }
 
+    /// How many of the signed-out account's writes its sign-out kept on this
+    /// device because they had not synced (WIPER, D2-UNSYNCED-SIGNOUT), taken
+    /// once at construction. `nil` when the sign-out measured none: a zero is
+    /// never shown.
+    public private(set) var unsyncedRetainedWriteCount: Int?
+
+    public func dismissUnsyncedRetentionWarning() {
+        unsyncedRetainedWriteCount = nil
+    }
+
     // MARK: - Loading / feedback
 
     public var isLoading = false
@@ -153,6 +163,7 @@ public final class AuthFlowModel {
         self.sessionManager = sessionManager
         self.gateContext = gateContext
         self.lifecycleNotice = lifecycleNoticeStore.takePending()
+        self.unsyncedRetainedWriteCount = sessionManager.takeUnsyncedRetentionWarning()?.retainedWriteCount
         self.pendingVerificationStore = pendingVerificationStore
         self.pendingUsername = pendingVerificationStore.load() ?? ""
     }
