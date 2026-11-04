@@ -57,21 +57,15 @@ actor BookArtworkLoader: BookArtworkLoading {
     static let diskCapacity = 128 * 1_024 * 1_024
     static let maximumEncodedResponseSize = 8 * 1_024 * 1_024
 
-    /// The directory, under Caches, that holds the cover cache's disk store
-    /// (CL-176). Named, rather than `URLCache`'s anonymous default, so account
-    /// erasure can say what it is and ``eraseCachedArtwork()`` can empty it.
-    static let diskCacheDirectoryName = "com.chapterflow.book-artwork"
-
-    /// Where the production cover cache keeps its disk store.
+    /// Where the cover cache's disk store lives (CL-176): a named directory
+    /// under Caches, never `URLCache`'s anonymous default, so erasure can name it.
     static var diskCacheDirectory: URL {
-        let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
-            ?? FileManager.default.temporaryDirectory
-        return caches.appendingPathComponent(diskCacheDirectoryName, isDirectory: true)
+        (FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory)
+            .appendingPathComponent("com.chapterflow.book-artwork", isDirectory: true)
     }
 
-    /// The cover cache: up to ``memoryCapacity`` in memory and
-    /// ``diskCapacity`` on disk, in `directory`. The one way this file builds a
-    /// `URLCache`, so no cover is ever stored in an unnamed location.
+    /// The one way this file builds a `URLCache`: always in a named `directory`.
     static func makeCache(directory: URL = diskCacheDirectory) -> URLCache {
         URLCache(memoryCapacity: memoryCapacity, diskCapacity: diskCapacity, directory: directory)
     }
@@ -146,8 +140,7 @@ actor BookArtworkLoader: BookArtworkLoading {
     private var inFlight: [BookArtworkURL: InFlight] = [:]
     private var decoded = DecodedThumbnailCache(byteCapacity: BookArtworkLoader.decodedCacheCapacity)
     private var releaseObservers: [any NSObjectProtocol] = []
-    /// Bumped by ``eraseCachedArtwork()``: a fetch that began before an erase
-    /// never stores its bytes after it.
+    /// Bumped by ``eraseCachedArtwork()``: a fetch begun before an erase stores nothing.
     private var eraseGeneration = 0
     private var releaseCenter: NotificationCenter?
 
@@ -288,43 +281,25 @@ actor BookArtworkLoader: BookArtworkLoading {
 
     // MARK: - Erase (CL-176)
 
-    /// Erases every cover this loader has cached: each stored response and its
-    /// body on disk, the decoded thumbnails, and any fetch still out, which
-    /// then stores nothing.
-    ///
-    /// Afterwards no cached response remains, and the only files left under
-    /// ``diskCacheDirectory`` are `URLCache`'s own SQLite index (`Cache.db`,
-    /// `-wal`, `-shm`) holding no response row. Those stay because this live
-    /// `URLCache` keeps its connection open, and unlinking a database under a
-    /// live connection is the corruption path (see
-    /// `AccountErasureExclusion.appGroupSharedAppStore`).
-    ///
-    /// For the account erasure's `AccountLocalStore` entry, a later-wave
-    /// follow-up (the enumeration lives in `AccountErasure.swift`).
+    /// Erases every cached cover: stored responses and their bodies on disk, the
+    /// decoded thumbnails, and fetches still out (which then store nothing). Only
+    /// `URLCache`'s own SQLite index (`Cache.db`, `-wal`, `-shm`) stays, with no
+    /// response in it: unlinking it under the live connection is the corruption
+    /// path (`AccountErasureExclusion.appGroupSharedAppStore`).
     func eraseCachedArtwork() async {
         eraseGeneration += 1
         for flight in inFlight.values { flight.task.cancel() }
         inFlight.removeAll()
         decoded.removeAll()
-        // `URLCache` applies a removal asynchronously, and a write still
-        // pending when it lands survives it: measured on macOS, one
-        // `removeAllCachedResponses()` straight after a store left every
-        // response readable. A second pass once those writes have landed
-        // removes them. URLCache gives no completion signal, so this is the
-        // bounded wait, not a proof (see `BookArtworkCacheLocationTests`).
+        // A write still pending when a removal lands survives it (measured: one
+        // pass straight after a store left every response readable), so a second
+        // pass follows once it has landed. A bounded wait, not a proof: URLCache
+        // gives no completion signal. Uncancellable, so an asked-for erase finishes.
         cache.removeAllCachedResponses()
-        await Self.settle(for: .milliseconds(100))
-        cache.removeAllCachedResponses()
-    }
-
-    /// Waits `duration` whatever the caller's cancellation: an erasure that
-    /// was asked for finishes.
-    private static func settle(for duration: Duration) async {
-        let (seconds, attoseconds) = duration.components
-        let interval = Double(seconds) + Double(attoseconds) / 1e18
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            DispatchQueue.global().asyncAfter(deadline: .now() + interval) { continuation.resume() }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(100)) { done.resume() }
         }
+        cache.removeAllCachedResponses()
     }
 
     /// Starts releasing the decoded store when the system reports memory
