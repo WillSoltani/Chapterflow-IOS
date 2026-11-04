@@ -42,6 +42,16 @@ private final class Tally {
     func bump() { value += 1 }
 }
 
+/// Polls `condition` for up to thirty seconds of real time.
+@MainActor
+private func teardownEnded(_ condition: @MainActor () -> Bool) async -> Bool {
+    for _ in 0..<3_000 {
+        if condition() { return true }
+        try? await Task.sleep(for: .milliseconds(10))
+    }
+    return condition()
+}
+
 @Suite("Account end — one teardown for repeat deletion signals")
 @MainActor
 struct AccountDeletedSingleFlightTests {
@@ -91,7 +101,10 @@ struct AccountDeletedSingleFlightTests {
 
         #expect(debts.recordCount == 1, "only the first signal may record the debt")
         #expect(notices.recorded == [.deletedOnServer])
-        #expect(await stackEventually {
+        // The pin above is synchronous. The teardown's end is waited for with
+        // a wider bound than `stackEventually`'s five seconds: a filtered run
+        // on this host once took longer than that to reach `.signedOut`.
+        #expect(await teardownEnded {
             session.authState == .signedOut && model.activeSessionScope == nil && model.sessionScopePhase == .none
         })
         #expect(debts.recordCount == 1)
