@@ -215,7 +215,10 @@ struct SchemaFreezeTests {
         let context = ModelContext(container)
         let rows = try context.fetch(FetchDescriptor<TestOnlySchemaV10.CachedKeyValue>())
         #expect(rows.map(\.value) == ["across"])
-        #expect(rows.first?.note == nil)
+        // Written by the stage's didMigrate: the stage really ran. An additive
+        // change alone would also open by Core Data's inferred lightweight
+        // migration (it caches the store's model), so only a transform proves it.
+        #expect(rows.first?.note == "migrated:across")
         #expect(try context.fetch(FetchDescriptor<FrozenSchemaV8.PendingMutation>()).map(\.mutationId) == ["mut-v9"])
     }
 }
@@ -223,7 +226,7 @@ struct SchemaFreezeTests {
 // MARK: - A test-only next version
 
 /// V10 as a future change would add it: `CachedKeyValue` gains an optional
-/// attribute; everything else is V9's frozen copies.
+/// attribute that a custom stage back-fills; everything else is V9's frozen copies.
 enum TestOnlySchemaV10: VersionedSchema {
     static var versionIdentifier: Schema.Version { Schema.Version(10, 0, 0) }
 
@@ -253,6 +256,18 @@ enum TestOnlyMigrationPlan: SchemaMigrationPlan {
     }
 
     static var stages: [MigrationStage] {
-        PersistenceMigrationPlan.stages + [.lightweight(fromVersion: FrozenSchemaV9.self, toVersion: TestOnlySchemaV10.self)]
+        PersistenceMigrationPlan.stages + [
+            .custom(
+                fromVersion: FrozenSchemaV9.self,
+                toVersion: TestOnlySchemaV10.self,
+                willMigrate: nil,
+                didMigrate: { context in
+                    for row in try context.fetch(FetchDescriptor<TestOnlySchemaV10.CachedKeyValue>()) {
+                        row.note = "migrated:\(row.value)"
+                    }
+                    try context.save()
+                }
+            ),
+        ]
     }
 }
