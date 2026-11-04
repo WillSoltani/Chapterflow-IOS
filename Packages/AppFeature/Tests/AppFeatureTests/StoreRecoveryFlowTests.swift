@@ -1,8 +1,12 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 import CoreKit
 import Foundation
 import Networking
 import Persistence
 import SwiftData
+import SwiftUI
 import SyncEngine
 import Testing
 @testable import AppFeature
@@ -18,20 +22,42 @@ import Testing
 struct StoreRecoveryFlowTests {
     private static let rowIds = ["mut-1", "mut-2", "mut-3"]
 
-    /// Writes a store the production plan refuses, holding `ids` as outbox rows.
-    private static func writeUnopenableStore(at url: URL, ids: [String], userId: String = "account-a") throws {
+    /// Writes a store the production plan refuses, holding `ids` as outbox rows
+    /// (and `heldIds` as quarantined ones). With `deviceOnly`, it also holds one
+    /// Ask thread and one quiz with locally saved answers.
+    private static func writeUnopenableStore(
+        at url: URL,
+        ids: [String],
+        heldIds: [String] = [],
+        userId: String = "account-a",
+        deviceOnly: Bool = false
+    ) throws {
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let schema = Schema([PendingMutation.self])
+        let schema = Schema(deviceOnly ? [PendingMutation.self, CachedAskThread.self, CachedQuizState.self] : [PendingMutation.self])
         let container = try ModelStoreOpener.open(for: schema, configurations: ModelConfiguration(schema: schema, url: url))
         let context = ModelContext(container)
-        for id in ids {
-            context.insert(try PendingMutation.make(
+        for id in ids + heldIds {
+            let row = try PendingMutation.make(
                 mutationId: id,
                 userId: userId,
                 kind: .readingSession,
                 payload: ReadingSessionPayload(
                     event: "heartbeat", bookId: "book-1", chapterId: "chapter-1", sessionId: id, deltaMs: 60_000
                 )
+            )
+            if heldIds.contains(id) {
+                row.statusRaw = MutationStatus.quarantined.rawValue
+                row.lastError = "sync.quarantine.terminal_retry_exhausted"
+            }
+            context.insert(row)
+        }
+        if deviceOnly {
+            context.insert(CachedAskThread(
+                threadId: "\(userId):book-1", userId: userId, bookId: "book-1", messagesJSON: #"[{"text":"why?"}]"#, messageCount: 1
+            ))
+            context.insert(CachedQuizState(
+                rowId: "\(userId):book-1:1", userId: userId, bookId: "book-1", chapterNumber: 1,
+                dataJSON: #"{"draft":true}"#, statusRaw: QuizCacheStatus.draftPendingOnline.rawValue
             ))
         }
         try context.save()
@@ -130,7 +156,7 @@ struct StoreRecoveryFlowTests {
             try await loader.load(storageNamespace: "ns-a")
         }
         #expect(recovery.resettableNamespace == "ns-a")
-        #expect(SessionScopeRecoveryContent.actions(offersReset: true) == ["Try Again", "Reset Library…", "Sign Out"])
+        #expect(SessionScopeRecoveryContent.actions(offersReset: true).map(\.title) == ["Try Again", "Reset Library…", "Sign Out"])
 
         var retries = 0
         let flow = try #require(recovery.makeFlow { retries += 1 })
@@ -214,7 +240,7 @@ struct StoreRecoveryFlowTests {
         )
         #expect(locked.resettableNamespace == nil)
         #expect(locked.makeFlow {} == nil)
-        #expect(SessionScopeRecoveryContent.actions(offersReset: false) == ["Try Again", "Sign Out"])
+        #expect(SessionScopeRecoveryContent.actions(offersReset: false).map(\.title) == ["Try Again", "Sign Out"])
 
         try FileManager.default.createDirectory(at: accounts.appending(path: "ns-b"), withIntermediateDirectories: true)
         try Data("file".utf8).write(to: accounts.appending(path: "ns-b/Downloads"))
@@ -241,6 +267,129 @@ struct StoreRecoveryFlowTests {
         #expect(!content.message.contains("no unsent changes"))
     }
 
+    /// What the confirmation names: the unsent changes it will send, the held
+    /// ones it keeps as they are, and device-only content nothing re-fetches.
+    /// It never claims that everything else comes back. After the reset the
+    /// device-only rows are in the reopened store.
+    @Test("the confirmation names held changes, Ask history and quiz answers it keeps, and never claims the rest is fetched again")
+    func confirmationNamesDeviceOnlyContentAndHeldChanges() async throws {
+        let root = Self.tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storeURL = root.appending(path: "ChapterFlow.store")
+        try Self.writeUnopenableStore(at: storeURL, ids: ["mut-1", "mut-2"], heldIds: ["mut-held"], deviceOnly: true)
+        let loader = DefaultAppPersistenceLoader.privateStoreForTesting(
+            storeURL: storeURL, downloadRoot: root.appending(path: "Downloads")
+        )
+        var reopened = 0
+        let flow = try #require(StoreResetFlow.appStore(loader, protectedDataAvailable: true) { reopened += 1 })
+
+        await flow.begin()
+        guard case .confirming(let content) = flow.step else {
+            Issue.record("the reset must measure and ask first: \(flow.step)")
+            return
+        }
+        #expect(content.keeps.contains("2 unsent changes will be kept and sent"))
+        #expect(content.held?.contains("1 held change will be kept") == true, "a held row is never counted as sent")
+        #expect(content.deviceOnly.contains { $0.contains("1 Ask conversation will be kept") })
+        #expect(content.deviceOnly.contains { $0.contains("1 unsubmitted quiz will be kept") })
+        #expect(!content.message.localizedCaseInsensitiveContains("fetched again"))
+        #expect(content.discards.contains("anything else kept only on this device is lost"))
+
+        await flow.confirm()
+        #expect(reopened == 1)
+        let context = ModelContext(try await loader.load().controller.container)
+        #expect(try context.fetch(FetchDescriptor<CachedAskThread>()).map(\.threadId) == ["account-a:book-1"])
+        #expect(try context.fetch(FetchDescriptor<CachedQuizState>()).map(\.statusRaw) == [QuizCacheStatus.draftPendingOnline.rawValue])
+        #expect(try context.fetchCount(FetchDescriptor<PendingMutation>()) == 3)
+    }
+
+    // MARK: The controls are laid out, not only offered
+
+    #if canImport(AppKit)
+    @Test("the account failure screen lays out the reset control for a damaged store, and not otherwise")
+    func accountFailureScreenLaysOutTheResetControl() async throws {
+        let root = Self.tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let accounts = root.appending(path: "accounts", directoryHint: .isDirectory)
+        try Self.writeUnopenableStore(at: accounts.appending(path: "ns-a/ChapterFlow.private.store"), ids: ["mut-a"])
+        let recorder = AccountStoreOpenRecorder()
+        let loader = DefaultAccountPersistenceLoader.forTesting(accountsRoot: accounts, recorder: recorder)
+        _ = try? await loader.load(storageNamespace: "ns-a")
+        let damaged = AccountStoreRecovery(
+            recorder: recorder, loader: loader, protectedData: ControlledProtectedDataAvailability(isAvailable: true)
+        )
+        let locked = AccountStoreRecovery(
+            recorder: recorder, loader: loader, protectedData: ControlledProtectedDataAvailability(isAvailable: false)
+        )
+        let screen = SessionScopeRecoveryView(onRetry: {}, onSignOut: {})
+
+        #expect(try await Self.laysOutReset(screen.environment(\.accountStoreRecovery, damaged)))
+        #expect(try await !Self.laysOutReset(screen.environment(\.accountStoreRecovery, locked)), "locked is not corrupt")
+        #expect(try await !Self.laysOutReset(screen), "no account seam, no reset")
+    }
+
+    @Test("the bootstrap storage screen lays out the reset control the coordinator offers, and not otherwise")
+    func bootstrapFailureScreenLaysOutTheResetControl() async throws {
+        let root = Self.tempRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let storeURL = root.appending(path: "ChapterFlow.store")
+        try Self.writeUnopenableStore(at: storeURL, ids: Self.rowIds)
+        let loader = DefaultAppPersistenceLoader.privateStoreForTesting(
+            storeURL: storeURL, downloadRoot: root.appending(path: "Downloads")
+        )
+        let coordinator = AppBootstrapCoordinator(
+            config: Self.validConfig(),
+            buildConfiguration: .debug,
+            diagnostics: NoopAppConfigurationDiagnosticsRecorder(),
+            persistenceLoader: loader,
+            graphFactory: RecordingGraphFactory(),
+            protectedDataAvailability: ControlledProtectedDataAvailability(isAvailable: true),
+            storeResetter: loader
+        )
+        coordinator.start()
+        await coordinator.waitForCurrentAttempt()
+        #expect(coordinator.storeResetFlow != nil)
+
+        // The production root view, in its storage-failure branch.
+        #expect(try await Self.laysOutReset(ConfiguredAppRootView(bootstrap: coordinator)))
+        #expect(try await !Self.laysOutReset(
+            BootstrapFailureView(kind: .storage, supportCode: "CF-BOOT-STORAGE-STORE-001", onRetry: {})
+        ))
+    }
+
+    /// Lays `view` out in a window and reports whether a `StoreResetControls`
+    /// was laid out (its ``StoreResetOfferedKey``). `onAppear` runs here, as it
+    /// does on a device; an image render would not run it.
+    private static func laysOutReset(_ view: some View) async throws -> Bool {
+        _ = NSApplication.shared
+        let seen = ResetOfferProbe()
+        let host = NSHostingView(rootView: view.onPreferenceChange(StoreResetOfferedKey.self) { offered in
+            MainActor.assumeIsolated { seen.offered = offered }
+        })
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 390, height: 844), styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        // Up to 1 s for the control to appear, then a few more passes so a
+        // `false` is a settled layout, not one that has not happened yet.
+        for _ in 0..<100 where !seen.offered {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        for _ in 0..<10 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return seen.offered
+    }
+    #endif
+
     private static func validConfig() -> AppConfig {
         AppConfig(
             apiBaseURL: "https://api.chapterflow.test",
@@ -263,4 +412,10 @@ private struct UnreachableResetter: AppStoreResetting {
         Issue.record("reset a store on a path that offers no reset")
         throw CancellationError()
     }
+}
+
+/// What the hosted view last reported through ``StoreResetOfferedKey``.
+@MainActor
+private final class ResetOfferProbe {
+    var offered = false
 }

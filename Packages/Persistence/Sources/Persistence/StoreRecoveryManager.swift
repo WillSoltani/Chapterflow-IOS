@@ -19,6 +19,15 @@ import SwiftData
 ///   `CaptureAccountSync` keeps while a DELETE waits for its create).
 /// Carried with them, uncounted: the local copy of each annotation that has not
 /// reached the server (its journal row is the unit counted above).
+///
+/// Device-only user content nothing re-fetches, each counted on its own:
+/// - every Ask thread (`CachedAskThread`): Ask history is local data the server
+///   never returns;
+/// - every quiz with locally saved answers (`CachedQuizState` in any status but
+///   `ready`): answers waiting for an explicit online submit;
+/// - the account's imported-capture inbox (the `extensions.imported-captures`
+///   record `ImportedCaptureInbox` keeps), kept byte for byte.
+///
 /// Not carried: rows of the legacy pre-journal upload tables
 /// (`PendingAnnotationUpload`, `PendingReviewGrade`, `PendingCommitmentUpload`,
 /// `PendingScenarioUpload`), which nothing writes any more; they are counted in
@@ -55,14 +64,59 @@ public struct StoreSalvage: Sendable, Equatable {
         let updatedAt: Date
     }
 
+    struct AskThread: Sendable, Equatable {
+        let threadId: String
+        let userId: String
+        let bookId: String
+        let bookTitle: String?
+        let messagesJSON: String
+        let messageCount: Int
+        let lastUpdatedAt: Date
+    }
+
+    struct QuizDraft: Sendable, Equatable {
+        let rowId: String
+        let userId: String
+        let bookId: String
+        let chapterNumber: Int
+        let sessionId: String?
+        let dataJSON: String
+        let statusRaw: String
+        let cachedAt: Date
+    }
+
     /// The outbox rows read, or `nil` when the outbox table could not be read.
     let mutations: [Mutation]?
     /// The deferred capture removals read, or `nil` when they could not be read.
     let removals: [KeyValue]?
     let annotations: [Annotation]
+    /// The Ask threads read, or `nil` when their table could not be read.
+    let askThreads: [AskThread]?
+    /// The quizzes with locally saved answers, or `nil` when unreadable.
+    let quizDrafts: [QuizDraft]?
+    /// The imported-capture inbox records, or `nil` when unreadable.
+    let captureInboxes: [KeyValue]?
 
     /// Legacy queued rows a reset discards, or `nil` when they could not be counted.
     public let unrecoverableLegacyCount: Int?
+
+    init(
+        mutations: [Mutation]?,
+        removals: [KeyValue]?,
+        annotations: [Annotation],
+        askThreads: [AskThread]? = [],
+        quizDrafts: [QuizDraft]? = [],
+        captureInboxes: [KeyValue]? = [],
+        unrecoverableLegacyCount: Int?
+    ) {
+        self.mutations = mutations
+        self.removals = removals
+        self.annotations = annotations
+        self.askThreads = askThreads
+        self.quizDrafts = quizDrafts
+        self.captureInboxes = captureInboxes
+        self.unrecoverableLegacyCount = unrecoverableLegacyCount
+    }
 
     /// How many units of unsent work the reset keeps, or `nil` when part of the
     /// store's unsent work could not be read. `nil` is unknown, never "none":
@@ -73,11 +127,47 @@ public struct StoreSalvage: Sendable, Equatable {
         return mutations.count + removals.count
     }
 
+    /// Of ``recoverableCount``, the outbox rows already held (quarantined): they
+    /// are kept as they are and still held, never sent on their own. `nil` when
+    /// the outbox could not be read.
+    public var heldCount: Int? {
+        mutations.map { rows in rows.filter { $0.statusRaw == MutationStatus.quarantined.rawValue }.count }
+    }
+
+    /// Of ``recoverableCount``, the units the reopened library sends on its own.
+    public var sendableCount: Int? {
+        guard let recoverableCount, let heldCount else { return nil }
+        return recoverableCount - heldCount
+    }
+
+    /// Ask threads kept, or `nil` when they could not be read.
+    public var askThreadCount: Int? { askThreads?.count }
+
+    /// Quizzes with locally saved answers kept, or `nil` when unreadable.
+    public var quizDraftCount: Int? { quizDrafts?.count }
+
+    /// Captures in the imported-capture inbox kept, or `nil` when the inbox
+    /// could not be read or decoded. The record is kept whole either way.
+    public var importedCaptureCount: Int? {
+        guard let captureInboxes else { return nil }
+        var total = 0
+        for record in captureInboxes {
+            guard let captures = try? JSONDecoder().decode([ImportedCapture].self, from: Data(record.value.utf8)) else {
+                return nil
+            }
+            total += captures.count
+        }
+        return total
+    }
+
     /// The rows a reset writes back: everything that could be read.
     var readableCount: Int { (mutations?.count ?? 0) + (removals?.count ?? 0) }
 
     /// Nothing could be read (no file, or not a readable SQLite database).
-    static let unreadable = StoreSalvage(mutations: nil, removals: nil, annotations: [], unrecoverableLegacyCount: nil)
+    static let unreadable = StoreSalvage(
+        mutations: nil, removals: nil, annotations: [], askThreads: nil, quizDrafts: nil, captureInboxes: nil,
+        unrecoverableLegacyCount: nil
+    )
 }
 
 /// The result of a confirmed reset.
@@ -187,8 +277,20 @@ enum StoreRecoveryManager {
                     statusRaw: mutation.statusRaw
                 ))
             }
-            for removal in salvage.removals ?? [] {
-                context.insert(CachedKeyValue(key: removal.key, value: removal.value, updatedAt: removal.updatedAt))
+            for record in (salvage.removals ?? []) + (salvage.captureInboxes ?? []) {
+                context.insert(CachedKeyValue(key: record.key, value: record.value, updatedAt: record.updatedAt))
+            }
+            for thread in salvage.askThreads ?? [] {
+                context.insert(CachedAskThread(
+                    threadId: thread.threadId, userId: thread.userId, bookId: thread.bookId, bookTitle: thread.bookTitle,
+                    messagesJSON: thread.messagesJSON, messageCount: thread.messageCount, lastUpdatedAt: thread.lastUpdatedAt
+                ))
+            }
+            for draft in salvage.quizDrafts ?? [] {
+                context.insert(CachedQuizState(
+                    rowId: draft.rowId, userId: draft.userId, bookId: draft.bookId, chapterNumber: draft.chapterNumber,
+                    sessionId: draft.sessionId, dataJSON: draft.dataJSON, statusRaw: draft.statusRaw, cachedAt: draft.cachedAt
+                ))
             }
             for row in salvage.annotations {
                 context.insert(LocalAnnotation(
@@ -270,8 +372,49 @@ private struct SalvageReader {
             mutations: mutations,
             removals: removals,
             annotations: annotations,
+            askThreads: askThreads(in: database, present: present),
+            quizDrafts: quizDrafts(in: database, present: present),
+            captureInboxes: !present.contains("ZCACHEDKEYVALUE") ? [] : try? rows(
+                in: database,
+                "SELECT ZKEY, ZVALUE, ZUPDATEDAT FROM ZCACHEDKEYVALUE WHERE ZKEY LIKE '%.\(ImportedCaptureInbox.storeKey)'"
+            ) { row in
+                StoreSalvage.KeyValue(key: try row.text(0), value: try row.text(1), updatedAt: try row.date(2))
+            },
             unrecoverableLegacyCount: legacyCount(in: database, present: present)
         )
+    }
+
+    private func askThreads(in database: OpaquePointer, present: Set<String>) -> [StoreSalvage.AskThread]? {
+        guard present.contains("ZCACHEDASKTHREAD") else { return [] }
+        return try? rows(
+            in: database,
+            """
+            SELECT ZTHREADID, ZUSERID, ZBOOKID, ZBOOKTITLE, ZMESSAGESJSON, ZMESSAGECOUNT, ZLASTUPDATEDAT \
+            FROM ZCACHEDASKTHREAD
+            """
+        ) { row in
+            StoreSalvage.AskThread(
+                threadId: try row.text(0), userId: try row.text(1), bookId: try row.text(2), bookTitle: row.optionalText(3),
+                messagesJSON: try row.text(4), messageCount: try row.int(5), lastUpdatedAt: try row.date(6)
+            )
+        }
+    }
+
+    /// Every quiz row holding locally saved answers: any status but `ready`.
+    private func quizDrafts(in database: OpaquePointer, present: Set<String>) -> [StoreSalvage.QuizDraft]? {
+        guard present.contains("ZCACHEDQUIZSTATE") else { return [] }
+        return try? rows(
+            in: database,
+            """
+            SELECT ZROWID, ZUSERID, ZBOOKID, ZCHAPTERNUMBER, ZSESSIONID, ZDATAJSON, ZSTATUSRAW, ZCACHEDAT \
+            FROM ZCACHEDQUIZSTATE WHERE ZSTATUSRAW != '\(QuizCacheStatus.ready.rawValue)'
+            """
+        ) { row in
+            StoreSalvage.QuizDraft(
+                rowId: try row.text(0), userId: try row.text(1), bookId: try row.text(2), chapterNumber: try row.int(3),
+                sessionId: row.optionalText(4), dataJSON: try row.text(5), statusRaw: try row.text(6), cachedAt: try row.date(7)
+            )
+        }
     }
 
     /// Rows of the legacy upload tables. A table that does not exist holds none.

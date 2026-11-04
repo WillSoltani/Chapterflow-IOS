@@ -41,19 +41,35 @@ enum SignOutFailureContent {
 }
 
 enum SessionScopeRecoveryContent {
+    /// One control on the account failure screen, in VoiceOver order.
+    enum Action: Equatable {
+        case retry
+        case reset
+        case signOut
+
+        var title: String {
+            switch self {
+            case .retry: "Try Again"
+            case .reset: StoreResetContent.entryAction
+            case .signOut: "Sign Out"
+            }
+        }
+    }
+
     static let heading = "Your library could not be prepared"
     static let message = "Your account data is still protected. Try again, or sign out."
-    static let orderedActions = ["Try Again", "Sign Out"]
+    static let orderedActions = [Action.retry.title, Action.signOut.title]
     /// Shown only when this account's store failed to open or migrate.
     static let resetMessage = String(
         localized: "Your account data is still protected. Try again, sign out, or reset this library on this device. You'll see what a reset keeps before anything is deleted."
     )
 
-    /// The actions in order. A reset is offered only for a store that will not
-    /// open or migrate while protected data is available (CL-063); a locked
-    /// device or any other failure shows exactly the two actions above.
-    static func actions(offersReset: Bool) -> [String] {
-        offersReset ? [orderedActions[0], StoreResetContent.entryAction, orderedActions[1]] : orderedActions
+    /// The controls the screen lays out, in order. A reset is offered only for
+    /// a store that will not open or migrate while protected data is available
+    /// (CL-063); a locked device or any other failure shows exactly Try Again
+    /// and Sign Out.
+    static func actions(offersReset: Bool) -> [Action] {
+        offersReset ? [.retry, .reset, .signOut] : [.retry, .signOut]
     }
 }
 
@@ -72,20 +88,34 @@ struct SessionScopeRecoveryView: View {
             Text(resetFlow == nil ? SessionScopeRecoveryContent.message : SessionScopeRecoveryContent.resetMessage)
         } actions: {
             VStack(spacing: .cfSpacing12) {
-                Button(SessionScopeRecoveryContent.orderedActions[0], action: onRetry)
-                    .buttonStyle(.borderedProminent)
-                if let resetFlow {
-                    StoreResetControls(flow: resetFlow)
+                ForEach(SessionScopeRecoveryContent.actions(offersReset: resetFlow != nil), id: \.title) { action in
+                    control(for: action)
                 }
-                Button(SessionScopeRecoveryContent.orderedActions[1], action: onSignOut)
-                    .buttonStyle(.bordered)
             }
         }
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("session-scope-recovery")
         .onAppear {
             // After a confirmed reset, the existing retry reconciles and
             // reactivates the session scope, which drains the outbox.
             if resetFlow == nil { resetFlow = recovery?.makeFlow(onReset: onRetry) }
+        }
+    }
+
+    @ViewBuilder
+    private func control(for action: SessionScopeRecoveryContent.Action) -> some View {
+        switch action {
+        case .retry:
+            Button(action.title, action: onRetry)
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("session-scope-retry")
+        case .reset:
+            if let resetFlow {
+                StoreResetControls(flow: resetFlow)
+            }
+        case .signOut:
+            Button(action.title, action: onSignOut)
+                .buttonStyle(.bordered)
         }
     }
 }

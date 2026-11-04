@@ -22,19 +22,23 @@ struct StoreResetContent: Equatable {
     static let cancelAction = String(localized: "Cancel")
     static let failure = String(localized: "The library couldn't be reset. Nothing more was deleted. Try again.")
 
-    /// What the reset keeps: a count, "none", or that it cannot tell.
+    /// What the reset keeps and sends: a count, "none", or that it cannot tell.
     let keeps: String
+    /// Held changes it keeps as they are (still held, never sent on their own).
+    let held: String?
+    /// Content kept only on this device that it keeps, or says it cannot read.
+    let deviceOnly: [String]
     /// What it discards. Always shown.
     let discards: String
     /// Older queued work it cannot keep, when there is any or it cannot be counted.
     let legacyLoss: String?
 
     var message: String {
-        [keeps, legacyLoss, discards].compactMap { $0 }.joined(separator: "\n\n")
+        ([keeps, held] + deviceOnly + [legacyLoss, discards]).compactMap { $0 }.joined(separator: "\n\n")
     }
 
     init(salvage: StoreSalvage) {
-        switch salvage.recoverableCount {
+        switch salvage.sendableCount {
         case .some(0):
             keeps = String(localized: "There are no unsent changes to keep.")
         case .some(let count):
@@ -44,6 +48,15 @@ struct StoreResetContent: Equatable {
         case .none:
             keeps = String(localized: "ChapterFlow can't read every unsent change in the damaged library. It keeps the ones it can read; any others will be lost.")
         }
+        switch salvage.heldCount {
+        case .some(let count) where count > 0:
+            held = Self.inflected(AttributedString(
+                localized: "^[\(count) held change](inflect: true) will be kept, still held in Settings."
+            ))
+        default:
+            held = nil
+        }
+        deviceOnly = Self.deviceOnlyLines(salvage)
         switch salvage.unrecoverableLegacyCount {
         case .some(0):
             legacyLoss = nil
@@ -54,7 +67,34 @@ struct StoreResetContent: Equatable {
         case .none:
             legacyLoss = salvage.recoverableCount == nil ? nil : String(localized: "Some older queued changes may be lost.")
         }
-        discards = String(localized: "Everything else this library stores on this device is deleted and fetched again when it reopens. Downloaded books need to be downloaded again.")
+        // No claim that everything else comes back: only what the account
+        // holds does, and anything else kept only here is named as lost.
+        discards = String(localized: "Everything else this library stores on this device is deleted. What's saved to your account downloads again when the library reopens; anything else kept only on this device is lost. Downloaded books need to be downloaded again.")
+    }
+
+    /// One line per kind of device-only content kept, and one line when some of
+    /// it could not be read (unknown, never "none").
+    private static func deviceOnlyLines(_ salvage: StoreSalvage) -> [String] {
+        var lines: [String] = []
+        if let count = salvage.askThreadCount, count > 0 {
+            lines.append(inflected(AttributedString(
+                localized: "^[\(count) Ask conversation](inflect: true) will be kept."
+            )))
+        }
+        if let count = salvage.quizDraftCount, count > 0 {
+            lines.append(inflected(AttributedString(
+                localized: "^[\(count) unsubmitted quiz](inflect: true) will be kept, with saved answers."
+            )))
+        }
+        if let count = salvage.importedCaptureCount, count > 0 {
+            lines.append(inflected(AttributedString(
+                localized: "^[\(count) imported capture](inflect: true) will be kept."
+            )))
+        }
+        if salvage.askThreadCount == nil || salvage.quizDraftCount == nil || salvage.importedCaptureCount == nil {
+            lines.append(String(localized: "Some Ask conversations, saved quiz answers or imported captures can't be read and may be lost."))
+        }
+        return lines
     }
 
     private static func inflected(_ text: AttributedString) -> String {
@@ -212,6 +252,18 @@ extension EnvironmentValues {
 
 // MARK: - Controls
 
+/// Whether a consented reset is on screen: `true` from every `StoreResetControls`
+/// that is laid out. Hosts read it as XCUI reads the `store-reset` identifier:
+/// `StoreRecoveryFlowTests` hosts both failure screens and checks the control is
+/// really laid out, not only that a flow exists. Nothing in the app reads it.
+struct StoreResetOfferedKey: PreferenceKey {
+    static let defaultValue = false
+
+    static func reduce(value: inout Bool, nextValue: () -> Bool) {
+        value = value || nextValue()
+    }
+}
+
 /// The reset entry button and its confirmation, shared by both failure screens.
 struct StoreResetControls: View {
     let flow: StoreResetFlow
@@ -247,6 +299,7 @@ struct StoreResetControls: View {
         } message: { content in
             Text(content.message)
         }
+        .preference(key: StoreResetOfferedKey.self, value: true)
     }
 
     private var confirmation: StoreResetContent? {

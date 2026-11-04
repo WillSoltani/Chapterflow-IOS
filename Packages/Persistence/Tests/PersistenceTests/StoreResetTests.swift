@@ -128,7 +128,8 @@ struct StoreResetTests {
         at url: URL,
         rows: [Row],
         removals: [String] = [],
-        annotations: [(String, String)] = []
+        annotations: [(String, String)] = [],
+        deviceOnly: (ModelContext) throws -> Void = { _ in }
     ) throws {
         // The pool drains the container's autoreleased Core Data objects here, so
         // its connection closes before SQLite reshapes the file.
@@ -154,6 +155,7 @@ struct StoreResetTests {
                     createdAt: Date(timeIntervalSinceReferenceDate: 800_000_100), syncState: state, serverEntryId: nil
                 ))
             }
+            try deviceOnly(context)
             try context.save()
         }
         try FutureShapeStore.reshape(url)
@@ -264,6 +266,64 @@ struct StoreResetTests {
         #expect(annotations.first?.content == "a note for ann-delete")
     }
 
+    /// Content nothing re-fetches (Ask history, a quiz's locally saved answers,
+    /// the imported-capture inbox) is counted per kind and comes back field for
+    /// field; a fetched quiz cache does not. Held (quarantined) outbox rows are
+    /// counted apart from the ones the reopened library sends.
+    @Test("device-only content is counted and kept; held rows are counted apart from the ones that will be sent")
+    func deviceOnlyContentAndHeldRowsAreCountedAndKept() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "cf-reset-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = root.appending(path: "ChapterFlow.store")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let at = Date(timeIntervalSinceReferenceDate: 800_000_200)
+        let captures = try #require(String(bytes: JSONEncoder().encode([
+            ImportedCapture(id: "cap-a", kind: .text, text: "a passage", capturedAt: at, importedAt: at),
+            ImportedCapture(id: "cap-b", kind: .link, text: "https://example.com", capturedAt: at, importedAt: at),
+        ]), encoding: .utf8))
+        let inboxKey = AccountScopedCache.key(userId: "user-1", name: ImportedCaptureInbox.storeKey)
+        try Self.writeFutureStore(at: store, rows: Self.threeRows) { context in
+            context.insert(CachedAskThread(
+                threadId: "user-1:book-1", userId: "user-1", bookId: "book-1", bookTitle: "A Book",
+                messagesJSON: #"[{"role":"user","text":"why?"}]"#, messageCount: 1, lastUpdatedAt: at
+            ))
+            context.insert(CachedQuizState(
+                rowId: "user-1:book-1:1", userId: "user-1", bookId: "book-1", chapterNumber: 1,
+                dataJSON: #"{"draft":true}"#, statusRaw: QuizCacheStatus.draftPendingOnline.rawValue, cachedAt: at
+            ))
+            context.insert(CachedQuizState(
+                rowId: "user-1:book-1:2", userId: "user-1", bookId: "book-1", chapterNumber: 2,
+                dataJSON: #"{"draft":false}"#, statusRaw: QuizCacheStatus.ready.rawValue, cachedAt: at
+            ))
+            context.insert(CachedKeyValue(key: inboxKey, value: captures, updatedAt: at))
+        }
+        let loader = DefaultAppPersistenceLoader(storage: .privateStore(store), downloadRoot: root.appending(path: "Downloads"))
+
+        let salvage = try await loader.measureStoreSalvage()
+        #expect(salvage.recoverableCount == 3)
+        #expect(salvage.heldCount == 1, "mut-3 is quarantined: kept, never sent on its own")
+        #expect(salvage.sendableCount == 2)
+        #expect(salvage.askThreadCount == 1)
+        #expect(salvage.quizDraftCount == 1, "a ready quiz is a fetched cache, not saved answers")
+        #expect(salvage.importedCaptureCount == 2)
+        _ = try await loader.resetStore(keeping: salvage)
+
+        let context = ModelContext(try await loader.load().controller.container)
+        let thread = try #require(try context.fetch(FetchDescriptor<CachedAskThread>()).first)
+        #expect(thread.threadId == "user-1:book-1")
+        #expect(thread.messagesJSON == #"[{"role":"user","text":"why?"}]"#)
+        #expect(thread.bookTitle == "A Book")
+        #expect(thread.lastUpdatedAt == at)
+        let quizzes = try context.fetch(FetchDescriptor<CachedQuizState>())
+        #expect(quizzes.map(\.rowId) == ["user-1:book-1:1"])
+        #expect(quizzes.first?.dataJSON == #"{"draft":true}"#)
+        #expect(quizzes.first?.statusRaw == QuizCacheStatus.draftPendingOnline.rawValue)
+        let inbox = try context.fetch(FetchDescriptor<CachedKeyValue>(predicate: #Predicate { $0.key == inboxKey }))
+        #expect(inbox.map(\.value) == [captures])
+        #expect(try context.fetch(FetchDescriptor<PendingMutation>()).map(\.statusRaw).sorted()
+            == Self.threeRows.map(\.statusRaw).sorted())
+    }
+
     @Test("a file that is not a database measures as unknown, and the reset still reaches a working store")
     func unreadableStoreMeasuresUnknown() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "cf-reset-\(UUID().uuidString)")
@@ -276,6 +336,7 @@ struct StoreResetTests {
         let salvage = try await loader.measureStoreSalvage()
         #expect(salvage.recoverableCount == nil, "unknown, never zero")
         #expect(salvage.unrecoverableLegacyCount == nil)
+        #expect(salvage.askThreadCount == nil && salvage.quizDraftCount == nil && salvage.importedCaptureCount == nil)
         #expect(try await loader.resetStore(keeping: salvage).restoredCount == 0)
         let context = ModelContext(try await loader.load().controller.container)
         context.insert(CachedKeyValue(key: "after", value: "reset"))
