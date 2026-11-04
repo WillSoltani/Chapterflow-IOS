@@ -42,16 +42,6 @@ private final class Tally {
     func bump() { value += 1 }
 }
 
-/// Polls `condition` for up to thirty seconds of real time.
-@MainActor
-private func teardownEnded(_ condition: @MainActor () -> Bool) async -> Bool {
-    for _ in 0..<3_000 {
-        if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
-    }
-    return condition()
-}
-
 @Suite("Account end — one teardown for repeat deletion signals")
 @MainActor
 struct AccountDeletedSingleFlightTests {

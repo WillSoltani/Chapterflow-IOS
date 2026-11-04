@@ -234,7 +234,8 @@ struct AccountEndTeardownTests {
                 }
             }
         }
-        #expect(await stackEventually {
+        // `teardownEnded`: under load this wait once outran five seconds.
+        #expect(await teardownEnded {
             session.authState == .signedOut && model.activeSessionScope == nil && model.sessionScopePhase == .none
         })
 
@@ -283,7 +284,7 @@ struct AccountEndTeardownTests {
         settings.isDangerousOperationInProgress = false
         session.accountDeletedByServer(forAccountID: accountA)
         #expect(debts.recordCount == 1)
-        #expect(await stackEventually { session.authState == .signedOut && model.activeSessionScope == nil })
+        #expect(await teardownEnded { session.authState == .signedOut && model.activeSessionScope == nil })
     }
 
     @Test("the 403s a Settings deletion's own teardown draws record nothing over its measured notice")
