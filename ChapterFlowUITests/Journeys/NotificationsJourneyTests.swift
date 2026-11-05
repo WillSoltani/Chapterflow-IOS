@@ -71,10 +71,12 @@ final class NotificationsJourneyTests: JourneyTestCase {
         robot.scrollUntilHittable(pageTwoRow, "page two's row")
         XCTAssertTrue(pageTwoRow.exists, "Load More must reach the second page")
 
-        // The row both pages carry is drawn once.
-        let repeated = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "Streak milestone"))
+        // The row both pages carry is drawn once. Each row is one button whose
+        // combined label holds its title (`NotificationRowView`); counting any
+        // element would also count the cell that wraps it.
+        let repeated = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Streak milestone"))
         robot.waitUntil("the repeated row to be drawn once") { repeated.count == 1 }
+        XCTAssertEqual(repeated.count, 1, "the row both pages carry must be drawn exactly once")
 
         // hasMore is false on the last page: nothing more is offered.
         robot.waitUntil("Load More to be gone after the last page") { !loadMore.exists }
