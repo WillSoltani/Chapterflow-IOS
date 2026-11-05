@@ -58,6 +58,15 @@ struct ExtensionPayloadLoaderTests {
             defer { reads += 1 }
             return shares[min(reads, shares.count - 1)]
         }
+
+        /// Fires the deadline the `index`-th attempt armed.
+        func fireDeadline(_ index: Int) {
+            guard deadlines.indices.contains(index) else {
+                Issue.record("attempt \(index + 1) armed no deadline")
+                return
+            }
+            deadlines[index]()
+        }
     }
 
     private static let url = "public.url"
@@ -98,7 +107,7 @@ struct ExtensionPayloadLoaderTests {
 
         loader.load()
         #expect(first.asked == [Self.ask(0, .url)])
-        host.deadlines[0]()
+        host.fireDeadline(0)
         #expect(loader.state == .unreadable(.timedOut))
 
         loader.retry()
@@ -124,7 +133,7 @@ struct ExtensionPayloadLoaderTests {
         let loader = Self.loader(host, accepting: [.text])
 
         loader.load()
-        host.deadlines[0]()
+        host.fireDeadline(0)
         loader.retry()
         let redrawsBefore = host.redraws
 
@@ -145,7 +154,7 @@ struct ExtensionPayloadLoaderTests {
         let loader = Self.loader(host, accepting: [.url, .text])
 
         loader.load()
-        host.deadlines[0]()
+        host.fireDeadline(0)
         loader.retry()
         #expect(second.asked == [Self.ask(0, .url)])
 
@@ -156,7 +165,7 @@ struct ExtensionPayloadLoaderTests {
     }
 
     @Test("an earlier attempt's deadline does not time out the retry; the retry's own deadline does")
-    func earlierDeadlineIsDiscarded() {
+    func earlierDeadlineIsDiscarded() throws {
         let first = HeldAttachment([Self.text])
         let second = HeldAttachment([Self.text])
         let host = Host([Self.share([first]), Self.share([second])])
@@ -166,11 +175,11 @@ struct ExtensionPayloadLoaderTests {
         first.reply(.unrecognized)
         #expect(loader.state == .unreadable(.unrecognizedItem))
         loader.retry()
-        #expect(host.deadlines.count == 2)
+        try #require(host.deadlines.count == 2, "Try Again armed no deadline of its own")
 
-        host.deadlines[0]()
+        host.fireDeadline(0)
         #expect(loader.state == .loading, "attempt 1's deadline timed out attempt 2")
-        host.deadlines[1]()
+        host.fireDeadline(1)
         #expect(loader.state == .unreadable(.timedOut))
     }
 
