@@ -207,3 +207,49 @@ struct PushPayloadParserTests {
         #expect(payload.typeRaw == "a_brand_new_server_type_2026")
     }
 }
+
+/// What the `ACHIEVEMENT` content extension draws (invariant 22): only fields
+/// the push carries, and a missing field falls back to the alert text.
+@Suite("BadgeCelebrationContent")
+struct BadgeCelebrationContentTests {
+
+    // buildApnsPayload, push-payload-core.ts:321-339 (badge_earned, :128-135).
+    private let badgePush: [AnyHashable: Any] = [
+        "aps": ["alert": ["title": "Badge earned", "body": "First chapter"], "category": "ACHIEVEMENT"],
+        "type": "badge_earned",
+        "data": ["achievementId": "a1", "badgeId": "first_chapter", "ip": 10],
+    ]
+
+    @Test("a badge push draws its alert text and the symbol for its badge family")
+    func drawsWhatThePushCarries() {
+        let content = BadgeCelebrationContent(alertTitle: "Badge earned", alertBody: "First chapter", userInfo: badgePush)
+        #expect(content.title == "Badge earned")
+        #expect(content.body == "First chapter")
+        #expect(content.badgeSymbol == "book.fill")
+        for (badgeId, symbol) in [("streak_7", "flame.fill"), ("quiz_master", "checkmark.seal.fill"),
+                                  ("social_first", "person.2.fill"), ("journey_complete", "trophy.fill")] {
+            let push: [AnyHashable: Any] = ["type": "badge_earned", "data": ["badgeId": badgeId]]
+            #expect(BadgeCelebrationContent(alertTitle: "t", alertBody: "b", userInfo: push).badgeSymbol == symbol)
+        }
+    }
+
+    @Test("a missing field falls back to the alert text, never to a placeholder or an empty badge")
+    func missingFieldsFallBack() {
+        // No data block (and a top-level badgeId the server never sends): no badge.
+        let noBadge = BadgeCelebrationContent(
+            alertTitle: "Journey complete", alertBody: "You finished Habits 101",
+            userInfo: ["type": "badge_earned", "badgeId": "first_chapter"]
+        )
+        #expect(noBadge.badgeSymbol == nil)
+        #expect(noBadge.title == "Journey complete")
+
+        // An empty alert line is not drawn at all.
+        let noBody = BadgeCelebrationContent(alertTitle: "Badge earned", alertBody: "", userInfo: badgePush)
+        #expect(noBody.body == nil)
+        #expect(noBody.title == "Badge earned")
+        let noTitle = BadgeCelebrationContent(alertTitle: "", alertBody: "First chapter", userInfo: [:])
+        #expect(noTitle.title == nil)
+        #expect(noTitle.body == "First chapter")
+        #expect(noTitle.badgeSymbol == nil)
+    }
+}

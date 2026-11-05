@@ -103,6 +103,41 @@ struct DeviceRegistrationAcknowledgementTests {
         #expect(manager.storedToken == nil)
     }
 
+    @Test("teardown during an unacknowledged registration claims its token and drops the registration")
+    func teardownClaimsAnUnacknowledgedRegistration() async {
+        let suite = "test-apns-teardown-inflight"
+        let defaults = freshDefaults(suite)
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let repository = OrderedDeviceRegistrationRepository()
+        let manager = makeManager("acct-a", repository, defaults)
+        manager.start()
+        // The register request may have reached the backend; its answer did not
+        // reach us, so no token is stored and the registration is still owed.
+        repository.failTransport = true
+        await manager.handleTokenReceived(Data([0xAB, 0xCD]))
+        await manager.waitForPendingOperations()
+        #expect(manager.storedToken == nil)
+        #expect(manager.retainedRegistrationClaim?.apnsToken == "abcd")
+
+        manager.retainRemovalClaimForTeardown()
+        manager.stopAndReset()
+
+        // The row that may exist is claimed for removal, and the owed
+        // registration is gone, so no replay can re-create what the claim deletes.
+        #expect(manager.retainedRemovalClaim?.apnsToken == "abcd")
+        #expect(manager.retainedRegistrationClaim == nil)
+
+        // The same account's next start sends the removal and registers nothing
+        // it was not handed again.
+        repository.failTransport = false
+        let next = makeManager("acct-a", repository, defaults)
+        next.start()
+        defer { next.stopAndReset() }
+        await next.waitForPendingOperations()
+        #expect(repository.calls == ["unregister:abcd"], "the next start replayed \(repository.calls)")
+        #expect(next.retainedRemovalClaim == nil)
+    }
+
     @Test("the claim is drained only by the same account's next start, before registration")
     func claimDrainsOnlyForTheSameAccountBeforeRegistration() async {
         let suite = "test-apns-teardown-drain"

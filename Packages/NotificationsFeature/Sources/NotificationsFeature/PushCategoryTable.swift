@@ -205,7 +205,7 @@ public enum PushResponseDispatchOutcome: Sendable, Equatable {
     case snoozed
     /// The snooze work had not finished when the bound expired.
     case snoozeTimedOut
-    /// No snooze handler is installed; nothing was scheduled.
+    /// No account session is live on this device; nothing was scheduled.
     case snoozeUnhandled
     /// A dismiss: nothing to do.
     case dismissed
@@ -245,6 +245,27 @@ public enum PushResponseDispatch {
             case .timedOut: return .snoozeTimedOut
             }
         }
+    }
+
+    /// The whole of `PushRoutingBridge.respond(to:)` except reading the four
+    /// fields off a `UNNotificationResponse`: a Snooze goes to `responder` (the
+    /// active session's owner, or the no-session fallback), and with no account
+    /// session on this device nothing is scheduled (``PushResponseDispatchOutcome/snoozeUnhandled``).
+    public static func respond(
+        actionIdentifier: String,
+        content: UNNotificationContent,
+        requestIdentifier: String,
+        route: ((URL) -> Void)?,
+        responder: NotificationSnoozeResponder,
+        bound: Duration = snoozeBound
+    ) async -> PushResponseDispatchOutcome {
+        var snooze: (@MainActor @Sendable () async -> Void)?
+        if responder.canRespond {
+            snooze = { @MainActor @Sendable in _ = await responder.respond(to: content, identifier: requestIdentifier) }
+        }
+        return await dispatch(
+            actionIdentifier: actionIdentifier, userInfo: content.userInfo, route: route, snooze: snooze, bound: bound
+        )
     }
 }
 

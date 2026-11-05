@@ -157,7 +157,7 @@ struct SystemBadgeSinkTests {
         #expect(await calls.written == [3, 0])
     }
 
-    @Test("a write overtaken by a later one while it checked permission is dropped")
+    @Test("a write overtaken by a later one while it checked permission is dropped", .timeLimit(.minutes(1)))
     func overtakenWriteIsDropped() async {
         let calls = Calls()
         let gate = PermissionGate()

@@ -22,20 +22,28 @@ import UIKit
 /// and adds nothing, and `ReviewNotificationScheduler` schedules nothing.
 ///
 /// **When it reschedules.** On activation and resume; on every foreground
-/// (`UIApplication.willEnterForegroundNotification`, observed here behind
-/// ``SessionNotificationTriggers`` — never through `AppRootView`'s `scenePhase`);
+/// (`UIApplication.willEnterForegroundNotification`) and every move to the
+/// background (`didEnterBackgroundNotification`), both observed here behind
+/// ``SessionNotificationTriggers`` — never through `AppRootView`'s `scenePhase`;
 /// after every change of ``NotificationSettingsModel/preferences`` (a toggle, a
 /// confirmed save, the onboarding reminder answer that `OnboardingReminderBridge`
-/// writes into the same model); and when a commitment changes. Each pass derives
-/// every kind from the current inputs, so after it the pending `cf.local.*`
-/// requests are what `LocalNotificationScheduler` derives from them.
+/// writes into the same model); and when a commitment changes. The background
+/// pass is how a reading or a review session done in this visit reaches the
+/// reminders before the app is suspended: it re-reads the streak and the deck,
+/// so tonight's streak warning is withdrawn once the server confirms today's
+/// reading, without waiting for the next foreground. Each pass derives every
+/// kind from the current inputs, so after it the pending `cf.local.*` requests
+/// are what `LocalNotificationScheduler` derives from them.
 ///
 /// **What it reads.** Preferences: the model's presented values (server-confirmed
 /// with this device's retained change laid over them; `nil` while unknown, and
 /// then nothing is touched). The streak: the account's engagement repository,
 /// the source `StreakModel` reads (W0-ENGAGE02), accepted only when the server
 /// answered it today, so `readToday` and `confirmedStreak` are the server's
-/// (V0-08). Due review cards: `GET /book/me/reviews`. Active commitments:
+/// (V0-08), re-read from the server on every pass (a cached answer is not a
+/// confirmation). Review cards: the whole deck with each card's `dueAt`
+/// (`GET /book/me/reviews?mode=all`), since a reminder is about the NEXT due
+/// card and the default due-now page holds none in the future. Active commitments:
 /// `GET /book/me/commitments`. A source that failed leaves its kind's request
 /// untouched: neither cancelled nor scheduled from a guess (invariant 15).
 /// Without notification permission the scheduler adds nothing.
@@ -45,6 +53,11 @@ import UIKit
 /// recently-notified ledger and daily cap are consulted by no production path,
 /// and one account's history can never suppress another's reminders. (The
 /// gate's same-day dedup would also suppress every reschedule after the first.)
+///
+/// **Snooze.** While active, the owner installs its handler on the device's
+/// ``NotificationSnoozeResponder`` and records this account's quiet hours there,
+/// so a Snooze tap that launches the app in the background (no session running)
+/// is still answered. Session end removes the handler and the record.
 ///
 /// **Session end.** `quiesce()` asks the backend to remove this device's row
 /// (the only place that may send `POST /book/me/devices/unregister`), clears
@@ -64,6 +77,8 @@ final class SessionNotifications {
     private let scheduler: LocalNotificationScheduler
     private let sources: SessionReminderSources
     private let environment: SessionNotificationEnvironment
+    /// The account's storage namespace: the key of its Snooze record.
+    private let account: String
     private let ownerID = UUID()
 
     private var isActive = false
@@ -81,8 +96,10 @@ final class SessionNotifications {
         settingsModel: NotificationSettingsModel,
         inboxModel: NotificationInboxModel,
         sources: SessionReminderSources,
-        environment: SessionNotificationEnvironment
+        environment: SessionNotificationEnvironment,
+        account: String
     ) {
+        self.account = account
         self.apnsManager = apnsManager
         self.settingsModel = settingsModel
         self.inboxModel = inboxModel
@@ -105,6 +122,7 @@ final class SessionNotifications {
 
     func quiesce() async {
         await stop()
+        environment.snooze.forget(account: account)
         _ = await apnsManager.handleSignOut()
         await settingsModel.cancelAndReset()
         await inboxModel.endSession()
@@ -118,6 +136,7 @@ final class SessionNotifications {
     /// Sends no network request (invariant 11a).
     func invalidate() async {
         await stop()
+        environment.snooze.forget(account: account)
         apnsManager.retainRemovalClaimForTeardown()
         apnsManager.stopAndReset()
         await settingsModel.cancelAndReset()
@@ -141,14 +160,19 @@ final class SessionNotifications {
         guard !isActive else { return }
         isActive = true
         let generation = self.generation
-        environment.snoozeSlot.install(owner: ownerID) { [weak self] content, identifier in
+        environment.snooze.install(owner: ownerID) { [weak self] content, identifier in
             await self?.snooze(content, originalIdentifier: identifier)
         }
+        environment.snooze.record(account: account, preferences: settingsModel.preferences)
         let foreground = environment.triggers.foreground()
+        let background = environment.triggers.background()
         let commitmentsChanged = environment.triggers.commitmentsChanged()
         watchers = [
             Task { [weak self] in
                 for await _ in foreground { self?.request([.foreground, .inputs]) }
+            },
+            Task { [weak self] in
+                for await _ in background { self?.request([.inputs]) }
             },
             Task { [weak self] in
                 for await _ in commitmentsChanged { self?.request([.inputs]) }
@@ -159,7 +183,7 @@ final class SessionNotifications {
     }
 
     private func stop() async {
-        environment.snoozeSlot.remove(owner: ownerID)
+        environment.snooze.remove(owner: ownerID)
         isActive = false
         generation &+= 1
         watchers.forEach { $0.cancel() }
@@ -224,6 +248,7 @@ final class SessionNotifications {
         }
         // Unknown preferences: no kind can be derived, so nothing is touched.
         guard let preferences = settingsModel.preferences else { return }
+        environment.snooze.record(account: account, preferences: preferences)
         let (input, kinds) = inputs.schedulerInput(preferences: preferences)
         await scheduler.reschedule(input: input, kinds: kinds)
         completedPasses += 1
@@ -272,9 +297,9 @@ struct SessionReminderSources: Sendable {
         commitments: CommitmentRepository
     ) -> SessionReminderSources {
         SessionReminderSources(
-            streak: { try await engagement.readStreak() },
+            streak: { try await engagement.readStreak(forceRefresh: true) },
             reviewCards: {
-                let response: ReviewsResponse = try await client.send(Endpoints.getReviews())
+                let response: ReviewsResponse = try await client.send(Endpoints.getAllReviewCards())
                 return response.cards
             },
             commitments: { try await commitments.fetchCommitments(forceRefresh: true).value }
@@ -287,10 +312,11 @@ struct ConfirmedStreak: Sendable, Equatable {
     let currentStreak: Int
     let readToday: Bool
 
-    /// `nil` when the answer is from an earlier day: it says nothing about
-    /// whether there is a streak to lose tonight.
+    /// `nil` when the answer is from an earlier day (it says nothing about
+    /// whether there is a streak to lose tonight), or when the server did not
+    /// answer this read (a cached copy may predate a reading done since).
     init?(_ read: EngagementRead<StreakState>, now: Date, calendar: Calendar = .current) {
-        guard calendar.isDate(read.fetchedAt, inSameDayAs: now) else { return nil }
+        guard !read.isFromCache, calendar.isDate(read.fetchedAt, inSameDayAs: now) else { return nil }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = calendar
@@ -344,27 +370,45 @@ struct SessionReminderInputs: Sendable {
 /// When the owner runs, platform-neutral.
 struct SessionNotificationTriggers: Sendable {
     let foreground: @MainActor @Sendable () -> AsyncStream<Void>
+    let background: @MainActor @Sendable () -> AsyncStream<Void>
     let commitmentsChanged: @MainActor @Sendable () -> AsyncStream<Void>
 
-    /// `UIApplication.willEnterForegroundNotification` and
-    /// `CommitmentRepository.didChangeNotification`. A host build has no
-    /// foreground; it still hears commitment changes.
-    static let system = SessionNotificationTriggers(
-        foreground: {
-            #if canImport(UIKit)
-            relay(UIApplication.willEnterForegroundNotification)
-            #else
-            AsyncStream { $0.finish() }
-            #endif
-        },
-        commitmentsChanged: { relay(CommitmentRepository.didChangeNotification) }
-    )
+    /// `UIApplication.willEnterForegroundNotification` (its raw name off iOS).
+    static let foregroundName: Notification.Name = {
+        #if canImport(UIKit)
+        UIApplication.willEnterForegroundNotification
+        #else
+        Notification.Name("UIApplicationWillEnterForegroundNotification")
+        #endif
+    }()
+
+    /// `UIApplication.didEnterBackgroundNotification` (its raw name off iOS).
+    static let backgroundName: Notification.Name = {
+        #if canImport(UIKit)
+        UIApplication.didEnterBackgroundNotification
+        #else
+        Notification.Name("UIApplicationDidEnterBackgroundNotification")
+        #endif
+    }()
+
+    /// The app's own notifications on `NotificationCenter.default`.
+    static let system = posted(on: .default)
+
+    /// ``foregroundName``, ``backgroundName`` and
+    /// `CommitmentRepository.didChangeNotification`, as posted on `center`.
+    static func posted(on center: NotificationCenter) -> SessionNotificationTriggers {
+        SessionNotificationTriggers(
+            foreground: { relay(foregroundName, on: center) },
+            background: { relay(backgroundName, on: center) },
+            commitmentsChanged: { relay(CommitmentRepository.didChangeNotification, on: center) }
+        )
+    }
 
     @MainActor
-    private static func relay(_ name: Notification.Name) -> AsyncStream<Void> {
+    private static func relay(_ name: Notification.Name, on center: NotificationCenter) -> AsyncStream<Void> {
         AsyncStream { continuation in
             let task = Task { @MainActor in
-                for await _ in NotificationCenter.default.notifications(named: name) {
+                for await _ in center.notifications(named: name) {
                     continuation.yield()
                 }
                 continuation.finish()
@@ -374,58 +418,14 @@ struct SessionNotificationTriggers: Sendable {
     }
 }
 
-/// Where the owner installs its Snooze handler while it is active.
-@MainActor
-protocol SessionSnoozeSlot: AnyObject {
-    func install(
-        owner: UUID,
-        _ handler: @escaping @MainActor @Sendable (UNNotificationContent, String) async -> Void
-    )
-    /// Removes the handler only if `owner` installed the current one, so a scope
-    /// ending after the next one activated removes nothing.
-    func remove(owner: UUID)
-}
-
-#if canImport(UIKit)
-/// `PushRoutingBridge.onNotificationSnoozed`, which `AppDelegate`'s
-/// `didReceive` reaches and waits on (bounded) before calling its completion.
-@MainActor
-final class PushRoutingSnoozeSlot: SessionSnoozeSlot {
-    static let shared = PushRoutingSnoozeSlot()
-    private var owner: UUID?
-
-    func install(
-        owner: UUID,
-        _ handler: @escaping @MainActor @Sendable (UNNotificationContent, String) async -> Void
-    ) {
-        self.owner = owner
-        PushRoutingBridge.shared.onNotificationSnoozed = { response in
-            await handler(response.notification.request.content, response.notification.request.identifier)
-        }
-    }
-
-    func remove(owner: UUID) {
-        guard self.owner == owner else { return }
-        self.owner = nil
-        PushRoutingBridge.shared.onNotificationSnoozed = nil
-    }
-}
-#endif
-
-/// A slot that holds nothing (host builds have no notification responses).
-@MainActor
-final class InertSnoozeSlot: SessionSnoozeSlot {
-    func install(owner: UUID, _ handler: @escaping @MainActor @Sendable (UNNotificationContent, String) async -> Void) {}
-    func remove(owner: UUID) {}
-}
-
 /// Everything the owner touches outside the account graph.
 struct SessionNotificationEnvironment {
     let center: any NotificationSchedulingCenter
     let clock: any NotificationClock
     let badge: any NotificationBadgeSink
     let triggers: SessionNotificationTriggers
-    let snoozeSlot: any SessionSnoozeSlot
+    /// The device's Snooze responder (``NotificationSnoozeResponder``).
+    let snooze: NotificationSnoozeResponder
 
     /// The system on iOS. A host build (package tests on macOS, which have no
     /// app bundle for `UNUserNotificationCenter`) gets a center that is never
@@ -438,7 +438,7 @@ struct SessionNotificationEnvironment {
             clock: SystemNotificationClock(),
             badge: AppIconBadge.system,
             triggers: .system,
-            snoozeSlot: PushRoutingSnoozeSlot.shared
+            snooze: .shared
         )
         #else
         SessionNotificationEnvironment(
@@ -446,7 +446,10 @@ struct SessionNotificationEnvironment {
             clock: SystemNotificationClock(),
             badge: AppIconBadge.system,
             triggers: .system,
-            snoozeSlot: InertSnoozeSlot()
+            snooze: NotificationSnoozeResponder(
+                center: HostSchedulingCenter(), clock: SystemNotificationClock(),
+                defaults: UserDefaults(suiteName: "com.chapterflow.host-snooze") ?? .standard
+            )
         )
         #endif
     }
@@ -527,7 +530,8 @@ extension SessionNotifications {
             sources: .live(
                 engagement: graph.engagement, client: client, commitments: CommitmentRepository(apiClient: client)
             ),
-            environment: environment
+            environment: environment,
+            account: graph.context.storageNamespace
         )
     }
 }

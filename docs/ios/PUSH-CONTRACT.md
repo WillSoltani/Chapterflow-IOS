@@ -34,16 +34,24 @@ Guests have no session graph, so they schedule nothing.
   `IOS_LOCALLY_SCHEDULED_NOTIFICATION_TYPES` (`infra/lambda/lib/cron-push.ts:66-70`),
   which the cron never pushes to an iOS device; no server path sends `review_due`.
   So no nudge arrives twice.
-- Triggers: session activation and resume; every foreground
-  (`UIApplication.willEnterForegroundNotification`, observed by the owner itself);
+- Triggers: session activation and resume; every foreground and every move to the
+  background (`UIApplication.willEnterForegroundNotification` and
+  `didEnterBackgroundNotification`, observed by the owner itself; the background pass
+  re-reads the streak and the deck, so a reading or review done in this visit reaches
+  the reminders before the app is suspended. It runs in the seconds iOS grants after
+  the move and requests no extra background time: if it is suspended first, it
+  finishes on the next resume);
   every change of the settings model's preferences, including the onboarding reminder
   answer `OnboardingReminderBridge` writes into that model; and every commitment change
   `CommitmentRepository` announces after the server confirmed it.
 - Inputs: the preferences the settings screen shows (server values with this device's
   unsynced change laid over them; nothing is touched while they are unknown); the
-  streak from the account's engagement repository, accepted only when the server
-  answered it today (`readToday`, `confirmedStreak`); the deck from
-  `GET /book/me/reviews`; the list from `GET /book/me/commitments`. A source that
+  streak from the account's engagement repository, re-read from the server on every
+  pass and accepted only when the server answered it today, never from a cached copy
+  (`readToday`, `confirmedStreak`); the whole deck with each card's `dueAt` from
+  `GET /book/me/reviews?mode=all` (the review-due reminder fires when the next card
+  falls due and counts the overdue ones with it); the list from
+  `GET /book/me/commitments`. A source that
   failed leaves its kind's pending request as it was.
 - Each pass derives every kind it may touch from scratch through
   `LocalNotificationScheduler`, under stable `cf.local.*` identifiers, with the
@@ -56,13 +64,18 @@ Guests have no session graph, so they schedule nothing.
 
 ### Snooze
 
-While its session is active the owner installs `PushRoutingBridge.onNotificationSnoozed`.
-A Snooze tap adds exactly one `cf.local.snooze.*` copy of the notification at
+`PushRoutingBridge` hands every Snooze tap to `NotificationSnoozeResponder.shared`. While
+an account's session is active its owner has installed a handler there, so the account's
+current quiet hours apply. When the tap launches the app in the background (it was not
+running, so no session has started), the responder adds the copy itself, with the quiet
+hours that account's owner last recorded on this device (unknown preferences move
+nothing). Either way a tap adds exactly one `cf.local.snooze.*` copy of the notification at
 `NotificationCoordinator.snoozeFireDate(from:cal:)`, moved out of quiet hours
-(`NotificationSnoozePolicy`), and opens nothing. `AppDelegate` awaits
-`PushRoutingBridge.respond(to:)` and only then calls its completion handler, so the
-handler runs after the add settles, bounded by `PushResponseDispatch.snoozeBound`. With
-no session active, Snooze schedules nothing.
+(`NotificationSnoozePolicy`), and opens nothing. Session end removes the handler and the
+record, so with no account session live on this device (signed out, a guest) Snooze
+schedules nothing. `AppDelegate` awaits `PushRoutingBridge.respond(to:)` and only then
+calls its completion handler, so the handler runs after the add settles, bounded by
+`PushResponseDispatch.snoozeBound`.
 
 ### Session end
 

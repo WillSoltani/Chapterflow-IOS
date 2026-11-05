@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 @preconcurrency import UserNotifications
 
@@ -102,7 +103,7 @@ public struct NotificationQuietHours: Sendable, Equatable {
 ///   When the account's preferences are unknown the quiet hours are unknown too,
 ///   and the proposed time stands: the user asked for the re-delivery.
 /// - **Under:** `cf.local.snooze.<original>`, inside the `cf.local.` namespace
-///   ``LocalNotificationScheduler/cancelAll()`` clears at session end. The id is
+///   ``LocalNotificationScheduler/removeAllForSessionEnd()`` clears. The id is
 ///   stable per original notification, so snoozing it again replaces the
 ///   pending copy instead of stacking a second one.
 /// - **What:** a copy of the notification's content (title, subtitle, body,
@@ -159,5 +160,154 @@ public enum NotificationSnoozePolicy {
             content: copy,
             trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
         )
+    }
+}
+
+// MARK: - NotificationSnoozeResponder
+
+/// Who answers a Snooze tap (invariant 19). Platform-neutral, so every branch
+/// runs under host tests; `PushRoutingBridge` only hands it the response's
+/// content and request identifier (``PushResponseDispatch/respond(actionIdentifier:content:requestIdentifier:route:responder:bound:)``).
+///
+/// - **An account session is active.** Its local-reminder owner installed a
+///   handler (``install(owner:_:)``), and the tap goes to it, so the account's
+///   current quiet hours apply.
+/// - **The tap launched the app in the background** (it was not running, so no
+///   session has started and no handler is installed). The snoozed copy is added
+///   here, directly, through ``NotificationSnoozePolicy`` with the quiet hours the
+///   account's owner last recorded (``record(account:preferences:)``; unknown
+///   quiet hours move nothing, as for the owner), under the same
+///   `cf.local.snooze.` id that session end removes.
+/// - **No account session is live on this device** (no record: signed out, a
+///   guest, or every session ended). Nothing is scheduled: there is no account
+///   to schedule under, and a copy would outlive the session that could remove
+///   it. ``canRespond`` is then `false` and the dispatch reports
+///   ``PushResponseDispatchOutcome/snoozeUnhandled``.
+@MainActor
+public final class NotificationSnoozeResponder {
+
+    public typealias Handler = @MainActor @Sendable (UNNotificationContent, String) async -> Void
+
+    /// What one Snooze tap did.
+    public enum Outcome: Sendable, Equatable {
+        /// The active session's owner handled it.
+        case handledBySession
+        /// No session was running; the copy was added here.
+        case scheduledWithoutSession
+        /// No session was running and the center refused the add.
+        case notScheduled
+        /// No account session is live on this device: nothing to schedule under.
+        case noAccountSession
+    }
+
+    /// The device's responder: the system notification center and the app's
+    /// standard defaults (the record holds quiet-hours times, nothing private).
+    public static let shared = NotificationSnoozeResponder(
+        center: SystemNotificationSchedulingCenter(), clock: SystemNotificationClock(), defaults: .standard
+    )
+
+    static let recordKey = "com.chapterflow.notifications.snooze-session.v1"
+
+    private let center: any NotificationSchedulingCenter
+    private let clock: any NotificationClock
+    private let defaults: UserDefaults
+    private let log = AppLog(category: .notifications)
+    private var owner: UUID?
+    private var handler: Handler?
+
+    public init(center: any NotificationSchedulingCenter, clock: any NotificationClock, defaults: UserDefaults) {
+        self.center = center
+        self.clock = clock
+        self.defaults = defaults
+    }
+
+    /// Whether an active session's handler is installed.
+    public var hasSessionHandler: Bool { handler != nil }
+
+    /// Whether a tap would schedule anything: a session handler, or a live
+    /// account session recorded on this device.
+    public var canRespond: Bool { handler != nil || storedRecord() != nil }
+
+    // MARK: - The active session's handler
+
+    public func install(owner: UUID, _ handler: @escaping Handler) {
+        self.owner = owner
+        self.handler = handler
+    }
+
+    /// Removes the handler only if `owner` installed the current one, so a scope
+    /// ending after the next one activated removes nothing.
+    public func remove(owner: UUID) {
+        guard self.owner == owner else { return }
+        self.owner = nil
+        handler = nil
+    }
+
+    // MARK: - The live account session's record
+
+    /// Records that `account`'s session is live on this device, with the quiet
+    /// hours its preferences put in force (`nil` preferences: unknown).
+    public func record(account: String, preferences: NotificationPreferences?) {
+        let record = Record(
+            account: account,
+            quietHoursKnown: preferences != nil,
+            quietHoursEnabled: preferences?.quietHoursEnabled ?? false,
+            quietHoursStart: preferences?.quietHoursStart,
+            quietHoursEnd: preferences?.quietHoursEnd
+        )
+        guard let data = try? JSONEncoder().encode(record) else { return }
+        defaults.set(data, forKey: Self.recordKey)
+    }
+
+    /// Clears the record at `account`'s session end. A record another account
+    /// wrote since is left alone.
+    public func forget(account: String) {
+        guard storedRecord()?.account == account else { return }
+        defaults.removeObject(forKey: Self.recordKey)
+    }
+
+    // MARK: - A tap
+
+    /// Answers one Snooze tap; returns once its add has settled.
+    @discardableResult
+    public func respond(to content: UNNotificationContent, identifier: String) async -> Outcome {
+        if let handler {
+            await handler(content, identifier)
+            return .handledBySession
+        }
+        guard let record = storedRecord() else {
+            log.info("Snooze with no account session on this device: nothing scheduled")
+            return .noAccountSession
+        }
+        let request = NotificationSnoozePolicy.request(
+            snoozing: content, originalIdentifier: identifier, now: clock.now,
+            prefs: record.preferences, calendar: .current
+        )
+        do {
+            try await center.addRequest(request)
+            return .scheduledWithoutSession
+        } catch {
+            log.warning("Snooze without a session failed: \(error)")
+            return .notScheduled
+        }
+    }
+
+    private func storedRecord() -> Record? {
+        defaults.data(forKey: Self.recordKey).flatMap { try? JSONDecoder().decode(Record.self, from: $0) }
+    }
+
+    private struct Record: Codable {
+        let account: String
+        let quietHoursKnown: Bool
+        let quietHoursEnabled: Bool
+        let quietHoursStart: String?
+        let quietHoursEnd: String?
+
+        var preferences: NotificationPreferences? {
+            guard quietHoursKnown else { return nil }
+            return NotificationPreferences(
+                quietHoursEnabled: quietHoursEnabled, quietHoursStart: quietHoursStart, quietHoursEnd: quietHoursEnd
+            )
+        }
     }
 }

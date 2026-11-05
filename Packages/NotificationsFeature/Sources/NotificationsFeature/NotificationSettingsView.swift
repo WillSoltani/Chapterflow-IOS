@@ -105,13 +105,7 @@ public struct NotificationSettingsView: View {
             }
             .accessibilityElement(children: .combine)
 
-            Button {
-                Task { await model.retry() }
-            } label: {
-                Label("Retry", systemImage: "arrow.clockwise")
-                    .foregroundStyle(Color.cfAccent)
-            }
-            .accessibilityLabel("Retry loading notification settings")
+            retryButton("Retry loading notification settings")
         }
     }
 
@@ -140,13 +134,7 @@ public struct NotificationSettingsView: View {
                     text: "Saved on this device, not yet synced.",
                     detail: failure?.message
                 )
-                Button {
-                    Task { await model.retry() }
-                } label: {
-                    Label("Retry", systemImage: "arrow.clockwise")
-                        .foregroundStyle(Color.cfAccent)
-                }
-                .accessibilityLabel("Retry syncing notification settings")
+                retryButton("Retry syncing notification settings")
             }
         case .rejected(let failure):
             Section {
@@ -155,13 +143,7 @@ public struct NotificationSettingsView: View {
                     text: "ChapterFlow's server rejected this change.",
                     detail: failure.message
                 )
-                Button {
-                    Task { await model.retry() }
-                } label: {
-                    Label("Retry", systemImage: "arrow.clockwise")
-                        .foregroundStyle(Color.cfAccent)
-                }
-                .accessibilityLabel("Send the rejected notification change again")
+                retryButton("Send the rejected notification change again")
                 Button(role: .destructive) {
                     Task { await model.discardPendingChanges() }
                 } label: {
@@ -178,6 +160,18 @@ public struct NotificationSettingsView: View {
                 )
             }
         }
+    }
+
+    /// Every Retry on this screen: the model's one retry (reload after a failed
+    /// load, otherwise re-send the retained change).
+    private func retryButton(_ accessibilityLabel: LocalizedStringKey) -> some View {
+        Button {
+            Task { await model.retry() }
+        } label: {
+            Label("Retry", systemImage: "arrow.clockwise")
+                .foregroundStyle(Color.cfAccent)
+        }
+        .accessibilityLabel(Text(accessibilityLabel))
     }
 
     private func statusLine(systemImage: String, text: LocalizedStringKey, detail: String?) -> some View {
@@ -328,10 +322,15 @@ public struct NotificationSettingsView: View {
         } header: {
             Text("Quiet Hours")
         } footer: {
-            if prefs.quietHoursInForce, let start = prefs.quietHoursStart, let end = prefs.quietHoursEnd {
-                Text("No notifications will be scheduled to fire between \(start) and \(end). Reminders that fall in this window are moved to just after it ends.")
-                    .font(.cf(.caption))
-                    .foregroundStyle(Color.cfSecondaryLabel)
+            if let notice = model.quietHoursNotice {
+                VStack(alignment: .leading, spacing: .cfSpacing4) {
+                    Text("Reminders this device schedules between \(notice.start) and \(notice.end) are moved to \(notice.end).")
+                    if notice.serverSuppressesPushes {
+                        Text("ChapterFlow's server doesn't send pushes between \(notice.start) and \(notice.end).")
+                    }
+                }
+                .font(.cf(.caption))
+                .foregroundStyle(Color.cfSecondaryLabel)
             }
         }
     }

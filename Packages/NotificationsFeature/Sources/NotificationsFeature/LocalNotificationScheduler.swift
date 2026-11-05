@@ -246,7 +246,7 @@ public final class LocalNotificationScheduler {
     /// Adds the one request a Snooze tap produces (``NotificationSnoozePolicy``):
     /// the notification's content again at
     /// ``NotificationCoordinator/snoozeFireDate(from:cal:)``, moved out of quiet
-    /// hours, under a `cf.local.snooze.` identifier that ``cancelAll()`` clears.
+    /// hours, under a `cf.local.snooze.` identifier that session end clears.
     /// `prefs` are the account's current preferences, or `nil` when unknown
     /// (then nothing is moved). Bypasses the coordinator gate — Snooze is a
     /// direct user action. Returns once the add has settled: `true` when the
@@ -448,15 +448,13 @@ public final class LocalNotificationScheduler {
             return
         }
 
-        // Find the earliest future due date across all cards.
-        let nextDue = cards
-            .compactMap(\.dueDate)
-            .filter { $0 > now }
-            .min()
-
+        // The deck is every card with its `dueAt` (`?mode=all`): the reminder
+        // fires when the next card falls due, and counts the overdue ones with it.
+        // A card already due (`fsrs.ts:236-238`) had its reminder while it was
+        // still ahead, so it is not reminded again on its own.
+        let nextDue = cards.compactMap(\.dueDate).filter { $0 > now }.min()
         guard var fireDate = nextDue else {
-            // No upcoming due cards — cancel any existing reminder.
-            removeKind(LocalNotificationID.reviewDue)
+            removeKind(LocalNotificationID.reviewDue)   // no card falls due later
             return
         }
 

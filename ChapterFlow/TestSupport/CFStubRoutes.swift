@@ -158,10 +158,11 @@ nonisolated enum CFStubRoutes {
     ///
     /// `GET /book/me/reviews?mode=stats` is the due-review TOTAL; without this
     /// it would receive the due deck, which has no `stats` key at all. The inbox
-    /// pages on `?cursor=` (`CFStubNotificationFixtures.inbox(query:)`).
+    /// pages on `?cursor=`, and a scripted settings write answers per attempt
+    /// (`CFStubNotificationFixtures.scripted(path:method:query:)`).
     private nonisolated static func queryRoute(for path: String, method: String, query: String?) -> Response? {
-        if method == "GET", path == "/book/me/notifications", query != nil {
-            return Response(statusCode: 200, body: Data(CFStubNotificationFixtures.inbox(query: query).utf8), contentType: "application/json", cachePolicy: .notAllowed)
+        if let (status, body) = CFStubNotificationFixtures.scripted(path: path, method: method, query: query) {
+            return Response(statusCode: status, body: Data(body.utf8), contentType: "application/json", cachePolicy: .notAllowed)
         }
         guard method == "GET", path == "/book/me/reviews",
               let query,

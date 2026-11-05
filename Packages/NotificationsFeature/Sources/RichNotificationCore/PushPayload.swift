@@ -52,3 +52,38 @@ public struct PushPayload: Sendable, Equatable {
         self.achievementId = achievementId
     }
 }
+
+// MARK: - BadgeCelebrationContent
+
+/// What the `ACHIEVEMENT` content extension draws (invariant 22), decided here so
+/// it runs under host tests; `BadgeCelebrationView` only lays it out.
+///
+/// Only fields the push carries: the alert title and body as delivered, and a
+/// decorative symbol for the badge family `data.badgeId` names
+/// (`push-payload-core.ts:128-135`). A missing field falls back to the alert
+/// text alone: an empty title or body is not drawn, and without a badge id no
+/// badge is drawn. Nothing is invented (the push has no badge display name,
+/// owner question 3), and the badge id itself is never shown.
+public struct BadgeCelebrationContent: Sendable, Equatable {
+    /// `aps.alert.title`, or `nil` when the push carried none.
+    public let title: String?
+    /// `aps.alert.body`, or `nil` when the push carried none.
+    public let body: String?
+    /// The SF Symbol for the badge's family, or `nil` when the push names no badge.
+    public let badgeSymbol: String?
+
+    public init(alertTitle: String, alertBody: String, userInfo: [AnyHashable: Any]) {
+        title = alertTitle.isEmpty ? nil : alertTitle
+        body = alertBody.isEmpty ? nil : alertBody
+        badgeSymbol = PushPayloadParser.parse(userInfo).badgeId.map(Self.symbol(forBadgeId:))
+    }
+
+    /// A decorative symbol for the badge family the id names.
+    static func symbol(forBadgeId badgeId: String) -> String {
+        if badgeId.contains("streak") { return "flame.fill" }
+        if badgeId.contains("chapter") { return "book.fill" }
+        if badgeId.contains("quiz") { return "checkmark.seal.fill" }
+        if badgeId.contains("social") { return "person.2.fill" }
+        return "trophy.fill"
+    }
+}

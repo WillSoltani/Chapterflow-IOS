@@ -48,6 +48,41 @@ struct NotificationSettingsModelTests {
         #expect(model.isLoading == false)
     }
 
+    @Test("the quiet-hours footer promises server suppression only for the window the server confirmed")
+    func quietHoursNoticeSplitsDeviceAndServer() async {
+        // The server holds quiet hours off (an absent flag never suppresses,
+        // W1-BE-INFRA-IAP invariant 7).
+        let (model, repo) = makeModel(prefs: .fixture(quietHoursEnabled: false))
+        await model.onAppear()
+        #expect(model.quietHoursNotice == nil)
+
+        // Turned on here but not synced (offline): the device moves its own
+        // reminders; nothing is claimed about server pushes.
+        repo.saveError = .offline
+        model.update { $0.quietHoursEnabled = true }
+        await model.waitForPendingSave()
+        #expect(model.quietHoursNotice == .init(start: "22:00", end: "08:00", serverSuppressesPushes: false))
+
+        // Rejected by the server (production before W8): still device-only.
+        repo.saveError = .invalidInput(
+            "Unknown notification preference key: quietHoursEnabled",
+            envelope: .init(
+                code: "invalid_notification_prefs",
+                message: "Unknown notification preference key: quietHoursEnabled",
+                requestId: "r2"
+            )
+        )
+        await model.retry()
+        if case .rejected = model.syncState {} else { Issue.record("expected a rejection, got \(model.syncState)") }
+        #expect(model.quietHoursNotice?.serverSuppressesPushes == false)
+
+        // Confirmed by the server: now it may say pushes inside the window are not sent.
+        repo.saveError = nil
+        await model.retry()
+        #expect(model.syncState == .synced)
+        #expect(model.quietHoursNotice == .init(start: "22:00", end: "08:00", serverSuppressesPushes: true))
+    }
+
     @Test("update mutates preferences optimistically")
     func updateMutatesImmediately() async {
         let (model, _) = makeModel()

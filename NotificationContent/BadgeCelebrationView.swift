@@ -1,3 +1,4 @@
+import RichNotificationCore
 import SwiftUI
 
 /// Custom expanded notification UI shown when the user long-presses an
@@ -9,34 +10,31 @@ import SwiftUI
 /// invented; with no badge id the view is the alert text alone. No network
 /// calls, no SwiftData.
 struct BadgeCelebrationView: View {
-    /// `aps.alert.title` as delivered.
-    let alertTitle: String
-    /// `aps.alert.body` as delivered.
-    let alertBody: String
-    /// `data.badgeId`, or `nil` when the push carries none.
-    let badgeId: String?
+    /// What the push carries (``BadgeCelebrationContent``, unit-tested in
+    /// `RichNotificationCoreTests`).
+    let content: BadgeCelebrationContent
 
     var body: some View {
         VStack(spacing: 20) {
-            if let badgeId {
+            if let symbol = content.badgeSymbol {
                 // Describes the drawn image only; the badge's name is not in
                 // the push, so none is spoken or shown.
-                badgeIcon(for: badgeId)
+                badgeIcon(symbol: symbol)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text("Badge"))
                     .accessibilityAddTraits(.isImage)
             }
 
             VStack(spacing: 6) {
-                if !alertTitle.isEmpty {
-                    Text(verbatim: alertTitle)
+                if let title = content.title {
+                    Text(verbatim: title)
                         .font(.headline)
                         .foregroundStyle(.primary)
                         .multilineTextAlignment(.center)
                 }
 
-                if !alertBody.isEmpty {
-                    Text(verbatim: alertBody)
+                if let body = content.body {
+                    Text(verbatim: body)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -51,7 +49,7 @@ struct BadgeCelebrationView: View {
         .background(Color(.systemBackground))
     }
 
-    private func badgeIcon(for badgeId: String) -> some View {
+    private func badgeIcon(symbol: String) -> some View {
         ZStack {
             Circle()
                 .fill(
@@ -66,43 +64,45 @@ struct BadgeCelebrationView: View {
                 )
                 .frame(width: 88, height: 88)
 
-            Image(systemName: Self.systemImageName(for: badgeId))
+            Image(systemName: symbol)
                 .font(.system(size: 40, weight: .semibold))
                 .foregroundStyle(.white)
         }
-    }
-
-    /// A decorative symbol for the badge family the id names; the id itself is
-    /// never shown.
-    private static func systemImageName(for badgeId: String) -> String {
-        if badgeId.contains("streak") { return "flame.fill" }
-        if badgeId.contains("chapter") { return "book.fill" }
-        if badgeId.contains("quiz") { return "checkmark.seal.fill" }
-        if badgeId.contains("social") { return "person.2.fill" }
-        return "trophy.fill"
     }
 }
 
 // MARK: - Previews
 
 #Preview("Badge — with badge id (light)") {
-    BadgeCelebrationView(alertTitle: "Badge earned", alertBody: "First chapter", badgeId: "first_chapter")
+    BadgeCelebrationView(content: BadgeCelebrationContent(
+        alertTitle: "Badge earned", alertBody: "First chapter",
+        userInfo: ["data": ["badgeId": "first_chapter"]]
+    ))
         .frame(height: 260)
 }
 
 #Preview("Badge — streak (dark)") {
-    BadgeCelebrationView(alertTitle: "Badge earned", alertBody: "7-day streak", badgeId: "streak_7")
+    BadgeCelebrationView(content: BadgeCelebrationContent(
+        alertTitle: "Badge earned", alertBody: "7-day streak",
+        userInfo: ["data": ["badgeId": "streak_7"]]
+    ))
         .frame(height: 260)
         .preferredColorScheme(.dark)
 }
 
 #Preview("Badge — no badge id: alert text only") {
-    BadgeCelebrationView(alertTitle: "Journey complete", alertBody: "You finished Habits 101", badgeId: nil)
+    BadgeCelebrationView(content: BadgeCelebrationContent(
+        alertTitle: "Journey complete", alertBody: "You finished Habits 101",
+        userInfo: [:]
+    ))
         .frame(height: 260)
 }
 
 #Preview("Badge — XXL type") {
-    BadgeCelebrationView(alertTitle: "Badge earned", alertBody: "First chapter", badgeId: "first_chapter")
+    BadgeCelebrationView(content: BadgeCelebrationContent(
+        alertTitle: "Badge earned", alertBody: "First chapter",
+        userInfo: ["data": ["badgeId": "first_chapter"]]
+    ))
         .frame(height: 320)
         .environment(\.dynamicTypeSize, .accessibility5)
 }

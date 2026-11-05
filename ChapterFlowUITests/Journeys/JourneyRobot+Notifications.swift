@@ -28,6 +28,14 @@ extension JourneyRobot {
         app.switches[label]
     }
 
+    /// Flips a Form switch by tapping its control at the trailing edge of the row
+    /// (a tap on the row's label does not toggle it).
+    func flip(_ toggle: XCUIElement, _ description: String, file: StaticString = #filePath, line: UInt = #line) {
+        guard waitUntil("\(description) to be hittable", file: file, line: line, { toggle.exists && toggle.isHittable }),
+              checkBudget("flipping \(description)", file: file, line: line) else { return }
+        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+    }
+
     /// Opens the notification inbox from the Home toolbar bell.
     func openNotificationInbox(file: StaticString = #filePath, line: UInt = #line) {
         tap(primaryTabControl("Home"), "the Home tab", file: file, line: line)

@@ -23,13 +23,9 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
 
     func didReceive(_ notification: UNNotification) {
         let content = notification.request.content
-        let payload = PushPayloadParser.parse(content.userInfo)
-
-        let celebrationView = BadgeCelebrationView(
-            alertTitle: content.title,
-            alertBody: content.body,
-            badgeId: payload.badgeId
-        )
+        let celebrationView = BadgeCelebrationView(content: BadgeCelebrationContent(
+            alertTitle: content.title, alertBody: content.body, userInfo: content.userInfo
+        ))
 
         if let existing = hostingController {
             existing.rootView = celebrationView

@@ -108,6 +108,30 @@ public final class NotificationSettingsModel {
     /// Whether this device holds a change the server has not confirmed.
     public var hasUnsyncedChanges: Bool { pendingChange() != nil }
 
+    /// What the quiet-hours footer may state (invariant 18), or `nil` when the
+    /// shown quiet hours are not in force.
+    public struct QuietHoursNotice: Equatable, Sendable {
+        public let start: String
+        public let end: String
+        /// The server holds this same window in force (its confirmed value), so
+        /// it does not send a push inside it (W1-BE-INFRA-IAP invariant 7). A
+        /// window this device has not synced, or the server rejected, claims
+        /// nothing about server pushes.
+        public let serverSuppressesPushes: Bool
+    }
+
+    /// The device moves its own reminders out of the SHOWN window (a retained
+    /// change counts: reminders are this device's behaviour); the server
+    /// suppresses pushes only in the window it CONFIRMED.
+    public var quietHoursNotice: QuietHoursNotice? {
+        guard let prefs = preferences, prefs.quietHoursInForce,
+              let start = prefs.quietHoursStart, let end = prefs.quietHoursEnd else { return nil }
+        let server = confirmedPreferences
+        let serverHoldsIt = server?.quietHoursInForce == true
+            && server?.quietHoursStart == start && server?.quietHoursEnd == end
+        return QuietHoursNotice(start: start, end: end, serverSuppressesPushes: serverHoldsIt)
+    }
+
     // MARK: - Dependencies
 
     private let repository: any NotificationPreferencesRepository

@@ -3,6 +3,7 @@ import CoreKit
 import EngagementFeature
 import Foundation
 import Models
+import Networking
 @testable import NotificationsFeature
 import os
 import Persistence
@@ -129,22 +130,28 @@ struct DeniedTestAuthorizer: NotificationAuthorizerProtocol {
 
 // MARK: - The local-reminder owner, composed with fakes
 
-/// Records the owner's Snooze installs; a test calls ``handler`` the way
-/// `PushRoutingBridge` would.
+/// A production ``NotificationSnoozeResponder`` over its own center and
+/// defaults: a test answers a tap through it the way `PushRoutingBridge` does.
 @MainActor
-final class RecordingSnoozeSlot: SessionSnoozeSlot {
-    private(set) var handler: (@MainActor @Sendable (UNNotificationContent, String) async -> Void)?
-    private var owner: UUID?
+func makeTestSnoozeResponder(
+    center: SpyNotificationCenter = SpyNotificationCenter(),
+    now: Date = NotificationOwnerHarness.morning(),
+    defaults: UserDefaults = UserDefaults(suiteName: "cf-notify-snooze-\(UUID().uuidString)")!
+) -> NotificationSnoozeResponder {
+    NotificationSnoozeResponder(center: center, clock: FixedNotificationClock(now: now), defaults: defaults)
+}
 
-    func install(owner: UUID, _ handler: @escaping @MainActor @Sendable (UNNotificationContent, String) async -> Void) {
-        self.owner = owner
-        self.handler = handler
-    }
+/// Records whether `APNSRegistrationManager` attempted an unregister: every
+/// attempt reaches the repository, refused by a closed permit or not.
+final class RecordingDeviceRegistrationRepository: DeviceRegistrationRepository, Sendable {
+    private let calls = OSAllocatedUnfairLock(initialState: [String]())
 
-    func remove(owner: UUID) {
-        guard self.owner == owner else { return }
-        self.owner = nil
-        handler = nil
+    var unregisterAttempts: [String] { calls.withLock { $0 } }
+
+    func register(apnsToken: String) async throws {}
+
+    func unregister(apnsToken: String) async throws {
+        calls.withLock { $0.append(apnsToken) }
     }
 }
 
@@ -189,6 +196,15 @@ final class ScriptedReminderSources: Sendable {
     }
 
     func failStreak() { state.withLock { $0.streak = .failure(.offline) } }
+
+    /// A copy of an earlier answer, as `readStreak` returns when the refresh failed.
+    func setCachedStreak(current: Int, lastActivityDate: String?, storedAt: Date) {
+        let value = StreakState(
+            currentStreak: current, longestStreak: current, streakShieldsHeld: 0,
+            lastActivityDate: lastActivityDate, streakHistory: nil
+        )
+        state.withLock { $0.streak = .success(EngagementRead(value: value, fetchedAt: storedAt, isFromCache: true)) }
+    }
     func setCommitments(_ value: Result<[Commitment], AppError>) { state.withLock { $0.commitments = value } }
     func setCards(_ value: Result<[FsrsCard], AppError>) { state.withLock { $0.cards = value } }
 
@@ -208,18 +224,22 @@ struct NotificationOwnerHarness {
     let owner: SessionNotifications
     let center: SpyNotificationCenter
     let badge: SessionBadgeRecorder
-    let snooze: RecordingSnoozeSlot
+    let snooze: NotificationSnoozeResponder
+    let devices: RecordingDeviceRegistrationRepository
     let foreground: ManualTrigger
+    let background: ManualTrigger
     let commitmentsChanged: ManualTrigger
     let preferences: FakeNotificationPreferencesRepository
     let inbox: FakeNotificationInboxRepository
     let sources: ScriptedReminderSources
     let now: Date
+    private let apnsDefaults: UserDefaults
+    private let apnsNamespace: String
 
     init(
         preferences prefs: NotificationPreferences,
         authorized: Bool = true,
-        snooze: RecordingSnoozeSlot = RecordingSnoozeSlot(),
+        snooze: NotificationSnoozeResponder? = nil,
         now: Date = NotificationOwnerHarness.morning()
     ) {
         let suite = "cf-notify-owner-\(UUID().uuidString)"
@@ -227,23 +247,30 @@ struct NotificationOwnerHarness {
         let center = SpyNotificationCenter(authorized: authorized)
         let badge = SessionBadgeRecorder()
         let foreground = ManualTrigger()
+        let background = ManualTrigger()
         let commitmentsChanged = ManualTrigger()
+        let snooze = snooze ?? makeTestSnoozeResponder(center: center, now: now)
+        let devices = RecordingDeviceRegistrationRepository()
         let preferences = FakeNotificationPreferencesRepository(preferences: prefs)
         let inbox = FakeNotificationInboxRepository(unreadCount: 0)
         let sources = ScriptedReminderSources()
         self.center = center
         self.badge = badge
         self.snooze = snooze
+        self.devices = devices
         self.foreground = foreground
+        self.background = background
         self.commitmentsChanged = commitmentsChanged
         self.preferences = preferences
         self.inbox = inbox
         self.sources = sources
         self.now = now
+        apnsDefaults = defaults
+        apnsNamespace = "owner-\(suite)"
         owner = SessionNotifications(
             apnsManager: APNSRegistrationManager(
                 authorizer: DeniedTestAuthorizer(),
-                repository: FakeDeviceRegistrationRepository(),
+                repository: devices,
                 storageNamespace: "owner-\(suite)",
                 defaults: defaults
             ),
@@ -260,10 +287,12 @@ struct NotificationOwnerHarness {
                 badge: badge,
                 triggers: SessionNotificationTriggers(
                     foreground: { foreground.stream() },
+                    background: { background.stream() },
                     commitmentsChanged: { commitmentsChanged.stream() }
                 ),
-                snoozeSlot: snooze
-            )
+                snooze: snooze
+            ),
+            account: "owner-\(suite)"
         )
     }
 
@@ -288,10 +317,45 @@ struct NotificationOwnerHarness {
         )
     }
 
+    /// Seeds the token a registration the backend acknowledged on an earlier
+    /// launch leaves in this account's APNs store.
+    func seedAcknowledgedToken(_ token: String) {
+        apnsDefaults.set(token, forKey: ProductionAPNsStore.tokenKey(apnsNamespace))
+    }
+
+    /// The removal claim this account's APNs store holds.
+    var removalClaim: String? {
+        APNSRegistrationManager(
+            authorizer: DeniedTestAuthorizer(), repository: FakeDeviceRegistrationRepository(),
+            storageNamespace: apnsNamespace, defaults: apnsDefaults
+        ).retainedRemovalClaim?.apnsToken
+    }
+
     /// Seeds a request as if an earlier pass (or a retired path) had added it.
     func seedPending(_ identifier: String) async throws {
         try await center.addRequest(UNNotificationRequest(
             identifier: identifier, content: UNMutableNotificationContent(), trigger: nil
         ))
+    }
+}
+
+// MARK: - The live sources' wire
+
+/// Answers `GET /book/me/reviews` with raw bytes and records each request's
+/// path and query, so a test sees which deck the live source asks for.
+final class ReviewDeckWireClient: APIClientProtocol, Sendable {
+    private let body: Data
+    private let requests = OSAllocatedUnfairLock(initialState: [String]())
+
+    init(body: Data) { self.body = body }
+
+    /// `path?query` of every request, in order.
+    var sent: [String] { requests.withLock { $0 } }
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        let query = endpoint.query.map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
+        requests.withLock { $0.append(endpoint.path + (query.isEmpty ? "" : "?" + query)) }
+        guard endpoint.path == "/book/me/reviews" else { throw AppError.notFound }
+        return try JSONCoding.decoder.decode(T.self, from: body)
     }
 }

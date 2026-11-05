@@ -5,8 +5,9 @@ import Testing
 
 /// CL-040 (OD-14, invariant 19), the platform-neutral half: what a Snooze tap
 /// schedules, that it opens nothing, and that the delegate's completion waits
-/// for the add to settle (bounded). Assigning the handler while a session is
-/// active is the session owner's job (`PushRoutingBridge.onNotificationSnoozed`).
+/// for the add to settle (bounded), and who answers the tap
+/// (``NotificationSnoozeResponder``: the active session's owner, or the
+/// no-session fallback, or nobody when no account session is live).
 @Suite("Snooze routing")
 @MainActor
 struct SnoozeRoutingTests {
@@ -128,7 +129,7 @@ struct SnoozeRoutingTests {
 
     // MARK: - Completion timing (the delegate seam)
 
-    @Test("the delegate completion runs after the snooze add settles")
+    @Test("the delegate completion runs after the snooze add settles", .timeLimit(.minutes(1)))
     func completionWaitsForTheAdd() async {
         let center = GatedSchedulingCenter()
         let scheduler = LocalNotificationScheduler(center: center, clock: FixedNotificationClock(now: Self.date(hour: 10)))
@@ -184,6 +185,105 @@ struct SnoozeRoutingTests {
         )
         #expect(outcome == .snoozeUnhandled)
         #expect(routed.isEmpty)
+    }
+
+    // MARK: - Who answers (NotificationSnoozeResponder)
+
+    private static func responder(
+        _ center: SpyNotificationCenter, defaults: UserDefaults? = nil
+    ) -> NotificationSnoozeResponder {
+        NotificationSnoozeResponder(
+            center: center, clock: FixedNotificationClock(now: date(hour: 10)),
+            defaults: defaults ?? UserDefaults(suiteName: "test-snooze-\(UUID().uuidString)")!
+        )
+    }
+
+    @Test("with no account session on this device a Snooze schedules nothing and opens nothing")
+    func snoozeWithNoAccountSession() async {
+        let spy = SpyNotificationCenter()
+        let responder = Self.responder(spy)
+        var routed: [URL] = []
+        let outcome = await PushResponseDispatch.respond(
+            actionIdentifier: PushActionIdentifier.snooze, content: Self.pushContent(),
+            requestIdentifier: "apns-1", route: { routed.append($0) }, responder: responder
+        )
+        #expect(outcome == .snoozeUnhandled)
+        #expect(await responder.respond(to: Self.pushContent(), identifier: "apns-1") == .noAccountSession)
+        #expect(spy.addedRequests.isEmpty)
+        #expect(routed.isEmpty)
+    }
+
+    @Test("with no session running a Snooze adds one copy outside the recorded quiet hours")
+    func snoozeWithoutRunningSessionUsesTheRecord() async throws {
+        let spy = SpyNotificationCenter()
+        let responder = Self.responder(spy)
+        responder.record(account: "acct-a", preferences: Self.quietEvening)
+
+        let outcome = await PushResponseDispatch.respond(
+            actionIdentifier: PushActionIdentifier.snooze, content: Self.pushContent(),
+            requestIdentifier: "apns-1", route: nil, responder: responder
+        )
+        #expect(outcome == .snoozed)
+        #expect(spy.addedRequests.map(\.identifier) == ["cf.local.snooze.apns-1"])
+        let request = try #require(spy.addedRequests.first)
+        #expect(Self.fireDate(of: request) == Self.date(hour: 21, minute: 30), "moved to the end of quiet hours")
+        #expect(request.content.badge == nil)
+
+        // Unknown preferences: unknown quiet hours, so the proposed time stands.
+        responder.record(account: "acct-a", preferences: nil)
+        #expect(await responder.respond(to: Self.pushContent(), identifier: "apns-2") == .scheduledWithoutSession)
+        let unknown = try #require(spy.addedRequests.last)
+        #expect(Self.fireDate(of: unknown) == Self.date(hour: 20))
+    }
+
+    @Test("an installed session handler answers instead of the record, and only its owner removes it")
+    func sessionHandlerTakesPrecedence() async {
+        let spy = SpyNotificationCenter()
+        let responder = Self.responder(spy)
+        responder.record(account: "acct-a", preferences: nil)
+        let first = UUID()
+        let second = UUID()
+        let handled = HandledLog()
+        responder.install(owner: first) { _, identifier in handled.items.append("first:\(identifier)") }
+        responder.install(owner: second) { _, identifier in handled.items.append("second:\(identifier)") }
+        responder.remove(owner: first)   // a late teardown of the replaced owner
+
+        #expect(responder.hasSessionHandler)
+        #expect(await responder.respond(to: Self.pushContent(), identifier: "apns-1") == .handledBySession)
+        #expect(handled.items == ["second:apns-1"])
+        #expect(spy.addedRequests.isEmpty, "the record answered while a session handler was installed")
+
+        responder.remove(owner: second)
+        #expect(!responder.hasSessionHandler)
+    }
+
+    @Test("an account's session end forgets only its own record")
+    func forgetClearsOnlyTheOwnRecord() {
+        let responder = Self.responder(SpyNotificationCenter())
+        responder.record(account: "acct-b", preferences: nil)
+        responder.forget(account: "acct-a")
+        #expect(responder.canRespond, "account A's teardown cleared account B's record")
+        responder.forget(account: "acct-b")
+        #expect(!responder.canRespond)
+    }
+
+    @Test("the spy center keeps every request added concurrently while it is read", .timeLimit(.minutes(1)))
+    func spyCenterIsSafeUnderConcurrentAdds() async {
+        // The scheduler's adds run on the global executor while a @MainActor
+        // test polls the pending set: the spy must not race them.
+        let spy = SpyNotificationCenter()
+        await withTaskGroup(of: Void.self) { group in
+            for index in 0..<2_000 {
+                group.addTask {
+                    try? await spy.addRequest(UNNotificationRequest(
+                        identifier: "cf.local.stress.\(index)", content: UNMutableNotificationContent(), trigger: nil
+                    ))
+                }
+            }
+            for _ in 0..<200 { _ = spy.pendingIdentifiers.count }
+        }
+        #expect(spy.pendingIdentifiers.count == 2_000)
+        #expect(spy.addedRequests.count == 2_000)
     }
 
     @Test("a tap routes and returns at once")
@@ -258,6 +358,11 @@ private final class GatedSchedulingCenter: NotificationSchedulingCenter, @unchec
     func pendingRequests() async -> [UNNotificationRequest] { added }
     func deliveredIdentifiers() async -> [String] { [] }
     func removeDeliveredRequests(withIdentifiers ids: [String]) {}
+}
+
+@MainActor
+private final class HandledLog {
+    var items: [String] = []
 }
 
 private final class CompletionFlag: @unchecked Sendable {

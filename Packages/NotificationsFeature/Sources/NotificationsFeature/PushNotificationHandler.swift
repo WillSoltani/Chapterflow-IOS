@@ -182,10 +182,10 @@ public extension PushNotificationHandler {
 ///
 /// **Wiring:**
 /// 1. `onNotificationTapped` — assigned by `AppModel.wirePushRouting()`.
-/// 2. `onNotificationSnoozed` — assigned by the session's local-notification
-///    owner while a session is active. It must finish only once its add has
-///    settled; until it is assigned a Snooze tap schedules nothing
-///    (``PushResponseDispatchOutcome/snoozeUnhandled``).
+/// 2. Snooze goes to ``NotificationSnoozeResponder/shared``: the active
+///    session's owner installs its handler there; with no session running (the
+///    tap launched the app in the background) the responder adds the copy
+///    itself, and with no account session on this device it schedules nothing.
 /// 3. `notificationCoordinator` — optional open/received analytics attribution;
 ///    not set in production.
 public final class PushRoutingBridge: @unchecked Sendable {
@@ -197,12 +197,6 @@ public final class PushRoutingBridge: @unchecked Sendable {
     /// action that opens a screen. Set from `AppModel`.
     @MainActor
     public var onNotificationTapped: ((URL) -> Void)?
-
-    /// Called on the main actor when the user picks Snooze. It adds the snoozed
-    /// copy (``LocalNotificationScheduler/snooze(_:originalIdentifier:prefs:)``)
-    /// and returns once that add has settled.
-    @MainActor
-    public var onNotificationSnoozed: (@MainActor @Sendable (UNNotificationResponse) async -> Void)?
 
     // MARK: - Coordinator (for analytics)
 
@@ -233,15 +227,12 @@ public final class PushRoutingBridge: @unchecked Sendable {
             let url = PushNotificationHandler.routingURL(userInfo: userInfo, actionIdentifier: action)
             await coord.didOpenNotification(type: pushType, action: action, url: url)
         }
-        var snooze: (@MainActor @Sendable () async -> Void)?
-        if let handler = onNotificationSnoozed {
-            snooze = { await handler(response) }
-        }
-        return await PushResponseDispatch.dispatch(
+        return await PushResponseDispatch.respond(
             actionIdentifier: action,
-            userInfo: userInfo,
+            content: response.notification.request.content,
+            requestIdentifier: response.notification.request.identifier,
             route: onNotificationTapped,
-            snooze: snooze
+            responder: .shared
         )
     }
 

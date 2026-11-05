@@ -41,4 +41,17 @@ struct NotificationEndpointTests {
         #expect(Endpoints.getNotifications(cursor: "").query.isEmpty)
         #expect(Endpoints.getNotifications(cursor: nil).query.isEmpty)
     }
+
+    @Test("the review reminder deck asks for every card with mode=all and nothing else")
+    func reviewReminderDeckAsksForTheWholeDeck() {
+        // me/reviews/route.ts:33-47: mode=all with no limit/cursor is the full
+        // card set with each dueAt; the default mode=due page holds only cards
+        // already due, so it can never name the next due date.
+        let endpoint = Endpoints.getAllReviewCards()
+
+        #expect(endpoint.method == .get)
+        #expect(endpoint.path == "/book/me/reviews")
+        #expect(endpoint.query == [URLQueryItem(name: "mode", value: "all")])
+        #expect(endpoint.requiresAuth)
+    }
 }

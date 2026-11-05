@@ -14,7 +14,7 @@ import XCTest
 final class NotificationsJourneyTests: JourneyTestCase {
 
     override var journeyLaunchEnvironment: [String: String] {
-        ["CF_STUB_NOTIFICATIONS_PAGED": "1"]
+        ["CF_STUB_NOTIFICATIONS_PAGED": "1", "CF_STUB_SETTINGS_WRITE_FAILS_ONCE": "1"]
     }
 
     // MARK: - Notification Settings read settings.notifications (CR1-05)
@@ -38,6 +38,43 @@ final class NotificationsJourneyTests: JourneyTestCase {
         let announcements = robot.preferenceSwitch("Announcement pushes off")
         robot.scrollUntilHittable(announcements, "the announcement pushes switch")
         XCTAssertTrue(announcements.exists)
+    }
+
+    // MARK: - A switch writes, and Retry re-sends what did not sync (CL-042, OD-14)
+
+    /// `CF_STUB_SETTINGS_WRITE_FAILS_ONCE=1` (set for this whole class; no other
+    /// journey here writes settings) answers the first `PATCH /book/me/settings`
+    /// with a 500 and every later one with the route's 200 carrying
+    /// `marketingPush: true`. Turning Announcement pushes on must show it on and
+    /// "not yet synced" with Retry; Retry must re-send it, and the server's
+    /// confirmation clears the notice. A switch whose setter did nothing stays
+    /// off; a Retry that did nothing leaves the notice and its button on screen.
+    func testAnnouncementSwitchWritesAndRetrySyncsIt() {
+        robot.waitForShell()
+        robot.openNotificationPreferences()
+
+        let off = robot.preferenceSwitch("Announcement pushes off")
+        robot.scrollUntilHittable(off, "the announcement pushes switch")
+        robot.flip(off, "the announcement pushes switch")
+        robot.waitUntil("the switch to read on", timeout: 30) {
+            self.robot.preferenceSwitch("Announcement pushes on").exists
+        }
+
+        let failed = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "Stub settings write failed."))
+            .firstMatch
+        robot.scrollUntilHittable(failed, "the not-yet-synced notice with the write's failure")
+        let retry = app.buttons["Retry syncing notification settings"]
+        robot.scrollUntilHittable(retry, "the Retry control")
+        robot.tap(retry, "Retry")
+
+        robot.waitUntil("the server's confirmation to clear the notice", timeout: 30) {
+            !retry.exists && !failed.exists
+        }
+        XCTAssertTrue(
+            robot.preferenceSwitch("Announcement pushes on").exists,
+            "the confirmed value must stay on"
+        )
     }
 
     // MARK: - The inbox reaches every row the server holds (CL-097)

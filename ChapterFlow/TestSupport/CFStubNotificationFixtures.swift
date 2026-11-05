@@ -1,5 +1,6 @@
 #if DEBUG
 import Foundation
+import os
 
 // swiftlint:disable line_length
 /// Deployed-shape bodies for the hermetic `/book/me/settings` and
@@ -33,6 +34,37 @@ nonisolated enum CFStubNotificationFixtures {
     static let settings = """
     {"settings":{"notifications":{"channels":{"push":true,"email":false},"readingReminderEnabled":true,"reminderTimeLocal":"20:00","reminderTimezone":"America/Toronto","streakReminderEnabled":true,"badgeCelebrationEnabled":true,"weeklyDigestEnabled":false,"quietHoursEnabled":true,"quietHoursStart":"22:00","quietHoursEnd":"08:00","marketingPush":false}},"updatedAt":"2026-01-01T00:00:00.000Z"}
     """
+
+    /// The answers that depend on the query or on the attempt, or `nil` for the
+    /// prefix table's answer:
+    /// - `GET /book/me/notifications` with a query: ``inbox(query:)``.
+    /// - `PATCH /book/me/settings` under `CF_STUB_SETTINGS_WRITE_FAILS_ONCE=1`: the
+    ///   first write is a deployed-shape 500 (`_lib/http.ts` `bookErr`), so the
+    ///   screen keeps the change "not yet synced" and offers Retry; every later
+    ///   write is the route's 200 (`me/settings/route.ts:171-174`) carrying
+    ///   `marketingPush: true`, the value the journey sends, so Retry confirms it.
+    static func scripted(path: String, method: String, query: String?) -> (Int, String)? {
+        if method == "GET", path == "/book/me/notifications", query != nil {
+            return (200, inbox(query: query))
+        }
+        guard method == "PATCH", path == "/book/me/settings",
+              ProcessInfo.processInfo.environment["CF_STUB_SETTINGS_WRITE_FAILS_ONCE"] == "1" else { return nil }
+        let attempt = settingsWrites.withLock { count -> Int in
+            count += 1
+            return count
+        }
+        return attempt == 1 ? (500, settingsWriteFailure) : (200, settingsAfterAnnouncementsOn)
+    }
+
+    private static let settingsWrites = OSAllocatedUnfairLock(initialState: 0)
+
+    private static let settingsWriteFailure = """
+    {"error":{"code":"internal_error","message":"Stub settings write failed.","requestId":"req-uitest-500"}}
+    """
+
+    private static let settingsAfterAnnouncementsOn = settings.replacingOccurrences(
+        of: #""marketingPush":false"#, with: #""marketingPush":true"#
+    )
 
     /// The inbox body for a request with this query string.
     static func inbox(query: String?) -> String {

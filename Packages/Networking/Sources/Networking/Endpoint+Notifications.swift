@@ -25,6 +25,23 @@ public extension Endpoints {
         return Endpoint(method: .get, path: "/book/me/notifications", query: query, requiresAuth: true)
     }
 
+    /// `GET /book/me/reviews?mode=all` — the whole review deck, each card with its
+    /// `dueAt`, for the device's review-due reminder (which needs the NEXT due
+    /// date; the default `mode=due` page holds only cards already due).
+    ///
+    /// Deployed `me/reviews/route.ts:33-47`: with no `limit`/`cursor` the route
+    /// answers `{"cards":[...]}`, the full unbounded set (`getAllCards`), each card
+    /// with `retrievability` added. A card is due when `dueAt <= now`
+    /// (`_lib/fsrs.ts:236-238`).
+    static func getAllReviewCards() -> Endpoint {
+        Endpoint(
+            method: .get,
+            path: "/book/me/reviews",
+            query: [URLQueryItem(name: "mode", value: "all")],
+            requiresAuth: true
+        )
+    }
+
     /// `POST /book/me/notifications/read-all` — marks all inbox notifications as read.
     static func postMarkAllNotificationsRead() -> Endpoint {
         Endpoint(method: .post, path: "/book/me/notifications/read-all", requiresAuth: true)
