@@ -62,6 +62,9 @@ struct NotificationSettingsModelTests {
         model.update { $0.quietHoursEnabled = true }
         await model.waitForPendingSave()
         #expect(model.quietHoursNotice == .init(start: "22:00", end: "08:00", serverSuppressesPushes: false))
+        #expect(model.quietHoursNotice?.footer == [
+            "Reminders this device schedules between 22:00 and 08:00 are moved to 08:00.",
+        ], "an unsynced window claimed server suppression")
 
         // Rejected by the server (production before W8): still device-only.
         repo.saveError = .invalidInput(
@@ -75,12 +78,48 @@ struct NotificationSettingsModelTests {
         await model.retry()
         if case .rejected = model.syncState {} else { Issue.record("expected a rejection, got \(model.syncState)") }
         #expect(model.quietHoursNotice?.serverSuppressesPushes == false)
+        #expect(model.quietHoursNotice?.footer.count == 1, "a rejected window claimed server suppression")
 
         // Confirmed by the server: now it may say pushes inside the window are not sent.
         repo.saveError = nil
         await model.retry()
         #expect(model.syncState == .synced)
         #expect(model.quietHoursNotice == .init(start: "22:00", end: "08:00", serverSuppressesPushes: true))
+        #expect(model.quietHoursNotice?.footer == [
+            "Reminders this device schedules between 22:00 and 08:00 are moved to 08:00.",
+            "ChapterFlow's server doesn't send pushes between 22:00 and 08:00.",
+        ])
+    }
+
+    @Test("a reminder answer given while the preferences are unknown is retained and sent after the next successful load")
+    func reminderAnswerSurvivesAFailedLoad() async throws {
+        let store = makeStore()
+        let (model, repo) = makeModel(prefs: .fixture(readingReminderEnabled: false), store: store)
+        repo.fetchError = .offline
+        await model.onAppear()
+        #expect(model.preferences == nil)
+
+        model.applyReadingReminderAnswer(reminderTimeLocal: "07:30", enabled: true)
+        #expect(repo.saveAttempts == 0, "a PATCH was sent while the server's values are unknown")
+        #expect(model.preferences == nil, "unknown preferences were shown")
+
+        // A later launch of the same account (a new model over the same store)
+        // loads the server's values, lays the answer over them and sends it.
+        repo.fetchError = nil
+        let relaunched = NotificationSettingsModel(
+            repository: repo, authorizer: MockNotificationAuthorizer(), pendingStore: store,
+            deviceTimeZone: { "America/Toronto" }
+        )
+        await relaunched.onAppear()
+        #expect(relaunched.preferences?.reminderTimeLocal == "07:30")
+        #expect(relaunched.preferences?.readingReminderEnabled == true)
+        await relaunched.waitForPendingSave()
+        let sent = try #require(repo.savedPatches.last, "the answer was dropped")
+        #expect(sent == NotificationPreferencesPatch(
+            readingReminderEnabled: true, reminderTimeLocal: "07:30", reminderTimezone: "America/Toronto"
+        ))
+        #expect(relaunched.syncState == .synced)
+        #expect(relaunched.confirmedPreferences?.reminderTimeLocal == "07:30")
     }
 
     @Test("update mutates preferences optimistically")

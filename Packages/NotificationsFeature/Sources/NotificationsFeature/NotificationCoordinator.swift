@@ -86,6 +86,10 @@ public actor NotificationCoordinator: CoordinatorGate {
 
     public static let shared = NotificationCoordinator()
 
+    /// The log of Snooze, which ``snoozeFireDate(from:cal:)`` times:
+    /// `NotificationSnoozeResponder` writes its diagnostics through it.
+    static let snoozeLog = AppLog(category: .notifications)
+
     /// Replaces the no-op analytics client on the shared coordinator.
     /// Call once at app startup, before any notifications can be scheduled.
     public nonisolated static func configure(analytics: any AnalyticsClient) {

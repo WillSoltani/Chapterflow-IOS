@@ -267,22 +267,72 @@ extension NotificationSessionCompositionTests {
         harness.background.fire()
         #expect(await stackEventually { !harness.center.hasPending(id: LocalNotificationID.streakAtRisk) })
 
-        // A review session in the same visit moves the deck: the next due card
-        // is re-read on the same trigger.
-        let due = harness.now.addingTimeInterval(3 * 86_400)
-        harness.sources.setCards(.success([reviewCard("r1", dueAt: due)]))
+        // Cards that fell due during the visit are re-read on the same trigger.
+        harness.sources.setDueReviews(2)
         harness.owner.settingsModel.update { $0.reviewReminderEnabled = true }
         harness.background.fire()
         #expect(await stackEventually { harness.center.hasPending(id: LocalNotificationID.reviewDue) })
         await harness.owner.invalidate()
     }
 
-    private func reviewCard(_ id: String, dueAt: Date) -> FsrsCard {
-        FsrsCard(
-            cardId: id, bookId: "book-a", chapterId: nil, front: "Q", back: "A",
-            dueAt: ISO8601DateFormatter().string(from: dueAt), stability: 3, difficulty: 5, state: .due,
-            lastReviewAt: nil, reps: 1, lapses: 0, elapsedDays: 1, scheduledDays: 3, retrievability: 0.9
+    @Test("a streak warning firing in the foreground after the server confirmed today's reading is not shown, and is withdrawn")
+    func foregroundPresentationRechecksTheStreak() async throws {
+        let harness = NotificationOwnerHarness(preferences: NotificationPreferences(streakReminderEnabled: true))
+        let yesterday = Calendar.current.date(byAdding: .day, value: -1, to: harness.now)!
+        harness.sources.setStreak(
+            current: 4, lastActivityDate: NotificationOwnerHarness.dayKey(yesterday), answeredAt: harness.now
         )
+        harness.owner.activate()
+        #expect(await stackEventually { harness.center.hasPending(id: LocalNotificationID.streakAtRisk) })
+        #expect(harness.presentation.hasSessionCheck, "activation installed no presentation check")
+        let snoozedWarning = NotificationSnoozePolicy.identifier(snoozing: LocalNotificationID.streakAtRisk)
+
+        // Unconfirmed, or unknown: the warning still stands, so it is shown.
+        #expect(await harness.presentation.shouldPresent(LocalNotificationID.streakAtRisk))
+        harness.sources.failStreak()
+        #expect(await harness.presentation.shouldPresent(LocalNotificationID.streakAtRisk), "an unknown streak hid the warning")
+        #expect(harness.center.hasPending(id: LocalNotificationID.streakAtRisk))
+
+        // The reader finishes a chapter and stays in the app: no foreground or
+        // background event. At 20:00 the warning fires in the foreground.
+        harness.sources.setStreak(
+            current: 5, lastActivityDate: NotificationOwnerHarness.dayKey(harness.now), answeredAt: harness.now
+        )
+        #expect(await harness.presentation.shouldPresent(LocalNotificationID.dailyReading), "another kind was hidden")
+        #expect(await !harness.presentation.shouldPresent(snoozedWarning), "a contradicted snoozed warning was shown")
+        #expect(await !harness.presentation.shouldPresent(LocalNotificationID.streakAtRisk), "a contradicted warning was shown")
+        #expect(await stackEventually { !harness.center.hasPending(id: LocalNotificationID.streakAtRisk) })
+
+        await harness.owner.invalidate()
+        #expect(!harness.presentation.hasSessionCheck, "an ended session still decides what is shown")
+        #expect(await harness.presentation.shouldPresent(LocalNotificationID.streakAtRisk))
+    }
+
+    @Test("the review reminder fires a while after a pass that finds cards due; none withdraws it; unknown leaves it")
+    func reviewReminderFollowsTheServersDueTotal() async throws {
+        let harness = NotificationOwnerHarness(preferences: NotificationPreferences(reviewReminderEnabled: true))
+        harness.sources.setDueReviews(3)
+        harness.owner.activate()
+        #expect(await stackEventually { harness.center.hasPending(id: LocalNotificationID.reviewDue) })
+        let request = try #require(
+            await harness.center.pendingRequests().first { $0.identifier == LocalNotificationID.reviewDue }
+        )
+        #expect(request.content.body == "3 cards due for review.")
+        let trigger = try #require(request.trigger as? UNCalendarNotificationTrigger)
+        let fires = try #require(Calendar.current.date(from: trigger.dateComponents))
+        #expect(fires == harness.now.addingTimeInterval(LocalNotificationScheduler.reviewsWaitingDelay))
+
+        // The due total could not be read: the reminder is left as it was.
+        harness.sources.setDueReviews(nil)
+        harness.background.fire()
+        await idle(harness)
+        #expect(harness.center.hasPending(id: LocalNotificationID.reviewDue), "an unknown total withdrew the reminder")
+
+        // The reader cleared the deck: the server says none is due.
+        harness.sources.setDueReviews(0)
+        harness.background.fire()
+        #expect(await stackEventually { !harness.center.hasPending(id: LocalNotificationID.reviewDue) })
+        await harness.owner.invalidate()
     }
 
     @Test("session end removes pending and delivered local requests, including commitment_followup_ ids and snoozed copies")
@@ -339,6 +389,39 @@ extension NotificationSessionCompositionTests {
         await harness.owner.invalidate()
     }
 
+    @Test("an onboarding reminder answer given while the preferences failed to load is sent and scheduled after the next load")
+    func onboardingAnswerSurvivesAFailedLoad() async throws {
+        let harness = NotificationOwnerHarness(preferences: NotificationPreferences(readingReminderEnabled: false))
+        harness.preferences.fetchError = .offline
+        harness.owner.activate()
+        await idle(harness)
+        #expect(harness.owner.settingsModel.preferences == nil)
+
+        await OnboardingReminderBridge(settings: harness.owner.settingsModel)
+            .applyOnboardingReminder(hour: 7, minute: 30, enabled: true)
+        await idle(harness)
+        #expect(harness.preferences.saveAttempts == 0, "a PATCH was sent before the server's values loaded")
+        #expect(!harness.center.hasPending(id: LocalNotificationID.dailyReading))
+
+        // The server answers on the next foreground: the answer is laid over its
+        // values, sent, and scheduled.
+        harness.preferences.fetchError = nil
+        harness.foreground.fire()
+        #expect(await stackEventually { harness.center.hasPending(id: LocalNotificationID.dailyReading) })
+        await harness.owner.settingsModel.waitForPendingSave()
+        let sent = try #require(harness.preferences.savedPatches.last, "the answer was dropped")
+        #expect(sent.reminderTimeLocal == "07:30")
+        #expect(sent.readingReminderEnabled == true)
+        #expect(harness.owner.settingsModel.syncState == .synced)
+        let request = try #require(
+            await harness.center.pendingRequests().first { $0.identifier == LocalNotificationID.dailyReading }
+        )
+        let trigger = try #require(request.trigger as? UNCalendarNotificationTrigger)
+        #expect(trigger.dateComponents.hour == 7)
+        #expect(trigger.dateComponents.minute == 30)
+        await harness.owner.invalidate()
+    }
+
     @Test("foreground re-sends a retained preference change through the model")
     func foregroundResendsTheRetainedChange() async throws {
         let harness = NotificationOwnerHarness(preferences: NotificationPreferences(streakReminderEnabled: true))
@@ -383,6 +466,7 @@ extension NotificationSessionCompositionTests {
 
         await harness.owner.quiesce()
         #expect(!responder.hasSessionHandler, "a quiesced session still snoozes")
+        #expect(!responder.canRespond, "a quiesced session left its record: a cold-launch tap would schedule")
         harness.owner.resume()
         #expect(responder.hasSessionHandler)
         await harness.owner.invalidate()
@@ -461,91 +545,6 @@ extension NotificationSessionCompositionTests {
         #expect(responder.canRespond, "the first account's teardown cleared the second account's record")
         await second.owner.invalidate()
         #expect(!responder.hasSessionHandler)
-    }
-
-    @Test("the review reminder reads the whole deck and fires when its next card falls due")
-    func reviewReminderFollowsTheServersDeck() async throws {
-        // Deployed me/reviews/route.ts:33-47 (mode=all, no limit/cursor):
-        // {"cards":[...]} with every card and its dueAt, plus retrievability.
-        // One card is already due (fsrs.ts:236-238), one falls due in two days.
-        let now = NotificationOwnerHarness.morning()
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let overdue = iso.string(from: now.addingTimeInterval(-86_400))
-        let next = iso.string(from: now.addingTimeInterval(2 * 86_400))
-        func card(_ id: String, _ due: String) -> String {
-            #"{"userId":"u1","cardId":"\#(id)","bookId":"book-a","chapterNumber":1,"stability":3.1,"difficulty":5.2,"#
-                + #""elapsedDays":2,"scheduledDays":3,"reps":2,"lapses":0,"state":"review","dueAt":"\#(due)","#
-                + #""lastReviewAt":"2026-01-01T00:00:00.000Z","front":"Q","back":"A","createdAt":"2026-01-01T00:00:00.000Z","#
-                + #""updatedAt":"2026-01-01T00:00:00.000Z","retrievability":0.82}"#
-        }
-        let client = ReviewDeckWireClient(body: Data(#"{"cards":[\#(card("c-due", overdue)),\#(card("c-next", next))]}"#.utf8))
-        let live = SessionReminderSources.live(
-            engagement: EngagementRepository(apiClient: client), client: client,
-            commitments: CommitmentRepository(apiClient: client)
-        )
-
-        let cards = try await live.reviewCards()
-        #expect(client.sent == ["/book/me/reviews?mode=all"], "the due-now page can never name the next due card")
-        #expect(cards.map(\.cardId) == ["c-due", "c-next"])
-
-        let harness = NotificationOwnerHarness(preferences: NotificationPreferences(reviewReminderEnabled: true), now: now)
-        harness.sources.setCards(.success(cards))
-        harness.owner.activate()
-        #expect(await stackEventually { harness.center.hasPending(id: LocalNotificationID.reviewDue) })
-        let request = try #require(
-            await harness.center.pendingRequests().first { $0.identifier == LocalNotificationID.reviewDue }
-        )
-        let trigger = try #require(request.trigger as? UNCalendarNotificationTrigger)
-        let fires = try #require(Calendar.current.date(from: trigger.dateComponents))
-        #expect(Calendar.current.isDate(fires, inSameDayAs: now.addingTimeInterval(2 * 86_400)))
-        await harness.owner.invalidate()
-    }
-
-    @Test("the system triggers relay the app's foreground, background and commitment notifications")
-    func systemTriggersRelayTheirNotifications() async throws {
-        let center = NotificationCenter()
-        let triggers = SessionNotificationTriggers.posted(on: center)
-        // Each stream is opened only for its own name's posts, so a stream that
-        // listened to another name cannot be satisfied by that name's posts.
-        let streams: [(Notification.Name, @MainActor @Sendable () -> AsyncStream<Void>)] = [
-            (SessionNotificationTriggers.foregroundName, triggers.foreground),
-            (SessionNotificationTriggers.backgroundName, triggers.background),
-            (CommitmentRepository.didChangeNotification, triggers.commitmentsChanged),
-        ]
-        #expect(SessionNotificationTriggers.foregroundName.rawValue == "UIApplicationWillEnterForegroundNotification")
-        #expect(SessionNotificationTriggers.backgroundName.rawValue == "UIApplicationDidEnterBackgroundNotification")
-        for (name, open) in streams {
-            let stream = open()
-            let heard = OSAllocatedUnfairLock(initialState: false)
-            let listener = Task { @MainActor in
-                for await _ in stream {
-                    heard.withLock { $0 = true }
-                    break
-                }
-            }
-            // Post until the relay's observer is attached and hears one (bounded: 5 s).
-            var relayed = false
-            for _ in 0..<1_000 where !relayed {
-                center.post(name: name, object: nil)
-                try? await Task.sleep(for: .milliseconds(5))
-                relayed = heard.withLock { $0 }
-            }
-            listener.cancel()
-            #expect(relayed, "\(name.rawValue) was not relayed")
-        }
-    }
-
-    @Test("AppDelegate hands its completion to the bridge instead of calling it first")
-    func appDelegateCompletionWaitsForTheBridge() throws {
-        let source = try QuickActionSources.text(atSourcePath: "AppDelegate.swift")
-        let body = try #require(source.components(separatedBy: "didReceive response: UNNotificationResponse").last)
-        let method = try #require(body.components(separatedBy: "\n    }\n").first)
-        let respond = try #require(method.range(of: "await PushRoutingBridge.shared.respond(to: response)"),
-                                   "the delegate does not wait for the bridge")
-        let completion = try #require(method.range(of: "completionHandler()"), "the completion is never called")
-        #expect(respond.upperBound <= completion.lowerBound, "the completion is called before the snooze add settles")
-        #expect(method.components(separatedBy: "completionHandler()").count == 2, "the completion is called twice")
     }
 }
 

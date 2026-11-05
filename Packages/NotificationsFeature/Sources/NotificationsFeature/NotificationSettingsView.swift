@@ -324,10 +324,7 @@ public struct NotificationSettingsView: View {
         } footer: {
             if let notice = model.quietHoursNotice {
                 VStack(alignment: .leading, spacing: .cfSpacing4) {
-                    Text("Reminders this device schedules between \(notice.start) and \(notice.end) are moved to \(notice.end).")
-                    if notice.serverSuppressesPushes {
-                        Text("ChapterFlow's server doesn't send pushes between \(notice.start) and \(notice.end).")
-                    }
+                    ForEach(notice.footer, id: \.self) { Text($0) }
                 }
                 .font(.cf(.caption))
                 .foregroundStyle(Color.cfSecondaryLabel)
@@ -335,17 +332,17 @@ public struct NotificationSettingsView: View {
         }
     }
 
-    // MARK: - Celebration emails (badgeCelebrationEnabled)
+    // MARK: - Celebration emails (badgeCelebrationEnabled + achievementAlertsEnabled)
 
     private func alertsSection(_ prefs: NotificationPreferences) -> some View {
         Section {
             Toggle(isOn: Binding(
-                get: { prefs.badgeCelebrationEnabled },
-                set: { val in model.update { $0.badgeCelebrationEnabled = val } }
+                get: { prefs.celebrationEmailsEnabled },
+                set: { val in model.update { $0.celebrationEmailsEnabled = val } }
             )) {
                 Label("Celebration Emails", systemImage: "star.fill")
             }
-            .accessibilityLabel("Celebration emails \(prefs.badgeCelebrationEnabled ? "on" : "off")")
+            .accessibilityLabel("Celebration emails \(prefs.celebrationEmailsEnabled ? "on" : "off")")
         } header: {
             Text("Achievements")
         } footer: {

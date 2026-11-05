@@ -98,13 +98,19 @@ public final class AppDelegate: NSObject, UIApplicationDelegate, @unchecked Send
 extension AppDelegate: @preconcurrency UNUserNotificationCenterDelegate {
 
     /// Called when a notification arrives while the app is in the foreground.
-    /// We always show the alert+badge+sound so the user sees the message.
+    /// It is shown (banner, badge, sound) unless the active session's owner says
+    /// its claim no longer holds (`NotificationPresentationGate`): a streak
+    /// warning after the server confirmed a reading today is not shown.
     public func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .badge, .sound])
+        let identifier = notification.request.identifier
+        Task { @MainActor in
+            let show = await NotificationPresentationGate.shared.shouldPresent(identifier)
+            completionHandler(show ? [.banner, .badge, .sound] : [])
+        }
     }
 
     /// Called when the user taps a notification banner or an inline action button.

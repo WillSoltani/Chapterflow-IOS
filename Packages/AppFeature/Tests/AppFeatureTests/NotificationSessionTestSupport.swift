@@ -181,7 +181,7 @@ actor SessionBadgeRecorder: NotificationBadgeSink {
 final class ScriptedReminderSources: Sendable {
     private struct State {
         var streak: Result<EngagementRead<StreakState>, AppError> = .failure(.offline)
-        var cards: Result<[FsrsCard], AppError> = .success([])
+        var dueReviews: Int? = 0
         var commitments: Result<[Commitment], AppError> = .success([])
     }
     private let state = OSAllocatedUnfairLock(initialState: State())
@@ -206,12 +206,13 @@ final class ScriptedReminderSources: Sendable {
         state.withLock { $0.streak = .success(EngagementRead(value: value, fetchedAt: storedAt, isFromCache: true)) }
     }
     func setCommitments(_ value: Result<[Commitment], AppError>) { state.withLock { $0.commitments = value } }
-    func setCards(_ value: Result<[FsrsCard], AppError>) { state.withLock { $0.cards = value } }
+    /// The server's due-now total; `nil`: the read failed.
+    func setDueReviews(_ value: Int?) { state.withLock { $0.dueReviews = value } }
 
     var sources: SessionReminderSources {
         SessionReminderSources(
             streak: { [state] in try state.withLock { $0.streak }.get() },
-            reviewCards: { [state] in try state.withLock { $0.cards }.get() },
+            dueReviews: { [state] in state.withLock { $0.dueReviews } },
             commitments: { [state] in try state.withLock { $0.commitments }.get() }
         )
     }
@@ -225,6 +226,7 @@ struct NotificationOwnerHarness {
     let center: SpyNotificationCenter
     let badge: SessionBadgeRecorder
     let snooze: NotificationSnoozeResponder
+    let presentation: NotificationPresentationGate
     let devices: RecordingDeviceRegistrationRepository
     let foreground: ManualTrigger
     let background: ManualTrigger
@@ -250,6 +252,7 @@ struct NotificationOwnerHarness {
         let background = ManualTrigger()
         let commitmentsChanged = ManualTrigger()
         let snooze = snooze ?? makeTestSnoozeResponder(center: center, now: now)
+        let presentation = NotificationPresentationGate()
         let devices = RecordingDeviceRegistrationRepository()
         let preferences = FakeNotificationPreferencesRepository(preferences: prefs)
         let inbox = FakeNotificationInboxRepository(unreadCount: 0)
@@ -257,6 +260,7 @@ struct NotificationOwnerHarness {
         self.center = center
         self.badge = badge
         self.snooze = snooze
+        self.presentation = presentation
         self.devices = devices
         self.foreground = foreground
         self.background = background
@@ -290,7 +294,8 @@ struct NotificationOwnerHarness {
                     background: { background.stream() },
                     commitmentsChanged: { commitmentsChanged.stream() }
                 ),
-                snooze: snooze
+                snooze: snooze,
+                presentation: presentation
             ),
             account: "owner-\(suite)"
         )
@@ -341,21 +346,178 @@ struct NotificationOwnerHarness {
 
 // MARK: - The live sources' wire
 
-/// Answers `GET /book/me/reviews` with raw bytes and records each request's
-/// path and query, so a test sees which deck the live source asks for.
-final class ReviewDeckWireClient: APIClientProtocol, Sendable {
-    private let body: Data
+/// Answers the deployed engagement routes the live reminder sources read, with
+/// `DeployedEngagementWire` bodies, and records each request's `path?query`, so a
+/// test sees whether a read reached the server or was served from a cache.
+final class RecordingEngagementClient: APIClientProtocol, Sendable {
+    private let streak: Data
+    private let dueCards: Int
     private let requests = OSAllocatedUnfairLock(initialState: [String]())
 
-    init(body: Data) { self.body = body }
+    init(streak: Data, dueCards: Int) {
+        self.streak = streak
+        self.dueCards = dueCards
+    }
 
     /// `path?query` of every request, in order.
     var sent: [String] { requests.withLock { $0 } }
 
+    func count(_ request: String) -> Int { sent.filter { $0 == request }.count }
+
     func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
         let query = endpoint.query.map { "\($0.name)=\($0.value ?? "")" }.joined(separator: "&")
         requests.withLock { $0.append(endpoint.path + (query.isEmpty ? "" : "?" + query)) }
-        guard endpoint.path == "/book/me/reviews" else { throw AppError.notFound }
-        return try JSONCoding.decoder.decode(T.self, from: body)
+        switch endpoint.path {
+        case "/book/me/streak": return try JSONCoding.decoder.decode(T.self, from: streak)
+        case "/book/me/reviews": return try JSONCoding.decoder.decode(T.self, from: DeployedEngagementWire.reviewStats(dueCards: dueCards))
+        default: throw AppError.notFound
+        }
+    }
+}
+
+// MARK: - Live sources, system triggers and the UIKit-only hops (composition tests, continued)
+
+extension NotificationSessionCompositionTests {
+
+    @Test("a session whose preferences never loaded still answers a cold-launch Snooze, moving nothing")
+    func coldLaunchSnoozeWithUnknownPreferences() async throws {
+        let defaults = try #require(UserDefaults(suiteName: "cf-notify-snooze-\(UUID().uuidString)"))
+        let center = SpyNotificationCenter()
+        let harness = NotificationOwnerHarness(
+            preferences: NotificationPreferences(quietHoursEnabled: true, quietHoursStart: "19:00", quietHoursEnd: "21:30"),
+            snooze: makeTestSnoozeResponder(center: center, defaults: defaults)
+        )
+        harness.preferences.fetchError = .offline
+        harness.owner.activate()
+        await harness.owner.waitUntilIdle()
+        #expect(harness.owner.settingsModel.preferences == nil)
+
+        // The process ends with the session live; the tap relaunches it in the
+        // background with no session running.
+        let relaunched = makeTestSnoozeResponder(center: center, defaults: defaults)
+        #expect(relaunched.canRespond, "a live session whose preferences are unknown left no record: the tap is dropped")
+        let outcome = await PushResponseDispatch.respond(
+            actionIdentifier: PushActionIdentifier.snooze, content: UNMutableNotificationContent(),
+            requestIdentifier: "apns-10", route: nil, responder: relaunched
+        )
+        #expect(outcome == .snoozed)
+        let copy = try #require(center.addedRequests.first { $0.identifier == "cf.local.snooze.apns-10" })
+        let trigger = try #require(copy.trigger as? UNCalendarNotificationTrigger)
+        let fires = try #require(Calendar.current.date(from: trigger.dateComponents))
+        // Unknown quiet hours move nothing: the policy's own time (20:00 at 10:00),
+        // not the end of a window the device never learned.
+        #expect(fires == NotificationCoordinator.snoozeFireDate(from: harness.now))
+        await harness.owner.invalidate()
+    }
+
+    @Test("each pass re-reads the streak and the due total from the server, never the repository's cache")
+    func liveSourcesBypassTheEngagementCache() async throws {
+        // Deployed me/streak/route.ts:29-43 and me/reviews/route.ts:27-31
+        // (`DeployedEngagementWire`): today's reading is confirmed, 3 cards due.
+        let today = NotificationOwnerHarness.dayKey(Date())
+        let client = RecordingEngagementClient(
+            streak: DeployedEngagementWire.streak(current: 4, lastActiveDate: today), dueCards: 3
+        )
+        let engagement = EngagementRepository(apiClient: client)
+        // The streak screen and the dashboard read first and fill the cache.
+        _ = try await engagement.readStreak()
+        _ = await engagement.fetchDueReviewTotal()
+        #expect(client.sent == ["/book/me/streak", "/book/me/reviews?mode=stats"])
+
+        let live = SessionReminderSources.live(engagement: engagement, commitments: CommitmentRepository(apiClient: client))
+        let streak = try await live.streak()
+        let due = await live.dueReviews()
+
+        #expect(client.count("/book/me/streak") == 2, "the pass took the streak from the cache")
+        #expect(!streak.isFromCache)
+        #expect(ConfirmedStreak(streak, now: Date())?.readToday == true, "a cached read can never confirm a reading")
+        #expect(client.count("/book/me/reviews?mode=stats") == 2, "the pass took the due total from the cache")
+        #expect(due == 3)
+    }
+
+    @Test("the system triggers relay the app's foreground, background and commitment notifications")
+    func systemTriggersRelayTheirNotifications() async throws {
+        let center = NotificationCenter()
+        let triggers = SessionNotificationTriggers.posted(on: center)
+        // Each stream is opened only for its own name's posts, so a stream that
+        // listened to another name cannot be satisfied by that name's posts.
+        let streams: [(Notification.Name, @MainActor @Sendable () -> AsyncStream<Void>)] = [
+            (SessionNotificationTriggers.foregroundName, triggers.foreground),
+            (SessionNotificationTriggers.backgroundName, triggers.background),
+            (CommitmentRepository.didChangeNotification, triggers.commitmentsChanged),
+        ]
+        #expect(SessionNotificationTriggers.foregroundName.rawValue == "UIApplicationWillEnterForegroundNotification")
+        #expect(SessionNotificationTriggers.backgroundName.rawValue == "UIApplicationDidEnterBackgroundNotification")
+        for (name, open) in streams {
+            let stream = open()
+            let heard = OSAllocatedUnfairLock(initialState: false)
+            let listener = Task { @MainActor in
+                for await _ in stream {
+                    heard.withLock { $0 = true }
+                    break
+                }
+            }
+            // Post until the relay's observer is attached and hears one (bounded: 5 s).
+            var relayed = false
+            for _ in 0..<1_000 where !relayed {
+                center.post(name: name, object: nil)
+                try? await Task.sleep(for: .milliseconds(5))
+                relayed = heard.withLock { $0 }
+            }
+            listener.cancel()
+            #expect(relayed, "\(name.rawValue) was not relayed")
+        }
+    }
+
+    @Test("AppDelegate hands its completion to the bridge instead of calling it first")
+    func appDelegateCompletionWaitsForTheBridge() throws {
+        let source = try QuickActionSources.text(atSourcePath: "AppDelegate.swift")
+        let body = try #require(source.components(separatedBy: "didReceive response: UNNotificationResponse").last)
+        let method = try #require(body.components(separatedBy: "\n    }\n").first)
+        let respond = try #require(method.range(of: "await PushRoutingBridge.shared.respond(to: response)"),
+                                   "the delegate does not wait for the bridge")
+        let completion = try #require(method.range(of: "completionHandler()"), "the completion is never called")
+        #expect(respond.upperBound <= completion.lowerBound, "the completion is called before the snooze add settles")
+        #expect(method.components(separatedBy: "completionHandler()").count == 2, "the completion is called twice")
+    }
+
+    @Test("AppDelegate asks the presentation gate before showing a foreground notification")
+    func appDelegateWillPresentAsksTheGate() throws {
+        let source = try QuickActionSources.text(atSourcePath: "AppDelegate.swift")
+        let body = try #require(source.components(separatedBy: "willPresent notification: UNNotification").last)
+        let method = try #require(body.components(separatedBy: "\n    }\n").first)
+        let ask = try #require(method.range(of: "await NotificationPresentationGate.shared.shouldPresent(identifier)"),
+                               "the delegate shows every notification without asking")
+        let completion = try #require(method.range(of: "completionHandler(show ? [.banner, .badge, .sound] : [])"))
+        #expect(ask.upperBound <= completion.lowerBound)
+        #expect(method.components(separatedBy: "completionHandler(").count == 2, "the completion is called twice")
+    }
+
+    /// The UIKit-only hops of Snooze and foreground presentation, which host
+    /// tests cannot run: the bridge hands Snooze to the device's shared
+    /// responder, and the iOS environment installs the session on that same
+    /// shared responder and on the gate AppDelegate asks.
+    @Test("the bridge and the iOS session environment use the same shared Snooze responder and presentation gate")
+    func uikitHopsShareTheDeviceResponders() throws {
+        let bridge = try QuickActionSources.text(
+            atRepositoryPath: "Packages/NotificationsFeature/Sources/NotificationsFeature/PushNotificationHandler.swift"
+        )
+        let handle = try #require(bridge.components(separatedBy: "private func handle(_ response: UNNotificationResponse)").last)
+        let dispatch = try #require(handle.components(separatedBy: "\n    }\n").first)
+        #expect(dispatch.contains("await PushResponseDispatch.respond("), "the bridge does not dispatch through the responder")
+        #expect(dispatch.contains("responder: .shared"), "the bridge does not hand Snooze to the shared responder")
+
+        let environment = try QuickActionSources.text(atSourcePath: "SessionNotifications.swift")
+        let live = try #require(environment.components(separatedBy: "static var live: SessionNotificationEnvironment").last)
+        let iOS = try #require(live.components(separatedBy: "#else").first)
+        #expect(iOS.contains("#if os(iOS)"))
+        #expect(iOS.contains("snooze: .shared"), "the iOS session installs Snooze on a responder the bridge never asks")
+        #expect(iOS.contains("presentation: .shared"), "the iOS session installs on a gate AppDelegate never asks")
+    }
+
+    @Test("the content extension draws the push's own userInfo")
+    func contentExtensionPassesThePushUserInfo() throws {
+        let source = try QuickActionSources.text(atRepositoryPath: "NotificationContent/NotificationViewController.swift")
+        #expect(source.contains("userInfo: content.userInfo"), "the extension draws something other than the push it got")
     }
 }

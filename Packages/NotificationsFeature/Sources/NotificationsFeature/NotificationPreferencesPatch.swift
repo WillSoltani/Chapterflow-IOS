@@ -23,6 +23,7 @@ public struct NotificationPreferencesPatch: Codable, Sendable, Equatable {
     public var streakReminderEnabled: Bool?
     public var weeklyDigestEnabled: Bool?
     public var badgeCelebrationEnabled: Bool?
+    public var achievementAlertsEnabled: Bool?
     public var quietHoursEnabled: Bool?
     public var quietHoursStart: String?
     public var quietHoursEnd: String?
@@ -37,6 +38,7 @@ public struct NotificationPreferencesPatch: Codable, Sendable, Equatable {
         streakReminderEnabled: Bool? = nil,
         weeklyDigestEnabled: Bool? = nil,
         badgeCelebrationEnabled: Bool? = nil,
+        achievementAlertsEnabled: Bool? = nil,
         quietHoursEnabled: Bool? = nil,
         quietHoursStart: String? = nil,
         quietHoursEnd: String? = nil,
@@ -50,6 +52,7 @@ public struct NotificationPreferencesPatch: Codable, Sendable, Equatable {
         self.streakReminderEnabled = streakReminderEnabled
         self.weeklyDigestEnabled = weeklyDigestEnabled
         self.badgeCelebrationEnabled = badgeCelebrationEnabled
+        self.achievementAlertsEnabled = achievementAlertsEnabled
         self.quietHoursEnabled = quietHoursEnabled
         self.quietHoursStart = quietHoursStart
         self.quietHoursEnd = quietHoursEnd
@@ -85,6 +88,9 @@ public struct NotificationPreferencesPatch: Codable, Sendable, Equatable {
         if old.badgeCelebrationEnabled != new.badgeCelebrationEnabled {
             patch.badgeCelebrationEnabled = new.badgeCelebrationEnabled
         }
+        if old.achievementAlertsEnabled != new.achievementAlertsEnabled {
+            patch.achievementAlertsEnabled = new.achievementAlertsEnabled
+        }
         if old.quietHoursEnabled != new.quietHoursEnabled { patch.quietHoursEnabled = new.quietHoursEnabled }
         if old.quietHoursStart != new.quietHoursStart { patch.quietHoursStart = new.quietHoursStart }
         if old.quietHoursEnd != new.quietHoursEnd { patch.quietHoursEnd = new.quietHoursEnd }
@@ -112,6 +118,7 @@ public struct NotificationPreferencesPatch: Codable, Sendable, Equatable {
             streakReminderEnabled: newer.streakReminderEnabled ?? streakReminderEnabled,
             weeklyDigestEnabled: newer.weeklyDigestEnabled ?? weeklyDigestEnabled,
             badgeCelebrationEnabled: newer.badgeCelebrationEnabled ?? badgeCelebrationEnabled,
+            achievementAlertsEnabled: newer.achievementAlertsEnabled ?? achievementAlertsEnabled,
             quietHoursEnabled: newer.quietHoursEnabled ?? quietHoursEnabled,
             quietHoursStart: newer.quietHoursStart ?? quietHoursStart,
             quietHoursEnd: newer.quietHoursEnd ?? quietHoursEnd,
@@ -130,6 +137,7 @@ public struct NotificationPreferencesPatch: Codable, Sendable, Equatable {
         if let streakReminderEnabled { result.streakReminderEnabled = streakReminderEnabled }
         if let weeklyDigestEnabled { result.weeklyDigestEnabled = weeklyDigestEnabled }
         if let badgeCelebrationEnabled { result.badgeCelebrationEnabled = badgeCelebrationEnabled }
+        if let achievementAlertsEnabled { result.achievementAlertsEnabled = achievementAlertsEnabled }
         if let quietHoursEnabled { result.quietHoursEnabled = quietHoursEnabled }
         if let quietHoursStart { result.quietHoursStart = quietHoursStart }
         if let quietHoursEnd { result.quietHoursEnd = quietHoursEnd }
@@ -161,6 +169,7 @@ public struct NotificationPreferencesPatch: Codable, Sendable, Equatable {
             streakReminderEnabled: keep(streakReminderEnabled, sent.streakReminderEnabled),
             weeklyDigestEnabled: keep(weeklyDigestEnabled, sent.weeklyDigestEnabled),
             badgeCelebrationEnabled: keep(badgeCelebrationEnabled, sent.badgeCelebrationEnabled),
+            achievementAlertsEnabled: keep(achievementAlertsEnabled, sent.achievementAlertsEnabled),
             quietHoursEnabled: keep(quietHoursEnabled, sent.quietHoursEnabled),
             quietHoursStart: keep(quietHoursStart, sent.quietHoursStart),
             quietHoursEnd: keep(quietHoursEnd, sent.quietHoursEnd),
@@ -192,6 +201,7 @@ struct NotificationSettingsUpdate: Encodable, Sendable {
         case streakReminderEnabled
         case weeklyDigestEnabled
         case badgeCelebrationEnabled
+        case achievementAlertsEnabled
         case quietHoursEnabled
         case quietHoursStart
         case quietHoursEnd
@@ -217,6 +227,7 @@ struct NotificationSettingsUpdate: Encodable, Sendable {
         try body.encodeIfPresent(patch.streakReminderEnabled, forKey: .streakReminderEnabled)
         try body.encodeIfPresent(patch.weeklyDigestEnabled, forKey: .weeklyDigestEnabled)
         try body.encodeIfPresent(patch.badgeCelebrationEnabled, forKey: .badgeCelebrationEnabled)
+        try body.encodeIfPresent(patch.achievementAlertsEnabled, forKey: .achievementAlertsEnabled)
         try body.encodeIfPresent(patch.quietHoursEnabled, forKey: .quietHoursEnabled)
         try body.encodeIfPresent(patch.quietHoursStart, forKey: .quietHoursStart)
         try body.encodeIfPresent(patch.quietHoursEnd, forKey: .quietHoursEnd)

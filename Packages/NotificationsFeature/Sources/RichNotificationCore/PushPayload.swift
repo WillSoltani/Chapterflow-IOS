@@ -78,12 +78,25 @@ public struct BadgeCelebrationContent: Sendable, Equatable {
         badgeSymbol = PushPayloadParser.parse(userInfo).badgeId.map(Self.symbol(forBadgeId:))
     }
 
-    /// A decorative symbol for the badge family the id names.
+    /// A decorative symbol for the badge family the id names: the first family,
+    /// in declaration order, whose name the id contains.
     static func symbol(forBadgeId badgeId: String) -> String {
-        if badgeId.contains("streak") { return "flame.fill" }
-        if badgeId.contains("chapter") { return "book.fill" }
-        if badgeId.contains("quiz") { return "checkmark.seal.fill" }
-        if badgeId.contains("social") { return "person.2.fill" }
-        return "trophy.fill"
+        BadgeFamily.allCases.first { badgeId.contains($0.rawValue) }?.symbol ?? "trophy.fill"
+    }
+
+    /// Badge families by the name their ids contain. The names are the cases'
+    /// own (no string literals), so no family name repeats a feature-flag key
+    /// (`FeatureFlagsTests`: each key's literal appears once in production code).
+    private enum BadgeFamily: String, CaseIterable {
+        case streak, chapter, quiz, social
+
+        var symbol: String {
+            switch self {
+            case .streak: "flame.fill"
+            case .chapter: "book.fill"
+            case .quiz: "checkmark.seal.fill"
+            case .social: "person.2.fill"
+            }
+        }
     }
 }

@@ -29,11 +29,18 @@ import UIKit
 /// confirmed save, the onboarding reminder answer that `OnboardingReminderBridge`
 /// writes into the same model); and when a commitment changes. The background
 /// pass is how a reading or a review session done in this visit reaches the
-/// reminders before the app is suspended: it re-reads the streak and the deck,
-/// so tonight's streak warning is withdrawn once the server confirms today's
-/// reading, without waiting for the next foreground. Each pass derives every
-/// kind from the current inputs, so after it the pending `cf.local.*` requests
-/// are what `LocalNotificationScheduler` derives from them.
+/// reminders before the app is suspended: it re-reads the streak and the due
+/// total, so tonight's streak warning is withdrawn once the server confirms
+/// today's reading, without waiting for the next foreground. Each pass derives
+/// every kind from the current inputs, so after it the pending `cf.local.*`
+/// requests are what `LocalNotificationScheduler` derives from them.
+///
+/// **While the app stays in the foreground.** A local request that fires then
+/// reaches `AppDelegate.userNotificationCenter(_:willPresent:)`, which asks
+/// ``NotificationPresentationGate`` first. For the streak warning (and its
+/// snoozed copy) this owner re-reads the streak from the server: when the server
+/// confirms a reading today, the warning is not shown and a pass withdraws it
+/// (``shouldPresent(_:)``). An unknown streak leaves the warning as scheduled.
 ///
 /// **What it reads.** Preferences: the model's presented values (server-confirmed
 /// with this device's retained change laid over them; `nil` while unknown, and
@@ -41,9 +48,12 @@ import UIKit
 /// the source `StreakModel` reads (W0-ENGAGE02), accepted only when the server
 /// answered it today, so `readToday` and `confirmedStreak` are the server's
 /// (V0-08), re-read from the server on every pass (a cached answer is not a
-/// confirmation). Review cards: the whole deck with each card's `dueAt`
-/// (`GET /book/me/reviews?mode=all`), since a reminder is about the NEXT due
-/// card and the default due-now page holds none in the future. Active commitments:
+/// confirmation). Reviews: the server's total of cards due now
+/// (`GET /book/me/reviews?mode=stats` through the same repository, re-read on
+/// every pass); the reminder fires a while after the pass that found cards
+/// waiting (`LocalNotificationScheduler.reviewsWaitingDelay`). No deployed
+/// producer this package may call names a card's FUTURE due date (the
+/// `?mode=all` deck needs a new producer, an owner question). Active commitments:
 /// `GET /book/me/commitments`. A source that failed leaves its kind's request
 /// untouched: neither cancelled nor scheduled from a guess (invariant 15).
 /// Without notification permission the scheduler adds nothing.
@@ -80,6 +90,8 @@ final class SessionNotifications {
     /// The account's storage namespace: the key of its Snooze record.
     private let account: String
     private let ownerID = UUID()
+    /// The foreground-presentation hook this owner installs while active.
+    private let presentation: NotificationPresentationGate
 
     private var isActive = false
     private var generation = 0
@@ -105,6 +117,7 @@ final class SessionNotifications {
         self.inboxModel = inboxModel
         self.sources = sources
         self.environment = environment
+        presentation = environment.presentation
         // No gate: see "The process-global ledger and cap" above.
         scheduler = LocalNotificationScheduler(
             center: environment.center,
@@ -154,6 +167,27 @@ final class SessionNotifications {
         await scheduler.snooze(content, originalIdentifier: originalIdentifier, prefs: settingsModel.preferences)
     }
 
+    // MARK: - Foreground presentation
+
+    /// Whether a local notification firing while the app is in the foreground
+    /// may be shown. A streak warning (or its snoozed copy) whose claim the server
+    /// has since contradicted, by confirming a reading today, is not shown, and a
+    /// pass withdraws it. Anything else, an inactive session, or a streak the
+    /// server did not confirm on this read leaves the notification shown.
+    func shouldPresent(_ identifier: String) async -> Bool {
+        let streakWarnings = [
+            LocalNotificationID.streakAtRisk,
+            NotificationSnoozePolicy.identifier(snoozing: LocalNotificationID.streakAtRisk),
+        ]
+        guard isActive, streakWarnings.contains(identifier),
+              let read = try? await sources.streak(),
+              let streak = ConfirmedStreak(read, now: environment.clock.now),
+              streak.readToday, isActive else { return true }
+        inputs.streak = streak
+        request([])
+        return false
+    }
+
     // MARK: - Triggers
 
     private func start() {
@@ -162,6 +196,9 @@ final class SessionNotifications {
         let generation = self.generation
         environment.snooze.install(owner: ownerID) { [weak self] content, identifier in
             await self?.snooze(content, originalIdentifier: identifier)
+        }
+        presentation.install(owner: ownerID) { [weak self] identifier in
+            await self?.shouldPresent(identifier) ?? true
         }
         environment.snooze.record(account: account, preferences: settingsModel.preferences)
         let foreground = environment.triggers.foreground()
@@ -184,6 +221,7 @@ final class SessionNotifications {
 
     private func stop() async {
         environment.snooze.remove(owner: ownerID)
+        presentation.remove(owner: ownerID)
         isActive = false
         generation &+= 1
         watchers.forEach { $0.cancel() }
@@ -273,7 +311,7 @@ struct SessionReminderWork: OptionSet, Sendable {
     static let preferences = SessionReminderWork(rawValue: 1 << 0)
     /// The app came to the foreground.
     static let foreground = SessionReminderWork(rawValue: 1 << 1)
-    /// Re-read the streak, the due cards and the commitments.
+    /// Re-read the streak, the due-review total and the commitments.
     static let inputs = SessionReminderWork(rawValue: 1 << 2)
 }
 
@@ -283,25 +321,23 @@ struct SessionReminderWork: OptionSet, Sendable {
 struct SessionReminderSources: Sendable {
     /// The streak and when the server answered it.
     let streak: @Sendable () async throws -> EngagementRead<StreakState>
-    /// The review deck the server answered.
-    let reviewCards: @Sendable () async throws -> [FsrsCard]
+    /// The server's total of cards due now, or `nil` when it could not be read.
+    let dueReviews: @Sendable () async -> Int?
     /// The commitments the server lists.
     let commitments: @Sendable () async throws -> [Commitment]
 
     /// The production sources: the account's engagement repository (the streak
-    /// `StreakModel` reads), and this account's client for the deck and the
-    /// commitments.
+    /// `StreakModel` reads and the due total the dashboard reads), and this
+    /// account's commitments. Every read asks the server (`forceRefresh`): the
+    /// repository serves a value it holds as cached (`EngagementRead.isFromCache`),
+    /// which says nothing about a reading or a review done since.
     static func live(
         engagement: EngagementRepository,
-        client: any APIClientProtocol,
         commitments: CommitmentRepository
     ) -> SessionReminderSources {
         SessionReminderSources(
             streak: { try await engagement.readStreak(forceRefresh: true) },
-            reviewCards: {
-                let response: ReviewsResponse = try await client.send(Endpoints.getAllReviewCards())
-                return response.cards
-            },
+            dueReviews: { await engagement.fetchDueReviewTotal(forceRefresh: true) },
             commitments: { try await commitments.fetchCommitments(forceRefresh: true).value }
         )
     }
@@ -333,16 +369,16 @@ struct ConfirmedStreak: Sendable, Equatable {
 /// The last loaded inputs; `nil` is unknown (the source failed).
 struct SessionReminderInputs: Sendable {
     var streak: ConfirmedStreak?
-    var cards: [FsrsCard]?
+    var dueReviews: Int?
     var commitments: [Commitment]?
 
     static func load(from sources: SessionReminderSources, now: Date) async -> SessionReminderInputs {
         async let streak = try? sources.streak()
-        async let cards = try? sources.reviewCards()
+        async let dueReviews = sources.dueReviews()
         async let commitments = try? sources.commitments()
         return SessionReminderInputs(
             streak: await streak.flatMap { ConfirmedStreak($0, now: now) },
-            cards: await cards,
+            dueReviews: await dueReviews,
             commitments: await commitments
         )
     }
@@ -352,14 +388,15 @@ struct SessionReminderInputs: Sendable {
     func schedulerInput(preferences: NotificationPreferences) -> (LocalSchedulerInput, LocalReminderKinds) {
         var kinds: LocalReminderKinds = [.readingReminder]
         if streak != nil { kinds.insert(.streakAtRisk) }
-        if cards != nil { kinds.insert(.reviewDue) }
+        if dueReviews != nil { kinds.insert(.reviewDue) }
         if commitments != nil { kinds.insert(.commitmentFollowup) }
         let input = LocalSchedulerInput(
             prefs: preferences,
-            cards: cards ?? [],
+            cards: [],
             commitments: commitments ?? [],
             readToday: streak?.readToday ?? false,
-            confirmedStreak: streak?.currentStreak
+            confirmedStreak: streak?.currentStreak,
+            reviewsDueNow: dueReviews
         )
         return (input, kinds)
     }
@@ -426,6 +463,8 @@ struct SessionNotificationEnvironment {
     let triggers: SessionNotificationTriggers
     /// The device's Snooze responder (``NotificationSnoozeResponder``).
     let snooze: NotificationSnoozeResponder
+    /// The device's foreground-presentation hook (``NotificationPresentationGate``).
+    let presentation: NotificationPresentationGate
 
     /// The system on iOS. A host build (package tests on macOS, which have no
     /// app bundle for `UNUserNotificationCenter`) gets a center that is never
@@ -438,7 +477,8 @@ struct SessionNotificationEnvironment {
             clock: SystemNotificationClock(),
             badge: AppIconBadge.system,
             triggers: .system,
-            snooze: .shared
+            snooze: .shared,
+            presentation: .shared
         )
         #else
         SessionNotificationEnvironment(
@@ -449,7 +489,8 @@ struct SessionNotificationEnvironment {
             snooze: NotificationSnoozeResponder(
                 center: HostSchedulingCenter(), clock: SystemNotificationClock(),
                 defaults: UserDefaults(suiteName: "com.chapterflow.host-snooze") ?? .standard
-            )
+            ),
+            presentation: NotificationPresentationGate()
         )
         #endif
     }
@@ -527,9 +568,7 @@ extension SessionNotifications {
                 ),
                 badgeSink: environment.badge
             ),
-            sources: .live(
-                engagement: graph.engagement, client: client, commitments: CommitmentRepository(apiClient: client)
-            ),
+            sources: .live(engagement: graph.engagement, commitments: CommitmentRepository(apiClient: client)),
             environment: environment,
             account: graph.context.storageNamespace
         )

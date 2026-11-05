@@ -37,7 +37,7 @@ Guests have no session graph, so they schedule nothing.
 - Triggers: session activation and resume; every foreground and every move to the
   background (`UIApplication.willEnterForegroundNotification` and
   `didEnterBackgroundNotification`, observed by the owner itself; the background pass
-  re-reads the streak and the deck, so a reading or review done in this visit reaches
+  re-reads the streak and the due-review total, so a reading or review done in this visit reaches
   the reminders before the app is suspended. It runs in the seconds iOS grants after
   the move and requests no extra background time: if it is suspended first, it
   finishes on the next resume);
@@ -48,11 +48,18 @@ Guests have no session graph, so they schedule nothing.
   unsynced change laid over them; nothing is touched while they are unknown); the
   streak from the account's engagement repository, re-read from the server on every
   pass and accepted only when the server answered it today, never from a cached copy
-  (`readToday`, `confirmedStreak`); the whole deck with each card's `dueAt` from
-  `GET /book/me/reviews?mode=all` (the review-due reminder fires when the next card
-  falls due and counts the overdue ones with it); the list from
-  `GET /book/me/commitments`. A source that
+  (`readToday`, `confirmedStreak`); the server's total of cards due now from
+  `GET /book/me/reviews?mode=stats` through the same repository, also re-read on every
+  pass (the review-due reminder fires two hours after a pass that found cards due, and a
+  pass that finds none withdraws it; no deployed producer this app calls names a card's
+  future due date); the list from `GET /book/me/commitments`. A source that
   failed leaves its kind's pending request as it was.
+- While the app stays in the foreground, a local request that fires reaches
+  `AppDelegate`'s `willPresent`, which asks `NotificationPresentationGate.shared` first.
+  The active session's owner re-reads the streak for the streak warning (and its snoozed
+  copy): when the server confirms a reading today the warning is not shown and a pass
+  withdraws it. An unknown streak, any other notification, or no session (or no answer
+  within three seconds) shows it.
 - Each pass derives every kind it may touch from scratch through
   `LocalNotificationScheduler`, under stable `cf.local.*` identifiers, with the
   category and `type`/`route` of the matching server push. Quiet hours move a request

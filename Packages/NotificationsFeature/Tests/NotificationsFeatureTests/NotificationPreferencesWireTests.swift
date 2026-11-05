@@ -192,6 +192,9 @@ struct NotificationPreferencesWireTests {
         #expect(prefs.streakReminderEnabled == true)
         #expect(prefs.weeklyDigestEnabled == true)
         #expect(prefs.badgeCelebrationEnabled == true)
+        // email-compliance-core.ts:268 (`!== false`)
+        #expect(prefs.achievementAlertsEnabled == true)
+        #expect(prefs.celebrationEmailsEnabled == true)
         // push-fanout-core.ts:115 (`=== true`)
         #expect(prefs.marketingPush == false)
         // push-fanout-core.ts:102 (`=== true`); no times stored
@@ -246,6 +249,7 @@ struct NotificationPreferencesWireTests {
             { $0.streakReminderEnabled = false },
             { $0.reviewReminderEnabled = false },
             { $0.badgeCelebrationEnabled = false },
+            { $0.achievementAlertsEnabled = false },
             { $0.weeklyDigestEnabled = false },
             { $0.quietHoursEnabled = true },
             { $0.quietHoursStart = "23:00" },
@@ -360,6 +364,62 @@ struct NotificationPreferencesWireTests {
         )
         let optedIn = try await LiveNotificationPreferencesRepository(apiClient: client).fetchPreferences()
         #expect(optedIn.marketingPush == true)
+    }
+
+    @Test("the celebration row is on only while both server keys are; turning it on after a celebration unsubscribe sends both")
+    func celebrationRowFollowsBothKeys() async throws {
+        // email/unsubscribe/route.ts:92-94 (f6c776d): the "celebration" link sets
+        // both keys false. email-compliance-core.ts:263-269: the category is sent
+        // only while neither is false.
+        let unsubscribed = #"{"settings":{"notifications":{"badgeCelebrationEnabled":false,"achievementAlertsEnabled":false}},"updatedAt":"2026-01-01T00:00:00.000Z"}"#
+        let stub = SettingsRouteStub(getFixture: unsubscribed)
+        let model = makeWireModel(stub: stub)
+        await model.onAppear()
+        #expect(model.preferences?.celebrationEmailsEnabled == false)
+
+        model.update { $0.celebrationEmailsEnabled = true }
+        await model.waitForPendingSave()
+        let on = try #require(notificationBodies(await stub.patchBodyData()).first)
+        #expect(Set(on.keys) == ["badgeCelebrationEnabled", "achievementAlertsEnabled"])
+        #expect(on["badgeCelebrationEnabled"] as? Bool == true)
+        #expect(on["achievementAlertsEnabled"] as? Bool == true)
+        #expect(model.syncState == .synced)
+        #expect(model.confirmedPreferences?.celebrationEmailsEnabled == true, "the row shows ON while the emails stay off")
+
+        model.update { $0.celebrationEmailsEnabled = false }
+        await model.waitForPendingSave()
+        let off = try #require(notificationBodies(await stub.patchBodyData()).last)
+        #expect(Set(off.keys) == ["badgeCelebrationEnabled"])
+        #expect(off["badgeCelebrationEnabled"] as? Bool == false)
+        #expect(model.confirmedPreferences?.celebrationEmailsEnabled == false)
+
+        // The web stored achievementAlertsEnabled=false alone: no celebration email
+        // is sent, so the row is off.
+        let client = MockAPIClient()
+        await client.setStub(
+            .success(Data(#"{"settings":{"notifications":{"achievementAlertsEnabled":false}},"updatedAt":null}"#.utf8)),
+            for: "/book/me/settings"
+        )
+        let webOff = try await LiveNotificationPreferencesRepository(apiClient: client).fetchPreferences()
+        #expect(webOff.badgeCelebrationEnabled == true)
+        #expect(webOff.celebrationEmailsEnabled == false)
+    }
+
+    /// The screen's half of the quiet-hours footer split
+    /// (`NotificationSettingsModelTests`) and of the celebration row above: it draws exactly the model's
+    /// footer (no sentence of its own) and binds the celebration row to both
+    /// server keys. The view is UIKit-hosted, so this pins its source.
+    @Test("the screen draws only the model's quiet-hours footer and binds the celebration row to both keys")
+    func settingsViewDrawsTheModelsDecisions() throws {
+        let url = try ExtensionConfigurationFiles.repositoryRoot()
+            .appendingPathComponent("Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationSettingsView.swift")
+        let source = try String(contentsOf: url, encoding: .utf8)
+        #expect(source.contains("ForEach(notice.footer, id: \\.self) { Text($0) }"), "the footer is not the model's")
+        #expect(!source.contains("server doesn't send"), "the screen states server suppression on its own")
+        #expect(!source.contains("serverSuppressesPushes"), "the screen decides server suppression on its own")
+        #expect(source.contains("get: { prefs.celebrationEmailsEnabled }"))
+        #expect(source.contains("set: { val in model.update { $0.celebrationEmailsEnabled = val } }"))
+        #expect(!source.contains("get: { prefs.badgeCelebrationEnabled }"), "the row shows one key of two")
     }
 
     @Test("a save is confirmed only when the PATCH response carries the sent values, and the response is adopted")

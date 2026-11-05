@@ -211,7 +211,9 @@ public final class NotificationSnoozeResponder {
     private let center: any NotificationSchedulingCenter
     private let clock: any NotificationClock
     private let defaults: UserDefaults
-    private let log = AppLog(category: .notifications)
+    /// Snooze's log, emitted from `NotificationCoordinator.swift` (a site the
+    /// diagnostic emission census lists).
+    private var log: AppLog { NotificationCoordinator.snoozeLog }
     private var owner: UUID?
     private var handler: Handler?
 
@@ -308,6 +310,55 @@ public final class NotificationSnoozeResponder {
             return NotificationPreferences(
                 quietHoursEnabled: quietHoursEnabled, quietHoursStart: quietHoursStart, quietHoursEnd: quietHoursEnd
             )
+        }
+    }
+}
+
+// MARK: - NotificationPresentationGate
+
+/// Whether a notification arriving while the app is in the foreground is shown
+/// (`AppDelegate.userNotificationCenter(_:willPresent:)`). The active session's
+/// owner installs its check here (AppFeature's `SessionNotifications.shouldPresent(_:)`);
+/// without one, or when the check does not answer within ``bound``, the
+/// notification is shown as before.
+@MainActor
+public final class NotificationPresentationGate {
+    public typealias Check = @MainActor @Sendable (String) async -> Bool
+
+    public static let shared = NotificationPresentationGate()
+    /// How long `willPresent` waits for the session's check (a server read).
+    public static let bound: Duration = .seconds(3)
+
+    private var owner: UUID?
+    private var check: Check?
+
+    public init() {}
+
+    public var hasSessionCheck: Bool { check != nil }
+
+    public func install(owner: UUID, _ check: @escaping Check) {
+        self.owner = owner
+        self.check = check
+    }
+
+    /// Removes the check only if `owner` installed the current one.
+    public func remove(owner: UUID) {
+        guard self.owner == owner else { return }
+        self.owner = nil
+        check = nil
+    }
+
+    public func shouldPresent(_ identifier: String, bound: Duration = NotificationPresentationGate.bound) async -> Bool {
+        guard let check else { return true }
+        return await withTaskGroup(of: Bool?.self) { group in
+            group.addTask { await check(identifier) }
+            group.addTask {
+                try? await Task.sleep(for: bound)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first ?? true
         }
     }
 }

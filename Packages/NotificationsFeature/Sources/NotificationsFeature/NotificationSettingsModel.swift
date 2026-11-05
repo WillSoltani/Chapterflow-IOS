@@ -118,6 +118,17 @@ public final class NotificationSettingsModel {
         /// window this device has not synced, or the server rejected, claims
         /// nothing about server pushes.
         public let serverSuppressesPushes: Bool
+
+        /// The footer, sentence by sentence, as the screen draws it: what this
+        /// device does with the window, then, only for a window the server
+        /// confirmed, what the server does. The screen adds no copy of its own.
+        public var footer: [String] {
+            var lines = [String(localized: "Reminders this device schedules between \(start) and \(end) are moved to \(end).")]
+            if serverSuppressesPushes {
+                lines.append(String(localized: "ChapterFlow's server doesn't send pushes between \(start) and \(end)."))
+            }
+            return lines
+        }
     }
 
     /// The device moves its own reminders out of the SHOWN window (a retained
@@ -316,6 +327,36 @@ public final class NotificationSettingsModel {
         preferences = delta.applied(to: next)
         if saveTask == nil { syncState = .pendingRetry(nil) }
         startSaveWorkerIfNeeded(generation: lifecycleGeneration)
+    }
+
+    /// The onboarding reminder answer (`OnboardingReminderBridge`), a claimed unit
+    /// of user work. With the server's values loaded it is an ordinary
+    /// ``update(_:)``. While they are unknown (the load failed) it is not dropped:
+    /// its keys are retained in this account's store as a change made on this
+    /// screen is, and the next successful load lays them over the server's values
+    /// and sends them. Nothing is sent before a load succeeds.
+    public func applyReadingReminderAnswer(reminderTimeLocal: String, enabled: Bool) {
+        if loadState == .loaded, preferences != nil {
+            update { prefs in
+                prefs.reminderTimeLocal = reminderTimeLocal
+                prefs.readingReminderEnabled = enabled
+            }
+            return
+        }
+        let answer = NotificationPreferencesPatch(
+            readingReminderEnabled: enabled, reminderTimeLocal: reminderTimeLocal, reminderTimezone: deviceTimeZone()
+        )
+        let merged = PendingPreferenceChange(
+            patch: (pendingChange()?.patch ?? NotificationPreferencesPatch()).merging(answer), rejection: nil
+        )
+        guard store(merged) else {
+            log.error("Failed to retain the onboarding reminder answer")
+            syncState = .notStored(Failure(
+                code: "local_store_unavailable",
+                message: String(localized: "This change couldn't be saved on this device.")
+            ))
+            return
+        }
     }
 
     /// Turning quiet hours on with no stored times proposes 22:00-08:00, and

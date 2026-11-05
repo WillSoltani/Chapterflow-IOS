@@ -396,3 +396,51 @@ struct NotificationCoordinatorTests {
         #expect(criticalAdded == 1)
     }
 }
+
+// MARK: - The review-due reminder from the server's due-now total
+
+/// The session owner reads the server's due total (`GET /book/me/reviews?mode=stats`,
+/// `stats.dueCards`), not a deck of future due dates, so the scheduler reminds a
+/// while after a pass that found cards waiting.
+@Suite("Review-due reminder from the due-now total")
+@MainActor
+struct ReviewsWaitingReminderTests {
+
+    /// 10:00 on 2025-06-15, as the scheduler tests use.
+    private func makeScheduler() -> (LocalNotificationScheduler, SpyNotificationCenter) {
+        let spy = SpyNotificationCenter(authorized: true)
+        return (LocalNotificationScheduler(center: spy, clock: FixedNotificationClock(now: makeDate(hour: 10))), spy)
+    }
+
+    @Test("the server's due-now total reminds reviewsWaitingDelay after the pass, out of quiet hours; zero removes it")
+    func reviewsDueNowRemindLater() async throws {
+        let (sched, spy) = makeScheduler()
+        let prefs = NotificationPreferences.fixture(reviewReminderEnabled: true)
+        await sched.reschedule(input: LocalSchedulerInput(
+            prefs: prefs, cards: [], commitments: [], readToday: false, reviewsDueNow: 4
+        ))
+        let request = try #require(spy.addedRequests.first { $0.identifier == LocalNotificationID.reviewDue })
+        #expect(request.content.body == "4 cards due for review.")
+        let trigger = try #require(request.trigger as? UNCalendarNotificationTrigger)
+        #expect(trigger.repeats == false)
+        #expect(trigger.dateComponents.hour == 12)
+        #expect(trigger.dateComponents.minute == 0)
+
+        // Inside quiet hours 11:00-13:30: moved to the window's end.
+        let (quiet, quietSpy) = makeScheduler()
+        await quiet.reschedule(input: LocalSchedulerInput(
+            prefs: .fixture(reviewReminderEnabled: true, quietHoursEnabled: true, quietHoursStart: "11:00", quietHoursEnd: "13:30"),
+            cards: [], commitments: [], readToday: false, reviewsDueNow: 4
+        ))
+        let moved = try #require(quietSpy.addedRequests.first { $0.identifier == LocalNotificationID.reviewDue }?
+            .trigger as? UNCalendarNotificationTrigger)
+        #expect(moved.dateComponents.hour == 13)
+        #expect(moved.dateComponents.minute == 30)
+
+        // The server says none is due: the reminder goes.
+        await sched.reschedule(input: LocalSchedulerInput(
+            prefs: prefs, cards: [], commitments: [], readToday: false, reviewsDueNow: 0
+        ))
+        #expect(!spy.hasPending(id: LocalNotificationID.reviewDue))
+    }
+}

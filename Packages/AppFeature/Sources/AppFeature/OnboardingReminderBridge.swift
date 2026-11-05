@@ -22,11 +22,13 @@ import OnboardingFeature
 /// reminders need permission. The onboarding step itself still promises no
 /// delivery (`NotificationsStepView`, owned by W6-ONBOARDING-TERMS).
 ///
-/// `onAppear()` is awaited first because `update(_:)` is a no-op until the
-/// preference block has loaded — without it, a reminder chosen during a first run
-/// would be silently dropped. Durability of the write itself belongs to
-/// `NotificationSettingsModel`, which persists the pending snapshot before it
-/// attempts the server call.
+/// `onAppear()` is awaited first so that, once the preference block loads, the
+/// answer is an ordinary change laid over the server's values. When the load
+/// fails (offline, a 5xx) the answer is not dropped:
+/// `NotificationSettingsModel.applyReadingReminderAnswer` retains its keys in the
+/// account's store and sends them after the next successful load (the session
+/// owner reloads on every foreground). Durability belongs to the model, which
+/// persists the pending change before it attempts the server call.
 @MainActor
 final class OnboardingReminderBridge: OnboardingReminderSink {
     private let settings: NotificationSettingsModel
@@ -37,12 +39,9 @@ final class OnboardingReminderBridge: OnboardingReminderSink {
 
     func applyOnboardingReminder(hour: Int, minute: Int, enabled: Bool) async {
         await settings.onAppear()
-        settings.update { preferences in
-            preferences.reminderTimeLocal = onboardingReminderTimeString(
-                hour: hour,
-                minute: minute
-            )
-            preferences.readingReminderEnabled = enabled
-        }
+        settings.applyReadingReminderAnswer(
+            reminderTimeLocal: onboardingReminderTimeString(hour: hour, minute: minute),
+            enabled: enabled
+        )
     }
 }

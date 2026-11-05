@@ -51,6 +51,11 @@ public struct NotificationPreferences: Sendable, Equatable {
     /// celebration email category (`email-compliance-core.ts:263-268`), not
     /// badge pushes.
     public var badgeCelebrationEnabled: Bool
+    /// Server key `achievementAlertsEnabled`. The celebration email category is
+    /// sent only while it AND ``badgeCelebrationEnabled`` are not `false`
+    /// (`email-compliance-core.ts:263-269`); the "celebration" unsubscribe link
+    /// sets both `false` (`email/unsubscribe/route.ts:92-94`).
+    public var achievementAlertsEnabled: Bool
     /// Server key `quietHoursEnabled` (native addition, `settings-patch-core.ts:40-43`).
     /// The server suppresses a push only while this is `true` and both times are
     /// well-formed `HH:MM` (`push-fanout-core.ts:102-112`).
@@ -86,6 +91,7 @@ public struct NotificationPreferences: Sendable, Equatable {
         streakReminderEnabled: Bool = AbsentKey.streakReminderEnabled,
         reviewReminderEnabled: Bool = DeviceLocalDefault.reviewReminderEnabled,
         badgeCelebrationEnabled: Bool = AbsentKey.badgeCelebrationEnabled,
+        achievementAlertsEnabled: Bool = AbsentKey.achievementAlertsEnabled,
         weeklyDigestEnabled: Bool = AbsentKey.weeklyDigestEnabled,
         quietHoursEnabled: Bool = AbsentKey.quietHoursEnabled,
         quietHoursStart: String? = AbsentKey.quietHoursStart,
@@ -99,6 +105,7 @@ public struct NotificationPreferences: Sendable, Equatable {
         self.streakReminderEnabled = streakReminderEnabled
         self.reviewReminderEnabled = reviewReminderEnabled
         self.badgeCelebrationEnabled = badgeCelebrationEnabled
+        self.achievementAlertsEnabled = achievementAlertsEnabled
         self.weeklyDigestEnabled = weeklyDigestEnabled
         self.quietHoursEnabled = quietHoursEnabled
         self.quietHoursStart = quietHoursStart
@@ -110,6 +117,19 @@ public struct NotificationPreferences: Sendable, Equatable {
     /// `notifications` block, is absent (`{"settings": null}` from a user with no
     /// settings item, `settings/route.ts:51`).
     public static let serverEnforcedWhenAbsent = NotificationPreferences()
+
+    /// The Celebration Emails row: on only while the server would send the
+    /// celebration category, i.e. both of its keys are on
+    /// (`email-compliance-core.ts:263-269`). Turning it on turns both on (a key
+    /// already on is not re-sent, ``NotificationPreferencesPatch``); turning it
+    /// off turns ``badgeCelebrationEnabled`` off, which alone stops the category.
+    public var celebrationEmailsEnabled: Bool {
+        get { badgeCelebrationEnabled && achievementAlertsEnabled }
+        set {
+            badgeCelebrationEnabled = newValue
+            if newValue { achievementAlertsEnabled = true }
+        }
+    }
 
     /// Whether quiet hours are in force: the flag is `true` and both times are
     /// well-formed `HH:MM`, the same rule the server's push gate applies
@@ -167,6 +187,9 @@ extension NotificationPreferences {
         /// (`app/app/api/book/_lib/email-compliance-core.ts:267`;
         /// `infra/lambda/lib/commitment-followup.ts:106`).
         public static let badgeCelebrationEnabled = true
+        /// On: `achievementAlertsEnabled !== false`
+        /// (`app/app/api/book/_lib/email-compliance-core.ts:268`).
+        public static let achievementAlertsEnabled = true
         /// Off, even when both times are stored: quiet hours apply only when
         /// `quietHoursEnabled === true` (`app/app/api/book/_lib/push-fanout-core.ts:102`;
         /// W1-BE-INFRA-IAP invariant 7).
@@ -201,6 +224,7 @@ extension NotificationPreferences: Decodable {
         case streakReminderEnabled
         case weeklyDigestEnabled
         case badgeCelebrationEnabled
+        case achievementAlertsEnabled
         case quietHoursEnabled
         case quietHoursStart
         case quietHoursEnd
@@ -236,6 +260,8 @@ extension NotificationPreferences: Decodable {
             ?? AbsentKey.weeklyDigestEnabled
         badgeCelebrationEnabled = try container.decodeIfPresent(Bool.self, forKey: .badgeCelebrationEnabled)
             ?? AbsentKey.badgeCelebrationEnabled
+        achievementAlertsEnabled = try container.decodeIfPresent(Bool.self, forKey: .achievementAlertsEnabled)
+            ?? AbsentKey.achievementAlertsEnabled
         quietHoursEnabled = try container.decodeIfPresent(Bool.self, forKey: .quietHoursEnabled)
             ?? AbsentKey.quietHoursEnabled
         quietHoursStart = try container.decodeIfPresent(String.self, forKey: .quietHoursStart)

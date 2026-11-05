@@ -93,19 +93,23 @@ public struct LocalSchedulerInput: Sendable {
     /// streak-at-risk reminder is a claim that there is a streak to lose, so it
     /// is scheduled only for a confirmed streak above zero (CL-096, OD-14).
     public let confirmedStreak: Int?
+    /// The server's due-now total (`?mode=stats` `dueCards`); `nil`: not read.
+    public let reviewsDueNow: Int?
 
     public init(
         prefs: NotificationPreferences,
         cards: [FsrsCard],
         commitments: [Commitment],
         readToday: Bool,
-        confirmedStreak: Int? = nil
+        confirmedStreak: Int? = nil,
+        reviewsDueNow: Int? = nil
     ) {
         self.prefs       = prefs
         self.cards       = cards
         self.commitments = commitments
         self.readToday   = readToday
         self.confirmedStreak = confirmedStreak
+        self.reviewsDueNow = reviewsDueNow
     }
 }
 
@@ -181,7 +185,7 @@ public final class LocalNotificationScheduler {
             )
         }
         if kinds.contains(.reviewDue) {
-            await scheduleReviewDue(prefs: input.prefs, cards: input.cards, cal: cal, now: now)
+            await scheduleReviewDue(prefs: input.prefs, cards: input.cards, dueNow: input.reviewsDueNow, cal: cal, now: now)
         }
         if kinds.contains(.commitmentFollowup) {
             await scheduleCommitments(prefs: input.prefs, commitments: input.commitments, cal: cal, now: now)
@@ -437,9 +441,15 @@ public final class LocalNotificationScheduler {
 
     // MARK: - Review-due reminder
 
+    /// How long after a pass the server says has cards due now their reminder
+    /// fires. The owner re-derives it on each foreground and background, so it is
+    /// that long after the reader last left the app with reviews still due.
+    static let reviewsWaitingDelay: TimeInterval = 2 * 3600
+
     private func scheduleReviewDue(
         prefs: NotificationPreferences,
         cards: [FsrsCard],
+        dueNow: Int?,
         cal: Calendar,
         now: Date
     ) async {
@@ -448,19 +458,19 @@ public final class LocalNotificationScheduler {
             return
         }
 
-        // The deck is every card with its `dueAt` (`?mode=all`): the reminder
-        // fires when the next card falls due, and counts the overdue ones with it.
-        // A card already due (`fsrs.ts:236-238`) had its reminder while it was
-        // still ahead, so it is not reminded again on its own.
+        // A deck of cards with `dueAt` reminds when its next card falls due (a
+        // card already due is not reminded on its own, `fsrs.ts:236-238`). The
+        // server's due-now total reminds ``reviewsWaitingDelay`` after this pass.
         let nextDue = cards.compactMap(\.dueDate).filter { $0 > now }.min()
-        guard var fireDate = nextDue else {
-            removeKind(LocalNotificationID.reviewDue)   // no card falls due later
+        let waiting = nextDue == nil ? max(dueNow ?? 0, 0) : 0
+        guard var fireDate = nextDue ?? (waiting > 0 ? now.addingTimeInterval(Self.reviewsWaitingDelay) : nil) else {
+            removeKind(LocalNotificationID.reviewDue)   // nothing is due, and no card falls due later
             return
         }
 
         fireDate = adjustForQuietHours(fireDate, prefs: prefs, cal: cal)
 
-        let dueCount = cards.filter { card in
+        let dueCount = nextDue == nil ? waiting : cards.filter { card in
             guard let due = card.dueDate else { return card.state == .new }
             return due <= fireDate.addingTimeInterval(3600)   // cards due within 1hr of the reminder
         }.count
