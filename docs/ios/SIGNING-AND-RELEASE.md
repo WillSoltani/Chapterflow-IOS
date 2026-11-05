@@ -82,7 +82,7 @@ repository-check unit tests" step of CI — Required (`pr-v2.yml`), on every run
 |---|---|---|
 | `ASC_KEY_ID` | Check signing secrets (the `guard` job); Install App Store Connect API key; Archive; Export IPA; Upload to TestFlight | App Store Connect → Users and Access → Integrations → App Store Connect API → key ID (8-character string). Its absence skips the whole release with a warning. |
 | `ASC_ISSUER_ID` | Archive; Export IPA; Upload to TestFlight | Same page, "Issuer ID" (UUID string) |
-| `ASC_API_KEY_P8` | Install App Store Connect API key | The **full contents** of the downloaded `.p8` file (including the `-----BEGIN EC PRIVATE KEY-----` header and footer) |
+| `ASC_API_KEY_P8` | Install App Store Connect API key | The **full contents** of the downloaded `.p8` file, including its BEGIN and END header and footer lines |
 | `APPLE_TEAM_ID` | Prepare ExportOptions.plist; Archive | Developer portal → Membership → Team ID (10-character alphanumeric string). The repository holds no Team ID: `Config/ExportOptions.plist` keeps `TEAM_ID_PLACEHOLDER`, and the archive verifier fails the job if the prepared plist's `teamID` is missing, a placeholder or not 10 characters. |
 | `DISTRIBUTION_CERT_P12_BASE64` | Import distribution certificate | See [Exporting the distribution certificate](#exporting-the-distribution-certificate-p12) |
 | `DISTRIBUTION_CERT_PASSWORD` | Import distribution certificate | The password you chose when exporting the `.p12` |
