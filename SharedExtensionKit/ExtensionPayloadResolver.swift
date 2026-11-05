@@ -161,27 +161,15 @@ struct ExtensionPayloadResolver: Equatable, Sendable {
 
     // MARK: - Which attachment
 
-    /// The attachment to load, or `nil` when none is of a kind this extension
-    /// takes (the controller then reports ``ExtensionPayloadReading/nothingShared``).
+    /// Starts the current attempt's questions from the host's providers as
+    /// they are NOW (the controller re-reads `NSExtensionContext.inputItems`
+    /// for every attempt) and returns the attachment to load first, or `nil`
+    /// when none is of a kind this extension takes (the controller then
+    /// reports ``ExtensionPayloadReading/nothingShared``).
     ///
     /// A URL is preferred over text wherever it sits among the attachments.
     /// `conforms(index, typeIdentifier)` answers for the host's provider at
     /// `index`; it is called synchronously and never kept.
-    static func request(
-        providerCount: Int,
-        accepting accepted: [ExtensionPayloadSlot],
-        conforms: (Int, String) -> Bool
-    ) -> ExtensionPayloadRequest? {
-        plan(
-            from: candidates(providerCount: providerCount, accepting: accepted, conforms: conforms),
-            skipping: []
-        ).first
-    }
-
-    /// Starts the current attempt's questions from the host's providers as
-    /// they are NOW (the controller re-reads `NSExtensionContext.inputItems`
-    /// for every attempt) and returns the first one, or `nil` when no
-    /// attachment is of a kind this extension takes.
     ///
     /// An attempt asks at most one question per slot, in
     /// ``ExtensionPayloadSlot/preference`` order: the URL slot first, then the

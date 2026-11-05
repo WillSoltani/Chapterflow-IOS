@@ -235,10 +235,22 @@ struct ExtensionPayloadResolverTests {
         { index, type in table[index].contains(type) }
     }
 
+    /// The first question a fresh launch asks: the shipping
+    /// ``ExtensionPayloadResolver/begin(providerCount:accepting:conforms:)``,
+    /// which both controllers call (V3-10 retired the static `request`).
+    private static func firstQuestion(
+        providerCount: Int,
+        accepting accepted: [ExtensionPayloadSlot],
+        conforms: (Int, String) -> Bool
+    ) -> ExtensionPayloadRequest? {
+        var resolver = ExtensionPayloadResolver()
+        return resolver.begin(providerCount: providerCount, accepting: accepted, conforms: conforms)
+    }
+
     @Test("a URL is preferred over text, wherever it sits among the attachments")
     func urlPreferredOverText() {
         let table = [["public.plain-text"], ["public.url"]]
-        let request = ExtensionPayloadResolver.request(
+        let request = Self.firstQuestion(
             providerCount: table.count,
             accepting: [.text, .url],
             conforms: Self.conformance(table)
@@ -250,7 +262,7 @@ struct ExtensionPayloadResolverTests {
     @Test("text is asked for when no attachment is a URL")
     func textWhenNoURL() {
         let table = [["public.image"], ["public.plain-text"]]
-        let request = ExtensionPayloadResolver.request(
+        let request = Self.firstQuestion(
             providerCount: table.count,
             accepting: [.url, .text],
             conforms: Self.conformance(table)
@@ -263,14 +275,14 @@ struct ExtensionPayloadResolverTests {
     func onlyAcceptedSlots() {
         let table = [["public.url"], ["public.plain-text"]]
         #expect(
-            ExtensionPayloadResolver.request(
+            Self.firstQuestion(
                 providerCount: table.count,
                 accepting: [.text],
                 conforms: Self.conformance(table)
             ) == ExtensionPayloadRequest(providerIndex: 1, slot: .text)
         )
         #expect(
-            ExtensionPayloadResolver.request(
+            Self.firstQuestion(
                 providerCount: 1,
                 accepting: [.text],
                 conforms: Self.conformance([["public.url"]])
@@ -281,14 +293,14 @@ struct ExtensionPayloadResolverTests {
     @Test("no readable attachment means nothing to ask for")
     func noReadableAttachment() {
         #expect(
-            ExtensionPayloadResolver.request(
+            Self.firstQuestion(
                 providerCount: 0,
                 accepting: [.url, .text],
                 conforms: { _, _ in true }
             ) == nil
         )
         #expect(
-            ExtensionPayloadResolver.request(
+            Self.firstQuestion(
                 providerCount: 1,
                 accepting: [.url, .text],
                 conforms: Self.conformance([["public.image"]])
