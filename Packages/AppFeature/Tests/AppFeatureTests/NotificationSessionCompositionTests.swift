@@ -506,14 +506,17 @@ extension NotificationSessionCompositionTests {
     func systemTriggersRelayTheirNotifications() async throws {
         let center = NotificationCenter()
         let triggers = SessionNotificationTriggers.posted(on: center)
-        let streams = [
-            (SessionNotificationTriggers.foregroundName, triggers.foreground()),
-            (SessionNotificationTriggers.backgroundName, triggers.background()),
-            (CommitmentRepository.didChangeNotification, triggers.commitmentsChanged()),
+        // Each stream is opened only for its own name's posts, so a stream that
+        // listened to another name cannot be satisfied by that name's posts.
+        let streams: [(Notification.Name, @MainActor @Sendable () -> AsyncStream<Void>)] = [
+            (SessionNotificationTriggers.foregroundName, triggers.foreground),
+            (SessionNotificationTriggers.backgroundName, triggers.background),
+            (CommitmentRepository.didChangeNotification, triggers.commitmentsChanged),
         ]
         #expect(SessionNotificationTriggers.foregroundName.rawValue == "UIApplicationWillEnterForegroundNotification")
         #expect(SessionNotificationTriggers.backgroundName.rawValue == "UIApplicationDidEnterBackgroundNotification")
-        for (name, stream) in streams {
+        for (name, open) in streams {
+            let stream = open()
             let heard = OSAllocatedUnfairLock(initialState: false)
             let listener = Task { @MainActor in
                 for await _ in stream {
