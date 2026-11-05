@@ -247,11 +247,14 @@ struct ReflectionsPartRenderGuardTests {
 
     /// Target J (invariant 20, OD-09, Q2). Asking for AI feedback sends the
     /// reader's text to an AI processor, which needs the consent W2-AI-ASK
-    /// builds. Until then no UI may reach `requestFeedback` or
+    /// built. No UI may reach the JSON `requestFeedback` or
     /// `queueFeedbackForPending`: their only callers are the repository files
     /// that declare and implement them. Every non-comment line of every Swift
-    /// source in the packages and the app host is read.
-    @Test("no feedback control is drawn and nothing outside the repository asks for feedback")
+    /// source in the packages and the app host is read. Since V2-14 (W5) the
+    /// one feedback control is drawn behind that consent from
+    /// `ReflectionFeedbackModel` (pinned by `ReflectionFeedbackConsentTests`),
+    /// so its reviewed label may appear in that file only.
+    @Test("nothing outside the repository asks for feedback; the control's label lives only in the consent-gated model")
     func feedbackControlIsNotDrawn() throws {
         let packages = URL(fileURLWithPath: "\(#filePath)")
             .deletingLastPathComponent() // SocialFeatureTests
@@ -270,9 +273,12 @@ struct ReflectionsPartRenderGuardTests {
                 scanned.append(file.path)
                 if file.path.contains("/SocialFeature/Repository/") { continue }
                 let source = try String(contentsOf: file, encoding: .utf8)
+                let allowed = file.path.hasSuffix("/Views/Reflections/ReflectionFeedbackModel.swift") ? ["Get AI feedback"] : []
                 for line in source.split(separator: "\n")
                 where !line.trimmingCharacters(in: .whitespaces).hasPrefix("//") {
-                    if banned.contains(where: { line.contains($0) }) { offenders.append("\(file.lastPathComponent): \(line)") }
+                    if banned.contains(where: { !allowed.contains($0) && line.contains($0) }) {
+                        offenders.append("\(file.lastPathComponent): \(line)")
+                    }
                 }
             }
         }

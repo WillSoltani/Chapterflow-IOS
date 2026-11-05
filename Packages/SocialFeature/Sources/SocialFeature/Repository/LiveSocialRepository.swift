@@ -34,6 +34,9 @@ public actor LiveSocialRepository: SocialRepository {
     /// (previews), so an in-session block still takes effect.
     private var localBlockedUserIds: Set<String> = []
     private var localUnblockedUserIds: Set<String> = []
+    /// The reflection AI-feedback client over this repository's client, keyed
+    /// for consent by the account's `storageNamespace` (V2-14).
+    public nonisolated let reflectionFeedback: (any ReflectionFeedbackRepository)?
 
     public init(
         client: any APIClientProtocol,
@@ -46,6 +49,10 @@ public actor LiveSocialRepository: SocialRepository {
         self.workPermit = workPermit
         self.journal = SafetyJournal(container: container, accountID: accountID)
         self.accountID = accountID
+        self.reflectionFeedback = LiveReflectionFeedbackRepository(
+            client: client,
+            consentNamespace: storageNamespace
+        )
         self.outbox = try ReflectionOutbox(
             storageNamespace: storageNamespace,
             workPermit: workPermit
