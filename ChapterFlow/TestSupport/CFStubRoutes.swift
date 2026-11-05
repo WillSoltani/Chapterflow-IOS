@@ -124,6 +124,9 @@ nonisolated enum CFStubRoutes {
         if body == nil, environment[CFStubJourneyFixtures.socialSurfacesKey] == "1" {
             body = socialSurfacesBody(for: path, method: method)
         }
+        if body == nil, environment[CFStubJourneyFixtures.socialSurfacesKey] == "1", let stream = CFStubJourneyFixtures.reflectionFeedbackStream(for: path, method: method) {
+            return Response(statusCode: 200, body: Data(stream.utf8), contentType: "text/event-stream", cachePolicy: .notAllowed)
+        }
         guard let body else { return nil }
         return Response(statusCode: 200, body: Data(body.utf8), contentType: "application/json", cachePolicy: .notAllowed)
     }
