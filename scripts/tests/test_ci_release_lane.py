@@ -1,0 +1,708 @@
+#!/usr/bin/env python3
+"""Release lane tooling: the config writer and the archive verifier.
+
+`scripts/release/write_release_xcconfig.py` writes `Secrets.xcconfig` from the
+`CF_*` repository secrets and refuses any value the app's own configuration
+validation would reject (CL-008, invariants 1-2). `scripts/release/
+verify_release_archive.py` reads the built app bundle and the prepared
+`ExportOptions.plist` and fails on placeholder configuration, a placeholder
+Team ID, mismatched bundle versions, a missing export-compliance declaration,
+or an embedded framework that is newer than the deployment target or loaded by
+nothing (invariants 3, 6, 8, 11 and 14).
+
+Every test is hermetic: synthetic values, temporary directories, subprocess
+runs of the scripts. No Xcode, no network, no real secrets. The verifier's
+`otool -L` linkage probe is replaced by a JSON map through its test-only
+`--test-linkage-map` seam, so these tests run on any runner.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import plistlib
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from typing import Dict, List, Optional
+
+
+ROOT = Path(__file__).resolve().parents[2]
+RELEASE = ROOT / "scripts/release"
+WRITER = RELEASE / "write_release_xcconfig.py"
+VERIFIER = RELEASE / "verify_release_archive.py"
+ALLOWLIST = RELEASE / "verifier-allowlist.json"
+EXAMPLE = ROOT / "Secrets.example.xcconfig"
+EXPORT_OPTIONS = ROOT / "Config/ExportOptions.plist"
+
+# Every key Secrets.example.xcconfig declares, in its order.
+EXAMPLE_KEYS = (
+    "API_BASE_URL",
+    "COGNITO_REGION",
+    "COGNITO_USER_POOL_ID",
+    "COGNITO_CLIENT_ID",
+    "COGNITO_DOMAIN",
+    "SENTRY_DSN",
+    "SK_MONTHLY_PRODUCT_ID",
+    "SK_ANNUAL_PRODUCT_ID",
+    "SK_ANNUAL_UPFRONT_PRODUCT_ID",
+)
+# Keys the writer reads from a CF_<KEY> secret (the upfront id is written empty, OD-05).
+SECRET_KEYS = EXAMPLE_KEYS[:-1]
+
+# Synthetic, valid values (the brief's Lanes step 3d set). Never real secrets.
+SYNTHETIC_ENV = {
+    "CF_API_BASE_URL": "https://release-check.chapterflow.invalid",
+    "CF_COGNITO_REGION": "us-east-1",
+    "CF_COGNITO_USER_POOL_ID": "us-east-1_SynthPool01",
+    "CF_COGNITO_CLIENT_ID": "synthclient0123456789",
+    "CF_COGNITO_DOMAIN": "release-check.auth.us-east-1.amazoncognito.com",
+    "CF_SENTRY_DSN": "https://0123456789abcdef0123456789abcdef@o0.ingest.sentry.io/0",
+    "CF_SK_MONTHLY_PRODUCT_ID": "com.chapterflow.pro.monthly",
+    "CF_SK_ANNUAL_PRODUCT_ID": "com.chapterflow.pro.annual",
+}
+
+# Built Info.plist key for each xcconfig key (Config/Info.plist expansions).
+PLIST_KEY = {
+    "API_BASE_URL": "APIBaseURL",
+    "COGNITO_REGION": "CognitoRegion",
+    "COGNITO_USER_POOL_ID": "CognitoUserPoolID",
+    "COGNITO_CLIENT_ID": "CognitoClientID",
+    "COGNITO_DOMAIN": "CognitoDomain",
+    "SENTRY_DSN": "SentryDSN",
+    "SK_MONTHLY_PRODUCT_ID": "SKMonthlyProductID",
+    "SK_ANNUAL_PRODUCT_ID": "SKAnnualProductID",
+    "SK_ANNUAL_UPFRONT_PRODUCT_ID": "SKAnnualUpfrontProductID",
+}
+
+APPEXES = (
+    "ActionExtension",
+    "ChapterflowWidgets",
+    "NotificationContent",
+    "NotificationService",
+    "ShareExtension",
+)
+
+REFUSED_LINE = re.compile(r"^refused: ([A-Z][A-Z0-9_]*) \(from (CF_[A-Z0-9_]+)\): ([a-z0-9-]+)$", re.MULTILINE)
+VIOLATION_LINE = re.compile(r"^([a-z0-9-]+): (\S+): (\S+)$", re.MULTILINE)
+ALLOWLISTED_LINE = re.compile(r"^allowlisted ([a-z0-9-]+): (\S+): (\S+)$", re.MULTILINE)
+XCCONFIG_LINE = re.compile(r"^([A-Z][A-Z0-9_]*)\s*=\s*(.*?)\s*$")
+
+
+def clean_env(extra: Dict[str, str]) -> Dict[str, str]:
+    """A minimal environment: no inherited CF_* or SENTRY_* value can leak in."""
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONDONTWRITEBYTECODE": "1"}
+    env.update(extra)
+    return env
+
+
+def parse_xcconfig(text: str) -> Dict[str, str]:
+    values: Dict[str, str] = {}
+    for line in text.splitlines():
+        if line.lstrip().startswith("//"):
+            continue
+        match = XCCONFIG_LINE.match(line)
+        if match:
+            values[match.group(1)] = match.group(2)
+    return values
+
+
+def xcconfig_expand(value: str) -> str:
+    """The value the build sees: the `$()` escape expands to nothing."""
+    return value.replace("$()", "")
+
+
+def example_values() -> Dict[str, str]:
+    """The committed example values as the app would see them after expansion."""
+    return {key: xcconfig_expand(value) for key, value in parse_xcconfig(EXAMPLE.read_text()).items()}
+
+
+class ReleaseConfigWriterTests(unittest.TestCase):
+    """CL-008, invariants 1-2 (red-team target A)."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="cf-release-writer-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.out = self.tmp / "Secrets.xcconfig"
+
+    def run_writer(self, env: Dict[str, str], *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(WRITER), "--out", str(self.out), *args],
+            env=clean_env(env),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def refused(self, result: subprocess.CompletedProcess) -> Dict[str, str]:
+        output = result.stdout + result.stderr
+        return {match.group(1): match.group(3) for match in REFUSED_LINE.finditer(output)}
+
+    def assert_no_value_printed(self, result: subprocess.CompletedProcess, values) -> None:
+        output = result.stdout + result.stderr
+        for value in values:
+            if value and len(value) >= 4:
+                self.assertNotIn(value, output, "the writer printed a configuration value")
+
+    def assert_refused_exactly(self, env: Dict[str, str], expected: set) -> subprocess.CompletedProcess:
+        result = self.run_writer(env)
+        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(set(self.refused(result)), expected, result.stdout + result.stderr)
+        self.assertFalse(self.out.exists(), "a refused run must not write Secrets.xcconfig")
+        self.assert_no_value_printed(result, env.values())
+        return result
+
+    def test_example_declares_the_keys_the_writer_owns(self) -> None:
+        self.assertEqual(tuple(parse_xcconfig(EXAMPLE.read_text())), EXAMPLE_KEYS)
+
+    def test_refuses_every_committed_example_placeholder(self) -> None:
+        values = example_values()
+        env = {f"CF_{key}": values[key] for key in SECRET_KEYS}
+        result = self.assert_refused_exactly(
+            env,
+            {"API_BASE_URL", "COGNITO_USER_POOL_ID", "COGNITO_CLIENT_ID", "COGNITO_DOMAIN", "SENTRY_DSN"},
+        )
+        categories = self.refused(result)
+        self.assertEqual(categories["API_BASE_URL"], "template-value")
+        self.assertEqual(categories["COGNITO_USER_POOL_ID"], "placeholder")
+        self.assertEqual(categories["COGNITO_CLIENT_ID"], "placeholder")
+        self.assertEqual(categories["COGNITO_DOMAIN"], "template-value")
+        self.assertEqual(categories["SENTRY_DSN"], "empty")
+
+    def test_refuses_missing_secret_without_printing_values(self) -> None:
+        env = dict(SYNTHETIC_ENV)
+        del env["CF_COGNITO_CLIENT_ID"]
+        env["CF_SENTRY_DSN"] = ""
+        env["CF_API_BASE_URL"] = "https://leak-sentinel-q7z.chapterflow.invalid/api?token=leak-sentinel-q7z"
+        result = self.assert_refused_exactly(env, {"API_BASE_URL", "COGNITO_CLIENT_ID", "SENTRY_DSN"})
+        self.assertEqual(self.refused(result)["COGNITO_CLIENT_ID"], "missing")
+        self.assertNotIn("leak-sentinel-q7z", result.stdout + result.stderr)
+
+    def test_refuses_origin_only_production_api_base_url(self) -> None:
+        for url in (
+            "https://app.chapterflow.ca",
+            "https://app.chapterflow.ca/",
+            "https://app.chapterflow.ca/app/api/",
+            "https://app.chapterflow.ca/book",
+            "https://APP.chapterflow.ca/api",
+        ):
+            with self.subTest(url=url):
+                env = dict(SYNTHETIC_ENV, CF_API_BASE_URL=url)
+                result = self.assert_refused_exactly(env, {"API_BASE_URL"})
+                self.assertEqual(self.refused(result)["API_BASE_URL"], "production-path")
+
+    def test_production_api_base_url_with_app_api_path_is_written(self) -> None:
+        env = dict(SYNTHETIC_ENV, CF_API_BASE_URL="https://app.chapterflow.ca/app/api")
+        result = self.run_writer(env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        written = parse_xcconfig(self.out.read_text())
+        self.assertEqual(written["API_BASE_URL"], "https:/$()/app.chapterflow.ca/app/api")
+
+    def test_writes_every_example_key_escaped_and_round_trips(self) -> None:
+        result = self.run_writer(SYNTHETIC_ENV)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_no_value_printed(result, SYNTHETIC_ENV.values())
+        text = self.out.read_text()
+        written = parse_xcconfig(text)
+        self.assertEqual(tuple(written), EXAMPLE_KEYS, "every example key, in the example's order")
+        for key in SECRET_KEYS:
+            with self.subTest(key=key):
+                self.assertNotIn("//", written[key], "an unescaped // truncates the value to a comment")
+                self.assertEqual(xcconfig_expand(written[key]), SYNTHETIC_ENV[f"CF_{key}"])
+        self.assertEqual(written["API_BASE_URL"], "https:/$()/release-check.chapterflow.invalid")
+        self.assertEqual(written["SK_ANNUAL_UPFRONT_PRODUCT_ID"], "", "OD-05: no upfront product")
+        for line in text.splitlines():
+            if line.startswith("//"):
+                for value in SYNTHETIC_ENV.values():
+                    self.assertNotIn(value, line, "no comment may carry a value")
+        self.assertEqual(stat.S_IMODE(self.out.stat().st_mode), 0o600)
+
+    def test_escapes_every_double_slash_in_a_path(self) -> None:
+        env = dict(SYNTHETIC_ENV, CF_SENTRY_DSN="https://key0123456789@o0.ingest.sentry.invalid/a///b//0")
+        result = self.run_writer(env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        written = parse_xcconfig(self.out.read_text())["SENTRY_DSN"]
+        self.assertNotIn("//", written)
+        self.assertEqual(xcconfig_expand(written), env["CF_SENTRY_DSN"])
+
+    def test_ignores_an_upfront_product_secret(self) -> None:
+        env = dict(SYNTHETIC_ENV, CF_SK_ANNUAL_UPFRONT_PRODUCT_ID="com.chapterflow.pro.annual.upfront")
+        result = self.run_writer(env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(parse_xcconfig(self.out.read_text())["SK_ANNUAL_UPFRONT_PRODUCT_ID"], "")
+
+    def test_refuses_values_the_app_would_reject(self) -> None:
+        cases = (
+            ("CF_API_BASE_URL", "http://release-check.chapterflow.invalid", "API_BASE_URL"),
+            ("CF_API_BASE_URL", "https://user:pw@release-check.chapterflow.invalid", "API_BASE_URL"),
+            ("CF_API_BASE_URL", "https://release-check.chapterflow.invalid/api#frag", "API_BASE_URL"),
+            ("CF_API_BASE_URL", "https://release-check.chapterflow.invalid/api?", "API_BASE_URL"),
+            ("CF_API_BASE_URL", "https://bad_host.invalid", "API_BASE_URL"),
+            ("CF_API_BASE_URL", "release-check.chapterflow.invalid", "API_BASE_URL"),
+            ("CF_API_BASE_URL", "https://$(API_HOST)/api", "API_BASE_URL"),
+            ("CF_API_BASE_URL", "https://release-check.chapterflow.invalid/a\nCOGNITO_REGION = x", "API_BASE_URL"),
+            ("CF_API_BASE_URL", "https://release-check.chapterflow.invalid/$HOME", "API_BASE_URL"),
+            ("CF_COGNITO_REGION", "US-EAST-1", "COGNITO_REGION"),
+            ("CF_COGNITO_USER_POOL_ID", "us-west-2_SynthPool01", "COGNITO_USER_POOL_ID"),
+            ("CF_COGNITO_USER_POOL_ID", "SynthPool01", "COGNITO_USER_POOL_ID"),
+            ("CF_COGNITO_CLIENT_ID", "short123", "COGNITO_CLIENT_ID"),
+            ("CF_COGNITO_CLIENT_ID", "synth-client-0123456789", "COGNITO_CLIENT_ID"),
+            ("CF_COGNITO_DOMAIN", "release-check.auth.us-west-2.amazoncognito.com", "COGNITO_DOMAIN"),
+            ("CF_COGNITO_DOMAIN", "release-check.login.us-east-1.amazoncognito.com", "COGNITO_DOMAIN"),
+            ("CF_COGNITO_DOMAIN", "https://release-check.auth.us-east-1.amazoncognito.com", "COGNITO_DOMAIN"),
+            ("CF_COGNITO_DOMAIN", "localhost", "COGNITO_DOMAIN"),
+            ("CF_SENTRY_DSN", "http://key0123456789@o0.ingest.sentry.invalid/0", "SENTRY_DSN"),
+            ("CF_SENTRY_DSN", "not a url", "SENTRY_DSN"),
+            ("CF_SK_MONTHLY_PRODUCT_ID", "com.chapterflow.pro.monthly2", "SK_MONTHLY_PRODUCT_ID"),
+            ("CF_SK_ANNUAL_PRODUCT_ID", "com.chapterflow.pro.monthly", "SK_ANNUAL_PRODUCT_ID"),
+            ("CF_SK_ANNUAL_PRODUCT_ID", "changeme", "SK_ANNUAL_PRODUCT_ID"),
+            ("CF_COGNITO_CLIENT_ID", "xxxxxxx12345", "COGNITO_CLIENT_ID"),
+        )
+        for secret, value, field in cases:
+            with self.subTest(secret=secret, value=value):
+                env = dict(SYNTHETIC_ENV)
+                env[secret] = value
+                self.assert_refused_exactly(env, {field})
+
+    def test_a_region_mismatch_names_only_the_dependent_fields(self) -> None:
+        env = dict(SYNTHETIC_ENV, CF_COGNITO_REGION="eu-west-1")
+        result = self.assert_refused_exactly(env, {"COGNITO_USER_POOL_ID", "COGNITO_DOMAIN"})
+        self.assertEqual(set(self.refused(result).values()), {"region-mismatch"})
+
+    def test_refuses_to_overwrite_an_existing_file(self) -> None:
+        self.out.write_text("API_BASE_URL = local\n")
+        result = self.run_writer(SYNTHETIC_ENV)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(self.out.read_text(), "API_BASE_URL = local\n")
+
+
+def write_plist(path: Path, payload: dict, binary: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("wb") as handle:
+        plistlib.dump(payload, handle, fmt=plistlib.FMT_BINARY if binary else plistlib.FMT_XML)
+
+
+def valid_config_plist_values() -> Dict[str, str]:
+    values = {PLIST_KEY[key]: SYNTHETIC_ENV[f"CF_{key}"] for key in SECRET_KEYS}
+    values["SKAnnualUpfrontProductID"] = ""
+    return values
+
+
+MACHO_MAGIC_64 = bytes.fromhex("cffaedfe")
+
+
+class SyntheticApp:
+    """A Mach-O-free (or magic-only) ChapterFlow.app tree in a temp dir."""
+
+    def __init__(self, root: Path, version: str = "9.8.7", build: str = "4242") -> None:
+        self.app = root / "ChapterFlow.app"
+        self.app.mkdir(parents=True)
+        self.app_plist: dict = {
+            "CFBundleIdentifier": "com.chapterflow.ios",
+            "CFBundleExecutable": "ChapterFlow",
+            "CFBundlePackageType": "APPL",
+            "CFBundleShortVersionString": version,
+            "CFBundleVersion": build,
+            "MinimumOSVersion": "18.0",
+            "ITSAppUsesNonExemptEncryption": False,
+        }
+        self.app_plist.update(valid_config_plist_values())
+        self.appex_plists: Dict[str, dict] = {
+            name: {
+                "CFBundleIdentifier": f"com.chapterflow.ios.{name}",
+                "CFBundleExecutable": name,
+                "CFBundlePackageType": "XPC!",
+                "CFBundleShortVersionString": version,
+                "CFBundleVersion": build,
+                "MinimumOSVersion": "18.0",
+            }
+            for name in APPEXES
+        }
+        # bundle-relative Mach-O path -> install names it links (the otool -L stand-in)
+        self.linkage: Dict[str, List[str]] = {"ChapterFlow": ["/usr/lib/libSystem.B.dylib"]}
+        for name in APPEXES:
+            self.linkage[f"PlugIns/{name}.appex/{name}"] = ["/usr/lib/libSystem.B.dylib"]
+        self.frameworks: List[tuple] = []
+
+    def add_framework(self, container: str, name: str, min_os: Optional[str], linked_by: Optional[str]) -> str:
+        """Embed `name`.framework under `container` ("" for the app, or an appex path)."""
+        prefix = f"{container}/" if container else ""
+        rel = f"{prefix}Frameworks/{name}.framework"
+        plist = {"CFBundleExecutable": name, "CFBundlePackageType": "FMWK", "CFBundleIdentifier": f"io.synthetic.{name}"}
+        if min_os is not None:
+            plist["MinimumOSVersion"] = min_os
+        self.frameworks.append((rel, plist))
+        # The framework's own binary links only itself (an LC_ID_DYLIB-like self entry).
+        self.linkage[f"{rel}/{name}"] = [f"@rpath/{name}.framework/{name}"]
+        if linked_by is not None:
+            self.linkage[linked_by].append(f"@rpath/{name}.framework/{name}")
+        return rel
+
+    def materialize(self, macho_magic: bool = False) -> Path:
+        write_plist(self.app / "Info.plist", self.app_plist, binary=True)
+        for name, plist in self.appex_plists.items():
+            if plist is not None:
+                write_plist(self.app / f"PlugIns/{name}.appex/Info.plist", plist, binary=(name == "ShareExtension"))
+        for rel, plist in self.frameworks:
+            write_plist(self.app / rel / "Info.plist", plist, binary=True)
+        content = MACHO_MAGIC_64 + b"\0" * 28 if macho_magic else b"synthetic, not a Mach-O\n"
+        for rel in self.linkage:
+            path = self.app / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        return self.app
+
+
+class ArchiveVerifierTests(unittest.TestCase):
+    """CL-008 (C, D), CL-064 (E), CL-146 (H), CR1-release-binary-hygiene-06 (K): verifier halves."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="cf-release-verifier-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.bundle = SyntheticApp(self.tmp / "Products")
+        self.empty_allowlist = self.tmp / "empty-allowlist.json"
+        self.empty_allowlist.write_text(json.dumps({"schemaVersion": 1, "entries": []}))
+
+    def verify(
+        self,
+        *args: str,
+        version: str = "9.8.7",
+        build: str = "4242",
+        allowlist: Optional[Path] = None,
+        stub_linkage: bool = True,
+        env: Optional[Dict[str, str]] = None,
+        materialize: bool = True,
+    ) -> subprocess.CompletedProcess:
+        app = self.bundle.materialize() if materialize else self.bundle.app
+        command = [
+            sys.executable,
+            str(VERIFIER),
+            "--app",
+            str(app),
+            "--expect-version",
+            version,
+            "--expect-build",
+            build,
+            *args,
+        ]
+        if allowlist is not None:
+            command += ["--allowlist", str(allowlist)]
+        if stub_linkage:
+            linkage = self.tmp / "linkage.json"
+            linkage.write_text(json.dumps(self.bundle.linkage))
+            command += ["--test-linkage-map", str(linkage)]
+        return subprocess.run(
+            command,
+            env=clean_env(env or {}),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def violations(self, result: subprocess.CompletedProcess) -> set:
+        return {match.groups() for match in VIOLATION_LINE.finditer(result.stdout)}
+
+    def assert_clean(self, result: subprocess.CompletedProcess) -> None:
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.violations(result), set(), result.stdout)
+
+    def assert_violations(self, result: subprocess.CompletedProcess, expected: set) -> None:
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(self.violations(result), expected, result.stdout + result.stderr)
+
+    def assert_no_value_printed(self, result: subprocess.CompletedProcess, values) -> None:
+        output = result.stdout + result.stderr
+        for value in values:
+            if isinstance(value, str) and len(value) >= 4:
+                self.assertNotIn(value, output, "the verifier printed a value")
+
+    def synthetic_export_options(self, team_id: Optional[str]) -> Path:
+        with EXPORT_OPTIONS.open("rb") as handle:
+            payload = plistlib.load(handle)
+        if team_id is None:
+            payload.pop("teamID", None)
+        else:
+            payload["teamID"] = team_id
+        path = self.tmp / "prepared" / "ExportOptions.plist"
+        write_plist(path, payload)
+        return path
+
+    def test_clean_synthetic_archive_passes_every_check(self) -> None:
+        self.bundle.add_framework("", "Synthkit", "17.0", linked_by="ChapterFlow")
+        result = self.verify(
+            "--config-check",
+            "--export-options",
+            str(self.synthetic_export_options("SYNTH00001")),
+            allowlist=self.empty_allowlist,
+        )
+        self.assert_clean(result)
+        self.assert_no_value_printed(result, list(valid_config_plist_values().values()) + ["SYNTH00001"])
+        self.assertIn("--test-linkage-map", result.stderr, "a stubbed probe must say so")
+
+    def test_rejects_placeholder_config_in_built_info_plist(self) -> None:
+        self.bundle.app_plist["APIBaseURL"] = "https://api.chapterflow.example.com"
+        result = self.verify("--config-check")
+        self.assert_violations(result, {("config-template-value", "Info.plist", "APIBaseURL")})
+        self.assert_no_value_printed(result, ["https://api.chapterflow.example.com"])
+        # The check is off for the example-config CI builds.
+        self.assert_clean(self.verify())
+
+    def test_rejects_the_example_config_as_built(self) -> None:
+        for key, value in example_values().items():
+            self.bundle.app_plist[PLIST_KEY[key]] = value
+        result = self.verify("--config-check")
+        self.assert_violations(
+            result,
+            {
+                ("config-template-value", "Info.plist", "APIBaseURL"),
+                ("config-placeholder", "Info.plist", "CognitoUserPoolID"),
+                ("config-placeholder", "Info.plist", "CognitoClientID"),
+                ("config-template-value", "Info.plist", "CognitoDomain"),
+                ("config-empty", "Info.plist", "SentryDSN"),
+            },
+        )
+
+    def test_rejects_each_unusable_built_config_value(self) -> None:
+        cases = (
+            ("SentryDSN", "$(SENTRY_DSN)", ("config-unexpanded", "Info.plist", "SentryDSN")),
+            ("SentryDSN", "", ("config-empty", "Info.plist", "SentryDSN")),
+            ("CognitoUserPoolID", "us-east-1_XXXXXXXXX", ("config-placeholder", "Info.plist", "CognitoUserPoolID")),
+            ("APIBaseURL", "https://app.chapterflow.ca", ("config-production-path", "Info.plist", "APIBaseURL")),
+            ("APIBaseURL", "https:", ("config-malformed", "Info.plist", "APIBaseURL")),
+            ("CognitoRegion", 7, ("config-malformed", "Info.plist", "CognitoRegion")),
+            ("SKMonthlyProductID", "com.chapterflow.pro.weekly", ("config-not-od05-product", "Info.plist", "SKMonthlyProductID")),
+            ("SKAnnualUpfrontProductID", "com.chapterflow.pro.annual.upfront", ("config-not-empty", "Info.plist", "SKAnnualUpfrontProductID")),
+            ("CognitoDomain", None, ("config-missing", "Info.plist", "CognitoDomain")),
+            ("SKAnnualUpfrontProductID", None, ("config-missing", "Info.plist", "SKAnnualUpfrontProductID")),
+        )
+        for key, value, expected in cases:
+            with self.subTest(key=key, value=value):
+                self.bundle = SyntheticApp(Path(tempfile.mkdtemp(dir=self.tmp)))
+                if value is None:
+                    del self.bundle.app_plist[key]
+                else:
+                    self.bundle.app_plist[key] = value
+                self.assert_violations(self.verify("--config-check"), {expected})
+
+    def test_verifier_and_writer_share_one_rule_set(self) -> None:
+        source = VERIFIER.read_text()
+        self.assertRegex(source, r"(?m)^\s*(?:import write_release_xcconfig|from write_release_xcconfig import)")
+        corpus = (
+            ("COGNITO_CLIENT_ID", "XXXXXXXXXXXXXXXXXXXXXXXXXX"),
+            ("COGNITO_CLIENT_ID", "xxxxxxx12345"),
+            ("COGNITO_DOMAIN", "auth.your_domain.auth.us-east-1.amazoncognito.com"),
+            ("COGNITO_DOMAIN", "release-check.auth.eu-west-1.amazoncognito.com"),
+            ("API_BASE_URL", "https://release-check.chapterflow.invalid/<path>"),
+            ("API_BASE_URL", "https://app.chapterflow.ca/app/api/"),
+            ("SENTRY_DSN", "TODO"),
+            ("COGNITO_USER_POOL_ID", "us-east-1_ok"),
+        )
+        writer_tmp = Path(tempfile.mkdtemp(dir=self.tmp))
+        for index, (key, value) in enumerate(corpus):
+            with self.subTest(key=key, value=value):
+                out = writer_tmp / f"{index}.xcconfig"
+                written = subprocess.run(
+                    [sys.executable, str(WRITER), "--out", str(out)],
+                    env=clean_env(dict(SYNTHETIC_ENV, **{f"CF_{key}": value})),
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                    check=False,
+                )
+                writer_fields = {
+                    PLIST_KEY[m.group(1)]: m.group(3) for m in REFUSED_LINE.finditer(written.stdout + written.stderr)
+                }
+                self.bundle = SyntheticApp(Path(tempfile.mkdtemp(dir=self.tmp)))
+                self.bundle.app_plist[PLIST_KEY[key]] = value
+                verified = self.verify("--config-check")
+                verifier_fields = {
+                    field: rule[len("config-"):]
+                    for rule, path, field in self.violations(verified)
+                    if rule.startswith("config-")
+                }
+                self.assertEqual(writer_fields, verifier_fields)
+                self.assertEqual(written.returncode == 0, verified.returncode == 0)
+
+    def test_rejects_placeholder_team_id_in_export_options(self) -> None:
+        expected = {("export-team-id", "ExportOptions.plist", "teamID")}
+        committed = self.tmp / "committed" / "ExportOptions.plist"
+        committed.parent.mkdir()
+        shutil.copyfile(EXPORT_OPTIONS, committed)
+        result = self.verify("--export-options", str(committed))
+        self.assert_violations(result, expected)
+        self.assert_no_value_printed(result, ["TEAM_ID_PLACEHOLDER"])
+        for team_id in ("", "   ", None, "XXXXXXXXXX", "team-id"):
+            with self.subTest(team_id=team_id):
+                self.assert_violations(self.verify("--export-options", str(self.synthetic_export_options(team_id))), expected)
+        result = self.verify("--export-options", str(self.synthetic_export_options("SYNTH00001")))
+        self.assert_clean(result)
+        self.assert_no_value_printed(result, ["SYNTH00001"])
+
+    def test_unreadable_export_options_is_a_usage_error(self) -> None:
+        result = self.verify("--export-options", str(self.tmp / "absent" / "ExportOptions.plist"))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+    def test_rejects_extension_version_mismatch(self) -> None:
+        self.bundle.appex_plists["ShareExtension"]["CFBundleVersion"] = "1"
+        self.assert_violations(
+            self.verify(),
+            {("version-mismatch", "PlugIns/ShareExtension.appex/Info.plist", "CFBundleVersion")},
+        )
+        self.bundle.appex_plists["ShareExtension"]["CFBundleVersion"] = "4242"
+        self.bundle.appex_plists["ChapterflowWidgets"]["CFBundleShortVersionString"] = "1.0"
+        del self.bundle.appex_plists["NotificationService"]["CFBundleVersion"]
+        self.bundle.app_plist["CFBundleShortVersionString"] = "1.0"
+        result = self.verify()
+        self.assert_violations(
+            result,
+            {
+                ("version-mismatch", "PlugIns/ChapterflowWidgets.appex/Info.plist", "CFBundleShortVersionString"),
+                ("version-mismatch", "PlugIns/NotificationService.appex/Info.plist", "CFBundleVersion"),
+                ("version-mismatch", "Info.plist", "CFBundleShortVersionString"),
+            },
+        )
+        self.assert_no_value_printed(result, ["9.8.7", "4242"])
+
+    def test_every_bundle_at_the_expected_versions_passes(self) -> None:
+        self.bundle = SyntheticApp(self.tmp / "v1", version="1.0", build="1")
+        self.assert_clean(self.verify(version="1.0", build="1"))
+        self.assert_violations(
+            self.verify(version="9.8.7", build="4242", materialize=False),
+            {("version-mismatch", rel, field)
+             for rel in ["Info.plist"] + [f"PlugIns/{n}.appex/Info.plist" for n in APPEXES]
+             for field in ("CFBundleShortVersionString", "CFBundleVersion")},
+        )
+
+    def test_rejects_malformed_expected_versions(self) -> None:
+        for version, build in (("v1.0.0", "1"), ("1", "1"), ("1.0.0.0", "1"), ("1.0.0", "0"), ("1.0.0", "-3"), ("1.0.0", "1a")):
+            with self.subTest(version=version, build=build):
+                self.assertEqual(self.verify(version=version, build=build).returncode, 2)
+
+    def test_rejects_missing_or_true_encryption_key(self) -> None:
+        expected = {("encryption-declaration", "Info.plist", "ITSAppUsesNonExemptEncryption")}
+        for value in (None, True, "NO", 0, "false"):
+            with self.subTest(value=value):
+                self.bundle = SyntheticApp(Path(tempfile.mkdtemp(dir=self.tmp)))
+                if value is None:
+                    del self.bundle.app_plist["ITSAppUsesNonExemptEncryption"]
+                else:
+                    self.bundle.app_plist["ITSAppUsesNonExemptEncryption"] = value
+                self.assert_violations(self.verify(), expected)
+        self.bundle = SyntheticApp(Path(tempfile.mkdtemp(dir=self.tmp)))
+        self.assert_clean(self.verify())
+
+    def test_rejects_unloaded_or_future_min_os_framework(self) -> None:
+        # The CR1-06 shape: a 100.0 stub nothing links.
+        self.bundle.add_framework("", "Sentry", "100.0", linked_by=None)
+        self.assert_violations(
+            self.verify(allowlist=self.empty_allowlist),
+            {
+                ("framework-min-os", "Frameworks/Sentry.framework", "MinimumOSVersion"),
+                ("framework-unloaded", "Frameworks/Sentry.framework", "Sentry"),
+            },
+        )
+        cases = (
+            ("", "Futurekit", "18.1", "ChapterFlow",
+             {("framework-min-os", "Frameworks/Futurekit.framework", "MinimumOSVersion")}),
+            ("", "Nominkit", None, "ChapterFlow",
+             {("framework-min-os", "Frameworks/Nominkit.framework", "MinimumOSVersion")}),
+            ("", "Badminkit", "eighteen", "ChapterFlow",
+             {("framework-min-os", "Frameworks/Badminkit.framework", "MinimumOSVersion")}),
+            ("PlugIns/ShareExtension.appex", "Orphankit", "16.0", None,
+             {("framework-unloaded", "PlugIns/ShareExtension.appex/Frameworks/Orphankit.framework", "Orphankit")}),
+            ("", "Okkit", "18.0", "PlugIns/ShareExtension.appex/ShareExtension", set()),
+            ("PlugIns/ChapterflowWidgets.appex", "Widgetkit", "18", "PlugIns/ChapterflowWidgets.appex/ChapterflowWidgets", set()),
+        )
+        for container, name, min_os, linked_by, expected in cases:
+            with self.subTest(name=name):
+                self.bundle = SyntheticApp(Path(tempfile.mkdtemp(dir=self.tmp)))
+                self.bundle.add_framework(container, name, min_os, linked_by=linked_by)
+                result = self.verify(allowlist=self.empty_allowlist)
+                if expected:
+                    self.assert_violations(result, expected)
+                else:
+                    self.assert_clean(result)
+
+    def test_a_framework_linked_only_by_another_unloaded_framework_still_counts_as_loaded(self) -> None:
+        # Linkage is "some Mach-O in the bundle other than the framework itself".
+        self.bundle.add_framework("", "Basekit", "17.0", linked_by=None)
+        self.bundle.add_framework("", "Topkit", "17.0", linked_by="ChapterFlow")
+        self.bundle.linkage["Frameworks/Topkit.framework/Topkit"].append("@rpath/Basekit.framework/Basekit")
+        self.assert_clean(self.verify(allowlist=self.empty_allowlist))
+
+    def test_committed_allowlist_reports_the_sentry_stub_without_failing(self) -> None:
+        self.bundle.add_framework("", "Sentry", "100.0", linked_by=None)
+        result = self.verify()
+        self.assert_clean(result)
+        allowlisted = {m.groups() for m in ALLOWLISTED_LINE.finditer(result.stdout)}
+        self.assertEqual(
+            allowlisted,
+            {
+                ("framework-min-os", "Frameworks/Sentry.framework", "MinimumOSVersion"),
+                ("framework-unloaded", "Frameworks/Sentry.framework", "Sentry"),
+            },
+        )
+        # The allowlist names one path; the same stub in an extension still fails.
+        self.bundle = SyntheticApp(Path(tempfile.mkdtemp(dir=self.tmp)))
+        self.bundle.add_framework("PlugIns/ShareExtension.appex", "Sentry", "100.0", linked_by=None)
+        self.assertEqual(self.verify().returncode, 1)
+
+    def test_committed_allowlist_has_exactly_the_sentry_entry(self) -> None:
+        payload = json.loads(ALLOWLIST.read_text())
+        entries = payload["entries"]
+        self.assertEqual(len(entries), 1)
+        entry = entries[0]
+        self.assertEqual(entry["path"], "Frameworks/Sentry.framework")
+        self.assertEqual(sorted(entry["rules"]), ["framework-min-os", "framework-unloaded"])
+        self.assertIn("W8-TESTFLIGHT validates", entry["validation"])
+        self.assertEqual(entry["issue"], "CR1-release-binary-hygiene-06")
+        reason = entry["reason"].lower()
+        for phrase in ("static", "100.0", "privacyinfo.xcprivacy"):
+            self.assertIn(phrase, reason)
+
+    def test_allowlist_cannot_cover_a_non_framework_rule(self) -> None:
+        allowlist = self.tmp / "wide-allowlist.json"
+        allowlist.write_text(json.dumps({"schemaVersion": 1, "entries": [{
+            "path": "Info.plist", "rules": ["encryption-declaration"], "reason": "r",
+            "validation": "W8-TESTFLIGHT validates", "issue": "x"}]}))
+        del self.bundle.app_plist["ITSAppUsesNonExemptEncryption"]
+        self.assertEqual(self.verify(allowlist=allowlist).returncode, 2)
+
+    def test_real_probe_without_otool_is_unknown_not_clean(self) -> None:
+        self.bundle.add_framework("", "Synthkit", "17.0", linked_by="ChapterFlow")
+        app = self.bundle.materialize(macho_magic=True)
+        no_tools = self.tmp / "no-tools"
+        no_tools.mkdir()
+        result = subprocess.run(
+            [sys.executable, str(VERIFIER), "--app", str(app), "--expect-version", "9.8.7", "--expect-build", "4242"],
+            env=clean_env({"PATH": str(no_tools)}),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("otool", result.stderr)
+
+    def test_unreadable_bundle_is_a_usage_error(self) -> None:
+        result = subprocess.run(
+            [sys.executable, str(VERIFIER), "--app", str(self.tmp / "Absent.app"),
+             "--expect-version", "1.0", "--expect-build", "1"],
+            env=clean_env({}), capture_output=True, text=True, timeout=60, check=False,
+        )
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.bundle.materialize()
+        (self.bundle.app / "PlugIns/ShareExtension.appex/Info.plist").write_bytes(b"not a plist")
+        result = self.verify(materialize=False)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "description": "Findings scripts/release/verify_release_archive.py reports as `allowlisted` instead of failing. Only framework rules can be allowlisted. Each entry names one bundle-relative path, the rules it covers, the reason, and who validates it.",
+  "entries": [
+    {
+      "path": "Frameworks/Sentry.framework",
+      "rules": [
+        "framework-min-os",
+        "framework-unloaded"
+      ],
+      "reason": "CoreKit links the Sentry SPM product statically (Packages/CoreKit/Package.swift), so Sentry's code is inside the app binary and no Mach-O in the bundle loads this framework. The build still embeds a 33 KB stub whose Info.plist says MinimumOSVersion 100.0; the stub carries Sentry's PrivacyInfo.xcprivacy. Removing it needs a linkage or build-phase change this package may not make (no project.pbxproj edit), so it stays allowlisted (CR1-release-binary-hygiene-06, outcome b).",
+      "validation": "W8-TESTFLIGHT validates: run App Store validate on the first signed archive and remove the stub if Apple rejects it.",
+      "issue": "CR1-release-binary-hygiene-06"
+    }
+  ]
+}
