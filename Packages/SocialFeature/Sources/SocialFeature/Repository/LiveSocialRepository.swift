@@ -16,6 +16,11 @@ public actor LiveSocialRepository: SocialRepository {
     private let outbox: ReflectionOutbox
     private let workPermit: SessionWorkPermit
     private let logger = Logger(subsystem: "com.chapterflow.ios", category: "LiveSocialRepo")
+    /// Where ``reflectionFeedback`` reports an event it dropped (V2-14,
+    /// invariant 4). It is told a fixed reason string from
+    /// `ReflectionFeedbackRelay.read`, never the event's text, so `.public`
+    /// publishes no reading content, reflection, token or account identifier.
+    private static let reflectionFeedbackLogger = Logger(subsystem: "com.chapterflow.ios", category: "ReflectionFeedback")
     private let journal: SafetyJournal
     /// The session's account id (Cognito `sub`), from `SessionScope`.
     private let accountID: String?
@@ -51,7 +56,10 @@ public actor LiveSocialRepository: SocialRepository {
         self.accountID = accountID
         self.reflectionFeedback = LiveReflectionFeedbackRepository(
             client: client,
-            consentNamespace: storageNamespace
+            consentNamespace: storageNamespace,
+            reportDrop: { reason in
+                Self.reflectionFeedbackLogger.error("ReflectionFeedback: dropped an event (\(reason, privacy: .public))")
+            }
         )
         self.outbox = try ReflectionOutbox(
             storageNamespace: storageNamespace,

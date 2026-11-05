@@ -1,7 +1,6 @@
 import Foundation
 import Observation
 import CoreKit
-import os
 
 // MARK: - What feedback is asked for
 
@@ -85,8 +84,6 @@ public final class ReflectionFeedbackModel {
     /// The route's maximum (`route.ts:63`).
     public static let maximumLength = 2000
 
-    private static let log = Logger(subsystem: "com.chapterflow.ios", category: "ReflectionFeedback")
-
     public let bookId: String
     public let chapterN: Int
     @ObservationIgnored let repository: any ReflectionFeedbackRepository
@@ -157,12 +154,7 @@ public final class ReflectionFeedbackModel {
     /// Returns the task reading the answer, or `nil` when nothing was sent.
     @discardableResult
     public func request(_ target: ReflectionFeedbackTarget) -> Task<Void, Never>? {
-        guard canRequest(target) else {
-            if !isConsented {
-                Self.log.error("ReflectionFeedbackModel: no AI-processing consent; nothing sent")
-            }
-            return nil
-        }
+        guard canRequest(target) else { return nil }
         phases[target] = .streaming(partial: "")
         let stream = repository.streamFeedback(
             bookId: bookId,

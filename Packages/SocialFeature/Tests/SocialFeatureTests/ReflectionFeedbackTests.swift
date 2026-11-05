@@ -98,7 +98,8 @@ final class FeedbackHTTPStub: URLProtocol, @unchecked Sendable {
     /// A live feedback repository whose requests `answers` answer, in order.
     static func repository(
         _ answers: [FeedbackHTTPAnswer],
-        consentNamespace: String = freshStorageNamespace()
+        consentNamespace: String = freshStorageNamespace(),
+        drops: DropRecorder = DropRecorder()
     ) throws -> (repository: LiveReflectionFeedbackRepository, host: String) {
         let host = "feedback-\(UUID().uuidString.lowercased()).test"
         self.answers.withLock { $0[host] = answers }
@@ -111,7 +112,12 @@ final class FeedbackHTTPStub: URLProtocol, @unchecked Sendable {
             maxRetries: 0,
             retryBaseDelay: .zero
         )
-        return (LiveReflectionFeedbackRepository(client: client, consentNamespace: consentNamespace), host)
+        let repository = LiveReflectionFeedbackRepository(
+            client: client,
+            consentNamespace: consentNamespace,
+            reportDrop: { drops.record($0) }
+        )
+        return (repository, host)
     }
 
     static func requests(host: String) -> [SocialHTTPRequest] {
@@ -168,6 +174,15 @@ private struct FeedbackTokenProvider: TokenProviding {
     func reportSessionError(_ error: AppError) async {}
 }
 
+/// The reasons a live repository reported for the events it dropped.
+final class DropRecorder: Sendable {
+    private let reasons = OSAllocatedUnfairLock(initialState: [String]())
+
+    func record(_ reason: String) { reasons.withLock { $0.append(reason) } }
+
+    var recorded: [String] { reasons.withLock { $0 } }
+}
+
 // MARK: - Helpers
 
 /// A consented feedback model over the live stack answering with `answers`.
@@ -186,11 +201,19 @@ private func consentedModel(
     return (model, host)
 }
 
+/// Every update one request yields, how it ended, and the events it dropped.
+private struct FeedbackRead {
+    let updates: [ReflectionFeedbackUpdate]
+    let error: (any Error)?
+    let drops: [String]
+}
+
 /// Every update one request yields, and how it ended.
 private func updates(
     _ answers: [FeedbackHTTPAnswer]
-) async throws -> (updates: [ReflectionFeedbackUpdate], error: (any Error)?) {
-    let (repository, _) = try FeedbackHTTPStub.repository(answers)
+) async throws -> FeedbackRead {
+    let drops = DropRecorder()
+    let (repository, _) = try FeedbackHTTPStub.repository(answers, drops: drops)
     var collected: [ReflectionFeedbackUpdate] = []
     do {
         for try await update in repository.streamFeedback(
@@ -199,9 +222,9 @@ private func updates(
             exampleId: FeedbackFixture.exampleId,
             reflectionText: FeedbackFixture.reflection
         ) { collected.append(update) }
-        return (collected, nil)
+        return FeedbackRead(updates: collected, error: nil, drops: drops.recorded)
     } catch {
-        return (collected, error)
+        return FeedbackRead(updates: collected, error: error, drops: drops.recorded)
     }
 }
 
@@ -279,6 +302,12 @@ struct ReflectionFeedbackTests {
         let read = try await updates([.stream(body)])
         #expect(read.error == nil)
         #expect(read.updates == FeedbackFixture.tokens.map(ReflectionFeedbackUpdate.token) + [.complete(FeedbackFixture.fullText)])
+        // Invariant 4's "logged": each dropped event is reported with its
+        // reason, and only its reason, never the event's own text.
+        #expect(read.drops == ["unreadable event", "unknown event type", "token without text", "unreadable event"])
+        #expect(read.drops.allSatisfy { !$0.contains("plain words") && !$0.contains("mystery") })
+        // A well-formed stream drops nothing.
+        #expect(try await updates([.stream(FeedbackFixture.stream)]).drops.isEmpty)
 
         // Cut after the noise: what arrived is still kept, marked incomplete.
         let (model, _) = try consentedModel([.stream(

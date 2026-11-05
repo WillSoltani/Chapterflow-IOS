@@ -74,10 +74,20 @@ public protocol ReflectionFeedbackRepository: Sendable {
 public struct LiveReflectionFeedbackRepository: ReflectionFeedbackRepository {
     private let client: any APIClientProtocol
     public let consentNamespace: String
+    private let reportDrop: @Sendable (_ reason: String) -> Void
 
-    public init(client: any APIClientProtocol, consentNamespace: String) {
+    /// - Parameter reportDrop: told the reason, and only the reason, for every
+    ///   event the stream drops (invariant 4); never the event's text. Required,
+    ///   so no construction drops an event unreported. ``LiveSocialRepository``
+    ///   logs it.
+    public init(
+        client: any APIClientProtocol,
+        consentNamespace: String,
+        reportDrop: @escaping @Sendable (_ reason: String) -> Void
+    ) {
         self.client = client
         self.consentNamespace = consentNamespace
+        self.reportDrop = reportDrop
     }
 
     public nonisolated func streamFeedback(
@@ -87,6 +97,7 @@ public struct LiveReflectionFeedbackRepository: ReflectionFeedbackRepository {
         reflectionText: String
     ) -> AsyncThrowingStream<ReflectionFeedbackUpdate, any Error> {
         let client = self.client
+        let reportDrop = self.reportDrop
         return AsyncThrowingStream { continuation in
             let task = Task {
                 do {
@@ -98,7 +109,9 @@ public struct LiveReflectionFeedbackRepository: ReflectionFeedbackRepository {
                         exampleId: exampleId,
                         reflectionText: reflectionText
                     )
-                    await ReflectionFeedbackRelay.relay(client.streamEvents(endpoint), into: continuation)
+                    await ReflectionFeedbackRelay.relay(
+                        client.streamEvents(endpoint), into: continuation, reportDrop: reportDrop
+                    )
                 } catch {
                     continuation.finish(throwing: error)
                 }
@@ -112,8 +125,6 @@ public struct LiveReflectionFeedbackRepository: ReflectionFeedbackRepository {
 
 /// Reads the route's events into feedback updates.
 enum ReflectionFeedbackRelay {
-
-    static let log = Logger(subsystem: "com.chapterflow.ios", category: "ReflectionFeedback")
 
     /// One streamed event (`route.ts:165`, `:171`, `:222`).
     private struct StreamEvent: Decodable {
@@ -167,11 +178,13 @@ enum ReflectionFeedbackRelay {
     }
 
     /// Relays `events` into `continuation`. Complete only on `done` or the
-    /// cached reply (invariant 3); a dropped event is logged and the rest of the
-    /// answer is kept (invariant 4). Nothing is read after the terminal event.
+    /// cached reply (invariant 3); a dropped event is reported to `reportDrop`
+    /// and the rest of the answer is kept (invariant 4). Nothing is read after
+    /// the terminal event.
     static func relay(
         _ events: AsyncThrowingStream<ServerSentEvent, any Error>,
-        into continuation: AsyncThrowingStream<ReflectionFeedbackUpdate, any Error>.Continuation
+        into continuation: AsyncThrowingStream<ReflectionFeedbackUpdate, any Error>.Continuation,
+        reportDrop: @Sendable (_ reason: String) -> Void
     ) async {
         var received = ""
         var ended: Terminal?
@@ -197,7 +210,7 @@ enum ReflectionFeedbackRelay {
                     ended = .failed(.serverError)
                 case .dropped(let reason):
                     // The reason only: never the event's text.
-                    log.error("ReflectionFeedback: dropped an event (\(reason, privacy: .public))")
+                    reportDrop(reason)
                 }
             }
             switch ended {
