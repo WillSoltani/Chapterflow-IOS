@@ -101,6 +101,18 @@ final class FeedbackHTTPStub: URLProtocol, @unchecked Sendable {
         consentNamespace: String = freshStorageNamespace(),
         drops: DropRecorder = DropRecorder()
     ) throws -> (repository: LiveReflectionFeedbackRepository, host: String) {
+        let (client, host) = try client(answers)
+        let repository = LiveReflectionFeedbackRepository(
+            client: client,
+            consentNamespace: consentNamespace,
+            reportDrop: { drops.record($0) }
+        )
+        return (repository, host)
+    }
+
+    /// A real `APIClient` whose requests `answers` answer, in order, on a host
+    /// of its own.
+    static func client(_ answers: [FeedbackHTTPAnswer]) throws -> (client: APIClient, host: String) {
         let host = "feedback-\(UUID().uuidString.lowercased()).test"
         self.answers.withLock { $0[host] = answers }
         let configuration = URLSessionConfiguration.ephemeral
@@ -112,12 +124,7 @@ final class FeedbackHTTPStub: URLProtocol, @unchecked Sendable {
             maxRetries: 0,
             retryBaseDelay: .zero
         )
-        let repository = LiveReflectionFeedbackRepository(
-            client: client,
-            consentNamespace: consentNamespace,
-            reportDrop: { drops.record($0) }
-        )
-        return (repository, host)
+        return (client, host)
     }
 
     static func requests(host: String) -> [SocialHTTPRequest] {
