@@ -162,7 +162,7 @@ struct ExtensionPayloadResolver: Equatable, Sendable {
     // MARK: - Which attachment
 
     /// Starts the current attempt's questions from the host's providers as
-    /// they are NOW (the controller re-reads `NSExtensionContext.inputItems`
+    /// they are NOW (the loader re-reads `NSExtensionContext.inputItems`
     /// for every attempt) and returns the attachment to load first, or `nil`
     /// when none is of a kind this extension takes (the controller then
     /// reports ``ExtensionPayloadReading/nothingShared``).
@@ -422,6 +422,28 @@ extension NSItemProvider: ExtensionPayloadAttachment {
 struct ExtensionPayloadShare {
     var attachments: [any ExtensionPayloadAttachment]
     var sourceTitle: String?
+
+    /// Which of the host item's two titles names the share when both are set.
+    enum TitleOrder: Sendable {
+        /// The item's content text, then its title (Share).
+        case contentTextFirst
+        /// The item's title, then its content text (Action).
+        case titleFirst
+    }
+
+    /// What `context` hands over NOW: its first input item's attachments and
+    /// title, or `nil` when it handed over no item. The loader calls this once
+    /// per attempt, so nothing an earlier attempt read reaches a retry (V3-10).
+    @MainActor
+    static func reading(_ context: NSExtensionContext?, titles: TitleOrder) -> ExtensionPayloadShare? {
+        guard let item = context?.inputItems.first as? NSExtensionItem else { return nil }
+        let content = item.attributedContentText?.string
+        let title = item.attributedTitle?.string
+        return ExtensionPayloadShare(
+            attachments: (item.attachments ?? []).map { $0 as any ExtensionPayloadAttachment },
+            sourceTitle: titles == .contentTextFirst ? (content ?? title) : (title ?? content)
+        )
+    }
 }
 
 /// Runs the attempts of one extension launch against the host.
@@ -452,18 +474,47 @@ final class ExtensionPayloadLoader {
         accepting: [ExtensionPayloadSlot],
         readHost: @escaping @MainActor () -> ExtensionPayloadShare?,
         changed: @escaping @MainActor () -> Void,
-        schedule: @escaping Schedule = { delay, fire in
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { fire() } }
-        },
-        deliver: @escaping Deliver = { work in
-            DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
-        }
+        schedule: @escaping Schedule = ExtensionPayloadLoader.mainQueueSchedule,
+        deliver: @escaping Deliver = ExtensionPayloadLoader.mainQueueDeliver
     ) {
         self.accepting = accepting
         self.readHost = readHost
         self.changed = changed
         self.schedule = schedule
         self.deliver = deliver
+    }
+
+    /// The loader both controllers ship. The controller hands over its live
+    /// extension context and nothing it read from it: every attempt reads
+    /// `host()`'s input items afresh through ``ExtensionPayloadShare/reading(_:titles:)``,
+    /// so no controller holds an earlier attempt's items for Try Again to
+    /// replay (V3-10, invariant 8). `ExtensionPayloadLoaderTests` executes this
+    /// path with a context whose items change between attempts.
+    convenience init(
+        accepting: [ExtensionPayloadSlot],
+        titles: ExtensionPayloadShare.TitleOrder,
+        host: @escaping @MainActor () -> NSExtensionContext?,
+        changed: @escaping @MainActor () -> Void,
+        schedule: @escaping Schedule = ExtensionPayloadLoader.mainQueueSchedule,
+        deliver: @escaping Deliver = ExtensionPayloadLoader.mainQueueDeliver
+    ) {
+        self.init(
+            accepting: accepting,
+            readHost: { ExtensionPayloadShare.reading(host(), titles: titles) },
+            changed: changed,
+            schedule: schedule,
+            deliver: deliver
+        )
+    }
+
+    /// Production deadline: the main queue, after `delay` seconds.
+    static func mainQueueSchedule(_ delay: TimeInterval, _ fire: @escaping @MainActor @Sendable () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { fire() } }
+    }
+
+    /// Production delivery: the main queue, from whatever queue a provider replied on.
+    nonisolated static func mainQueueDeliver(_ work: @escaping @MainActor @Sendable () -> Void) {
+        DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
     }
 
     /// Starts the current attempt: arms its deadline, re-reads the host and

@@ -32,10 +32,13 @@ final class ActionViewController: UIViewController {
 
     /// Loads the selection and says what the screen shows. Selected text only
     /// (the activation rule is NSExtensionActivationSupportsText), so there is
-    /// no URL slot to fall back from.
+    /// no URL slot to fall back from. This controller hands over its live
+    /// extension context, never items it read from it: the loader reads
+    /// `inputItems` afresh for every attempt, so Try Again asks the host again.
     private lazy var loader = ExtensionPayloadLoader(
         accepting: [.text],
-        readHost: { [weak self] in self?.readHostSelection() },
+        titles: .titleFirst,
+        host: { [weak self] in self?.extensionContext },
         changed: { [weak self] in self?.present() }
     )
 
@@ -44,18 +47,6 @@ final class ActionViewController: UIViewController {
         view.backgroundColor = .systemBackground
         present()
         loader.load()
-    }
-
-    // MARK: - Text extraction
-
-    /// The host's items as they are now; the loader calls this once per
-    /// attempt, so Try Again asks the host again.
-    private func readHostSelection() -> ExtensionPayloadShare? {
-        guard let item = extensionContext?.inputItems.first as? NSExtensionItem else { return nil }
-        return ExtensionPayloadShare(
-            attachments: (item.attachments ?? []).map { $0 as any ExtensionPayloadAttachment },
-            sourceTitle: item.attributedTitle?.string ?? item.attributedContentText?.string
-        )
     }
 
     private func present() {

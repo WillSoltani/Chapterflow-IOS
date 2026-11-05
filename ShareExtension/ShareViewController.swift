@@ -21,8 +21,8 @@ import SwiftUI
 /// ``ExtensionPayloadLoader`` (SharedExtensionKit, executed by
 /// `ExtensionPayloadLoaderTests`) re-reads the host for every attempt, loads
 /// each question from that attempt's attachments and reports every reply with
-/// the attempt that asked for it (V3-10). This controller hands it the host's
-/// items and redraws when it says the screen changed.
+/// the attempt that asked for it (V3-10). This controller hands it the live
+/// extension context and redraws when it says the screen changed.
 final class ShareViewController: UIViewController {
 
     private var hostingController: UIHostingController<ShareView>?
@@ -32,10 +32,14 @@ final class ShareViewController: UIViewController {
 
     /// Loads the share and says what the screen shows. A link over text,
     /// wherever it sits among the attachments; the text slot is the fallback
-    /// when the link slot reads blank or unreadable.
+    /// when the link slot reads blank or unreadable. This controller hands
+    /// over its live extension context, never items it read from it: the
+    /// loader reads `inputItems` afresh for every attempt, so Try Again asks
+    /// the host again rather than replaying the question that failed.
     private lazy var loader = ExtensionPayloadLoader(
         accepting: [.url, .text],
-        readHost: { [weak self] in self?.readHostShare() },
+        titles: .contentTextFirst,
+        host: { [weak self] in self?.extensionContext },
         changed: { [weak self] in self?.present() }
     )
 
@@ -46,19 +50,6 @@ final class ShareViewController: UIViewController {
         // never faces a blank sheet.
         present()
         loader.load()
-    }
-
-    // MARK: - Shared content extraction
-
-    /// The host's items as they are now; the loader calls this once per
-    /// attempt, so Try Again asks the host again rather than replaying the
-    /// question that failed.
-    private func readHostShare() -> ExtensionPayloadShare? {
-        guard let item = extensionContext?.inputItems.first as? NSExtensionItem else { return nil }
-        return ExtensionPayloadShare(
-            attachments: (item.attachments ?? []).map { $0 as any ExtensionPayloadAttachment },
-            sourceTitle: item.attributedContentText?.string ?? item.attributedTitle?.string
-        )
     }
 
     private func present() {

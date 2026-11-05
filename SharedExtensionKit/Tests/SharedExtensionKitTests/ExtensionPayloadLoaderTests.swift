@@ -277,4 +277,113 @@ struct ExtensionPayloadLoaderTests {
         }
         #expect(loader.state == .content(ExtensionPayload(text: "Why do habits stick?", url: nil, sourceTitle: nil)))
     }
+
+    // MARK: - The host the controllers hand over (round-2 red-team S5, X4)
+
+    /// A host extension context whose input items are read afresh every time,
+    /// the `index`-th read answering `items[index]` (the last one repeating).
+    final class ChangingContext: NSExtensionContext {
+        private let items: [[NSExtensionItem]]
+        private(set) var reads = 0
+
+        init(_ items: [[NSExtensionItem]]) {
+            self.items = items
+            super.init()
+        }
+
+        override var inputItems: [Any] {
+            defer { reads += 1 }
+            return items[min(reads, items.count - 1)]
+        }
+    }
+
+    /// Replies the loader was handed, held until the test runs them.
+    final class HeldDeliveries: @unchecked Sendable {
+        private let lock = NSLock()
+        private var works: [@MainActor @Sendable () -> Void] = []
+
+        func hold(_ work: @escaping @MainActor @Sendable () -> Void) {
+            lock.withLock { works.append(work) }
+        }
+
+        var count: Int { lock.withLock { works.count } }
+
+        func takeAll() -> [@MainActor @Sendable () -> Void] {
+            lock.withLock {
+                defer { works = [] }
+                return works
+            }
+        }
+    }
+
+    private static func item(
+        _ text: String, title: String? = nil, content: String? = nil
+    ) -> (item: NSExtensionItem, provider: NSItemProvider) {
+        let provider = NSItemProvider(item: text as NSString, typeIdentifier: Self.text)
+        let item = NSExtensionItem()
+        item.attachments = [provider]
+        item.attributedTitle = title.map { NSAttributedString(string: $0) }
+        item.attributedContentText = content.map { NSAttributedString(string: $0) }
+        return (item, provider)
+    }
+
+    @Test("the loader the controllers ship reads the context's input items afresh for every attempt")
+    func shippedLoaderReReadsTheContextEachAttempt() async throws {
+        let first = Self.item("What the first attempt read")
+        let second = Self.item("What the host hands over now")
+        let context = ChangingContext([[first.item], [second.item]])
+        let held = HeldDeliveries()
+        var deadlines: [@MainActor @Sendable () -> Void] = []
+        var redraws = 0
+        let loader = ExtensionPayloadLoader(
+            accepting: [.text],
+            titles: .titleFirst,
+            host: { context },
+            changed: { redraws += 1 },
+            schedule: { _, fire in deadlines.append(fire) },
+            deliver: { work in held.hold(work) }
+        )
+
+        loader.load()
+        #expect(context.reads == 1)
+        try #require(deadlines.count == 1, "the first attempt armed no deadline")
+        deadlines[0]()
+        #expect(loader.state == .unreadable(.timedOut))
+
+        loader.retry()
+        #expect(context.reads == 2, "Try Again did not read the host's input items again")
+
+        // Both providers reply on their own queues; bounded, so a provider
+        // that never replies fails rather than hangs.
+        for _ in 0..<1_000 where held.count < 2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(held.count == 2, "a provider the loader asked never replied")
+        for work in held.takeAll() { work() }
+        #expect(loader.state == .content(
+            ExtensionPayload(text: "What the host hands over now", url: nil, sourceTitle: nil)
+        ), "Try Again replayed the items the first attempt read")
+        #expect(redraws >= 3, "the loader did not report every change: \(redraws)")
+    }
+
+    @Test("a host read takes the context's first item as it is now, with each extension's title order")
+    func hostReadTakesTheCurrentFirstItem() throws {
+        let both = Self.item("Body", title: "Page title", content: "Page text")
+        let context = ChangingContext([[both.item, Self.item("Second item").item]])
+
+        let share = try #require(ExtensionPayloadShare.reading(context, titles: .contentTextFirst))
+        #expect(share.sourceTitle == "Page text")
+        #expect(share.attachments.count == 1)
+        #expect((share.attachments.first as? NSItemProvider) === both.provider)
+
+        let action = try #require(ExtensionPayloadShare.reading(context, titles: .titleFirst))
+        #expect(action.sourceTitle == "Page title")
+        #expect(context.reads == 2)
+
+        let titleOnly = ChangingContext([[Self.item("Body", title: "Only a title").item]])
+        #expect(ExtensionPayloadShare.reading(titleOnly, titles: .contentTextFirst)?.sourceTitle == "Only a title")
+
+        #expect(ExtensionPayloadShare.reading(ChangingContext([[]]), titles: .contentTextFirst) == nil)
+        #expect(ExtensionPayloadShare.reading(nil, titles: .titleFirst) == nil)
+    }
 }

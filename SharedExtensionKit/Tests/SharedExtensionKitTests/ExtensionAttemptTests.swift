@@ -281,17 +281,41 @@ struct ExtensionAttemptTests {
     /// no resolver calls and no stored providers of their own, so neither can
     /// stamp a reply with the wrong attempt or ask a retry of stale
     /// attachments (red-team H9, H10, H12).
+    ///
+    /// The host is pinned the same way (round-2 red-team S3, S4, S5, X3, X4):
+    /// each controller hands the loader its LIVE extension context through the
+    /// host-reading initializer that `ExtensionPayloadLoaderTests` executes, and
+    /// never touches `inputItems` itself, so it holds no earlier attempt's items
+    /// for Try Again to replay; it redraws on every change the loader reports;
+    /// and it accepts the slots its activation rule promises (Share: a link,
+    /// then text, the production path of the URL-to-text fallback; Action:
+    /// selected text).
     @Test("both controllers run their attempts through ExtensionPayloadLoader and keep no loop of their own")
     func controllersRunAttempts() throws {
-        for path in ["ShareExtension/ShareViewController.swift", "ActionExtension/ActionViewController.swift"] {
+        let wiring = [
+            "ShareExtension/ShareViewController.swift": ["accepting: [.url, .text],", "titles: .contentTextFirst,"],
+            "ActionExtension/ActionViewController.swift": ["accepting: [.text],", "titles: .titleFirst,"],
+        ]
+        for (path, slots) in wiring.sorted(by: { $0.key < $1.key }) {
             let text = try String(contentsOf: Self.repoRoot.appendingPathComponent(path), encoding: .utf8)
             #expect(text.contains("ExtensionPayloadLoader("), "\(path) does not load through the tested loader")
             #expect(text.contains("loader.load()"), "\(path) never starts the first attempt")
             #expect(text.contains("onRetry: { [weak self] in self?.loader.retry() }"),
                     "\(path) Try Again does not ask the host again through the loader")
             #expect(text.contains("payload: loader.state"), "\(path) draws something other than the loader's state")
-            #expect(text.contains("guard let item = extensionContext?.inputItems.first as? NSExtensionItem else { return nil }"),
-                    "\(path) does not read the host's items when the loader asks")
+            for required in slots + [
+                "host: { [weak self] in self?.extensionContext },",
+                "changed: { [weak self] in self?.present() }",
+            ] {
+                #expect(text.contains(required), "\(path) does not wire the loader with `\(required)`")
+            }
+            // The host's items are read by the loader alone, once per attempt.
+            let code = text.split(separator: "\n")
+                .filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }
+                .joined(separator: "\n")
+            for heldItems in ["inputItems", "NSExtensionItem", "ExtensionPayloadShare", "readHost", "attachments"] {
+                #expect(!code.contains(heldItems), "\(path) reads or holds the host's items itself: \(heldItems)")
+            }
             // `loader.load()` is the one load a controller makes.
             let rest = text.replacingOccurrences(of: "loader.load()", with: "")
             for ownLoop in [
