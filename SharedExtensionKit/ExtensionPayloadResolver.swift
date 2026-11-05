@@ -16,6 +16,14 @@ import Foundation
 //   after the deadline was dropped while the reader looked at that wrong state
 //   with no way to try again.
 //
+// Three more were wrong after that (V3-10): an answer was not tied to the
+// attempt that asked for it, so a late answer from before Try Again could
+// settle the retry; Try Again after an unreadable item asked the host the
+// very question that had just failed; and a URL slot that read blank never
+// fell back to the text the host also offered. The resolver now owns each
+// attempt's questions (``ExtensionPayloadResolver/begin(providerCount:accepting:conforms:)``)
+// and every answer carries its attempt.
+//
 // This type is the whole decision, and it is pure: no UIKit, no I/O, no
 // clock. The controllers own the providers and the timer and report what
 // happened; the resolver says what the screen shows. Like the rest of this
@@ -24,7 +32,7 @@ import Foundation
 // code that ships. It must not import anything under `Packages/` (RF4).
 
 /// Which kind of item a provider is asked for.
-enum ExtensionPayloadSlot: Equatable, Sendable {
+enum ExtensionPayloadSlot: Hashable, Sendable {
     case url
     case text
 
@@ -44,7 +52,7 @@ enum ExtensionPayloadSlot: Equatable, Sendable {
 }
 
 /// Which attachment to load, and as what.
-struct ExtensionPayloadRequest: Equatable, Sendable {
+struct ExtensionPayloadRequest: Hashable, Sendable {
     let providerIndex: Int
     let slot: ExtensionPayloadSlot
 
@@ -82,6 +90,19 @@ enum ExtensionPayloadUnreadableReason: Equatable, Sendable {
     case unrecognizedItem
 }
 
+/// What a reported answer did: whether the screen changed, and the next
+/// question of the same attempt, if any (V3-10).
+struct ExtensionPayloadUpdate: Equatable, Sendable {
+    /// Whether the screen changed, so the controller redraws.
+    let changed: Bool
+    /// The question to ask next IN THE SAME ATTEMPT, with that attempt's id:
+    /// the text slot after a URL slot that read blank or unreadable. `nil`
+    /// when the attempt asks nothing more.
+    let next: ExtensionPayloadRequest?
+
+    static let unchanged = ExtensionPayloadUpdate(changed: false, next: nil)
+}
+
 /// What the screen shows.
 enum ExtensionPayloadState: Equatable, Sendable {
     /// Still waiting for the host.
@@ -111,14 +132,32 @@ struct ExtensionPayloadResolver: Equatable, Sendable {
     /// How long a host provider gets before the screen says it couldn't read
     /// the share. A provider that never calls back must not leave the reader on
     /// a spinner; the deadline ends the wait, not the attempt: an answer that
-    /// arrives later is still taken (see ``receive(_:sourceTitle:)``).
+    /// arrives later is still taken (see ``receive(_:attempt:sourceTitle:)``).
     static let deadline: TimeInterval = 5
 
     private(set) var state: ExtensionPayloadState = .loading
 
-    /// Which load is current. The controller hands it to that load's deadline,
-    /// so a deadline armed for an earlier attempt cannot fail a retry early.
+    /// Which load is current. The controller hands it to that load's deadline
+    /// and to every answer that load reports, so neither a deadline nor an
+    /// answer from an earlier attempt can settle a retry (V3-10, invariant 8).
     private(set) var attempt = 1
+
+    /// The questions the current attempt asks, in order: the preferred slot,
+    /// then the text slot as its fallback. Empty until ``begin(providerCount:accepting:conforms:)``.
+    private var plan: [ExtensionPayloadRequest] = []
+    /// The question of ``plan`` the current attempt is waiting on.
+    private var step = 0
+    /// Whether the current attempt knows of an unreadable answer: one of its
+    /// own, or one an earlier attempt got to a question this attempt skips.
+    /// A blank answer after it is then not mistaken for a share that carried
+    /// nothing (unknown is not empty).
+    private var attemptSawUnreadable = false
+    /// Every question the host has already answered without anything to
+    /// save, in any attempt of this round. A retry asks something else first.
+    private var answeredEmpty: Set<ExtensionPayloadRequest> = []
+    /// The questions of ``answeredEmpty`` whose answer was unreadable rather
+    /// than blank.
+    private var answeredUnreadable: Set<ExtensionPayloadRequest> = []
 
     // MARK: - Which attachment
 
@@ -133,12 +172,65 @@ struct ExtensionPayloadResolver: Equatable, Sendable {
         accepting accepted: [ExtensionPayloadSlot],
         conforms: (Int, String) -> Bool
     ) -> ExtensionPayloadRequest? {
-        for slot in ExtensionPayloadSlot.preference where accepted.contains(slot) {
-            for index in 0..<max(providerCount, 0) where conforms(index, slot.typeIdentifier) {
-                return ExtensionPayloadRequest(providerIndex: index, slot: slot)
-            }
+        plan(
+            from: candidates(providerCount: providerCount, accepting: accepted, conforms: conforms),
+            skipping: []
+        ).first
+    }
+
+    /// Starts the current attempt's questions from the host's providers as
+    /// they are NOW (the controller re-reads `NSExtensionContext.inputItems`
+    /// for every attempt) and returns the first one, or `nil` when no
+    /// attachment is of a kind this extension takes.
+    ///
+    /// An attempt asks at most one question per slot, in
+    /// ``ExtensionPayloadSlot/preference`` order: the URL slot first, then the
+    /// text slot as its fallback (see ``receive(_:attempt:sourceTitle:)``).
+    /// A question the host already answered with nothing to save, in an
+    /// earlier attempt, is skipped in favour of the next provider of that
+    /// slot, so Try Again after an unreadable item does not ask the host the
+    /// question it just failed. Once every question the attachments allow has
+    /// been answered that way, the round starts over: the reader asked to try
+    /// again, and asking the host again is all there is left to ask.
+    mutating func begin(
+        providerCount: Int,
+        accepting accepted: [ExtensionPayloadSlot],
+        conforms: (Int, String) -> Bool
+    ) -> ExtensionPayloadRequest? {
+        let all = Self.candidates(providerCount: providerCount, accepting: accepted, conforms: conforms)
+        var questions = Self.plan(from: all, skipping: answeredEmpty)
+        if questions.isEmpty, !all.isEmpty {
+            answeredEmpty.removeAll()
+            answeredUnreadable.removeAll()
+            questions = Self.plan(from: all, skipping: [])
         }
-        return nil
+        plan = questions
+        step = 0
+        attemptSawUnreadable = !answeredUnreadable.isEmpty
+        return plan.first
+    }
+
+    /// Every (provider, slot) pair the host can be asked, in preference order.
+    private static func candidates(
+        providerCount: Int,
+        accepting accepted: [ExtensionPayloadSlot],
+        conforms: (Int, String) -> Bool
+    ) -> [ExtensionPayloadRequest] {
+        ExtensionPayloadSlot.preference.filter(accepted.contains).flatMap { slot in
+            (0..<max(providerCount, 0))
+                .filter { conforms($0, slot.typeIdentifier) }
+                .map { ExtensionPayloadRequest(providerIndex: $0, slot: slot) }
+        }
+    }
+
+    /// The first candidate of each slot that is not in `skipped`.
+    private static func plan(
+        from candidates: [ExtensionPayloadRequest],
+        skipping skipped: Set<ExtensionPayloadRequest>
+    ) -> [ExtensionPayloadRequest] {
+        ExtensionPayloadSlot.preference.compactMap { slot in
+            candidates.first { $0.slot == slot && !skipped.contains($0) }
+        }
     }
 
     // MARK: - Coercion
@@ -202,32 +294,68 @@ struct ExtensionPayloadResolver: Equatable, Sendable {
 
     // MARK: - Events
 
-    /// A provider answered. Returns whether the screen changes.
+    /// A provider answered the question of `answered`, the attempt that asked
+    /// it. Returns whether the screen changes and what to ask next.
     ///
+    /// - An answer from an earlier attempt is discarded whatever it carries:
+    ///   the reader tapped Try Again and the host is being asked again, so
+    ///   only this attempt's answers count (V3-10, invariant 8).
     /// - Content is taken while the screen is loading or showing that it
     ///   couldn't read the share. That is how a late payload replaces the
     ///   unreadable state: the reader has nothing to edit there, only a
     ///   retry, so nothing of theirs is lost.
     /// - Once content is on screen the first response has won. The reader may
     ///   be writing a note against it, so no later answer replaces it.
-    /// - A blank or unreadable answer settles only a screen that is still
-    ///   loading. Arriving after the deadline it changes nothing: the retry
-    ///   stays on screen.
+    /// - A URL slot that reads blank or unreadable is not the end of the
+    ///   attempt when a text slot exists: the update names the text-slot
+    ///   question to ask next, and its answer is labelled text, never a link
+    ///   (invariant 9).
+    /// - A blank or unreadable answer that ends the attempt settles only a
+    ///   screen that is still loading. Arriving after the deadline it changes
+    ///   nothing: the retry stays on screen. An attempt with an unreadable
+    ///   answer in it ends unreadable, never "nothing shared".
     @discardableResult
-    mutating func receive(_ reading: ExtensionPayloadReading, sourceTitle: String?) -> Bool {
+    mutating func receive(
+        _ reading: ExtensionPayloadReading,
+        attempt answered: Int,
+        sourceTitle: String?
+    ) -> ExtensionPayloadUpdate {
+        guard answered == attempt else { return .unchanged }
+        let asked = step < plan.count ? plan[step] : nil
+
         switch reading {
         case .text(let text):
-            return show(ExtensionPayload(text: text, url: nil, sourceTitle: sourceTitle))
+            return ExtensionPayloadUpdate(
+                changed: show(ExtensionPayload(text: text, url: nil, sourceTitle: sourceTitle)),
+                next: nil
+            )
+        case .url(let url) where asked?.slot == .text:
+            // Asked for text, so it is text, whatever it looks like.
+            return ExtensionPayloadUpdate(
+                changed: show(ExtensionPayload(text: url, url: nil, sourceTitle: sourceTitle)),
+                next: nil
+            )
         case .url(let url):
-            return show(ExtensionPayload(text: nil, url: url, sourceTitle: sourceTitle))
-        case .nothingShared:
-            guard state == .loading else { return false }
-            state = .nothingShared(sourceTitle: sourceTitle)
-            return true
-        case .unrecognized:
-            guard state == .loading else { return false }
-            state = .unreadable(.unrecognizedItem)
-            return true
+            return ExtensionPayloadUpdate(
+                changed: show(ExtensionPayload(text: nil, url: url, sourceTitle: sourceTitle)),
+                next: nil
+            )
+        case .nothingShared, .unrecognized:
+            if let asked { answeredEmpty.insert(asked) }
+            if reading == .unrecognized {
+                attemptSawUnreadable = true
+                if let asked { answeredUnreadable.insert(asked) }
+            }
+            if asked?.slot == .url, step + 1 < plan.count, plan[step + 1].slot == .text {
+                step += 1
+                return ExtensionPayloadUpdate(changed: false, next: plan[step])
+            }
+            step = plan.count
+            guard state == .loading else { return .unchanged }
+            state = attemptSawUnreadable
+                ? .unreadable(.unrecognizedItem)
+                : .nothingShared(sourceTitle: sourceTitle)
+            return ExtensionPayloadUpdate(changed: true, next: nil)
         }
     }
 
@@ -243,13 +371,18 @@ struct ExtensionPayloadResolver: Equatable, Sendable {
 
     /// The reader tapped Try Again. Returns whether a new load should start:
     /// only from the unreadable state, which then goes back to loading under a
-    /// new ``attempt``. The controller then asks the providers again and arms a
-    /// new deadline for that attempt.
+    /// new ``attempt``. The controller then re-reads the host's input items,
+    /// calls ``begin(providerCount:accepting:conforms:)`` for the new attempt
+    /// and arms a new deadline for it. The previous attempt's questions are
+    /// dropped here, so nothing it is still waiting on can settle this one.
     @discardableResult
     mutating func retry() -> Bool {
         guard state.isRetryable else { return false }
         attempt += 1
         state = .loading
+        plan = []
+        step = 0
+        attemptSawUnreadable = false
         return true
     }
 

@@ -29,6 +29,9 @@ final class ActionViewController: UIViewController {
     /// What the screen shows, decided by the kit.
     private var resolver = ExtensionPayloadResolver()
 
+    /// The attachments the current attempt read from the host.
+    private var attemptProviders: [NSItemProvider] = []
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
@@ -39,7 +42,9 @@ final class ActionViewController: UIViewController {
     // MARK: - Text extraction
 
     /// Asks the host for the selection, once per attempt, under a deadline
-    /// armed for that attempt.
+    /// armed for that attempt. Every attempt re-reads
+    /// `NSExtensionContext.inputItems` and lets the resolver choose its
+    /// question, and every answer carries the attempt that asked (V3-10).
     private func loadSelectedText() {
         let attempt = resolver.attempt
         DispatchQueue.main.asyncAfter(deadline: .now() + ExtensionPayloadResolver.deadline) { [weak self] in
@@ -47,7 +52,7 @@ final class ActionViewController: UIViewController {
         }
 
         guard let item = extensionContext?.inputItems.first as? NSExtensionItem else {
-            update { $0.receive(.nothingShared, sourceTitle: nil) }
+            report(.nothingShared, attempt: attempt, sourceTitle: nil)
             return
         }
 
@@ -56,22 +61,41 @@ final class ActionViewController: UIViewController {
             ?? item.attributedContentText?.string
 
         // The Action extension takes selected text only (its activation rule
-        // is NSExtensionActivationSupportsText).
-        guard let request = ExtensionPayloadResolver.request(
+        // is NSExtensionActivationSupportsText), so there is no URL slot to
+        // fall back from.
+        guard let request = resolver.begin(
             providerCount: providers.count,
             accepting: [.text],
             conforms: { providers[$0].hasItemConformingToTypeIdentifier($1) }
         ) else {
-            update { $0.receive(.nothingShared, sourceTitle: sourceTitle) }
+            report(.nothingShared, attempt: attempt, sourceTitle: sourceTitle)
             return
         }
+        attemptProviders = providers
+        ask(request, attempt: attempt, sourceTitle: sourceTitle)
+    }
 
+    /// Loads one question of `attempt` from the providers that attempt read.
+    private func ask(_ request: ExtensionPayloadRequest, attempt: Int, sourceTitle: String?) {
+        guard attempt == resolver.attempt, attemptProviders.indices.contains(request.providerIndex) else { return }
         let slot = request.slot
-        providers[request.providerIndex].loadItem(forTypeIdentifier: request.typeIdentifier) { [weak self] itemValue, _ in
+        attemptProviders[request.providerIndex].loadItem(forTypeIdentifier: request.typeIdentifier) { [weak self] itemValue, _ in
             let reading = ExtensionPayloadResolver.read(itemValue, as: slot)
             DispatchQueue.main.async {
-                self?.update { $0.receive(reading, sourceTitle: sourceTitle) }
+                self?.report(reading, attempt: attempt, sourceTitle: sourceTitle)
             }
+        }
+    }
+
+    /// Reports an answer of `attempt` to the resolver, redraws if the screen
+    /// changed, and asks the attempt's next question if it names one.
+    private func report(_ reading: ExtensionPayloadReading, attempt: Int, sourceTitle: String?) {
+        let outcome = resolver.receive(reading, attempt: attempt, sourceTitle: sourceTitle)
+        if outcome.changed {
+            present()
+        }
+        if let next = outcome.next {
+            ask(next, attempt: attempt, sourceTitle: sourceTitle)
         }
     }
 
@@ -83,7 +107,8 @@ final class ActionViewController: UIViewController {
     }
 
     /// Try Again on the "couldn't read what was shared" state: the resolver
-    /// starts a new attempt and the host is asked again.
+    /// starts a new attempt, the host's input items are read again, and the
+    /// resolver chooses that attempt's question.
     private func retryLoading() {
         guard resolver.retry() else { return }
         present()

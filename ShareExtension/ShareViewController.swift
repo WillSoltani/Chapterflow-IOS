@@ -29,6 +29,9 @@ final class ShareViewController: UIViewController {
     /// What the screen shows, decided by the kit.
     private var resolver = ExtensionPayloadResolver()
 
+    /// The attachments the current attempt read from the host.
+    private var attemptProviders: [NSItemProvider] = []
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
@@ -42,9 +45,11 @@ final class ShareViewController: UIViewController {
 
     /// Asks the host for its payload, once per attempt.
     ///
-    /// The deadline is armed for THIS attempt: if the provider has not answered
-    /// by then the screen offers a retry, and the answer is still taken if it
-    /// comes afterwards.
+    /// Every attempt re-reads `NSExtensionContext.inputItems` and lets the
+    /// resolver choose its questions, so Try Again asks the host again rather
+    /// than replaying the question that failed (V3-10). The deadline is armed
+    /// for THIS attempt: if the provider has not answered by then the screen
+    /// offers a retry, and the answer is still taken if it comes afterwards.
     private func loadSharedContent() {
         let attempt = resolver.attempt
         DispatchQueue.main.asyncAfter(deadline: .now() + ExtensionPayloadResolver.deadline) { [weak self] in
@@ -52,7 +57,7 @@ final class ShareViewController: UIViewController {
         }
 
         guard let item = extensionContext?.inputItems.first as? NSExtensionItem else {
-            update { $0.receive(.nothingShared, sourceTitle: nil) }
+            report(.nothingShared, attempt: attempt, sourceTitle: nil)
             return
         }
 
@@ -60,22 +65,41 @@ final class ShareViewController: UIViewController {
         let title = item.attributedContentText?.string
             ?? item.attributedTitle?.string
 
-        // A link over text, wherever it sits among the attachments.
-        guard let request = ExtensionPayloadResolver.request(
+        // A link over text, wherever it sits among the attachments; the text
+        // slot is the fallback when the link slot reads blank or unreadable.
+        guard let request = resolver.begin(
             providerCount: providers.count,
             accepting: [.url, .text],
             conforms: { providers[$0].hasItemConformingToTypeIdentifier($1) }
         ) else {
-            update { $0.receive(.nothingShared, sourceTitle: title) }
+            report(.nothingShared, attempt: attempt, sourceTitle: title)
             return
         }
+        attemptProviders = providers
+        ask(request, attempt: attempt, sourceTitle: title)
+    }
 
+    /// Loads one question of `attempt` from the providers that attempt read.
+    private func ask(_ request: ExtensionPayloadRequest, attempt: Int, sourceTitle: String?) {
+        guard attempt == resolver.attempt, attemptProviders.indices.contains(request.providerIndex) else { return }
         let slot = request.slot
-        providers[request.providerIndex].loadItem(forTypeIdentifier: request.typeIdentifier) { [weak self] item, _ in
+        attemptProviders[request.providerIndex].loadItem(forTypeIdentifier: request.typeIdentifier) { [weak self] item, _ in
             let reading = ExtensionPayloadResolver.read(item, as: slot)
             DispatchQueue.main.async {
-                self?.update { $0.receive(reading, sourceTitle: title) }
+                self?.report(reading, attempt: attempt, sourceTitle: sourceTitle)
             }
+        }
+    }
+
+    /// Reports an answer of `attempt` to the resolver, redraws if the screen
+    /// changed, and asks the attempt's next question if it names one.
+    private func report(_ reading: ExtensionPayloadReading, attempt: Int, sourceTitle: String?) {
+        let outcome = resolver.receive(reading, attempt: attempt, sourceTitle: sourceTitle)
+        if outcome.changed {
+            present()
+        }
+        if let next = outcome.next {
+            ask(next, attempt: attempt, sourceTitle: sourceTitle)
         }
     }
 
@@ -87,7 +111,8 @@ final class ShareViewController: UIViewController {
     }
 
     /// Try Again on the "couldn't read what was shared" state: the resolver
-    /// starts a new attempt and the providers are asked again.
+    /// starts a new attempt, the host's input items are read again, and the
+    /// resolver chooses that attempt's questions.
     private func retryLoading() {
         guard resolver.retry() else { return }
         present()
