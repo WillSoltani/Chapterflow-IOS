@@ -1312,30 +1312,57 @@ class StoreKitConfigTests(unittest.TestCase):
             return config["subscriptionGroups"][0]
 
         extra_group = {"id": "1", "localizations": [], "name": "Extra", "subscriptions": []}
+        # A second group that carries the App Store Connect id passes every per-group
+        # check, so only the "exactly one subscription group" clause can refuse it.
+        asc_twin_group = {"id": ASC_GROUP_ID, "localizations": [], "name": "Twin", "subscriptions": []}
         group_text = [{"description": "From 44.99 a year", "displayName": "Pro", "locale": "en_US"}]
+        two_groups = "has 2 subscription groups (expected exactly one)"
+        price_text = "states a price or a saving"
+        # label -> (mutation, the guard message that must name it)
         mutations = {
-            "monthly 9.99": lambda c: sub(c, MONTHLY_ID).update(displayPrice="9.99"),
-            "annual 79.99": lambda c: sub(c, ANNUAL_ID).update(displayPrice="79.99"),
-            "monthly price missing": lambda c: sub(c, MONTHLY_ID).pop("displayPrice"),
-            "old group id": lambda c: first_group(c).update(id="group.chapterflow.pro"),
-            "numeric group id": lambda c: first_group(c).update(id=22211821),
-            "second group": lambda c: c["subscriptionGroups"].append(extra_group),
-            "annual period P1M": lambda c: sub(c, ANNUAL_ID).update(recurringSubscriptionPeriod="P1M"),
-            "monthly period P1Y": lambda c: sub(c, MONTHLY_ID).update(recurringSubscriptionPeriod="P1Y"),
-            "percentage saving": lambda c: sub(c, ANNUAL_ID)["localizations"][0].update(description="Save 53% vs monthly."),
-            "price in a display name": lambda c: sub(c, MONTHLY_ID)["localizations"][0].update(displayName="Pro — $7.99"),
-            "price in a group localization": lambda c: first_group(c).update(localizations=group_text),
+            "monthly 9.99": (lambda c: sub(c, MONTHLY_ID).update(displayPrice="9.99"), f"{MONTHLY_ID} displayPrice = '9.99'"),
+            "annual 79.99": (lambda c: sub(c, ANNUAL_ID).update(displayPrice="79.99"), f"{ANNUAL_ID} displayPrice = '79.99'"),
+            "monthly price missing": (lambda c: sub(c, MONTHLY_ID).pop("displayPrice"), f"{MONTHLY_ID} displayPrice = None"),
+            "old group id": (
+                lambda c: first_group(c).update(id="group.chapterflow.pro"),
+                "subscription group id = 'group.chapterflow.pro'",
+            ),
+            "numeric group id": (lambda c: first_group(c).update(id=22211821), "subscription group id = 22211821"),
+            "second group": (lambda c: c["subscriptionGroups"].append(extra_group), two_groups),
+            "second group with the App Store Connect id": (
+                lambda c: c["subscriptionGroups"].append(asc_twin_group),
+                two_groups,
+            ),
+            "no subscription groups": (lambda c: c.update(subscriptionGroups=[]), "has 0 subscription groups"),
+            "annual period P1M": (
+                lambda c: sub(c, ANNUAL_ID).update(recurringSubscriptionPeriod="P1M"),
+                f"{ANNUAL_ID} recurringSubscriptionPeriod = 'P1M'",
+            ),
+            "monthly period P1Y": (
+                lambda c: sub(c, MONTHLY_ID).update(recurringSubscriptionPeriod="P1Y"),
+                f"{MONTHLY_ID} recurringSubscriptionPeriod = 'P1Y'",
+            ),
+            "percentage saving": (
+                lambda c: sub(c, ANNUAL_ID)["localizations"][0].update(description="Save 53% vs monthly."),
+                price_text,
+            ),
+            "price in a display name": (
+                lambda c: sub(c, MONTHLY_ID)["localizations"][0].update(displayName="Pro — $7.99"),
+                price_text,
+            ),
+            "price in a group localization": (lambda c: first_group(c).update(localizations=group_text), price_text),
         }
 
         clean = guard(committed)
         self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
-        for label, apply in mutations.items():
+        for label, (apply, message) in mutations.items():
             with self.subTest(mutation=label):
                 config = json.loads(json.dumps(committed))
                 apply(config)
                 result = guard(config)
                 self.assertEqual(result.returncode, 1, f"the guard accepted {label}: {result.stdout}{result.stderr}")
                 self.assertIn("✗", result.stderr)
+                self.assertIn(message, result.stderr, f"{label} was refused for the wrong reason")
 
 
 if __name__ == "__main__":
