@@ -28,12 +28,33 @@ extension JourneyRobot {
         app.switches[label]
     }
 
-    /// Flips a Form switch by tapping its control at the trailing edge of the row
-    /// (a tap on the row's label does not toggle it).
+    /// Flips a Form switch by tapping its control (a tap on the row's label does
+    /// not toggle it), once the row has stopped
+    /// moving: a tap that lands while a swipe's scroll is still decelerating only
+    /// stops the scroll.
     func flip(_ toggle: XCUIElement, _ description: String, file: StaticString = #filePath, line: UInt = #line) {
-        guard waitUntil("\(description) to be hittable", file: file, line: line, { toggle.exists && toggle.isHittable }),
-              checkBudget("flipping \(description)", file: file, line: line) else { return }
-        toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        guard waitUntil("\(description) to be hittable", file: file, line: line, { toggle.exists && toggle.isHittable })
+        else { return }
+        // XCUI counts a row under the floating tab bar as hittable, but a tap
+        // there lands on the bar: scroll until the row clears it.
+        let bar = app.tabBars.firstMatch
+        for _ in 0..<4 where bar.exists && toggle.frame.maxY > bar.frame.minY {
+            guard checkBudget("scrolling \(description) clear of the tab bar", file: file, line: line) else { return }
+            app.swipeUp()
+        }
+        var previous = CGRect.null
+        guard waitUntil("\(description) to stop moving", timeout: 10, file: file, line: line, {
+            let frame = toggle.frame
+            defer { previous = frame }
+            return frame == previous
+        }), checkBudget("flipping \(description)", file: file, line: line) else { return }
+        // The row's own switch control when it is exposed, else the row's trailing edge.
+        let control = toggle.switches.firstMatch
+        if control.exists && control.isHittable {
+            control.tap()
+        } else {
+            toggle.coordinate(withNormalizedOffset: CGVector(dx: 0.93, dy: 0.5)).tap()
+        }
     }
 
     /// Opens the notification inbox from the Home toolbar bell.
@@ -56,6 +77,24 @@ extension JourneyRobot {
     /// The inbox's Load More control.
     var inboxLoadMore: XCUIElement {
         app.buttons["notifications.loadMore"]
+    }
+
+    /// Swipes the current screen down (toward its top) until `element` is
+    /// hittable, at most eight times, and fails the journey if it never is.
+    func scrollDownUntilHittable(
+        _ element: XCUIElement,
+        _ description: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        for _ in 0..<8 {
+            if element.exists && element.isHittable { return }
+            guard checkBudget("scrolling to \(description)", file: file, line: line) else { return }
+            app.swipeDown()
+        }
+        waitUntil("\(description) to be on screen", timeout: 5, file: file, line: line) {
+            element.exists && element.isHittable
+        }
     }
 
     /// Swipes the current screen up until `element` is hittable, at most eight

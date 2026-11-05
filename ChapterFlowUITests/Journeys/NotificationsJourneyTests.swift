@@ -60,21 +60,22 @@ final class NotificationsJourneyTests: JourneyTestCase {
             self.robot.preferenceSwitch("Announcement pushes on").exists
         }
 
-        let failed = app.descendants(matching: .any)
-            .matching(NSPredicate(format: "label CONTAINS %@", "Stub settings write failed."))
+        // The failed write keeps the change on this device, says so at the top
+        // of the screen, and offers Retry there.
+        let notSynced = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@", "not yet synced"))
             .firstMatch
-        robot.scrollUntilHittable(failed, "the not-yet-synced notice with the write's failure")
         let retry = app.buttons["Retry syncing notification settings"]
-        robot.scrollUntilHittable(retry, "the Retry control")
+        robot.scrollDownUntilHittable(retry, "the Retry control of the not-yet-synced notice")
+        XCTAssertTrue(notSynced.exists, "a write the server did not confirm must say it is not yet synced")
         robot.tap(retry, "Retry")
 
         robot.waitUntil("the server's confirmation to clear the notice", timeout: 30) {
-            !retry.exists && !failed.exists
+            !retry.exists && !notSynced.exists
         }
-        XCTAssertTrue(
-            robot.preferenceSwitch("Announcement pushes on").exists,
-            "the confirmed value must stay on"
-        )
+        let on = robot.preferenceSwitch("Announcement pushes on")
+        robot.scrollUntilHittable(on, "the confirmed announcement pushes switch")
+        XCTAssertTrue(on.exists, "the confirmed value must stay on")
     }
 
     // MARK: - The inbox reaches every row the server holds (CL-097)
