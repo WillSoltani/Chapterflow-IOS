@@ -386,4 +386,81 @@ struct ExtensionPayloadLoaderTests {
         #expect(ExtensionPayloadShare.reading(ChangingContext([[]]), titles: .contentTextFirst) == nil)
         #expect(ExtensionPayloadShare.reading(nil, titles: .titleFirst) == nil)
     }
+
+    // MARK: - The title order the controllers pass (round-3 red-team K5)
+
+    /// The source title the shipped loader settles on for an item that carries
+    /// both a title and content text, built with `titles`.
+    private static func shippedSourceTitle(_ titles: ExtensionPayloadShare.TitleOrder) async throws -> String? {
+        let both = Self.item("Body", title: "Page title", content: "Page text")
+        let context = ChangingContext([[both.item]])
+        let held = HeldDeliveries()
+        let loader = ExtensionPayloadLoader(
+            accepting: [.text],
+            titles: titles,
+            host: { context },
+            changed: {},
+            schedule: { _, _ in },
+            deliver: { work in held.hold(work) }
+        )
+        loader.load()
+        // The provider replies on its own queue; bounded, so a provider that
+        // never replies fails rather than hangs.
+        for _ in 0..<1_000 where held.count < 1 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        for work in held.takeAll() { work() }
+        guard case .content(let payload) = loader.state else {
+            Issue.record("the shipped loader never settled on content: \(loader.state)")
+            return nil
+        }
+        #expect(payload.text == "Body")
+        return payload.sourceTitle
+    }
+
+    @Test("the loader the controllers ship names the share in the title order its controller passes")
+    func shippedLoaderUsesTheControllersTitleOrder() async throws {
+        // Share passes .contentTextFirst, Action .titleFirst. A convenience
+        // init that read every share in one order would record the selection's
+        // content text as the Action extension's source title.
+        #expect(try await Self.shippedSourceTitle(.contentTextFirst) == "Page text")
+        #expect(try await Self.shippedSourceTitle(.titleFirst) == "Page title")
+    }
+
+    // MARK: - NSItemProvider reads the slot it is asked (round-3 red-team L6)
+
+    /// Replies a provider handed back, on whatever queue it replied on.
+    final class HeldReadings: @unchecked Sendable {
+        private let lock = NSLock()
+        private var readings: [ExtensionPayloadReading] = []
+
+        func hold(_ reading: ExtensionPayloadReading) { lock.withLock { readings.append(reading) } }
+
+        var first: ExtensionPayloadReading? { lock.withLock { readings.first } }
+    }
+
+    /// What the shipped `NSItemProvider` conformance replies to `request`.
+    private static func reply(
+        of provider: NSItemProvider, to request: ExtensionPayloadRequest
+    ) async throws -> ExtensionPayloadReading? {
+        let replies = HeldReadings()
+        provider.load(request) { replies.hold($0) }
+        // Bounded, so a provider that never replies fails rather than hangs.
+        for _ in 0..<1_000 where replies.first == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return replies.first
+    }
+
+    @Test("NSItemProvider reads the text slot as text exactly as handed over, and the link slot as a trimmed link")
+    func itemProviderReadsTheAskedSlot() async throws {
+        // Link-shaped text with whitespace around it: read as a link it would
+        // come back trimmed, which the resolver's text relabelling hides.
+        let padded = "  https://example.com/page \n"
+        let text = NSItemProvider(item: padded as NSString, typeIdentifier: Self.text)
+        #expect(try await Self.reply(of: text, to: Self.ask(0, .text)) == .text(padded))
+
+        let link = NSItemProvider(item: padded as NSString, typeIdentifier: Self.url)
+        #expect(try await Self.reply(of: link, to: Self.ask(0, .url)) == .url("https://example.com/page"))
+    }
 }

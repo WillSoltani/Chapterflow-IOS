@@ -552,6 +552,12 @@ final class ExtensionPayloadLoader {
     }
 
     private func ask(_ request: ExtensionPayloadRequest, attempt: Int, sourceTitle: String?) {
+        // `attempt == resolver.attempt` always holds today: `load()` asks with
+        // the attempt it just read, and `report` asks only for a `next` that
+        // `receive` returns, which it does only for the current attempt. The
+        // check is defensive and no test can tell it apart (red-team L1): a
+        // stale question must never be loaded from the current attempt's
+        // attachments.
         guard attempt == resolver.attempt, attachments.indices.contains(request.providerIndex) else { return }
         let deliver = self.deliver
         attachments[request.providerIndex].load(request) { [weak self] reading in
