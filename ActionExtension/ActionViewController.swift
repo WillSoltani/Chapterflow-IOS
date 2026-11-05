@@ -44,7 +44,7 @@ final class ActionViewController: UIViewController {
     /// Asks the host for the selection, once per attempt, under a deadline
     /// armed for that attempt. Every attempt re-reads
     /// `NSExtensionContext.inputItems` and lets the resolver choose its
-    /// question, and every answer carries the attempt that asked (V3-10).
+    /// question, and every reading carries the attempt that asked (V3-10).
     private func loadSelectedText() {
         let attempt = resolver.attempt
         DispatchQueue.main.asyncAfter(deadline: .now() + ExtensionPayloadResolver.deadline) { [weak self] in
@@ -87,7 +87,7 @@ final class ActionViewController: UIViewController {
         }
     }
 
-    /// Reports an answer of `attempt` to the resolver, redraws if the screen
+    /// Reports a reading of `attempt` to the resolver, redraws if the screen
     /// changed, and asks the attempt's next question if it names one.
     private func report(_ reading: ExtensionPayloadReading, attempt: Int, sourceTitle: String?) {
         let outcome = resolver.receive(reading, attempt: attempt, sourceTitle: sourceTitle)
