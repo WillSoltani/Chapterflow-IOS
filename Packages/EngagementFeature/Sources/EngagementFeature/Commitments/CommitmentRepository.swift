@@ -2,15 +2,18 @@ import Foundation
 import CoreKit
 import Models
 import Networking
-import UserNotifications
 import OSLog
 
 private let log = Logger(subsystem: "com.chapterflow.engagement", category: "commitments")
 
 // MARK: - CommitmentRepository
 
-/// If-then commitments against the deployed routes, plus the local follow-up
-/// reminder for a commitment the server confirmed.
+/// If-then commitments against the deployed routes.
+///
+/// It schedules no notification. A confirmed create or follow-up is announced
+/// (``didChangeNotification``) and the session's local-reminder owner
+/// (`SessionNotifications`) reschedules every commitment follow-up from the
+/// server's list (CL-041, invariant 16).
 ///
 /// Endpoints:
 /// - `GET  /book/me/commitments` — the only read. A single commitment's detail
@@ -23,6 +26,11 @@ private let log = Logger(subsystem: "com.chapterflow.engagement", category: "com
 /// throws `.offline`, writes nothing locally and invents no `local-` commitment;
 /// the caller keeps the user's draft.
 public actor CommitmentRepository {
+
+    /// Posted (object: the repository) after the server confirmed a create or
+    /// a follow-up. Carries nothing account-specific: a listener re-reads its
+    /// own account's list.
+    public static let didChangeNotification = Notification.Name("com.chapterflow.commitments.didChange")
 
     // MARK: Dependencies
 
@@ -73,8 +81,8 @@ public actor CommitmentRepository {
 
     // MARK: - Create
 
-    /// Creates a commitment and, once the server has confirmed it, schedules
-    /// its local follow-up reminder.
+    /// Creates a commitment and, once the server has confirmed it, announces
+    /// the change (``didChangeNotification``).
     ///
     /// - Parameter idempotencyKey: the attempt's key; the caller reuses it only
     ///   when retrying the same attempt.
@@ -93,7 +101,7 @@ public actor CommitmentRepository {
         do {
             let resp: CommitmentResponse = try await apiClient.send(endpoint, idempotencyKey: idempotencyKey)
             upsertMemory(resp.commitment)
-            scheduleNotification(for: resp.commitment)
+            announceChange()
             return resp.commitment
         } catch let error as AppError {
             if let refusal = CommitmentWriteRefusal.classify(error) { throw refusal }
@@ -120,7 +128,7 @@ public actor CommitmentRepository {
         do {
             let resp: CommitmentResponse = try await apiClient.send(endpoint)
             upsertMemory(resp.commitment)
-            cancelNotification(id: commitmentId)
+            announceChange()
             return resp
         } catch let error as AppError {
             if let refusal = CommitmentWriteRefusal.classify(error) { throw refusal }
@@ -141,53 +149,11 @@ public actor CommitmentRepository {
         memFetchedAt = nil
     }
 
-    // MARK: - Local notification scheduling
-    // Notifications are iOS/macOS app-bundle features and crash if called from a
-    // test runner process that has no app bundle. Guard on canImport(UIKit) so the
-    // actor still compiles and tests pass on macOS without a bundle.
+    // MARK: - Change announcement
 
-    private func scheduleNotification(for commitment: Commitment) {
-        #if canImport(UIKit)
-        let center = UNUserNotificationCenter.current()
-        let content = UNMutableNotificationContent()
-        content.title = "Time for your commitment check-in"
-        content.body = "\(commitment.plan) — how did it go?"
-        content.sound = .default
-        content.userInfo = ["commitmentId": commitment.id, "type": "commitment_followup"]
-
-        var components = Calendar.current.dateComponents(
-            [.year, .month, .day, .hour, .minute],
-            from: commitment.followUpDate
-        )
-        components.hour = components.hour ?? 9
-        components.minute = components.minute ?? 0
-
-        let trigger = UNCalendarNotificationTrigger(
-            dateMatching: components,
-            repeats: false
-        )
-        let request = UNNotificationRequest(
-            identifier: notificationId(for: commitment.id),
-            content: content,
-            trigger: trigger
-        )
-        center.add(request) { error in
-            if let error {
-                log.warning("Failed to schedule commitment notification: \(error)")
-            }
-        }
-        #endif
-    }
-
-    private func cancelNotification(id: String) {
-        #if canImport(UIKit)
-        UNUserNotificationCenter.current()
-            .removePendingNotificationRequests(withIdentifiers: [notificationId(for: id)])
-        #endif
-    }
-
-    private func notificationId(for commitmentId: String) -> String {
-        "commitment_followup_\(commitmentId)"
+    private func announceChange() {
+        log.info("Commitments changed on the server; announcing for the reminder owner")
+        NotificationCenter.default.post(name: Self.didChangeNotification, object: self)
     }
 
     // MARK: - Memory helpers

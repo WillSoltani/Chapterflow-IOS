@@ -178,3 +178,28 @@ enum ExtensionConfigurationFiles {
         return try #require(value as? [String: Any], "\(relativePath) is not a dictionary plist")
     }
 }
+
+// MARK: - The locally scheduled kinds (invariant 16)
+
+extension PushCategoryContractTests {
+
+    /// Copied from the backend at the W5 base, `infra/lambda/lib/cron-push.ts:66-70`
+    /// @ f6c776d (branch `w1/be-infra-iap`):
+    /// ```ts
+    /// export const IOS_LOCALLY_SCHEDULED_NOTIFICATION_TYPES: ReadonlySet<string> = new Set([
+    ///   "reading_reminder",
+    ///   "streak_at_risk",
+    ///   "commitment_followup",
+    /// ]);
+    /// ```
+    static let cronIOSLocalExclusions: Set<String> = ["reading_reminder", "streak_at_risk", "commitment_followup"]
+
+    @Test("the local kinds are the cron's iOS exclusion constant plus review_due, which no server path sends")
+    func localKindsMirrorTheCronExclusion() {
+        let local = Set(LocalReminderKinds.locallyScheduledTypes.map(\.rawValue))
+        #expect(local == Self.cronIOSLocalExclusions.union(["review_due"]))
+        // `review_due` has no server category: no server route pushes it.
+        #expect(!Self.serverCategoryByType.contains { $0.type == "review_due" })
+        #expect(!Self.serverCategoryByType.map(\.category).contains(PushNotificationType.reviewDue.categoryIdentifier))
+    }
+}

@@ -108,15 +108,19 @@ extension AppDelegate: @preconcurrency UNUserNotificationCenterDelegate {
     }
 
     /// Called when the user taps a notification banner or an inline action button.
-    /// Routes the response to `PushRoutingBridge` which calls the `AppModel`.
+    /// `PushRoutingBridge` routes a tap to the `AppModel` at once; for Snooze it
+    /// waits (bounded by `PushResponseDispatch.snoozeBound`) for the session
+    /// owner's add to settle. The completion handler is called only after that,
+    /// so iOS never suspends a background Snooze before its request is added.
     public func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        // didReceiveResponse is nonisolated — safe to call directly from the delegate.
-        PushRoutingBridge.shared.didReceiveResponse(response)
-        completionHandler()
+        Task { @MainActor in
+            await PushRoutingBridge.shared.respond(to: response)
+            completionHandler()
+        }
     }
 }
 #endif

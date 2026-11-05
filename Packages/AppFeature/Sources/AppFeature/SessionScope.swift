@@ -160,9 +160,8 @@ final class SessionPrivateGraph {
     let settingsRepository: any SettingsRepository
     let storeKitService: StoreKitService
     let entitlementService: EntitlementService
-    let apnsManager: APNSRegistrationManager
-    let notificationSettingsModel: NotificationSettingsModel
-    let notificationInboxModel: NotificationInboxModel
+    /// APNs registration, settings, inbox and the one local-reminder owner.
+    let notifications: SessionNotifications
     let syncEngine: SyncEngine
     let downloadManager: DownloadManager
     let analytics: DefaultAnalyticsClient
@@ -371,42 +370,11 @@ final class SessionPrivateGraph {
             offersListen: { [weak entitlementService] in RemoteKillSwitches.offersListen(isPro: entitlementService?.isPro ?? false, flags: RemoteKillSwitches.current) }
         )
 
-        #if os(iOS)
-        let authorizer: any NotificationAuthorizerProtocol = NotificationAuthorizer()
-        #else
-        let authorizer: any NotificationAuthorizerProtocol = SessionHostNotificationAuthorizer()
-        #endif
-        let teardownTokenProvider = AccountBoundSessionTokenProvider(
-            context: context,
-            session: session,
-            permit: teardownPermit
-        )
-        let teardownBaseAPIClient = apiClientFactory.make(
-            tokenProvider: teardownTokenProvider
-        )
-        let teardownClient = SessionScopedAPIClient(
-            base: teardownBaseAPIClient,
-            context: context,
-            session: session,
-            permit: teardownPermit
-        )
-        let registrationRepository = LiveDeviceRegistrationRepository(apiClient: teardownClient)
-        apnsManager = APNSRegistrationManager(
-            authorizer: authorizer,
-            repository: registrationRepository,
-            storageNamespace: context.storageNamespace
-        )
-        notificationSettingsModel = NotificationSettingsModel(
-            repository: LiveNotificationPreferencesRepository(apiClient: client),
-            authorizer: authorizer,
-            pendingStore: keyValueStore
-        )
-        notificationInboxModel = NotificationInboxModel(
-            repository: LiveNotificationInboxRepository(
-                apiClient: client, storageNamespace: context.storageNamespace, workPermit: permit
-            ),
-            badgeSink: AppIconBadge.system
-        )
+        notifications = SessionNotifications.make(.init(
+            context: context, session: session, permit: permit, teardownPermit: teardownPermit,
+            apiClientFactory: apiClientFactory, client: client, store: keyValueStore,
+            engagement: engagementRepository
+        ))
 
         let analyticsBaseURL = URL(string: config.apiBaseURL)
             ?? URL(string: "https://invalid.chapterflow.invalid")!
@@ -458,7 +426,7 @@ final class SessionPrivateGraph {
         // the scope, then quiesce it only after sign-out work completes.
         await teardownPermit.resume()
         entitlementService.start()
-        apnsManager.start()
+        notifications.activate()
         // Background-session events, the held book, the storage cap (CL-023/088/087).
         await downloadManager.activateForSession(userId: context.accountID) { [weak player = audioPlayerModel] in
             player?.plan.map { [$0.bookId] } ?? []
@@ -473,9 +441,7 @@ final class SessionPrivateGraph {
         await entitlementService.pause()
         await downloadManager.pause()
         wasAudioPlaying = await audioPlayerModel.pauseForSessionBoundary()
-        _ = await apnsManager.handleSignOut()
-        await notificationSettingsModel.cancelAndReset()
-        notificationInboxModel.cancelAndReset()
+        await notifications.quiesce()
         await reviewsRepository.invalidate()
         await analytics.suspendForSessionBoundary()
         await syncEngine.stop()
@@ -488,7 +454,7 @@ final class SessionPrivateGraph {
         await entitlementService.resume()
         await downloadManager.resume()
         await analytics.resumeAfterSessionBoundary()
-        apnsManager.resume()
+        notifications.resume()
         await syncEngine.start(userId: context.accountID)
         await backgroundBroker.install(backgroundWork)
         await audioPlayerModel.resumeAfterSessionBoundary(
@@ -510,9 +476,7 @@ final class SessionPrivateGraph {
         await backgroundBroker.remove(scopeID: context.instanceID)
         await entitlementService.stop()
         await downloadManager.invalidate()
-        apnsManager.stopAndReset()
-        await notificationSettingsModel.cancelAndReset()
-        notificationInboxModel.cancelAndReset()
+        await notifications.invalidate()
         await syncEngine.stop()
         await audioPlayerModel.stopForSessionBoundary()
         #if os(iOS)
@@ -589,11 +553,3 @@ struct DefaultSessionScopeFactory {
         )
     }
 }
-
-#if !os(iOS)
-private struct SessionHostNotificationAuthorizer: NotificationAuthorizerProtocol {
-    func currentStatus() async -> NotificationPermissionStatus { .denied }
-    func requestAuthorization() async -> NotificationAuthorizationOutcome { .denied }
-    func requestProvisionalAuthorization() async -> NotificationAuthorizationOutcome { .denied }
-}
-#endif

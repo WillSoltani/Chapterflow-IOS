@@ -343,15 +343,11 @@ struct LocalizationGuardTests {
 
 extension LocalizationGuardTests {
 
-    /// Raw notification-content literals still in production (R10). The one
-    /// row is `CommitmentRepository`'s direct `UNUserNotificationCenter` path,
-    /// which W5-NOTIFY-PUSH stage 4 removes outright (invariant 16: no second
-    /// path schedules a kind the session's owner schedules), so its copy is not
-    /// localized first. That stage deletes this row; the register then is empty
-    /// and the expected count is 0 everywhere.
-    static let notificationContentLiteralRegister: [String: Int] = [
-        "Packages/EngagementFeature/Sources/EngagementFeature/Commitments/CommitmentRepository.swift": 2,
-    ]
+    /// Raw notification-content literals still in production (R10): none.
+    /// W5-NOTIFY-PUSH stage 4 removed `CommitmentRepository`'s direct
+    /// `UNUserNotificationCenter` path (invariant 16), the last row, so the
+    /// expected count is 0 everywhere.
+    static let notificationContentLiteralRegister: [String: Int] = [:]
 
     /// Manual plural branches WP-L10N-02 did not convert, and the reason each
     /// one survived. This is the package's honest "what I did not do" — the
@@ -401,7 +397,6 @@ extension LocalizationGuardTests {
         "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookStateViews.swift": 1,
         "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift": 1,
         "Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventView.swift": 1,
-        "Packages/NotificationsFeature/Sources/NotificationsFeature/LocalSchedulerStatusView.swift": 1,
         "Packages/ReaderFeature/Sources/ReaderFeature/Views/ReadingProgressBar.swift": 1,
         // W2-PAYWALL moved the subscription section (and this site) out of
         // `SettingsView.swift`; the row moved file with the code.

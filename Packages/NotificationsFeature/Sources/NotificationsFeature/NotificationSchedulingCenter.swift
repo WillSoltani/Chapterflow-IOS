@@ -13,6 +13,9 @@ public protocol NotificationSchedulingCenter: Sendable {
     func removeRequests(withIdentifiers ids: [String])
     func removeAllPendingRequests()
     func pendingRequests() async -> [UNNotificationRequest]
+    /// Identifiers of the requests shown in Notification Center.
+    func deliveredIdentifiers() async -> [String]
+    func removeDeliveredRequests(withIdentifiers ids: [String])
 }
 
 // MARK: - System (live) implementation
@@ -42,6 +45,14 @@ public struct SystemNotificationSchedulingCenter: NotificationSchedulingCenter {
     public func pendingRequests() async -> [UNNotificationRequest] {
         await UNUserNotificationCenter.current().pendingNotificationRequests()
     }
+
+    public func deliveredIdentifiers() async -> [String] {
+        await UNUserNotificationCenter.current().deliveredNotifications().map(\.request.identifier)
+    }
+
+    public func removeDeliveredRequests(withIdentifiers ids: [String]) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+    }
 }
 
 // MARK: - Spy (for tests and previews)
@@ -59,6 +70,8 @@ public final class SpyNotificationCenter: NotificationSchedulingCenter, @uncheck
 
     /// The current simulated pending set (add inserts, remove deletes).
     private var _pending: [String: UNNotificationRequest] = [:]
+    /// The simulated Notification Center (``markDelivered(_:)`` inserts).
+    public private(set) var deliveredIdentifierSet: Set<String> = []
 
     // MARK: - Configuration
 
@@ -94,7 +107,20 @@ public final class SpyNotificationCenter: NotificationSchedulingCenter, @uncheck
         Array(_pending.values)
     }
 
+    public func deliveredIdentifiers() async -> [String] {
+        Array(deliveredIdentifierSet)
+    }
+
+    public func removeDeliveredRequests(withIdentifiers ids: [String]) {
+        deliveredIdentifierSet.subtract(ids)
+    }
+
     // MARK: - Convenience helpers for tests
+
+    /// Simulates the system showing a request in Notification Center.
+    public func markDelivered(_ identifier: String) {
+        deliveredIdentifierSet.insert(identifier)
+    }
 
     /// All identifiers currently in the simulated pending set.
     public var pendingIdentifiers: Set<String> { Set(_pending.keys) }

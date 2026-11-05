@@ -211,7 +211,7 @@ public enum PushResponseDispatchOutcome: Sendable, Equatable {
     case dismissed
 }
 
-/// The platform-neutral half of `PushRoutingBridge.didReceiveResponse`: it runs
+/// The platform-neutral half of `PushRoutingBridge.respond(to:)`: it runs
 /// the response's action and returns only once that action has settled, so the
 /// delegate's completion handler — called after this returns — never tells iOS
 /// the work is done while a Snooze add is still in flight.

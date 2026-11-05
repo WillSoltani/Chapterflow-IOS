@@ -219,6 +219,14 @@ public final class NotificationInboxModel {
     }
 
     /// Invalidates in-flight results and clears every account-private value.
+    /// A session end (`quiesce()` and `invalidate()`, invariant 13): clears the
+    /// account's rows like ``cancelAndReset()`` and sets the app icon badge to 0,
+    /// so no count of this account's reaches the next one. Local only.
+    public func endSession() async {
+        cancelAndReset()
+        await badgeSink.setBadgeCount(0)
+    }
+
     public func cancelAndReset() {
         lifecycleGeneration &+= 1
         listGeneration &+= 1

@@ -72,13 +72,14 @@ public protocol CoordinatorGate: Sendable {
 /// (fire-time adjustment); this coordinator respects per-type prefs only and
 /// does not duplicate that logic.
 ///
-/// **Wiring (P9.7):**
-/// 1. At app startup: `NotificationCoordinator.configure(analytics:)`.
-/// 2. Pass `NotificationCoordinator.shared` to `LocalNotificationScheduler.init`.
-/// 3. In `AppDelegate.userNotificationCenter(_:willPresent:)`:
-///    call `NotificationCoordinator.shared.didReceivePush(type:targetId:)`.
-/// 4. In `PushRoutingBridge.didReceiveResponse`: the bridge already calls the
-///    coordinator for open attribution (wired via `notificationCoordinator`).
+/// **What production uses (W5-NOTIFY-PUSH):** only ``snoozeFireDate(from:cal:)``,
+/// through Snooze. No production code constructs or configures an instance: the
+/// session's scheduler (`SessionNotifications`) runs with no gate, because this
+/// gate's same-day dedup would suppress every reschedule after the first and its
+/// process-wide ledger and cap would let one account's history suppress
+/// another's reminders; and `PushRoutingBridge.notificationCoordinator` is never
+/// set. The instance API is kept for its tests and is a disclosed dead-API
+/// finding.
 public actor NotificationCoordinator: CoordinatorGate {
 
     // MARK: - Shared singleton

@@ -13,20 +13,14 @@ import OnboardingFeature
 /// the server, and shows it on the Notification Settings screen. That is the one
 /// place the two packages meet, so neither has to import the other.
 ///
-/// ### What this does *not* yet do (honest limitation)
+/// ### How the answer becomes a reminder
 ///
-/// `LocalNotificationScheduler.scheduleReadingReminder` is what would turn those
-/// two fields into the daily `UNCalendarNotificationTrigger`, but it is reachable
-/// only through `LocalNotificationScheduler.reschedule(input:)`, and that method
-/// has **no production caller** — the P9.3 wiring note at the top of
-/// `NotificationsFeature.swift` is still an instruction, not executed code. So the
-/// answer collected here reaches a durable, server-synced, user-visible
-/// preference, and nothing on any current code path schedules a notification from
-/// it. Closing that gap means calling `reschedule(input:)` from `AppModel` with a
-/// real `LocalSchedulerInput` (prefs + FSRS cards + commitments + `readToday`),
-/// which is `NotificationsFeature`/`AppModel` work, not an onboarding change.
-/// Until then the onboarding copy must not promise a delivery — see
-/// `NotificationsStepView`.
+/// The session's local-reminder owner (`SessionNotifications`) observes this
+/// model's `preferences`, so the change this bridge makes reschedules the daily
+/// reading reminder on this device at once (CL-041) — with notification
+/// permission; without it nothing is scheduled and Notification Settings says
+/// reminders need permission. The onboarding step itself still promises no
+/// delivery (`NotificationsStepView`, owned by W6-ONBOARDING-TERMS).
 ///
 /// `onAppear()` is awaited first because `update(_:)` is a no-op until the
 /// preference block has loaded — without it, a reminder chosen during a first run

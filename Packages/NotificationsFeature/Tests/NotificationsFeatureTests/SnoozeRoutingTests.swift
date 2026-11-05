@@ -256,6 +256,8 @@ private final class GatedSchedulingCenter: NotificationSchedulingCenter, @unchec
     func removeRequests(withIdentifiers ids: [String]) {}
     func removeAllPendingRequests() {}
     func pendingRequests() async -> [UNNotificationRequest] { added }
+    func deliveredIdentifiers() async -> [String] { [] }
+    func removeDeliveredRequests(withIdentifiers ids: [String]) {}
 }
 
 private final class CompletionFlag: @unchecked Sendable {

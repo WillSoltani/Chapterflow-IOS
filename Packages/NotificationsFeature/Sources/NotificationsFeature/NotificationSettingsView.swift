@@ -265,6 +265,14 @@ public struct NotificationSettingsView: View {
             .accessibilityLabel("Review reminders on this device \(prefs.reviewReminderEnabled ? "on" : "off")")
         } header: {
             Text("Reminders")
+        } footer: {
+            // The local scheduler adds a request only with authorized or
+            // provisional permission (`SystemNotificationSchedulingCenter.isAuthorized`).
+            if model.permissionStatus != .authorized, model.permissionStatus != .provisional {
+                Text("Reminders need notification permission. None are scheduled on this device until you allow notifications.")
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            }
         }
     }
 

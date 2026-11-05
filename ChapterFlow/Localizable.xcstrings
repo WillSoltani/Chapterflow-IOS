@@ -182,16 +182,6 @@
         }
       }
     },
-    "%@ – %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ – %2$@"
-          }
-        }
-      }
-    },
     "%@ — %@" : {
       "localizations" : {
         "en" : {
@@ -3042,16 +3032,6 @@
         }
       }
     },
-    "Commitment Follow-ups" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Commitment Follow-ups"
-          }
-        }
-      }
-    },
     "Commitment check-in" : {
       "localizations" : {
         "en" : {
@@ -4388,16 +4368,6 @@
         }
       }
     },
-    "Dismiss notification prompt" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dismiss notification prompt"
-          }
-        }
-      }
-    },
     "Dismiss subscription management" : {
       "localizations" : {
         "en" : {
@@ -4820,16 +4790,6 @@
         }
       }
     },
-    "Enable Notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable Notifications"
-          }
-        }
-      }
-    },
     "Enable in Settings" : {
       "localizations" : {
         "en" : {
@@ -4846,26 +4806,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enable in iOS Settings"
-          }
-        }
-      }
-    },
-    "Enable notifications in Settings to receive reading reminders and streak alerts." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable notifications in Settings to receive reading reminders and streak alerts."
-          }
-        }
-      }
-    },
-    "Enable push notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable push notifications"
           }
         }
       }
@@ -5449,16 +5389,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Get Started — begin onboarding"
-          }
-        }
-      }
-    },
-    "Get reminders for your reading streak, upcoming reviews, and chapters you've committed to finishing." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Get reminders for your reading streak, upcoming reviews, and chapters you've committed to finishing."
           }
         }
       }
@@ -6549,16 +6479,6 @@
         }
       }
     },
-    "Local Notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Local Notifications"
-          }
-        }
-      }
-    },
     "Locked. Tap for requirements." : {
       "localizations" : {
         "en" : {
@@ -7513,16 +7433,6 @@
         }
       }
     },
-    "Notifications are turned off" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Notifications are turned off"
-          }
-        }
-      }
-    },
     "Nudge sent successfully" : {
       "localizations" : {
         "en" : {
@@ -7685,26 +7595,6 @@
         }
       }
     },
-    "Open Settings" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Settings"
-          }
-        }
-      }
-    },
-    "Open Settings to enable push notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Settings to enable push notifications"
-          }
-        }
-      }
-    },
     "Open Source Chapter" : {
       "localizations" : {
         "en" : {
@@ -7731,16 +7621,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open a chapter to start your reading habit for today."
-          }
-        }
-      }
-    },
-    "Open iOS Settings to enable notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open iOS Settings to enable notifications"
           }
         }
       }
@@ -8728,16 +8608,6 @@
         }
       }
     },
-    "Quiet hours active" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quiet hours active"
-          }
-        }
-      }
-    },
     "Quiet hours end time" : {
       "localizations" : {
         "en" : {
@@ -8955,16 +8825,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reading Preferences"
-          }
-        }
-      }
-    },
-    "Reading Reminders" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reading Reminders"
           }
         }
       }
@@ -9359,6 +9219,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reminders"
+          }
+        }
+      }
+    },
+    "Reminders need notification permission. None are scheduled on this device until you allow notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reminders need notification permission. None are scheduled on this device until you allow notifications."
           }
         }
       }
@@ -10992,16 +10862,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stay in current chapter"
-          }
-        }
-      }
-    },
-    "Stay on track with ChapterFlow" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stay on track with ChapterFlow"
           }
         }
       }

@@ -39,6 +39,38 @@ public enum LocalNotificationID {
     public static func commitment(_ id: String) -> String { "cf.local.commitment.\(id)" }
     /// Set of all non-commitment identifiers for bulk operations.
     public static let fixed: Set<String> = [dailyReading, streakAtRisk, reviewDue]
+    /// Every identifier prefix a session's local requests have used: this
+    /// scheduler's (snoozed copies included), and the two retired direct paths
+    /// (`CommitmentRepository`'s `commitment_followup_<id>`,
+    /// `ReviewNotificationScheduler`'s `review-due-<epoch>`). Session end removes
+    /// pending and delivered requests under all of them (invariant 17).
+    public static let sessionPrefixes = ["cf.local.", "commitment_followup_", "review-due-"]
+}
+
+// MARK: - Local kinds
+
+/// The kinds a reschedule may touch. A kind left out keeps whatever request it
+/// has: its input could not be loaded, so it is neither cancelled nor
+/// scheduled from a guess (invariant 15).
+public struct LocalReminderKinds: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+
+    public static let readingReminder = LocalReminderKinds(rawValue: 1 << 0)
+    public static let streakAtRisk = LocalReminderKinds(rawValue: 1 << 1)
+    public static let reviewDue = LocalReminderKinds(rawValue: 1 << 2)
+    public static let commitmentFollowup = LocalReminderKinds(rawValue: 1 << 3)
+    public static let all: LocalReminderKinds = [.readingReminder, .streakAtRisk, .reviewDue, .commitmentFollowup]
+
+    /// The push types this device schedules locally. Mirrors the backend's
+    /// `IOS_LOCALLY_SCHEDULED_NOTIFICATION_TYPES` (`infra/lambda/lib/cron-push.ts:66-70`
+    /// @ f6c776d: `reading_reminder`, `streak_at_risk`, `commitment_followup`),
+    /// which the cron never sends to an iOS device, plus `review_due`, which no
+    /// server path sends (`push-payload-core.ts` has no `review_due` case). So no
+    /// nudge reaches an iOS device twice (invariant 16).
+    public static let locallyScheduledTypes: [PushNotificationType] = [
+        .readingReminder, .streakAtRisk, .commitmentFollowup, .reviewDue,
+    ]
 }
 
 // MARK: - Scheduling input
@@ -100,10 +132,6 @@ public struct LocalSchedulerInput: Sendable {
 @MainActor
 public final class LocalNotificationScheduler {
 
-    // MARK: - Shared singleton
-
-    public static let shared = LocalNotificationScheduler(coordinator: NotificationCoordinator.shared)
-
     // MARK: - Dependencies
 
     private let center: any NotificationSchedulingCenter
@@ -130,6 +158,12 @@ public final class LocalNotificationScheduler {
     ///
     /// Safe to call after every significant state change — it is idempotent.
     public func reschedule(input: LocalSchedulerInput) async {
+        await reschedule(input: input, kinds: .all)
+    }
+
+    /// Derives only `kinds` from `input`; every other kind's request is left
+    /// exactly as it is. Without notification permission nothing is added.
+    public func reschedule(input: LocalSchedulerInput, kinds: LocalReminderKinds) async {
         guard await center.isAuthorized() else {
             log.info("LocalNotificationScheduler: skipping — not authorized")
             return
@@ -138,12 +172,20 @@ public final class LocalNotificationScheduler {
         let cal = Calendar.current
         let now = clock.now
 
-        await scheduleReadingReminder(prefs: input.prefs, cal: cal)
-        await scheduleStreakAtRisk(
-            prefs: input.prefs, readToday: input.readToday, confirmedStreak: input.confirmedStreak, cal: cal, now: now
-        )
-        await scheduleReviewDue(prefs: input.prefs, cards: input.cards, cal: cal, now: now)
-        await scheduleCommitments(prefs: input.prefs, commitments: input.commitments, cal: cal, now: now)
+        if kinds.contains(.readingReminder) {
+            await scheduleReadingReminder(prefs: input.prefs, cal: cal)
+        }
+        if kinds.contains(.streakAtRisk) {
+            await scheduleStreakAtRisk(
+                prefs: input.prefs, readToday: input.readToday, confirmedStreak: input.confirmedStreak, cal: cal, now: now
+            )
+        }
+        if kinds.contains(.reviewDue) {
+            await scheduleReviewDue(prefs: input.prefs, cards: input.cards, cal: cal, now: now)
+        }
+        if kinds.contains(.commitmentFollowup) {
+            await scheduleCommitments(prefs: input.prefs, commitments: input.commitments, cal: cal, now: now)
+        }
     }
 
     // MARK: - Targeted cancellations
@@ -183,6 +225,20 @@ public final class LocalNotificationScheduler {
             .filter { $0.hasPrefix("cf.local.") }
         center.removeRequests(withIdentifiers: ours)
         log.info("Cancelled all local notifications (\(ours.count))")
+    }
+
+    /// Removes every pending and delivered request a session created, under
+    /// every prefix in ``LocalNotificationID/sessionPrefixes`` (snoozed copies
+    /// and the retired direct paths' ids included). Touches nothing else.
+    public func removeAllForSessionEnd() async {
+        func ours(_ identifier: String) -> Bool {
+            LocalNotificationID.sessionPrefixes.contains { identifier.hasPrefix($0) }
+        }
+        let pending = await center.pendingRequests().map(\.identifier).filter(ours)
+        center.removeRequests(withIdentifiers: pending)
+        let delivered = await center.deliveredIdentifiers().filter(ours)
+        center.removeDeliveredRequests(withIdentifiers: delivered)
+        log.info("Session end removed \(pending.count) pending and \(delivered.count) delivered local notifications")
     }
 
     // MARK: - Snooze

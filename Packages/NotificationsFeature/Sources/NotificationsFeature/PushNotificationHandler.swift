@@ -186,7 +186,8 @@ public extension PushNotificationHandler {
 ///    owner while a session is active. It must finish only once its add has
 ///    settled; until it is assigned a Snooze tap schedules nothing
 ///    (``PushResponseDispatchOutcome/snoozeUnhandled``).
-/// 3. `notificationCoordinator` — optional open/received analytics attribution.
+/// 3. `notificationCoordinator` — optional open/received analytics attribution;
+///    not set in production.
 public final class PushRoutingBridge: @unchecked Sendable {
     public static let shared = PushRoutingBridge()
 
@@ -205,7 +206,8 @@ public final class PushRoutingBridge: @unchecked Sendable {
 
     // MARK: - Coordinator (for analytics)
 
-    /// Set at app startup to enable open/received analytics attribution.
+    /// Open/received analytics attribution. No production code sets it, so
+    /// nothing is attributed while it is `nil`.
     @MainActor
     public var notificationCoordinator: NotificationCoordinator?
 
@@ -214,22 +216,12 @@ public final class PushRoutingBridge: @unchecked Sendable {
     // MARK: - Delegate call-throughs
 
     /// Call from `AppDelegate.userNotificationCenter(_:didReceive:withCompletionHandler:)`
-    /// and pass the delegate's completion handler: it is called exactly once,
-    /// after the response's action has settled (a Snooze add, bounded by
-    /// ``PushResponseDispatch/snoozeBound``), never before.
-    public nonisolated func didReceiveResponse(
-        _ response: UNNotificationResponse,
-        completion: @escaping @Sendable () -> Void
-    ) {
-        Task { @MainActor [self] in
-            _ = await handle(response)
-            completion()
-        }
-    }
-
-    /// Fire-and-forget form, for a caller that does not hold a completion handler.
-    public nonisolated func didReceiveResponse(_ response: UNNotificationResponse) {
-        didReceiveResponse(response, completion: {})
+    /// and call the delegate's completion handler when this returns: it returns
+    /// only after the response's action has settled (a Snooze add, bounded by
+    /// ``PushResponseDispatch/snoozeBound``); a tap returns at once.
+    @MainActor
+    public func respond(to response: UNNotificationResponse) async {
+        _ = await handle(response)
     }
 
     @MainActor

@@ -102,6 +102,27 @@ struct NotificationBadgeTests {
         #expect(model.unreadCount == 0)
         #expect(await badge.writes.isEmpty)
     }
+
+    /// The session end both `quiesce()` and `invalidate()` run (invariant 13):
+    /// the AppFeature composition is pinned by
+    /// `AppFeatureTests.NotificationBadgeTests."quiesce and invalidate set the badge to 0"`.
+    @Test("a session end clears the inbox and sets the badge to 0, even over a late fetch answer")
+    @MainActor
+    func sessionEndZeroesTheBadge() async {
+        let badge = RecordingBadgeSink()
+        let repo = GatedInboxRepository(response: page([row("n1")], unread: 9))
+        let model = NotificationInboxModel(repository: repo, badgeSink: badge)
+
+        let fetch = Task { await model.fetch() }
+        await repo.waitUntilRequested()
+        await model.endSession()
+        await repo.release()
+        await fetch.value
+
+        #expect(model.unreadCount == 0)
+        #expect(model.notifications.isEmpty)
+        #expect(await badge.writes == [0])
+    }
 }
 
 // MARK: - The system writer
