@@ -46,6 +46,7 @@ struct ExtensionPayloadLoaderTests {
 
     /// The host the loader reads (one share per attempt, the last one
     /// repeating), the deadlines it armed and the redraws it asked for.
+    @MainActor
     final class Host {
         var shares: [ExtensionPayloadShare?]
         private(set) var reads = 0
