@@ -130,6 +130,22 @@ struct ExtensionAttemptTests {
         )
     }
 
+    @Test("a retry that finds nothing in the host settles nothing shared, asking nothing from the earlier attempt")
+    func retryWithoutItemsDropsTheEarlierPlan() {
+        var resolver = ExtensionPayloadResolver()
+        let table = [[Self.url, Self.text]]
+        _ = resolver.begin(providerCount: 1, accepting: [.url, .text], conforms: { table[$0].contains($1) })
+        _ = resolver.deadlineExpired(attempt: resolver.attempt)
+        let retried = resolver.retry()
+        #expect(retried)
+
+        // The controller re-read the host's input items and found none, so it
+        // never called `begin`: attempt 1's questions must not be followed.
+        let outcome = resolver.receive(.nothingShared, attempt: resolver.attempt, sourceTitle: nil)
+        #expect(outcome == ExtensionPayloadUpdate(changed: true, next: nil))
+        #expect(resolver.state == .nothingShared(sourceTitle: nil))
+    }
+
     // MARK: - Try Again asks the host again, and not the question that failed
 
     @Test("Try Again after an unreadable item starts a new attempt that asks a question not yet failed")
