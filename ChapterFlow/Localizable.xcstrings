@@ -3534,6 +3534,26 @@
         }
       }
     },
+    "Couldn't load more notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load more notifications."
+          }
+        }
+      }
+    },
+    "Couldn't load more. You're offline." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load more. You're offline."
+          }
+        }
+      }
+    },
     "Couldn't load notifications" : {
       "localizations" : {
         "en" : {
@@ -3631,6 +3651,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't refresh. Showing books from the last update."
+          }
+        }
+      }
+    },
+    "Couldn't refresh. Showing notifications saved earlier." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't refresh. Showing notifications saved earlier."
           }
         }
       }
@@ -4384,6 +4414,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dismiss the confirmation"
+          }
+        }
+      }
+    },
+    "Dismiss the reload notice" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss the reload notice"
           }
         }
       }
@@ -6377,6 +6417,27 @@
         }
       }
     },
+    "Load More" : {
+      "comment" : "Button at the end of the notification inbox that loads the next, older page of notifications.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load More"
+          }
+        }
+      }
+    },
+    "Load more notifications" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load more notifications"
+          }
+        }
+      }
+    },
     "Loading" : {
       "localizations" : {
         "en" : {
@@ -6413,6 +6474,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Loading dashboard…"
+          }
+        }
+      }
+    },
+    "Loading more notifications" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading more notifications"
           }
         }
       }
@@ -10479,16 +10550,6 @@
         }
       }
     },
-    "Showing cached notifications — you're offline." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Showing cached notifications — you're offline."
-          }
-        }
-      }
-    },
     "Showing cached results." : {
       "localizations" : {
         "en" : {
@@ -11737,6 +11798,16 @@
         }
       }
     },
+    "The list changed, so it was reloaded from the newest notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The list changed, so it was reloaded from the newest notifications."
+          }
+        }
+      }
+    },
     "The quiz changed on the server. Review it before submitting again." : {
       "localizations" : {
         "en" : {
@@ -12533,6 +12604,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Try loading your plan again"
+          }
+        }
+      }
+    },
+    "Try refreshing notifications again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try refreshing notifications again"
           }
         }
       }
@@ -13646,12 +13727,12 @@
         }
       }
     },
-    "You're offline. Showing cached notifications." : {
+    "You're offline. Showing notifications saved earlier." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You're offline. Showing cached notifications."
+            "value" : "You're offline. Showing notifications saved earlier."
           }
         }
       }

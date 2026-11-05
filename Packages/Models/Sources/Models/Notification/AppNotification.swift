@@ -89,6 +89,14 @@ public struct AppNotification: Codable, Sendable, Identifiable {
     // The deployed inbox items carry `readAt: string|null` instead of a
     // boolean `isRead` — without this mapping every entry fails decode and
     // the inbox silently renders empty.
+    //
+    // Honest decoding (W5-SYNC-RESILIENCE invariants 32-33): `title`, `body` and
+    // `createdAt` are set on EVERY row of every deployed page by
+    // `toNotificationItem` (`_lib/notifications-repo.ts:200-215`,
+    // `String(item.x ?? "")`), so they decode as required. A row without one is
+    // not a deployed row: it is dropped by `decodeLossy` (logged), never drawn
+    // with an empty title or an unknown date posing as "". An empty string the
+    // server sent is its value and is kept.
 
     private enum WireKeys: String, CodingKey {
         case notificationId, type, title, body
@@ -99,14 +107,14 @@ public struct AppNotification: Codable, Sendable, Identifiable {
         let c = try decoder.container(keyedBy: WireKeys.self)
         notificationId = try c.decodeRequiredFirst(String.self, keys: [.notificationId])
         type = c.decodeFirst(NotificationKind.self, keys: [.type]) ?? .unknown("")
-        title = c.decodeFirst(String.self, keys: [.title]) ?? ""
-        body = c.decodeFirst(String.self, keys: [.body]) ?? ""
+        title = try c.decodeRequiredFirst(String.self, keys: [.title])
+        body = try c.decodeRequiredFirst(String.self, keys: [.body])
         if let flag = c.decodeFirst(Bool.self, keys: [.isRead]) {
             isRead = flag
         } else {
             isRead = c.decodeFirst(String.self, keys: [.readAt]) != nil
         }
-        createdAt = c.decodeFirst(String.self, keys: [.createdAt]) ?? ""
+        createdAt = try c.decodeRequiredFirst(String.self, keys: [.createdAt])
         deepLink = c.decodeFirst(String.self, keys: [.deepLink])
     }
 
@@ -127,20 +135,39 @@ public struct AppNotification: Codable, Sendable, Identifiable {
 /// Response from `GET /book/me/notifications`.
 /// Decodes the `notifications` array lossily — one malformed notification is
 /// dropped and logged while the rest of the inbox survives.
+///
+/// Pagination (CL-097): the deployed route (`me/notifications/route.ts:47-53`)
+/// answers `nextCursor` (`null` on the last page) and `hasMore` with every page.
+/// `nextCursor` is opaque and sent back verbatim as `?cursor=` for the next page.
+/// A body without `hasMore` (the pre-WS4-004 shape the contract bundle's sample
+/// still has) carries no cursor either, so no further page is reachable from it:
+/// `hasMore` is then whether a cursor came with it, never a guess.
 public struct NotificationsResponse: Codable, Sendable {
     public let notifications: [AppNotification]
     public let unreadCount: Int
+    public let nextCursor: String?
+    public let hasMore: Bool
 
-    private enum CodingKeys: String, CodingKey { case notifications, unreadCount }
+    private enum CodingKeys: String, CodingKey { case notifications, unreadCount, nextCursor, hasMore }
 
-    public init(notifications: [AppNotification], unreadCount: Int) {
+    public init(
+        notifications: [AppNotification],
+        unreadCount: Int,
+        nextCursor: String? = nil,
+        hasMore: Bool = false
+    ) {
         self.notifications = notifications
         self.unreadCount = unreadCount
+        self.nextCursor = nextCursor
+        self.hasMore = hasMore
     }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.notifications = try container.decodeLossy(AppNotification.self, forKey: .notifications)
         self.unreadCount = try container.decode(Int.self, forKey: .unreadCount)
+        let cursor = try container.decodeIfPresent(String.self, forKey: .nextCursor)
+        self.nextCursor = cursor
+        self.hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore) ?? (cursor != nil)
     }
 }

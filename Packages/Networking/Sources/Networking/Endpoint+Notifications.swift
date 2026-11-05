@@ -16,9 +16,13 @@ public extension Endpoints {
         try Endpoint(method: .patch, path: "/book/me/settings", body: body)
     }
 
-    /// `GET /book/me/notifications` — returns the user's in-app notification inbox.
-    static func getNotifications() -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/notifications", requiresAuth: true)
+    /// `GET /book/me/notifications` — one page of the user's in-app notification inbox.
+    static func getNotifications(cursor: String? = nil) -> Endpoint {
+        // No query asks for the first page at the server's default size; `cursor`
+        // is the previous page's opaque `nextCursor`, sent back verbatim
+        // (`me/notifications/route.ts:33-40`, `_lib/list-pagination-core.ts:35-56`).
+        let query = cursor?.isEmpty == false ? [URLQueryItem(name: "cursor", value: cursor)] : []
+        return Endpoint(method: .get, path: "/book/me/notifications", query: query, requiresAuth: true)
     }
 
     /// `POST /book/me/notifications/read-all` — marks all inbox notifications as read.

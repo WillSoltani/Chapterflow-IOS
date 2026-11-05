@@ -403,10 +403,9 @@ final class SessionPrivateGraph {
         )
         notificationInboxModel = NotificationInboxModel(
             repository: LiveNotificationInboxRepository(
-                apiClient: client,
-                storageNamespace: context.storageNamespace,
-                workPermit: permit
-            )
+                apiClient: client, storageNamespace: context.storageNamespace, workPermit: permit
+            ),
+            badgeSink: AppIconBadge.system
         )
 
         let analyticsBaseURL = URL(string: config.apiBaseURL)

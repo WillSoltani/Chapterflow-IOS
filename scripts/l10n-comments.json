@@ -149,5 +149,6 @@
   "Discard Change": "Button on Notification Settings that drops a preference change the server rejected and reloads the saved settings. 'Change' is a noun.",
   "Snooze": "Notification action button (lock screen / banner). Re-delivers this reminder once, later; it states no time because the time depends on the hour and the user's quiet hours.",
   "View Progress": "Notification action button on a tier, streak or Insight Points notification. Opens the Progress screen.",
-  "View Submission": "Notification action button on a scenario-review notification. Opens the user's submitted scenario."
+  "View Submission": "Notification action button on a scenario-review notification. Opens the user's submitted scenario.",
+  "Load More": "Button at the end of the notification inbox that loads the next, older page of notifications."
 }
