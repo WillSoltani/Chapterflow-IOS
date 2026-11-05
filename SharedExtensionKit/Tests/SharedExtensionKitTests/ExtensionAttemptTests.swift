@@ -273,24 +273,33 @@ struct ExtensionAttemptTests {
         .deletingLastPathComponent()
 
     /// The extension targets have no `swift test`, so this is the reach into
-    /// the controllers: each attempt re-reads the host's input items and lets
-    /// the resolver choose its questions, every answer carries its attempt,
-    /// and the next question of an attempt is the one the resolver names.
-    @Test("both controllers start each attempt with begin, report with the attempt, and follow next")
+    /// the controllers. The loop itself (re-read the host every attempt, load
+    /// from that attempt's attachments, report every reply with the attempt
+    /// that asked, follow `next`) is ``ExtensionPayloadLoader``, executed by
+    /// `ExtensionPayloadLoaderTests`. What is pinned here is that both
+    /// controllers run THAT loop and keep no copy of it: no provider loads,
+    /// no resolver calls and no stored providers of their own, so neither can
+    /// stamp a reply with the wrong attempt or ask a retry of stale
+    /// attachments (red-team H9, H10, H12).
+    @Test("both controllers run their attempts through ExtensionPayloadLoader and keep no loop of their own")
     func controllersRunAttempts() throws {
-        let controllers = [
-            ("ShareExtension/ShareViewController.swift", "loadSharedContent()"),
-            ("ActionExtension/ActionViewController.swift", "loadSelectedText()"),
-        ]
-        for (path, load) in controllers {
+        for path in ["ShareExtension/ShareViewController.swift", "ActionExtension/ActionViewController.swift"] {
             let text = try String(contentsOf: Self.repoRoot.appendingPathComponent(path), encoding: .utf8)
-            #expect(!text.contains("ExtensionPayloadResolver.request("), "\(path) picks its own request, so a retry repeats it")
-            #expect(text.contains("resolver.begin("), "\(path) does not start the attempt in the resolver")
-            #expect(text.contains("extensionContext?.inputItems"), "\(path) does not read the host's items")
-            #expect(text.contains("resolver.receive(reading, attempt: attempt,"), "\(path) reports an answer without its attempt")
-            #expect(text.contains("if let next = outcome.next"), "\(path) does not ask the attempt's next question")
-            #expect(text.contains("guard resolver.retry() else { return }\n        present()\n        \(load)"),
-                    "\(path) Try Again does not ask the host again")
+            #expect(text.contains("ExtensionPayloadLoader("), "\(path) does not load through the tested loader")
+            #expect(text.contains("loader.load()"), "\(path) never starts the first attempt")
+            #expect(text.contains("onRetry: { [weak self] in self?.loader.retry() }"),
+                    "\(path) Try Again does not ask the host again through the loader")
+            #expect(text.contains("payload: loader.state"), "\(path) draws something other than the loader's state")
+            #expect(text.contains("guard let item = extensionContext?.inputItems.first as? NSExtensionItem else { return nil }"),
+                    "\(path) does not read the host's items when the loader asks")
+            // `loader.load()` is the one load a controller makes.
+            let rest = text.replacingOccurrences(of: "loader.load()", with: "")
+            for ownLoop in [
+                "loadItem(", ".load(", "ExtensionPayloadResolver()", "resolver.", ".receive(", ".begin(",
+                "deadlineExpired", "asyncAfter", "[NSItemProvider]", "attempt:", "attempt =",
+            ] {
+                #expect(!rest.contains(ownLoop), "\(path) runs a loop of its own: \(ownLoop)")
+            }
         }
     }
 }

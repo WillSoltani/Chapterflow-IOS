@@ -459,22 +459,29 @@ struct ExtensionPayloadResolverTests {
             for decision in Self.forbiddenDecisions {
                 #expect(!text.contains(decision), "\(path) still decides for itself: \(decision)")
             }
-            for call in [
-                "ExtensionPayloadResolver()",
-                // V3-10: the resolver chooses each attempt's questions, so a
-                // controller starts an attempt with `begin` and never picks
-                // the request itself (`ExtensionAttemptTests` bans that).
-                ".begin(",
-                "ExtensionPayloadResolver.read(",
-                "ExtensionPayloadResolver.deadline",
-                ".deadlineExpired(attempt:",
-                ".receive(",
-                "attempt: attempt",
-                ".retry()",
-            ] {
-                #expect(text.contains(call), "\(path) does not call the resolver: \(call)")
-            }
+            // V3-10 remediation: the controllers reach the resolver through
+            // `ExtensionPayloadLoader`, which `ExtensionPayloadLoaderTests`
+            // executes; `ExtensionAttemptTests` bans a loop of their own.
+            #expect(text.contains("ExtensionPayloadLoader("), "\(path) does not call the resolver through the loader")
         }
+        // ...and the loader they delegate to is the one making these calls,
+        // in the file the extension targets compile.
+        let loader = try Self.source("SharedExtensionKit/ExtensionPayloadResolver.swift")
+        let loop = try #require(loader.range(of: "// MARK: - ExtensionPayloadLoader"))
+        let body = String(loader[loop.lowerBound...])
+        for call in [
+            // The resolver chooses each attempt's questions, so the loader
+            // starts an attempt with `begin` and never picks the request.
+            "resolver.begin(",
+            "ExtensionPayloadResolver.read(",
+            "ExtensionPayloadResolver.deadline",
+            "resolver.deadlineExpired(attempt: attempt)",
+            "resolver.receive(reading, attempt: attempt,",
+            "resolver.retry()",
+        ] {
+            #expect(body.contains(call), "ExtensionPayloadLoader does not call the resolver: \(call)")
+        }
+        #expect(!body.contains("ExtensionPayloadResolver.request("))
     }
 
     @Test("both screens draw the unreadable state with a retry")

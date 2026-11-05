@@ -19,6 +19,10 @@ import SwiftUI
 /// decision the Share extension uses: a selection the host has not handed over
 /// by the deadline is shown as "couldn't read what was shared" with a retry,
 /// never as "no text selected", and one that arrives late still replaces it.
+/// The loading loop is ``ExtensionPayloadLoader`` (SharedExtensionKit, executed
+/// by `ExtensionPayloadLoaderTests`): it re-reads the host for every attempt,
+/// loads from that attempt's attachments and reports every reading with the
+/// attempt that asked for it (V3-10).
 final class ActionViewController: UIViewController {
 
     private var hostingController: UIHostingController<ActionView>?
@@ -26,100 +30,39 @@ final class ActionViewController: UIViewController {
     /// The capture-time session (D2-EXTENSION-ATTRIBUTION).
     private lazy var session: CaptureSession = resolveCaptureSession()
 
-    /// What the screen shows, decided by the kit.
-    private var resolver = ExtensionPayloadResolver()
-
-    /// The attachments the current attempt read from the host.
-    private var attemptProviders: [NSItemProvider] = []
+    /// Loads the selection and says what the screen shows. Selected text only
+    /// (the activation rule is NSExtensionActivationSupportsText), so there is
+    /// no URL slot to fall back from.
+    private lazy var loader = ExtensionPayloadLoader(
+        accepting: [.text],
+        readHost: { [weak self] in self?.readHostSelection() },
+        changed: { [weak self] in self?.present() }
+    )
 
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
         present()
-        loadSelectedText()
+        loader.load()
     }
 
     // MARK: - Text extraction
 
-    /// Asks the host for the selection, once per attempt, under a deadline
-    /// armed for that attempt. Every attempt re-reads
-    /// `NSExtensionContext.inputItems` and lets the resolver choose its
-    /// question, and every reading carries the attempt that asked (V3-10).
-    private func loadSelectedText() {
-        let attempt = resolver.attempt
-        DispatchQueue.main.asyncAfter(deadline: .now() + ExtensionPayloadResolver.deadline) { [weak self] in
-            self?.update { $0.deadlineExpired(attempt: attempt) }
-        }
-
-        guard let item = extensionContext?.inputItems.first as? NSExtensionItem else {
-            report(.nothingShared, attempt: attempt, sourceTitle: nil)
-            return
-        }
-
-        let providers = item.attachments ?? []
-        let sourceTitle = item.attributedTitle?.string
-            ?? item.attributedContentText?.string
-
-        // The Action extension takes selected text only (its activation rule
-        // is NSExtensionActivationSupportsText), so there is no URL slot to
-        // fall back from.
-        guard let request = resolver.begin(
-            providerCount: providers.count,
-            accepting: [.text],
-            conforms: { providers[$0].hasItemConformingToTypeIdentifier($1) }
-        ) else {
-            report(.nothingShared, attempt: attempt, sourceTitle: sourceTitle)
-            return
-        }
-        attemptProviders = providers
-        ask(request, attempt: attempt, sourceTitle: sourceTitle)
-    }
-
-    /// Loads one question of `attempt` from the providers that attempt read.
-    private func ask(_ request: ExtensionPayloadRequest, attempt: Int, sourceTitle: String?) {
-        guard attempt == resolver.attempt, attemptProviders.indices.contains(request.providerIndex) else { return }
-        let slot = request.slot
-        attemptProviders[request.providerIndex].loadItem(forTypeIdentifier: request.typeIdentifier) { [weak self] itemValue, _ in
-            let reading = ExtensionPayloadResolver.read(itemValue, as: slot)
-            DispatchQueue.main.async {
-                self?.report(reading, attempt: attempt, sourceTitle: sourceTitle)
-            }
-        }
-    }
-
-    /// Reports a reading of `attempt` to the resolver, redraws if the screen
-    /// changed, and asks the attempt's next question if it names one.
-    private func report(_ reading: ExtensionPayloadReading, attempt: Int, sourceTitle: String?) {
-        let outcome = resolver.receive(reading, attempt: attempt, sourceTitle: sourceTitle)
-        if outcome.changed {
-            present()
-        }
-        if let next = outcome.next {
-            ask(next, attempt: attempt, sourceTitle: sourceTitle)
-        }
-    }
-
-    /// Reports one event to the resolver and redraws if the screen changed.
-    private func update(_ event: (inout ExtensionPayloadResolver) -> Bool) {
-        if event(&resolver) {
-            present()
-        }
-    }
-
-    /// Try Again on the "couldn't read what was shared" state: the resolver
-    /// starts a new attempt, the host's input items are read again, and the
-    /// resolver chooses that attempt's question.
-    private func retryLoading() {
-        guard resolver.retry() else { return }
-        present()
-        loadSelectedText()
+    /// The host's items as they are now; the loader calls this once per
+    /// attempt, so Try Again asks the host again.
+    private func readHostSelection() -> ExtensionPayloadShare? {
+        guard let item = extensionContext?.inputItems.first as? NSExtensionItem else { return nil }
+        return ExtensionPayloadShare(
+            attachments: (item.attachments ?? []).map { $0 as any ExtensionPayloadAttachment },
+            sourceTitle: item.attributedTitle?.string ?? item.attributedContentText?.string
+        )
     }
 
     private func present() {
         let actionView = ActionView(
-            payload: resolver.state,
+            payload: loader.state,
             session: session,
-            onRetry: { [weak self] in self?.retryLoading() },
+            onRetry: { [weak self] in self?.loader.retry() },
             onStaged: { [weak self] in self?.finishAfterConfirmedSave() },
             onCancel: { [weak self] in self?.dismissExtension() }
         )

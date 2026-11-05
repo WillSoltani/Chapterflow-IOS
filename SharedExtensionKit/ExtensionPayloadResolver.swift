@@ -25,8 +25,8 @@ import Foundation
 // and every answer carries its attempt.
 //
 // This type is the whole decision, and it is pure: no UIKit, no I/O, no
-// clock. The controllers own the providers and the timer and report what
-// happened; the resolver says what the screen shows. Like the rest of this
+// clock. ``ExtensionPayloadLoader`` (below) owns the providers and the timer
+// and reports what happened; the resolver says what the screen shows. Like the rest of this
 // directory it is compiled into both extension targets AND into the
 // `SharedExtensionKit` package, so `ExtensionPayloadResolverTests` runs the
 // code that ships. It must not import anything under `Packages/` (RF4).
@@ -381,6 +381,140 @@ struct ExtensionPayloadResolver: Equatable, Sendable {
             return true
         case .content, .nothingShared:
             return false
+        }
+    }
+}
+
+// MARK: - ExtensionPayloadLoader
+//
+// The impure half both controllers used to write out themselves, and nothing
+// executed (V3-10 remediation): read the host's items for an attempt, arm that
+// attempt's deadline, load each question from THOSE items, and report every
+// reply with the attempt that asked. A controller that stamped a late reply
+// with the current attempt, or loaded a retry from the attachments an earlier
+// attempt read, compiled and passed every resolver test, so the loop lives
+// here, where `ExtensionPayloadLoaderTests` drives it with providers that
+// reply after Try Again. The controllers supply the host, the redraw and
+// nothing else.
+
+/// One attachment of the host's share, as the loader asks it.
+protocol ExtensionPayloadAttachment {
+    func conforms(to typeIdentifier: String) -> Bool
+    /// Loads `request` and hands back the coerced reading, on any queue, at
+    /// any time, or never.
+    func load(_ request: ExtensionPayloadRequest, reply: @escaping @Sendable (ExtensionPayloadReading) -> Void)
+}
+
+extension NSItemProvider: ExtensionPayloadAttachment {
+    func conforms(to typeIdentifier: String) -> Bool {
+        hasItemConformingToTypeIdentifier(typeIdentifier)
+    }
+
+    func load(_ request: ExtensionPayloadRequest, reply: @escaping @Sendable (ExtensionPayloadReading) -> Void) {
+        let slot = request.slot
+        loadItem(forTypeIdentifier: request.typeIdentifier, options: nil) { item, _ in
+            reply(ExtensionPayloadResolver.read(item, as: slot))
+        }
+    }
+}
+
+/// What one attempt read from the host's `NSExtensionContext.inputItems`.
+struct ExtensionPayloadShare {
+    var attachments: [any ExtensionPayloadAttachment]
+    var sourceTitle: String?
+}
+
+/// Runs the attempts of one extension launch against the host.
+@MainActor
+final class ExtensionPayloadLoader {
+    /// Runs `fire` on the main actor after `delay` seconds.
+    typealias Schedule = @MainActor (TimeInterval, @escaping @MainActor @Sendable () -> Void) -> Void
+    /// Runs `work` on the main actor; called from whatever queue a provider replies on.
+    typealias Deliver = @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void
+
+    private(set) var resolver = ExtensionPayloadResolver()
+    var state: ExtensionPayloadState { resolver.state }
+
+    private let accepting: [ExtensionPayloadSlot]
+    private let readHost: @MainActor () -> ExtensionPayloadShare?
+    private let changed: @MainActor () -> Void
+    private let schedule: Schedule
+    private let deliver: Deliver
+    /// The attachments the CURRENT attempt read; every question it asks is
+    /// loaded from these and from nothing an earlier attempt read.
+    private var attachments: [any ExtensionPayloadAttachment] = []
+
+    /// - Parameters:
+    ///   - readHost: reads the host's input items as they are now; called
+    ///     once per attempt. `nil` when the host handed over no item.
+    ///   - changed: the screen changed; redraw from ``state``.
+    init(
+        accepting: [ExtensionPayloadSlot],
+        readHost: @escaping @MainActor () -> ExtensionPayloadShare?,
+        changed: @escaping @MainActor () -> Void,
+        schedule: @escaping Schedule = { delay, fire in
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { MainActor.assumeIsolated { fire() } }
+        },
+        deliver: @escaping Deliver = { work in
+            DispatchQueue.main.async { MainActor.assumeIsolated { work() } }
+        }
+    ) {
+        self.accepting = accepting
+        self.readHost = readHost
+        self.changed = changed
+        self.schedule = schedule
+        self.deliver = deliver
+    }
+
+    /// Starts the current attempt: arms its deadline, re-reads the host and
+    /// asks the first question the resolver chooses.
+    func load() {
+        let attempt = resolver.attempt
+        schedule(ExtensionPayloadResolver.deadline) { [weak self] in
+            guard let self, self.resolver.deadlineExpired(attempt: attempt) else { return }
+            self.changed()
+        }
+        guard let share = readHost() else {
+            attachments = []
+            report(.nothingShared, attempt: attempt, sourceTitle: nil)
+            return
+        }
+        let found = share.attachments
+        attachments = found
+        guard let request = resolver.begin(
+            providerCount: found.count,
+            accepting: accepting,
+            conforms: { found[$0].conforms(to: $1) }
+        ) else {
+            report(.nothingShared, attempt: attempt, sourceTitle: share.sourceTitle)
+            return
+        }
+        ask(request, attempt: attempt, sourceTitle: share.sourceTitle)
+    }
+
+    /// Try Again: only from the retryable state, under a new attempt that
+    /// asks the host again.
+    func retry() {
+        guard resolver.retry() else { return }
+        changed()
+        load()
+    }
+
+    private func ask(_ request: ExtensionPayloadRequest, attempt: Int, sourceTitle: String?) {
+        guard attempt == resolver.attempt, attachments.indices.contains(request.providerIndex) else { return }
+        let deliver = self.deliver
+        attachments[request.providerIndex].load(request) { [weak self] reading in
+            deliver { self?.report(reading, attempt: attempt, sourceTitle: sourceTitle) }
+        }
+    }
+
+    private func report(_ reading: ExtensionPayloadReading, attempt: Int, sourceTitle: String?) {
+        let outcome = resolver.receive(reading, attempt: attempt, sourceTitle: sourceTitle)
+        if outcome.changed {
+            changed()
+        }
+        if let next = outcome.next {
+            ask(next, attempt: attempt, sourceTitle: sourceTitle)
         }
     }
 }

@@ -17,8 +17,12 @@ import SwiftUI
 /// decided here: ``ExtensionPayloadResolver`` (SharedExtensionKit) picks the
 /// attachment, coerces the item, turns an expired deadline into a retryable
 /// "couldn't read what was shared" state rather than an empty share, and lets a
-/// payload that arrives late replace only that state. This controller reports
-/// each event to it and redraws when it says the screen changed.
+/// payload that arrives late replace only that state. Nor is the loading loop:
+/// ``ExtensionPayloadLoader`` (SharedExtensionKit, executed by
+/// `ExtensionPayloadLoaderTests`) re-reads the host for every attempt, loads
+/// each question from that attempt's attachments and reports every reply with
+/// the attempt that asked for it (V3-10). This controller hands it the host's
+/// items and redraws when it says the screen changed.
 final class ShareViewController: UIViewController {
 
     private var hostingController: UIHostingController<ShareView>?
@@ -26,11 +30,14 @@ final class ShareViewController: UIViewController {
     /// The capture-time session (D2-EXTENSION-ATTRIBUTION).
     private lazy var session: CaptureSession = resolveCaptureSession()
 
-    /// What the screen shows, decided by the kit.
-    private var resolver = ExtensionPayloadResolver()
-
-    /// The attachments the current attempt read from the host.
-    private var attemptProviders: [NSItemProvider] = []
+    /// Loads the share and says what the screen shows. A link over text,
+    /// wherever it sits among the attachments; the text slot is the fallback
+    /// when the link slot reads blank or unreadable.
+    private lazy var loader = ExtensionPayloadLoader(
+        accepting: [.url, .text],
+        readHost: { [weak self] in self?.readHostShare() },
+        changed: { [weak self] in self?.present() }
+    )
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -38,92 +45,27 @@ final class ShareViewController: UIViewController {
         // Draw the loading state before asking for anything, so the reader
         // never faces a blank sheet.
         present()
-        loadSharedContent()
+        loader.load()
     }
 
     // MARK: - Shared content extraction
 
-    /// Asks the host for its payload, once per attempt.
-    ///
-    /// Every attempt re-reads `NSExtensionContext.inputItems` and lets the
-    /// resolver choose its questions, so Try Again asks the host again rather
-    /// than replaying the question that failed (V3-10). The deadline is armed
-    /// for THIS attempt: if the provider has not answered by then the screen
-    /// offers a retry, and the answer is still taken if it comes afterwards.
-    private func loadSharedContent() {
-        let attempt = resolver.attempt
-        DispatchQueue.main.asyncAfter(deadline: .now() + ExtensionPayloadResolver.deadline) { [weak self] in
-            self?.update { $0.deadlineExpired(attempt: attempt) }
-        }
-
-        guard let item = extensionContext?.inputItems.first as? NSExtensionItem else {
-            report(.nothingShared, attempt: attempt, sourceTitle: nil)
-            return
-        }
-
-        let providers = item.attachments ?? []
-        let title = item.attributedContentText?.string
-            ?? item.attributedTitle?.string
-
-        // A link over text, wherever it sits among the attachments; the text
-        // slot is the fallback when the link slot reads blank or unreadable.
-        guard let request = resolver.begin(
-            providerCount: providers.count,
-            accepting: [.url, .text],
-            conforms: { providers[$0].hasItemConformingToTypeIdentifier($1) }
-        ) else {
-            report(.nothingShared, attempt: attempt, sourceTitle: title)
-            return
-        }
-        attemptProviders = providers
-        ask(request, attempt: attempt, sourceTitle: title)
-    }
-
-    /// Loads one question of `attempt` from the providers that attempt read.
-    private func ask(_ request: ExtensionPayloadRequest, attempt: Int, sourceTitle: String?) {
-        guard attempt == resolver.attempt, attemptProviders.indices.contains(request.providerIndex) else { return }
-        let slot = request.slot
-        attemptProviders[request.providerIndex].loadItem(forTypeIdentifier: request.typeIdentifier) { [weak self] item, _ in
-            let reading = ExtensionPayloadResolver.read(item, as: slot)
-            DispatchQueue.main.async {
-                self?.report(reading, attempt: attempt, sourceTitle: sourceTitle)
-            }
-        }
-    }
-
-    /// Reports an answer of `attempt` to the resolver, redraws if the screen
-    /// changed, and asks the attempt's next question if it names one.
-    private func report(_ reading: ExtensionPayloadReading, attempt: Int, sourceTitle: String?) {
-        let outcome = resolver.receive(reading, attempt: attempt, sourceTitle: sourceTitle)
-        if outcome.changed {
-            present()
-        }
-        if let next = outcome.next {
-            ask(next, attempt: attempt, sourceTitle: sourceTitle)
-        }
-    }
-
-    /// Reports one event to the resolver and redraws if the screen changed.
-    private func update(_ event: (inout ExtensionPayloadResolver) -> Bool) {
-        if event(&resolver) {
-            present()
-        }
-    }
-
-    /// Try Again on the "couldn't read what was shared" state: the resolver
-    /// starts a new attempt, the host's input items are read again, and the
-    /// resolver chooses that attempt's questions.
-    private func retryLoading() {
-        guard resolver.retry() else { return }
-        present()
-        loadSharedContent()
+    /// The host's items as they are now; the loader calls this once per
+    /// attempt, so Try Again asks the host again rather than replaying the
+    /// question that failed.
+    private func readHostShare() -> ExtensionPayloadShare? {
+        guard let item = extensionContext?.inputItems.first as? NSExtensionItem else { return nil }
+        return ExtensionPayloadShare(
+            attachments: (item.attachments ?? []).map { $0 as any ExtensionPayloadAttachment },
+            sourceTitle: item.attributedContentText?.string ?? item.attributedTitle?.string
+        )
     }
 
     private func present() {
         let shareView = ShareView(
-            payload: resolver.state,
+            payload: loader.state,
             session: session,
-            onRetry: { [weak self] in self?.retryLoading() },
+            onRetry: { [weak self] in self?.loader.retry() },
             onFinish: { [weak self] in self?.finish() },
             onCancel: { [weak self] in self?.finish() }
         )
