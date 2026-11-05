@@ -371,3 +371,100 @@ private final class CompletionFlag: @unchecked Sendable {
     var isSet: Bool { lock.withLock { value } }
     func set() { lock.withLock { value = true } }
 }
+
+// MARK: - Foreground presentation gate
+
+/// `NotificationPresentationGate`: who decides what `AppDelegate.willPresent`
+/// shows, and that its completion is released at the bound whatever the check does.
+@Suite("Foreground presentation gate")
+@MainActor
+struct NotificationPresentationGateTests {
+
+    @Test("a session that ends after the next one installed its check removes nothing")
+    func onlyTheInstallingOwnerRemovesTheCheck() async {
+        let gate = NotificationPresentationGate()
+        let first = UUID()
+        let second = UUID()
+        gate.install(owner: first) { _ in true }
+        gate.install(owner: second) { _ in false }
+
+        gate.remove(owner: first)
+        #expect(gate.hasSessionCheck, "the first session's late teardown cleared the second session's check")
+        #expect(await !gate.shouldPresent(LocalNotificationID.streakAtRisk), "the second session's answer no longer decides")
+
+        gate.remove(owner: second)
+        #expect(!gate.hasSessionCheck)
+        #expect(await gate.shouldPresent(LocalNotificationID.streakAtRisk))
+    }
+
+    @Test("a check that outlives the bound shows the notification at the bound")
+    func slowCheckFallsBackToShowing() async {
+        let gate = NotificationPresentationGate()
+        gate.install(owner: UUID()) { _ in
+            try? await Task.sleep(for: .seconds(30))
+            return false
+        }
+        let start = ContinuousClock.now
+        #expect(await gate.shouldPresent(LocalNotificationID.streakAtRisk, bound: .milliseconds(50)))
+        #expect(ContinuousClock.now - start < .seconds(10), "willPresent waited for the check, not the bound")
+        #expect(NotificationPresentationGate.bound <= .seconds(5))
+    }
+
+    @Test("a check that ignores cancellation still releases willPresent at the bound")
+    func uncooperativeCheckIsStillBounded() async {
+        let gate = NotificationPresentationGate()
+        let latch = PresentationLatch()
+        gate.install(owner: UUID()) { _ in
+            await latch.wait()   // never observes cancellation
+            return false
+        }
+        // Releases the check if the gate is still waiting on it, so this test cannot hang.
+        let watchdog = Task {
+            try? await Task.sleep(for: .seconds(5))
+            latch.release()
+        }
+        let shown = await gate.shouldPresent(LocalNotificationID.streakAtRisk, bound: .milliseconds(50))
+        let releasedBeforeAnswer = latch.released
+        latch.release()
+        watchdog.cancel()
+        #expect(shown, "a check past the bound hid the notification")
+        #expect(!releasedBeforeAnswer, "willPresent's answer waited for a check that ignores cancellation")
+    }
+
+    @Test("a check that answers within the bound decides")
+    func timelyCheckDecides() async {
+        let gate = NotificationPresentationGate()
+        gate.install(owner: UUID()) { identifier in identifier != LocalNotificationID.streakAtRisk }
+        #expect(await !gate.shouldPresent(LocalNotificationID.streakAtRisk))
+        #expect(await gate.shouldPresent(LocalNotificationID.dailyReading))
+    }
+}
+
+/// A wait that only `release()` ends; it never observes task cancellation.
+private final class PresentationLatch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isReleased = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    var released: Bool { lock.withLock { isReleased } }
+
+    func wait() async {
+        await withCheckedContinuation { continuation in
+            let resumeNow: Bool = lock.withLock {
+                if isReleased { return true }
+                waiters.append(continuation)
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    func release() {
+        let pending: [CheckedContinuation<Void, Never>] = lock.withLock {
+            isReleased = true
+            defer { waiters = [] }
+            return waiters
+        }
+        pending.forEach { $0.resume() }
+    }
+}

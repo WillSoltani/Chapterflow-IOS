@@ -348,17 +348,18 @@ public final class NotificationPresentationGate {
         check = nil
     }
 
+    /// Answers within `bound` even when the check ignores cancellation: a check
+    /// still running at the bound is cancelled and not waited for, and the
+    /// notification is shown.
     public func shouldPresent(_ identifier: String, bound: Duration = NotificationPresentationGate.bound) async -> Bool {
         guard let check else { return true }
-        return await withTaskGroup(of: Bool?.self) { group in
-            group.addTask { await check(identifier) }
-            group.addTask {
-                try? await Task.sleep(for: bound)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first ?? true
+        let checking = Task { await check(identifier) }
+        switch await BoundedSettlement.run(within: bound, { _ = await checking.value }) {
+        case .settled:
+            return await checking.value
+        case .timedOut:
+            checking.cancel()
+            return true
         }
     }
 }

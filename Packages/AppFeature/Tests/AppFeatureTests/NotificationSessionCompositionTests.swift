@@ -546,6 +546,25 @@ extension NotificationSessionCompositionTests {
         await second.owner.invalidate()
         #expect(!responder.hasSessionHandler)
     }
+
+    @Test("a session that ends after the next one activated leaves the next one's foreground check")
+    func lateTeardownLeavesTheNextSessionsPresentationCheck() async throws {
+        let gate = NotificationPresentationGate()
+        let prefs = NotificationPreferences(streakReminderEnabled: true)
+        let first = NotificationOwnerHarness(preferences: prefs, presentation: gate)
+        let second = NotificationOwnerHarness(preferences: prefs, presentation: gate)
+        // The second account read today: its streak warning is contradicted.
+        second.sources.setStreak(
+            current: 5, lastActivityDate: NotificationOwnerHarness.dayKey(second.now), answeredAt: second.now
+        )
+        first.owner.activate()
+        second.owner.activate()
+        await first.owner.invalidate()
+        #expect(gate.hasSessionCheck, "the first account's late teardown cleared the second account's check")
+        #expect(await !gate.shouldPresent(LocalNotificationID.streakAtRisk), "the second account's check no longer decides")
+        await second.owner.invalidate()
+        #expect(!gate.hasSessionCheck)
+    }
 }
 
 // MARK: - Badge at session end (CL-039, invariant 13)

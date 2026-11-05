@@ -242,6 +242,7 @@ struct NotificationOwnerHarness {
         preferences prefs: NotificationPreferences,
         authorized: Bool = true,
         snooze: NotificationSnoozeResponder? = nil,
+        presentation: NotificationPresentationGate? = nil,
         now: Date = NotificationOwnerHarness.morning()
     ) {
         let suite = "cf-notify-owner-\(UUID().uuidString)"
@@ -252,7 +253,7 @@ struct NotificationOwnerHarness {
         let background = ManualTrigger()
         let commitmentsChanged = ManualTrigger()
         let snooze = snooze ?? makeTestSnoozeResponder(center: center, now: now)
-        let presentation = NotificationPresentationGate()
+        let presentation = presentation ?? NotificationPresentationGate()
         let devices = RecordingDeviceRegistrationRepository()
         let preferences = FakeNotificationPreferencesRepository(preferences: prefs)
         let inbox = FakeNotificationInboxRepository(unreadCount: 0)
