@@ -8,7 +8,7 @@ import OnboardingFeature
 /// account's reading-reminder preference (WP-ONB-02, AGENTS §3).
 ///
 /// `OnboardingFeature` owns the question; `NotificationsFeature` owns the
-/// preference: this bridge sets `readingReminderTime` / `readingReminderEnabled`
+/// preference: this bridge sets `reminderTimeLocal` / `readingReminderEnabled`
 /// on `NotificationSettingsModel`, which persists a pending snapshot, syncs it to
 /// the server, and shows it on the Notification Settings screen. That is the one
 /// place the two packages meet, so neither has to import the other.
@@ -44,7 +44,7 @@ final class OnboardingReminderBridge: OnboardingReminderSink {
     func applyOnboardingReminder(hour: Int, minute: Int, enabled: Bool) async {
         await settings.onAppear()
         settings.update { preferences in
-            preferences.readingReminderTime = onboardingReminderTimeString(
+            preferences.reminderTimeLocal = onboardingReminderTimeString(
                 hour: hour,
                 minute: minute
             )

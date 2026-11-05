@@ -234,16 +234,16 @@ public final class LocalNotificationScheduler {
             return
         }
 
-        guard let (hour, minute) = parseHHMM(prefs.readingReminderTime) else {
-            log.warning("Invalid readingReminderTime format: \(prefs.readingReminderTime)")
+        guard let (hour, minute) = parseHHMM(prefs.reminderTimeLocal) else {
+            log.warning("Invalid reminderTimeLocal format: \(prefs.reminderTimeLocal)")
             return
         }
 
         // Adjust out of quiet hours if needed
         var (adjHour, adjMinute) = (hour, minute)
         if prefs.quietHoursEnabled,
-           let qStart = parseHHMM(prefs.quietHoursStart),
-           let qEnd   = parseHHMM(prefs.quietHoursEnd),
+           let qStart = prefs.quietHoursStart.flatMap({ parseHHMM($0) }),
+           let qEnd   = prefs.quietHoursEnd.flatMap({ parseHHMM($0) }),
            isMinuteInQuietHours(hour * 60 + minute, start: qStart, end: qEnd) {
             (adjHour, adjMinute) = qEnd
             log.info("Reading reminder adjusted to \(adjHour):\(String(format: "%02d", adjMinute)) to clear quiet hours")
@@ -448,8 +448,8 @@ public final class LocalNotificationScheduler {
     /// Returns `date` unchanged when quiet hours are disabled or the date is clear.
     func adjustForQuietHours(_ date: Date, prefs: NotificationPreferences, cal: Calendar) -> Date {
         guard prefs.quietHoursEnabled,
-              let qStart = parseHHMM(prefs.quietHoursStart),
-              let qEnd   = parseHHMM(prefs.quietHoursEnd) else { return date }
+              let qStart = prefs.quietHoursStart.flatMap({ parseHHMM($0) }),
+              let qEnd   = prefs.quietHoursEnd.flatMap({ parseHHMM($0) }) else { return date }
 
         let comps = cal.dateComponents([.hour, .minute], from: date)
         let minuteOfDay = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)

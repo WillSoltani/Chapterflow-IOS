@@ -35,7 +35,7 @@ public struct LocalSchedulerStatusView: View {
                 reminderRow(
                     title: "Daily reading",
                     detail: prefs.readingReminderEnabled
-                        ? "Every day at \(prefs.readingReminderTime)"
+                        ? "Every day at \(prefs.reminderTimeLocal)"
                         : "Disabled",
                     enabled: prefs.readingReminderEnabled,
                     identifier: LocalNotificationID.dailyReading
@@ -77,7 +77,7 @@ public struct LocalSchedulerStatusView: View {
                         Label("Quiet hours active", systemImage: "moon.fill")
                             .font(.subheadline)
                         Spacer()
-                        Text("\(prefs.quietHoursStart) – \(prefs.quietHoursEnd)")
+                        Text("\(prefs.quietHoursStart ?? "–") – \(prefs.quietHoursEnd ?? "–")")
                             .foregroundStyle(.secondary)
                             .font(.caption)
                     }
@@ -160,7 +160,7 @@ public struct LocalSchedulerStatusView: View {
         LocalSchedulerStatusView(
             prefs: NotificationPreferences(
                 readingReminderEnabled: true,
-                readingReminderTime: "20:00",
+                reminderTimeLocal: "20:00",
                 streakReminderEnabled: true,
                 reviewReminderEnabled: true
             ),
@@ -174,7 +174,7 @@ public struct LocalSchedulerStatusView: View {
 #Preview("Read today — streak cancelled", traits: .sizeThatFitsLayout) {
     NavigationStack {
         LocalSchedulerStatusView(
-            prefs: .default,
+            prefs: .serverEnforcedWhenAbsent,
             cards: PreviewData.sampleCards,
             commitments: [],
             readToday: true
@@ -188,7 +188,7 @@ public struct LocalSchedulerStatusView: View {
         LocalSchedulerStatusView(
             prefs: NotificationPreferences(
                 readingReminderEnabled: true,
-                readingReminderTime: "23:00",
+                reminderTimeLocal: "23:00",
                 streakReminderEnabled: true,
                 reviewReminderEnabled: true,
                 quietHoursEnabled: true,
@@ -205,7 +205,7 @@ public struct LocalSchedulerStatusView: View {
 #Preview("XXL Dynamic Type", traits: .sizeThatFitsLayout) {
     NavigationStack {
         LocalSchedulerStatusView(
-            prefs: .default,
+            prefs: .serverEnforcedWhenAbsent,
             cards: PreviewData.sampleCards,
             commitments: PreviewData.sampleCommitments,
             readToday: false

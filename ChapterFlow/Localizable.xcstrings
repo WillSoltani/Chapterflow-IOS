@@ -1240,16 +1240,6 @@
         }
       }
     },
-    "Achievements & Social" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Achievements & Social"
-          }
-        }
-      }
-    },
     "Active" : {
       "localizations" : {
         "en" : {
@@ -1468,6 +1458,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "An invite is created only after you agree to the pairing terms."
+          }
+        }
+      }
+    },
+    "Announcement Pushes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Announcement Pushes"
+          }
+        }
+      }
+    },
+    "Announcement pushes %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Announcement pushes %@"
+          }
+        }
+      }
+    },
+    "Announcements" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Announcements"
           }
         }
       }
@@ -1942,32 +1962,12 @@
         }
       }
     },
-    "Badge and tier alerts %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Badge and tier alerts %@"
-          }
-        }
-      }
-    },
     "Badges" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Badges"
-          }
-        }
-      }
-    },
-    "Badges & Tier Unlocks" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Badges & Tier Unlocks"
           }
         }
       }
@@ -2437,6 +2437,26 @@
         }
       }
     },
+    "Celebration Emails" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Celebration Emails"
+          }
+        }
+      }
+    },
+    "Celebration emails %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Celebration emails %@"
+          }
+        }
+      }
+    },
     "Ch. %lld" : {
       "localizations" : {
         "en" : {
@@ -2483,16 +2503,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Change or disable notifications any time in Settings."
-          }
-        }
-      }
-    },
-    "Changes are saved on this device but need recovery before they can sync." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Changes are saved on this device but need recovery before they can sync."
           }
         }
       }
@@ -2680,6 +2690,16 @@
         }
       }
     },
+    "ChapterFlow couldn't reach the server." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't reach the server."
+          }
+        }
+      }
+    },
     "ChapterFlow couldn't read the changes kept on this device, so it can't say whether they're saved. Nothing was deleted." : {
       "localizations" : {
         "en" : {
@@ -2767,6 +2787,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow support"
+          }
+        }
+      }
+    },
+    "ChapterFlow's server rejected this change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow's server rejected this change."
           }
         }
       }
@@ -3544,6 +3574,16 @@
         }
       }
     },
+    "Couldn't load your notification settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load your notification settings"
+          }
+        }
+      }
+    },
     "Couldn't load your reflections" : {
       "comment" : "Reflections error: earlier reflections could not be loaded. Unknown, not 'no reflections'.",
       "localizations" : {
@@ -3631,6 +3671,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cover art"
+          }
+        }
+      }
+    },
+    "Covers announcement pushes only, such as news about ChapterFlow. Off unless you turn it on." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Covers announcement pushes only, such as news about ChapterFlow. Off unless you turn it on."
+          }
+        }
+      }
+    },
+    "Covers badge and commitment check-in emails. It doesn't change push notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Covers badge and commitment check-in emails. It doesn't change push notifications."
           }
         }
       }
@@ -4217,12 +4277,33 @@
         }
       }
     },
+    "Discard Change" : {
+      "comment" : "Button on Notification Settings that drops a preference change the server rejected and reloads the saved settings. 'Change' is a noun.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard Change"
+          }
+        }
+      }
+    },
     "Discard Note" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Discard Note"
+          }
+        }
+      }
+    },
+    "Discard the rejected change and reload your saved settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard the rejected change and reload your saved settings"
           }
         }
       }
@@ -4679,22 +4760,22 @@
         }
       }
     },
-    "Email Digests" : {
+    "Email Notifications" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Email Digests"
+            "value" : "Email Notifications"
           }
         }
       }
     },
-    "Email digests %@" : {
+    "Email notifications %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Email digests %@"
+            "value" : "Email notifications %@"
           }
         }
       }
@@ -7443,6 +7524,16 @@
         }
       }
     },
+    "On this device only" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On this device only"
+          }
+        }
+      }
+    },
     "Open Book" : {
       "localizations" : {
         "en" : {
@@ -8430,6 +8521,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Push Notifications"
+          }
+        }
+      }
+    },
+    "Push covers every push ChapterFlow's server sends to your devices. Email covers every reminder, streak, digest and celebration email." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push covers every push ChapterFlow's server sends to your devices. Email covers every reminder, streak, digest and celebration email."
           }
         }
       }
@@ -9451,12 +9552,32 @@
         }
       }
     },
+    "Retry loading notification settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry loading notification settings"
+          }
+        }
+      }
+    },
     "Retry loading notifications" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Retry loading notifications"
+          }
+        }
+      }
+    },
+    "Retry syncing notification settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry syncing notification settings"
           }
         }
       }
@@ -9521,6 +9642,16 @@
         }
       }
     },
+    "Review Reminders" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review Reminders"
+          }
+        }
+      }
+    },
     "Review not saved" : {
       "localizations" : {
         "en" : {
@@ -9547,6 +9678,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Review progress: %1$lld of %2$lld cards reviewed"
+          }
+        }
+      }
+    },
+    "Review reminders on this device %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review reminders on this device %@"
           }
         }
       }
@@ -9673,16 +9814,6 @@
         }
       }
     },
-    "Save error: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Save error: %@"
-          }
-        }
-      }
-    },
     "Save for later" : {
       "localizations" : {
         "en" : {
@@ -9750,6 +9881,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Saved on this device · waiting to sync"
+          }
+        }
+      }
+    },
+    "Saved on this device, not yet synced." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved on this device, not yet synced."
           }
         }
       }
@@ -10053,6 +10194,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Send question"
+          }
+        }
+      }
+    },
+    "Send the rejected notification change again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send the rejected notification change again"
           }
         }
       }
@@ -11566,6 +11717,16 @@
         }
       }
     },
+    "The server didn't confirm this change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server didn't confirm this change."
+          }
+        }
+      }
+    },
     "The server had a problem with a change." : {
       "localizations" : {
         "en" : {
@@ -11838,12 +11999,32 @@
         }
       }
     },
+    "This change couldn't be saved on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This change couldn't be saved on this device."
+          }
+        }
+      }
+    },
     "This change took too long to send. It is still on this device." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This change took too long to send. It is still on this device."
+          }
+        }
+      }
+    },
+    "This change wasn't saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This change wasn't saved."
           }
         }
       }

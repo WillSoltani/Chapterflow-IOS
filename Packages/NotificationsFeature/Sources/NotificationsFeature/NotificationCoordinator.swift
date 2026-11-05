@@ -217,7 +217,7 @@ public actor NotificationCoordinator: CoordinatorGate {
         case .reviewDue:
             return prefs.reviewReminderEnabled
         case .badgeEarned, .tierUp, .streakMilestone:
-            return prefs.badgeAlertsEnabled
+            return prefs.badgeCelebrationEnabled
         case .commitmentFollowup, .partnerNudge, .insightSpark,
              .eventReminder, .scenarioApproved, .scenarioRejected, .unknown:
             return prefs.channels.push

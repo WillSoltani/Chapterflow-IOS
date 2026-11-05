@@ -145,5 +145,6 @@
   "Write a new reflection": "Button that starts a new reflection.",
   "Write a reflection": "Button or heading that starts writing a reflection on this chapter.",
   "Write at least 20 characters so your reflection can be saved.": "Reflection validation: the text is shorter than the minimum.",
-  "Your reflection": "Label of the reflection text editor."
+  "Your reflection": "Label of the reflection text editor.",
+  "Discard Change": "Button on Notification Settings that drops a preference change the server rejected and reloads the saved settings. 'Change' is a noun."
 }
