@@ -34,7 +34,13 @@ public extension Endpoints {
     /// `POST /book/me/reflections/{bookId}/{n}/feedback` with `{exampleId,
     /// reflectionText}` plus only the optional prompt keys the route reads
     /// (`scenario`, `whatToDo`, `whyItMatters`, `chapterTitle`; feedback
-    /// `route.ts`). A `nil` key is left out. No UI reaches it (Q2).
+    /// `route.ts`). A `nil` key is left out.
+    ///
+    /// The route answers either a cached `200 application/json`
+    /// `{feedbackText, cached: true}` (deployed `ef6f6a7ee` `route.ts:108-113`)
+    /// or a `200 text/event-stream` (`:230-236`), so this endpoint opts in to
+    /// ``Endpoint/streamAcceptsJSONReply``: through `streamEvents(_:)` the JSON
+    /// reply arrives as one ``ServerSentEvent/jsonReplyType`` event.
     static func requestReflectionFeedback(
         bookId: String,
         chapterN: Int,
@@ -63,7 +69,8 @@ public extension Endpoints {
                 whatToDo: whatToDo,
                 whyItMatters: whyItMatters,
                 chapterTitle: chapterTitle
-            )
+            ),
+            streamAcceptsJSONReply: true
         )
     }
 }
