@@ -8,7 +8,12 @@ verify_release_archive.py` reads the built app bundle and the prepared
 `ExportOptions.plist` and fails on placeholder configuration, a placeholder
 Team ID, mismatched bundle versions, a missing export-compliance declaration,
 or an embedded framework that is newer than the deployment target or loaded by
-nothing (invariants 3, 6, 8, 11 and 14).
+nothing (invariants 3, 6, 8, 11 and 14). `ReleaseWorkflowTests` reads
+`.github/workflows/release.yml` and `docs/ios/SIGNING-AND-RELEASE.md`
+(invariants 1-10, 13 and 16), `ReleaseHygienePlistTests` reads
+`Config/Info.plist` (invariant 11), and `StoreKitConfigTests` pins
+`Config/StoreKit/ChapterFlow.storekit` to App Store Connect and runs copies of
+`scripts/storekit-config-guard.sh` against drifted catalogues (invariant 15).
 
 Every test is hermetic: synthetic values, temporary directories, subprocess
 runs of the scripts. No Xcode, no network, no real secrets. The verifier's
@@ -1127,6 +1132,85 @@ class ReleaseWorkflowTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertNotIn("debug-files upload", log)
 
+    # -- J --------------------------------------------------------------
+    def test_every_secret_the_workflow_reads_is_documented(self) -> None:
+        read = secrets_read_by(RELEASE_WORKFLOW)
+        self.assertTrue(read, "release.yml reads no `secrets.<NAME>` (unknown is not empty)")
+        doc = SIGNING_DOC.read_text(encoding="utf-8")
+        rows = secret_table_rows(release_secrets_section(doc))
+        names = [name for name, _ in rows]
+        self.assertTrue(names, "the release-workflow section has no secrets table")
+        self.assertEqual(len(names), len(set(names)), f"duplicate secret rows {sorted(names)}")
+        self.assertEqual(sorted(read - set(names)), [], "secrets release.yml reads that the release table omits")
+        self.assertEqual(sorted(set(names) - read), [], "release-table rows for secrets release.yml never reads")
+        for name, cells in rows:
+            self.assertTrue(cells and all(cell for cell in cells), f"{name}: every column of its row is filled in")
+
+        # CF_API_BASE_URL: the exact production value with its reason, and no other value anywhere in the doc.
+        api_row = " | ".join(dict(rows)["CF_API_BASE_URL"])
+        self.assertIn(f"`{PRODUCTION_API_BASE_URL}`", api_row)
+        self.assertIn("/app/api", api_row.replace(PRODUCTION_API_BASE_URL, ""), "the row states why the path is /app/api")
+        for number, line in enumerate(doc.splitlines(), 1):
+            if "CF_API_BASE_URL" in line:
+                urls = {url.rstrip(".,;:)") for url in re.findall(r"https?://[^\s`'\"|<>]+", line)}
+                self.assertLessEqual(urls, {PRODUCTION_API_BASE_URL}, f"SIGNING-AND-RELEASE.md:{number} gives CF_API_BASE_URL another value")
+
+        # No secrets table in the doc names a secret that no workflow reads.
+        every_workflow = set().union(*(secrets_read_by(path) for path in sorted(WORKFLOWS.glob("*.yml"))))
+        claimed = {name for name, _ in secret_table_rows(markdown_section(doc, r"Required GitHub secrets"))}
+        self.assertEqual(sorted(claimed - every_workflow), [], "documented secrets that no workflow reads")
+
+        # The dispatch inputs the doc names are exactly the ones release.yml declares.
+        declared = set(self.workflow.dispatch_inputs())
+        self.assertTrue(declared, "release.yml declares no workflow_dispatch input (unknown is not empty)")
+        named = set(re.findall(r"`([A-Za-z_][A-Za-z0-9_-]*)` input", doc))
+        self.assertEqual(sorted(declared - named), [], "dispatch inputs the doc does not name")
+        self.assertEqual(sorted(named - declared), [], "inputs the doc names that release.yml does not declare")
+
+
+SIGNING_DOC = ROOT / "docs/ios/SIGNING-AND-RELEASE.md"
+WORKFLOWS = ROOT / ".github/workflows"
+PRODUCTION_API_BASE_URL = "https://app.chapterflow.ca/app/api"
+SECRET_REFERENCE = re.compile(r"\bsecrets\.([A-Za-z_][A-Za-z0-9_]*)")
+SECRET_CELL = re.compile(r"^`([A-Z][A-Z0-9_]*)`$")
+
+
+def secrets_read_by(path: Path) -> set:
+    return set(SECRET_REFERENCE.findall(path.read_text(encoding="utf-8")))
+
+
+def markdown_section(doc: str, title_pattern: str) -> str:
+    """The body under the one heading whose title matches, up to the next heading of the same or a higher level."""
+    lines = doc.splitlines()
+    starts = []
+    for index, line in enumerate(lines):
+        match = re.match(rf"^(#{{1,6}}) {title_pattern}", line)
+        if match:
+            starts.append((index, len(match.group(1))))
+    if len(starts) != 1:
+        raise AssertionError(f"expected exactly one heading matching {title_pattern!r}, found {len(starts)}")
+    start, level = starts[0]
+    end = next((index for index in range(start + 1, len(lines)) if re.match(rf"^#{{1,{level}}} ", lines[index])), len(lines))
+    return "\n".join(lines[start + 1:end])
+
+
+def release_secrets_section(doc: str) -> str:
+    """Target J's scope: the release-workflow section under "Required GitHub secrets"."""
+    return markdown_section(markdown_section(doc, r"Required GitHub secrets"), r"Release workflow\b")
+
+
+def secret_table_rows(text: str) -> List[tuple]:
+    """(name, other cells) for every table row whose first cell is exactly one backticked secret name."""
+    rows = []
+    for line in text.splitlines():
+        if not line.lstrip().startswith("|"):
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        match = SECRET_CELL.match(cells[0]) if cells else None
+        if match:
+            rows.append((match.group(1), cells[1:]))
+    return rows
+
 
 class ReleaseHygienePlistTests(unittest.TestCase):
     """CL-146 / OD-23 (red-team target H, plist half)."""
@@ -1143,6 +1227,115 @@ class ReleaseHygienePlistTests(unittest.TestCase):
         self.assertIn("OD-23", source[comment_at:key_at], "the declaration cites its owner decision")
         # One source of truth: a literal key, no build-setting twin (this package never edits the project).
         self.assertNotIn("INFOPLIST_KEY_ITSAppUsesNonExemptEncryption", PBXPROJ.read_text())
+
+
+STOREKIT = ROOT / "Config/StoreKit/ChapterFlow.storekit"
+STOREKIT_GUARD = ROOT / "scripts/storekit-config-guard.sh"
+MONTHLY_ID = "com.chapterflow.pro.monthly"
+ANNUAL_ID = "com.chapterflow.pro.annual"
+# App Store Connect record (OD-04, OD-36): group 22211821; monthly Apple ID 6789951571
+# at US $7.99/month, annual Apple ID 6787866553 at US $44.99/year.
+ASC_GROUP_ID = "22211821"
+ASC_CATALOGUE = {MONTHLY_ID: ("7.99", "P1M"), ANNUAL_ID: ("44.99", "P1Y")}
+# A localization states neither a saving nor a price: the app shows prices only
+# through Product.displayPrice, and a written figure drifts from App Store Connect.
+PRICE_OR_SAVING = re.compile(
+    r"%|percent|[$€£¥]|\b\d+[.,]\d{2}\b|\b(?:save|saves|saving|savings|discount\w*|cheaper)\b",
+    re.IGNORECASE,
+)
+
+
+def localization_texts(config: dict) -> List[tuple]:
+    texts = []
+    for group in config.get("subscriptionGroups") or []:
+        owners = [(f"group {group.get('id')}", group)]
+        owners += [(str(sub.get("productID")), sub) for sub in group.get("subscriptions") or []]
+        for owner, item in owners:
+            for entry in item.get("localizations") or []:
+                for field, value in entry.items():
+                    if field != "locale" and isinstance(value, str):
+                        texts.append((owner, field, value))
+    return texts
+
+
+class StoreKitConfigTests(unittest.TestCase):
+    """NL-rebaseline-06 / OD-36 (red-team target L): the local StoreKit catalogue
+    is App Store Connect's, and scripts/storekit-config-guard.sh pins it."""
+
+    def test_storekit_config_matches_app_store_connect(self) -> None:
+        config = json.loads(STOREKIT.read_text(encoding="utf-8"))
+        for kind in ("products", "nonConsumableProducts", "nonRenewingSubscriptionProducts"):
+            self.assertEqual(config.get(kind), [], f"{kind}: no product outside the group (OD-05: no upfront product)")
+        groups = config.get("subscriptionGroups")
+        self.assertIsInstance(groups, list)
+        self.assertEqual(len(groups), 1, "exactly one subscription group")
+        group = groups[0]
+        self.assertEqual(group.get("id"), ASC_GROUP_ID)
+        self.assertEqual(group.get("name"), "ChapterFlow Pro")
+        listed = group.get("subscriptions") or []
+        subscriptions = {sub.get("productID"): sub for sub in listed}
+        self.assertEqual(len(subscriptions), len(listed), "duplicate product ids")
+        self.assertEqual(sorted(subscriptions), sorted(ASC_CATALOGUE))
+        for product_id, (price, period) in ASC_CATALOGUE.items():
+            with self.subTest(product=product_id):
+                self.assertEqual(subscriptions[product_id].get("displayPrice"), price)
+                self.assertEqual(subscriptions[product_id].get("recurringSubscriptionPeriod"), period)
+                self.assertEqual(subscriptions[product_id].get("type"), "RecurringSubscription")
+        texts = localization_texts(config)
+        self.assertTrue(texts, "the catalogue has localization text to check (unknown is not empty)")
+        for owner, field, value in texts:
+            self.assertIsNone(PRICE_OR_SAVING.search(value), f"{owner} {field} states a price or a saving")
+
+    def test_guard_refuses_every_catalogue_drift(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="cf-storekit-guard-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "scripts").mkdir()
+        shutil.copy2(STOREKIT_GUARD, tmp / "scripts/storekit-config-guard.sh")
+        shutil.copy2(EXAMPLE, tmp / "Secrets.example.xcconfig")
+        (tmp / "Config/StoreKit").mkdir(parents=True)
+        schemes = tmp / "ChapterFlow.xcodeproj/xcshareddata/xcschemes"
+        schemes.mkdir(parents=True)
+        (schemes / "ChapterFlow.xcscheme").write_text("<Scheme/>\n")
+        committed = json.loads(STOREKIT.read_text(encoding="utf-8"))
+
+        def guard(config: dict) -> subprocess.CompletedProcess:
+            (tmp / "Config/StoreKit/ChapterFlow.storekit").write_text(json.dumps(config, indent=2))
+            return subprocess.run(
+                ["bash", str(tmp / "scripts/storekit-config-guard.sh")],
+                cwd=str(tmp), capture_output=True, text=True, timeout=60, check=False,
+            )
+
+        def sub(config: dict, product_id: str) -> dict:
+            return next(s for g in config["subscriptionGroups"] for s in g["subscriptions"] if s["productID"] == product_id)
+
+        def first_group(config: dict) -> dict:
+            return config["subscriptionGroups"][0]
+
+        extra_group = {"id": "1", "localizations": [], "name": "Extra", "subscriptions": []}
+        group_text = [{"description": "From 44.99 a year", "displayName": "Pro", "locale": "en_US"}]
+        mutations = {
+            "monthly 9.99": lambda c: sub(c, MONTHLY_ID).update(displayPrice="9.99"),
+            "annual 79.99": lambda c: sub(c, ANNUAL_ID).update(displayPrice="79.99"),
+            "monthly price missing": lambda c: sub(c, MONTHLY_ID).pop("displayPrice"),
+            "old group id": lambda c: first_group(c).update(id="group.chapterflow.pro"),
+            "numeric group id": lambda c: first_group(c).update(id=22211821),
+            "second group": lambda c: c["subscriptionGroups"].append(extra_group),
+            "annual period P1M": lambda c: sub(c, ANNUAL_ID).update(recurringSubscriptionPeriod="P1M"),
+            "monthly period P1Y": lambda c: sub(c, MONTHLY_ID).update(recurringSubscriptionPeriod="P1Y"),
+            "percentage saving": lambda c: sub(c, ANNUAL_ID)["localizations"][0].update(description="Save 53% vs monthly."),
+            "price in a display name": lambda c: sub(c, MONTHLY_ID)["localizations"][0].update(displayName="Pro — $7.99"),
+            "price in a group localization": lambda c: first_group(c).update(localizations=group_text),
+        }
+
+        clean = guard(committed)
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        for label, apply in mutations.items():
+            with self.subTest(mutation=label):
+                config = json.loads(json.dumps(committed))
+                apply(config)
+                result = guard(config)
+                self.assertEqual(result.returncode, 1, f"the guard accepted {label}: {result.stdout}{result.stderr}")
+                self.assertIn("✗", result.stderr)
 
 
 if __name__ == "__main__":
