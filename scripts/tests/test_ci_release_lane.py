@@ -704,5 +704,446 @@ class ArchiveVerifierTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
 
 
+RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
+INFO_PLIST = ROOT / "Config/Info.plist"
+PBXPROJ = ROOT / "ChapterFlow.xcodeproj/project.pbxproj"
+
+# The CF_* secrets the writer reads (Contracts table), mapped one to one.
+WRITER_SECRETS = tuple(f"CF_{key}" for key in SECRET_KEYS)
+SEMVER = r"^[0-9]+\.[0-9]+\.[0-9]+$"
+EXPRESSION = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
+OUTPUT_WRITE = re.compile(r"""(?m)^\s*(?:echo|printf)\s+['"]?(?:%s\\n['"]?\s+['"]?)?([A-Za-z_][A-Za-z0-9_-]*)=.*>>\s*"?\$\{?GITHUB_OUTPUT\}?"?""")
+SENTRY_CLI_PIN = re.compile(r"@sentry/cli@([0-9]+\.[0-9]+\.[0-9]+)(?![0-9A-Za-z.^~*x+-])")
+
+
+class WorkflowStep:
+    """One `      - ` item of a job's `steps:` list in release.yml."""
+
+    def __init__(self, index: int, text: str) -> None:
+        self.index = index
+        self.text = text
+        lines = text.splitlines()
+        # Normalize the `- ` opener so every step key sits at 8 spaces.
+        lines[0] = "        " + lines[0][8:]
+        self.keys: Dict[str, str] = {}
+        self.env: Dict[str, str] = {}
+        self.run = ""
+        position = 0
+        while position < len(lines):
+            line = lines[position]
+            match = re.match(r"^        ([A-Za-z][A-Za-z0-9_-]*):(?:[ \t]+(.*))?$", line)
+            position += 1
+            if not match:
+                continue
+            key, value = match.group(1), (match.group(2) or "").strip()
+            block: List[str] = []
+            while position < len(lines) and (not lines[position].strip() or lines[position].startswith("          ")):
+                block.append(lines[position])
+                position += 1
+            self.keys[key] = value
+            if key == "env":
+                for env_line in block:
+                    env_match = re.match(r"^          ([A-Za-z_][A-Za-z0-9_]*):[ \t]*(.*?)\s*$", env_line)
+                    if env_match:
+                        self.env[env_match.group(1)] = env_match.group(2)
+            elif key == "run":
+                if value in {"|", "|-", ">", ">-"}:
+                    self.run = "\n".join(entry[10:] for entry in block).strip("\n") + "\n"
+                else:
+                    self.run = value + "\n"
+
+    @property
+    def name(self) -> str:
+        return self.keys.get("name", "")
+
+    def shell_commands(self) -> List[str]:
+        """The run text as logical shell lines: continuations joined, comments dropped."""
+        joined = re.sub(r"\\\n\s*", " ", self.run)
+        return [line.strip() for line in joined.splitlines() if line.strip() and not line.strip().startswith("#")]
+
+
+class ReleaseWorkflow:
+    def __init__(self, path: Path = RELEASE_WORKFLOW) -> None:
+        self.source = path.read_text(encoding="utf-8")
+        self.triggers = self.source.split("\non:\n", 1)[1].split("\njobs:\n", 1)[0]
+        self.jobs_text = self.source.split("\njobs:\n", 1)[1]
+        self.jobs: Dict[str, str] = {}
+        for chunk in re.split(r"(?m)^(?=  [A-Za-z0-9_-]+:\s*$)", self.jobs_text):
+            match = re.match(r"^  ([A-Za-z0-9_-]+):[ \t]*$", chunk.split("\n", 1)[0])
+            if match:
+                self.jobs[match.group(1)] = chunk
+        self.steps: Dict[str, List[WorkflowStep]] = {}
+        for job_id, chunk in self.jobs.items():
+            steps_text = chunk.split("\n    steps:\n", 1)[1] if "\n    steps:\n" in chunk else ""
+            parts = re.split(r"(?m)^(?=      - )", steps_text)[1:]
+            self.steps[job_id] = [WorkflowStep(index, part) for index, part in enumerate(parts)]
+
+    def dispatch_inputs(self) -> Dict[str, Dict[str, str]]:
+        inputs: Dict[str, Dict[str, str]] = {}
+        if "\n  workflow_dispatch:\n    inputs:\n" not in "\n" + self.triggers:
+            return inputs
+        block = ("\n" + self.triggers).split("\n  workflow_dispatch:\n    inputs:\n", 1)[1]
+        current = None
+        for line in block.splitlines():
+            if line.strip() and not line.startswith("      "):
+                break
+            name = re.match(r"^      ([A-Za-z_][A-Za-z0-9_-]*):\s*$", line)
+            field = re.match(r"^        ([A-Za-z_-]+):\s*(.*?)\s*$", line)
+            if name:
+                current = name.group(1)
+                inputs[current] = {}
+            elif field and current:
+                inputs[current][field.group(1)] = field.group(2).strip("'\"")
+        return inputs
+
+
+class ReleaseWorkflowTests(unittest.TestCase):
+    """CL-008 (B, C, D), CL-064 (E, F), CL-145 (G), NL-release-pipeline-08 (I): release.yml."""
+
+    JOB = "testflight"
+
+    def setUp(self) -> None:
+        self.workflow = ReleaseWorkflow()
+        self.steps = self.workflow.steps.get(self.JOB, [])
+        self.assertTrue(self.steps, "release.yml has no testflight steps (unknown is not empty)")
+
+    # -- helpers --------------------------------------------------------
+    def only_step(self, predicate, what: str) -> WorkflowStep:
+        found = [step for step in self.steps if predicate(step)]
+        self.assertEqual(len(found), 1, f"expected exactly one {what} step, found {[s.name for s in found]}")
+        return found[0]
+
+    def archive_step(self) -> WorkflowStep:
+        return self.only_step(lambda s: "xcodebuild archive" in s.run, "`xcodebuild archive`")
+
+    def export_step(self) -> WorkflowStep:
+        return self.only_step(lambda s: "-exportArchive" in s.run, "`xcodebuild -exportArchive`")
+
+    def upload_step(self) -> WorkflowStep:
+        return self.only_step(lambda s: "altool --upload-app" in s.run, "TestFlight upload")
+
+    def verifier_step(self) -> WorkflowStep:
+        return self.only_step(lambda s: "scripts/release/verify_release_archive.py" in s.run, "archive verifier")
+
+    def version_step(self) -> WorkflowStep:
+        return self.only_step(lambda s: s.keys.get("id") == "version", "`id: version`")
+
+    def assert_fail_closed(self, step: WorkflowStep) -> None:
+        self.assertNotIn("if", step.keys, f"{step.name!r} must never be skipped")
+        self.assertNotIn("continue-on-error", step.keys, f"{step.name!r} must fail the job")
+        for masked in ("|| true", "|| :", "|| exit 0", "set +e"):
+            self.assertNotIn(masked, step.run, f"{step.name!r} masks a failure with {masked!r}")
+
+    def env_var_for(self, step: WorkflowStep, expression: str) -> str:
+        names = [name for name, value in step.env.items() if EXPRESSION.fullmatch(value) and EXPRESSION.fullmatch(value).group(1) == expression]
+        self.assertEqual(len(names), 1, f"{step.name!r} must map ${{{{ {expression} }}}} into exactly one env var")
+        return names[0]
+
+    def command_args(self, step: WorkflowStep, program: str) -> List[str]:
+        import shlex
+
+        lines = [line for line in step.shell_commands() if program in line]
+        self.assertEqual(len(lines), 1, f"{step.name!r} must run {program} exactly once")
+        return shlex.split(lines[0], posix=True)
+
+    def run_step(self, step: WorkflowStep, env: Dict[str, str], path_prefix: Optional[Path] = None) -> subprocess.CompletedProcess:
+        script = self.tmp / f"step-{step.index}.sh"
+        script.write_text(step.run)
+        path = os.environ.get("PATH", "/usr/bin:/bin")
+        if path_prefix is not None:
+            path = f"{path_prefix}{os.pathsep}{path}"
+        return subprocess.run(
+            ["bash", "-e", str(script)],
+            env=dict(env, PATH=path, HOME=str(self.tmp)),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+            cwd=str(self.tmp),
+        )
+
+    @property
+    def tmp(self) -> Path:
+        if not hasattr(self, "_tmp"):
+            self._tmp = Path(tempfile.mkdtemp(prefix="cf-release-workflow-"))
+            self.addCleanup(shutil.rmtree, self._tmp, True)
+        return self._tmp
+
+    # -- B --------------------------------------------------------------
+    def test_secrets_xcconfig_is_written_from_repository_secrets(self) -> None:
+        self.assertNotRegex(self.workflow.source, r"cp\s+Secrets\.example\.xcconfig")
+        writer = self.only_step(lambda s: "scripts/release/write_release_xcconfig.py" in s.run, "config writer")
+        args = self.command_args(writer, "write_release_xcconfig.py")
+        self.assertEqual(args, ["python3", "scripts/release/write_release_xcconfig.py", "--out", "Secrets.xcconfig"])
+        self.assertLess(writer.index, self.archive_step().index, "the config must exist before Archive")
+        self.assert_fail_closed(writer)
+        # Exactly the writer's secrets, each from the repository secret of the same name.
+        self.assertEqual(set(writer.env), set(WRITER_SECRETS))
+        for name in WRITER_SECRETS:
+            self.assertEqual(writer.env[name], f"${{{{ secrets.{name} }}}}")
+        # Secrets (and every other expression) reach shell text only through env:.
+        for job_id, steps in self.workflow.steps.items():
+            for step in steps:
+                with self.subTest(job=job_id, step=step.name):
+                    self.assertIsNone(EXPRESSION.search(step.run), "no ${{ }} expression inside run: text")
+        # The written file never leaves the runner and is never echoed.
+        self.assertNotIn("upload-artifact", self.workflow.source)
+        for step in self.steps:
+            if step is not writer:
+                self.assertNotIn("Secrets.xcconfig", step.run, f"{step.name!r} touches Secrets.xcconfig")
+
+    # -- C (workflow half) ----------------------------------------------
+    def test_archive_is_verified_before_export_and_upload(self) -> None:
+        verifier = self.verifier_step()
+        archive, export, upload = self.archive_step(), self.export_step(), self.upload_step()
+        self.assertLess(archive.index, verifier.index)
+        self.assertLess(verifier.index, export.index)
+        self.assertLess(verifier.index, upload.index)
+        self.assert_fail_closed(verifier)
+        args = self.command_args(verifier, "verify_release_archive.py")
+        self.assertEqual(args[:2], ["python3", "scripts/release/verify_release_archive.py"])
+        flags = args[2:]
+        self.assertIn("--config-check", flags)
+        self.assertEqual(flags[flags.index("--app") + 1], "$RUNNER_TEMP/ChapterFlow.xcarchive/Products/Applications/ChapterFlow.app")
+        self.assertIn('-archivePath "$RUNNER_TEMP/ChapterFlow.xcarchive"', re.sub(r"\\\n\s*", " ", archive.run))
+        # The production lane uses the real otool probe and the committed allowlist.
+        self.assertNotIn("--test-linkage-map", self.workflow.source)
+        self.assertNotIn("--allowlist", flags)
+
+    # -- D (workflow half) ----------------------------------------------
+    def test_export_options_are_verified_before_export(self) -> None:
+        prepared = "$RUNNER_TEMP/ExportOptions.plist"
+        prepare = self.only_step(lambda s: "Config/ExportOptions.plist" in s.run, "Prepare ExportOptions.plist")
+        self.assertIn(f'> "{prepared}"', prepare.run)
+        self.assertEqual(prepare.env.get("APPLE_TEAM_ID"), "${{ secrets.APPLE_TEAM_ID }}")
+        verifier, export = self.verifier_step(), self.export_step()
+        self.assertLess(prepare.index, verifier.index)
+        self.assertLess(verifier.index, export.index)
+        flags = self.command_args(verifier, "verify_release_archive.py")[2:]
+        self.assertIn("--export-options", flags)
+        self.assertEqual(flags[flags.index("--export-options") + 1], prepared)
+        self.assertIn(f'-exportOptionsPlist "{prepared}"', re.sub(r"\\\n\s*", " ", export.run))
+        # OD-04's Team ID lives only in the APPLE_TEAM_ID secret.
+        self.assertNotIn("ZG3C9QBA8Z", self.workflow.source)
+
+    # -- E (workflow half) ----------------------------------------------
+    def test_archive_receives_tag_version_and_monotonic_build_number(self) -> None:
+        inputs = self.workflow.dispatch_inputs()
+        self.assertIn("version", inputs)
+        self.assertEqual(inputs["version"].get("required"), "true")
+        version = self.version_step()
+        archive, verifier = self.archive_step(), self.verifier_step()
+        self.assertLess(version.index, archive.index, "a bad version must fail before Archive")
+        self.assert_fail_closed(version)
+        self.assertIn(SEMVER, version.run)
+        known = {"inputs.version", "github.event_name", "github.ref_type", "github.ref_name", "github.run_number"}
+        expressions = {EXPRESSION.fullmatch(value).group(1) for value in version.env.values() if EXPRESSION.fullmatch(value)}
+        self.assertEqual(expressions, known, "the version step reads exactly the event, tag, input and run number")
+        var = {expression: self.env_var_for(version, expression) for expression in known}
+
+        def outcome(event: str, ref_type: str, ref_name: str, input_version: str, run_number: str):
+            output = self.tmp / "github_output"
+            output.write_text("")
+            env = {
+                "GITHUB_OUTPUT": str(output),
+                var["github.event_name"]: event,
+                var["github.ref_type"]: ref_type,
+                var["github.ref_name"]: ref_name,
+                var["inputs.version"]: input_version,
+                var["github.run_number"]: run_number,
+            }
+            result = self.run_step(version, env)
+            values = dict(line.split("=", 1) for line in output.read_text().splitlines() if "=" in line)
+            return result.returncode, values
+
+        good = (
+            (("push", "tag", "v1.2.3", "", "57"), {"marketing_version": "1.2.3", "build_number": "57"}),
+            (("push", "tag", "v10.0.12", "", "1"), {"marketing_version": "10.0.12", "build_number": "1"}),
+            (("workflow_dispatch", "branch", "main", "2.0.0", "58"), {"marketing_version": "2.0.0", "build_number": "58"}),
+            (("workflow_dispatch", "tag", "v2.0.0", "2.0.0", "59"), {"marketing_version": "2.0.0", "build_number": "59"}),
+        )
+        for scenario, expected in good:
+            with self.subTest(scenario=scenario):
+                code, values = outcome(*scenario)
+                self.assertEqual(code, 0)
+                self.assertEqual(values, expected)
+        bad = (
+            ("push", "tag", "v1.2", "", "60"),
+            ("push", "tag", "v1.2.3-beta", "", "60"),
+            ("push", "tag", "vnext", "", "60"),
+            ("push", "tag", "1.2.3", "", "60"),
+            ("push", "branch", "main", "", "60"),
+            ("workflow_dispatch", "branch", "main", "", "60"),
+            ("workflow_dispatch", "branch", "main", "2.0", "60"),
+            ("workflow_dispatch", "branch", "main", "v2.0.0", "60"),
+            ("workflow_dispatch", "branch", "main", "2.0.0; true", "60"),
+            ("workflow_dispatch", "tag", "v2.0.0", "2.0.1", "60"),
+            ("workflow_dispatch", "tag", "vnext", "2.0.0", "60"),
+            ("push", "tag", "v1.2.3", "", "0"),
+            ("push", "tag", "v1.2.3", "", ""),
+            ("push", "tag", "v1.2.3", "", "12a"),
+            ("schedule", "branch", "main", "1.0.0", "60"),
+        )
+        for scenario in bad:
+            with self.subTest(scenario=scenario):
+                code, values = outcome(*scenario)
+                self.assertNotEqual(code, 0)
+                self.assertNotIn("marketing_version", values)
+        # Archive and the verifier read the outputs through env:, and archive overrides the project's 1.0 / 1.
+        for step in (archive, verifier):
+            with self.subTest(step=step.name):
+                self.env_var_for(step, "steps.version.outputs.marketing_version")
+                self.env_var_for(step, "steps.version.outputs.build_number")
+        marketing = self.env_var_for(archive, "steps.version.outputs.marketing_version")
+        build = self.env_var_for(archive, "steps.version.outputs.build_number")
+        archive_args = self.command_args(archive, "xcodebuild archive")
+        self.assertIn(f"MARKETING_VERSION=${marketing}", archive_args)
+        self.assertIn(f"CURRENT_PROJECT_VERSION=${build}", archive_args)
+        flags = self.command_args(verifier, "verify_release_archive.py")[2:]
+        self.assertEqual(flags[flags.index("--expect-version") + 1], f"${self.env_var_for(verifier, 'steps.version.outputs.marketing_version')}")
+        self.assertEqual(flags[flags.index("--expect-build") + 1], f"${self.env_var_for(verifier, 'steps.version.outputs.build_number')}")
+        # Versions come from the tag, never from an edit of the project (invariant 8).
+        runs = "".join(step.run for step in self.steps)
+        for forbidden in ("project.pbxproj", "agvtool", "PlistBuddy"):
+            self.assertNotIn(forbidden, runs)
+        self.assertEqual(PBXPROJ.read_text().count("MARKETING_VERSION = 1.0;"), 14)
+
+    # -- F --------------------------------------------------------------
+    def test_every_step_output_and_input_is_consumed(self) -> None:
+        source = self.workflow.jobs_text
+        written = set()
+        for job_id, steps in self.workflow.steps.items():
+            for step in steps:
+                for name in OUTPUT_WRITE.findall(step.run):
+                    with self.subTest(job=job_id, step=step.name, output=name):
+                        step_id = step.keys.get("id")
+                        self.assertTrue(step_id, "a step that writes an output needs an id")
+                        written.add((step_id, name))
+                        self.assertIn(f"steps.{step_id}.outputs.{name}", source, "unread step output")
+        read = set(re.findall(r"steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)", source))
+        self.assertEqual(read - written, set(), "a step output is read but never written")
+        for job_id, chunk in self.workflow.jobs.items():
+            outputs_block = re.search(r"(?m)^    outputs:\n((?:      .*\n)+)", chunk)
+            for name in re.findall(r"(?m)^      ([A-Za-z0-9_-]+):", outputs_block.group(1) if outputs_block else ""):
+                with self.subTest(job=job_id, job_output=name):
+                    self.assertIn(f"needs.{job_id}.outputs.{name}", source, "unread job output")
+        inputs = self.workflow.dispatch_inputs()
+        self.assertTrue(inputs, "workflow_dispatch declares no inputs (unknown is not empty)")
+        for name in inputs:
+            with self.subTest(input=name):
+                self.assertRegex(source, rf"\b(?:github\.event\.)?inputs\.{re.escape(name)}\b", "unread workflow_dispatch input")
+        self.assertNotIn("notes", inputs)
+
+    # -- G --------------------------------------------------------------
+    def test_partition_list_follows_certificate_import(self) -> None:
+        step = self.only_step(lambda s: "security import" in s.run, "certificate import")
+        commands = step.shell_commands()
+        imported = next(i for i, line in enumerate(commands) if line.startswith("security import "))
+        self.assertEqual(
+            commands[imported + 1],
+            'security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"',
+        )
+        search = [line for line in commands if re.match(r"security list-keychains? ", line)]
+        self.assertEqual(len(search), 1)
+        self.assertIn("-d user -s", search[0])
+        self.assertIn('"$KEYCHAIN_PATH"', search[0])
+        self.assertRegex(search[0], r"login\.keychain(?:-db)?\b", "the login keychain must stay in the user search list")
+        self.assert_fail_closed(step)
+
+    # -- I --------------------------------------------------------------
+    def test_dsym_upload_runs_after_archive_pinned_and_fail_closed(self) -> None:
+        step = self.only_step(lambda s: "debug-files upload" in s.run, "Sentry dSYM upload")
+        self.assertLess(self.archive_step().index, step.index)
+        self.assertLess(step.index, self.upload_step().index)
+        self.assert_fail_closed(step)
+        self.assertNotIn("continue-on-error", self.workflow.source)
+        masked = [line for line in self.workflow.source.splitlines() if "|| true" in line]
+        self.assertEqual(masked, ['          security delete-keychain "$RUNNER_TEMP/app-signing.keychain-db" || true'])
+        for name in ("SENTRY_AUTH_TOKEN", "SENTRY_ORG", "SENTRY_PROJECT"):
+            self.assertEqual(step.env.get(name), f"${{{{ secrets.{name} }}}}")
+        pins = SENTRY_CLI_PIN.findall(step.run)
+        self.assertEqual(len(pins), 1, "sentry-cli is installed at one exact npm version")
+        self.assertEqual(len(re.findall(r"@sentry/cli\b", step.run)), 1, "no unpinned @sentry/cli reference")
+        for forbidden in ("curl", "wget", "| bash", "| sh", "npx", "sentry.io/get-cli"):
+            self.assertNotIn(forbidden, step.run)
+
+        # Behaviour: run the step with npm and sentry-cli replaced by recording stubs.
+        stubs = self.tmp / "stubs"
+        stubs.mkdir()
+        calls = self.tmp / "calls.log"
+        sentry_exit = self.tmp / "sentry-exit"
+        (stubs / "npm").write_text(
+            "#!/bin/bash\n"
+            f'echo "npm $*" >> "{calls}"\n'
+            'prefix=""; while [ $# -gt 0 ]; do [ "$1" = "--prefix" ] && prefix="$2"; shift; done\n'
+            '[ -n "$prefix" ] || exit 9\n'
+            'mkdir -p "$prefix/node_modules/.bin"\n'
+            "cat > \"$prefix/node_modules/.bin/sentry-cli\" <<'STUB'\n"
+            "#!/bin/bash\n"
+            f'echo "sentry-cli $*" >> "{calls}"\n'
+            f'[ "$1" = "debug-files" ] && exit "$(cat "{sentry_exit}")"\n'
+            "exit 0\n"
+            "STUB\n"
+            'chmod +x "$prefix/node_modules/.bin/sentry-cli"\n'
+        )
+        (stubs / "npm").chmod(0o755)
+
+        def attempt(dsyms: int, sentry_code: int = 0, drop: str = "") -> tuple:
+            runner = Path(tempfile.mkdtemp(dir=self.tmp))
+            archive_dsyms = runner / "ChapterFlow.xcarchive" / "dSYMs"
+            archive_dsyms.mkdir(parents=True)
+            for index in range(dsyms):
+                (archive_dsyms / f"Module{index}.dSYM").mkdir()
+            calls.write_text("")
+            sentry_exit.write_text(str(sentry_code))
+            env = {
+                "RUNNER_TEMP": str(runner),
+                "SENTRY_AUTH_TOKEN": "synthetic-token-q7z",
+                "SENTRY_ORG": "synthetic-org",
+                "SENTRY_PROJECT": "synthetic-project",
+            }
+            env.pop(drop, None)
+            result = self.run_step(step, env, path_prefix=stubs)
+            return result, calls.read_text(), archive_dsyms
+
+        result, log, dsyms = attempt(2)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(f"@sentry/cli@{pins[0]}", log)
+        uploads = [line for line in log.splitlines() if line.startswith("sentry-cli debug-files upload")]
+        self.assertEqual(len(uploads), 1, log)
+        self.assertTrue(uploads[0].endswith(str(dsyms)), uploads[0])
+        self.assertNotIn("synthetic-token-q7z", result.stdout + result.stderr + log)
+
+        result, log, _ = attempt(0)
+        self.assertNotEqual(result.returncode, 0, "zero dSYMs must fail the job")
+        self.assertNotIn("debug-files upload", log)
+
+        result, log, _ = attempt(1, sentry_code=1)
+        self.assertNotEqual(result.returncode, 0, "a failed upload must fail the job")
+
+        for name in ("SENTRY_AUTH_TOKEN", "SENTRY_ORG", "SENTRY_PROJECT"):
+            with self.subTest(missing=name):
+                result, log, _ = attempt(1, drop=name)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("debug-files upload", log)
+
+
+class ReleaseHygienePlistTests(unittest.TestCase):
+    """CL-146 / OD-23 (red-team target H, plist half)."""
+
+    def test_app_declares_exempt_encryption(self) -> None:
+        with INFO_PLIST.open("rb") as handle:
+            payload = plistlib.load(handle)
+        self.assertIn("ITSAppUsesNonExemptEncryption", payload)
+        self.assertIs(payload["ITSAppUsesNonExemptEncryption"], False)
+        source = INFO_PLIST.read_text(encoding="utf-8")
+        key_at = source.index("<key>ITSAppUsesNonExemptEncryption</key>")
+        comment_at = source.rfind("<!--", 0, key_at)
+        self.assertGreaterEqual(comment_at, 0)
+        self.assertIn("OD-23", source[comment_at:key_at], "the declaration cites its owner decision")
+        # One source of truth: a literal key, no build-setting twin (this package never edits the project).
+        self.assertNotIn("INFOPLIST_KEY_ITSAppUsesNonExemptEncryption", PBXPROJ.read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
