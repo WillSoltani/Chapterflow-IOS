@@ -2781,6 +2781,16 @@
         }
       }
     },
+    "ChapterFlow's server doesn't send pushes between %@ and %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow's server doesn't send pushes between %1$@ and %2$@."
+          }
+        }
+      }
+    },
     "ChapterFlow's server rejected this change." : {
       "localizations" : {
         "en" : {
@@ -6974,16 +6984,6 @@
         }
       }
     },
-    "No notifications will be scheduled to fire between %@ and %@. Reminders that fall in this window are moved to just after it ends." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No notifications will be scheduled to fire between %1$@ and %2$@. Reminders that fall in this window are moved to just after it ends."
-          }
-        }
-      }
-    },
     "No notifications yet" : {
       "localizations" : {
         "en" : {
@@ -9229,6 +9229,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reminders need notification permission. None are scheduled on this device until you allow notifications."
+          }
+        }
+      }
+    },
+    "Reminders this device schedules between %@ and %@ are moved to %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reminders this device schedules between %1$@ and %2$@ are moved to %3$@."
           }
         }
       }
