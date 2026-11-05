@@ -129,6 +129,40 @@ struct PushPayloadParserTests {
         #expect(payload.badgeName == "Week Streak")
     }
 
+    // MARK: - Nested data block (CR2-third-party-extensions-policy-04)
+
+    /// Raw shape of a deployed `badge_earned` push: `buildApnsPayload`
+    /// (`push-payload-core.ts:321-339`) puts `routeSpecFor`'s `data`
+    /// (`{achievementId, badgeId, ip}`, `:128-135`) under a nested `"data"` key.
+    @Test("reads badgeId from the nested data block")
+    func nestedBadgeId() {
+        let payload = PushPayloadParser.parse([
+            "aps": [
+                "alert": ["title": "Badge earned", "body": "First chapter"],
+                "sound": "default", "category": "ACHIEVEMENT", "thread-id": "achievements",
+                "badge": 3, "mutable-content": 1,
+            ] as [String: Any],
+            "type": "badge_earned",
+            "route": "chapterflow://progress/achievements",
+            "data": ["achievementId": "a1", "badgeId": "first_chapter", "ip": 10] as [String: Any],
+        ])
+        #expect(payload.badgeId == "first_chapter")
+        #expect(payload.achievementId == "a1")
+    }
+
+    @Test("a push without a data block, or without the ids, reads them as absent")
+    func nestedIdsAbsent() {
+        #expect(PushPayloadParser.parse(["type": "badge_earned"]).badgeId == nil)
+        // A journey badge carries journeyId and no badgeId (push-payload-core.ts:107-115).
+        let journey = PushPayloadParser.parse(["type": "badge_earned", "data": ["journeyId": "j1", "ip": 10]])
+        #expect(journey.badgeId == nil)
+        #expect(journey.achievementId == nil)
+        // RF2: a malformed data value never crashes.
+        #expect(PushPayloadParser.parse(["data": "not-a-dictionary"]).badgeId == nil)
+        // The id is read only from the nested block the server sends.
+        #expect(PushPayloadParser.parse(["badgeId": "top_level"]).badgeId == nil)
+    }
+
     // MARK: - bookId
 
     @Test("bookId is extracted")

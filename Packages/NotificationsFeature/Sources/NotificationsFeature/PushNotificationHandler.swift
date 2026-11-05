@@ -99,12 +99,21 @@ public enum PushNotificationHandler {
         return url
     }
 
+    /// The destination an action button names for itself, or `nil` when the
+    /// action opens the notification's own destination (a tap, the registered
+    /// ``PushActionIdentifier/open``) or opens nothing (Snooze, which
+    /// ``PushResponseRouting`` never routes). Registered actions and their
+    /// dispositions: ``PushCategoryTable``.
     private static func urlForAction(_ action: String, bookId: String?, chapter: Int?) -> URL? {
         switch action {
         case PushActionIdentifier.reviewNow:
             return deepLinkURL("review")
         case PushActionIdentifier.openChapter:
+            // Legacy (no registered category carries it): a notification
+            // delivered under the pre-OD-14 categories keeps its behaviour.
             return chapterOrFallback(bookId: bookId, chapter: chapter, fallback: "library")
+        case PushActionIdentifier.open, PushActionIdentifier.snooze:
+            return nil
         default:
             return nil
         }
@@ -166,29 +175,33 @@ public extension PushNotificationHandler {
 // MARK: - Push routing bridge
 
 /// A thread-safe bridge between UIKit app-delegate notification callbacks and
-/// the `@Observable` `AppModel` that owns navigation.
+/// the `@Observable` `AppModel` that owns navigation. What each response does is
+/// decided by the platform-neutral ``PushResponseDispatch`` (every registered
+/// action either routes or snoozes, invariant 20); this type only adapts
+/// `UNNotificationResponse` to it.
 ///
-/// **Wiring (P9.7):**
-/// 1. Set `notificationCoordinator` at app startup (before any notification fires).
-/// 2. Assign `onNotificationTapped` from `AppModel` / `AppRootView`.
-/// 3. Assign `onNotificationSnoozed` to handle snooze rescheduling (call
-///    `LocalNotificationScheduler.shared.snoozeRequest(identifier:content:until:)`).
-/// 4. Call `willPresentNotification(_:)` from `willPresent` delegate method to
-///    track foreground push-received analytics.
+/// **Wiring:**
+/// 1. `onNotificationTapped` — assigned by `AppModel.wirePushRouting()`.
+/// 2. `onNotificationSnoozed` — assigned by the session's local-notification
+///    owner while a session is active. It must finish only once its add has
+///    settled; until it is assigned a Snooze tap schedules nothing
+///    (``PushResponseDispatchOutcome/snoozeUnhandled``).
+/// 3. `notificationCoordinator` — optional open/received analytics attribution.
 public final class PushRoutingBridge: @unchecked Sendable {
     public static let shared = PushRoutingBridge()
 
     // MARK: - Callbacks
 
-    /// Called on the main actor when the user taps a notification or an inline action
-    /// (excluding snooze). Set from `AppModel` / `AppRootView`.
+    /// Called on the main actor when the user taps a notification or an inline
+    /// action that opens a screen. Set from `AppModel`.
     @MainActor
     public var onNotificationTapped: ((URL) -> Void)?
 
-    /// Called on the main actor when the user triggers the Snooze inline action.
-    /// The handler should call `LocalNotificationScheduler.shared.snoozeRequest(…)`.
+    /// Called on the main actor when the user picks Snooze. It adds the snoozed
+    /// copy (``LocalNotificationScheduler/snooze(_:originalIdentifier:prefs:)``)
+    /// and returns once that add has settled.
     @MainActor
-    public var onNotificationSnoozed: ((UNNotificationResponse) -> Void)?
+    public var onNotificationSnoozed: (@MainActor @Sendable (UNNotificationResponse) async -> Void)?
 
     // MARK: - Coordinator (for analytics)
 
@@ -200,30 +213,44 @@ public final class PushRoutingBridge: @unchecked Sendable {
 
     // MARK: - Delegate call-throughs
 
-    /// Call from `AppDelegate.userNotificationCenter(_:didReceive:withCompletionHandler:)`.
-    ///
-    /// Attributes the open or snooze action to analytics, then routes:
-    /// - Snooze action → `onNotificationSnoozed`
-    /// - All other actions / taps → `onNotificationTapped`
-    public nonisolated func didReceiveResponse(_ response: UNNotificationResponse) {
-        let url = PushNotificationHandler.routingURL(for: response)
-        let userInfo = response.notification.request.content.userInfo
-        let typeRaw  = userInfo["type"] as? String ?? ""
-        let pushType = PushNotificationType(rawValue: typeRaw)
-        let action   = response.actionIdentifier
-
+    /// Call from `AppDelegate.userNotificationCenter(_:didReceive:withCompletionHandler:)`
+    /// and pass the delegate's completion handler: it is called exactly once,
+    /// after the response's action has settled (a Snooze add, bounded by
+    /// ``PushResponseDispatch/snoozeBound``), never before.
+    public nonisolated func didReceiveResponse(
+        _ response: UNNotificationResponse,
+        completion: @escaping @Sendable () -> Void
+    ) {
         Task { @MainActor [self] in
-            // Analytics: attribute the open (or snooze action) by type
-            if let coord = notificationCoordinator {
-                await coord.didOpenNotification(type: pushType, action: action, url: url)
-            }
-
-            if action == PushActionIdentifier.snooze {
-                onNotificationSnoozed?(response)
-            } else {
-                onNotificationTapped?(url)
-            }
+            _ = await handle(response)
+            completion()
         }
+    }
+
+    /// Fire-and-forget form, for a caller that does not hold a completion handler.
+    public nonisolated func didReceiveResponse(_ response: UNNotificationResponse) {
+        didReceiveResponse(response, completion: {})
+    }
+
+    @MainActor
+    private func handle(_ response: UNNotificationResponse) async -> PushResponseDispatchOutcome {
+        let userInfo = response.notification.request.content.userInfo
+        let action = response.actionIdentifier
+        if let coord = notificationCoordinator {
+            let pushType = PushNotificationType(rawValue: userInfo["type"] as? String ?? "")
+            let url = PushNotificationHandler.routingURL(userInfo: userInfo, actionIdentifier: action)
+            await coord.didOpenNotification(type: pushType, action: action, url: url)
+        }
+        var snooze: (@MainActor @Sendable () async -> Void)?
+        if let handler = onNotificationSnoozed {
+            snooze = { await handler(response) }
+        }
+        return await PushResponseDispatch.dispatch(
+            actionIdentifier: action,
+            userInfo: userInfo,
+            route: onNotificationTapped,
+            snooze: snooze
+        )
     }
 
     /// Call from `AppDelegate.userNotificationCenter(_:willPresent:withCompletionHandler:)`.

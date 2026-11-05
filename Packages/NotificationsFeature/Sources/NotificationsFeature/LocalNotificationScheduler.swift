@@ -85,13 +85,17 @@ public struct LocalSchedulerInput: Sendable {
 /// reading session ends, reviews complete, new commitment created). Uses stable
 /// per-kind identifiers so every reschedule is idempotent — no duplicates.
 ///
-/// Quiet hours: when `prefs.quietHoursEnabled`, one-shot notifications whose
-/// trigger falls within the quiet window are pushed to just after `quietHoursEnd`.
-/// The repeating daily reading reminder is adjusted to the first available minute
-/// outside the quiet window.
+/// Quiet hours (``NotificationQuietHours``): only while
+/// ``NotificationPreferences/quietHoursInForce`` (the flag is `true` and both
+/// times are well-formed `HH:MM`), a one-shot request whose trigger falls inside
+/// `[quietHoursStart, quietHoursEnd)` moves to the end of the window, and the
+/// repeating daily reading reminder moves to the first minute outside it.
 ///
-/// P9.7 (server-side quiet hours sync) will feed updated quiet-hours values into
-/// `NotificationPreferences`; the scheduler reads them transparently.
+/// Every request uses the category of the matching server push type
+/// (``PushNotificationType/categoryIdentifier``) and carries the same `type` and,
+/// where the server has one, the same `route` a server push of that type does
+/// (`push-payload-core.ts:167-215`), so a tap and the category's actions behave
+/// the same whichever side delivered it. Copy is localized (`String(localized:)`).
 @Observable
 @MainActor
 public final class LocalNotificationScheduler {
@@ -146,20 +150,29 @@ public final class LocalNotificationScheduler {
 
     /// Cancel the streak-at-risk reminder (call when the user starts reading today).
     public func cancelAtRiskReminder() async {
-        center.removeRequests(withIdentifiers: [LocalNotificationID.streakAtRisk])
+        removeKind(LocalNotificationID.streakAtRisk)
         log.info("Cancelled streak-at-risk reminder")
     }
 
     /// Cancel the review-due reminder (call when the user completes their review session).
     public func cancelReviewReminder() async {
-        center.removeRequests(withIdentifiers: [LocalNotificationID.reviewDue])
+        removeKind(LocalNotificationID.reviewDue)
         log.info("Cancelled review-due reminder")
     }
 
     /// Cancel the follow-up reminder for a specific commitment (call on reflection submit).
     public func cancelCommitmentReminder(id: String) async {
-        center.removeRequests(withIdentifiers: [LocalNotificationID.commitment(id)])
+        removeKind(LocalNotificationID.commitment(id))
         log.info("Cancelled commitment reminder: \(id)")
+    }
+
+    /// Removes a kind's pending request together with its snoozed copy: a
+    /// reminder whose claim stopped being true (the user read today, no card is
+    /// due, the kind was switched off) must not come back through Snooze.
+    private func removeKind(_ identifier: String) {
+        center.removeRequests(withIdentifiers: [
+            identifier, NotificationSnoozePolicy.identifier(snoozing: identifier),
+        ])
     }
 
     /// Cancel all local notifications scheduled by this scheduler.
@@ -173,6 +186,37 @@ public final class LocalNotificationScheduler {
     }
 
     // MARK: - Snooze
+
+    /// Adds the one request a Snooze tap produces (``NotificationSnoozePolicy``):
+    /// the notification's content again at
+    /// ``NotificationCoordinator/snoozeFireDate(from:cal:)``, moved out of quiet
+    /// hours, under a `cf.local.snooze.` identifier that ``cancelAll()`` clears.
+    /// `prefs` are the account's current preferences, or `nil` when unknown
+    /// (then nothing is moved). Bypasses the coordinator gate — Snooze is a
+    /// direct user action. Returns once the add has settled: `true` when the
+    /// center accepted it.
+    @discardableResult
+    public func snooze(
+        _ content: UNNotificationContent,
+        originalIdentifier: String,
+        prefs: NotificationPreferences?
+    ) async -> Bool {
+        let request = NotificationSnoozePolicy.request(
+            snoozing: content,
+            originalIdentifier: originalIdentifier,
+            now: clock.now,
+            prefs: prefs,
+            calendar: .current
+        )
+        do {
+            try await center.addRequest(request)
+            log.info("Snoozed \(originalIdentifier) as \(request.identifier)")
+            return true
+        } catch {
+            log.warning("Snooze failed for \(originalIdentifier): \(error)")
+            return false
+        }
+    }
 
     /// Reschedule a pending notification with the same identifier at a new fire date.
     ///
@@ -230,7 +274,7 @@ public final class LocalNotificationScheduler {
         cal: Calendar
     ) async {
         guard prefs.readingReminderEnabled else {
-            center.removeRequests(withIdentifiers: [LocalNotificationID.dailyReading])
+            removeKind(LocalNotificationID.dailyReading)
             return
         }
 
@@ -239,14 +283,10 @@ public final class LocalNotificationScheduler {
             return
         }
 
-        // Adjust out of quiet hours if needed
+        // The first minute outside quiet hours, when they are in force.
         var (adjHour, adjMinute) = (hour, minute)
-        if prefs.quietHoursEnabled,
-           let qStart = prefs.quietHoursStart.flatMap({ parseHHMM($0) }),
-           let qEnd   = prefs.quietHoursEnd.flatMap({ parseHHMM($0) }),
-           isMinuteInQuietHours(hour * 60 + minute, start: qStart, end: qEnd) {
-            (adjHour, adjMinute) = qEnd
-            log.info("Reading reminder adjusted to \(adjHour):\(String(format: "%02d", adjMinute)) to clear quiet hours")
+        if let quietHours = NotificationQuietHours(prefs) {
+            (adjHour, adjMinute) = quietHours.movingDailyTime(hour: hour, minute: minute)
         }
 
         var comps = DateComponents()
@@ -255,12 +295,17 @@ public final class LocalNotificationScheduler {
         comps.second = 0
 
         let content = UNMutableNotificationContent()
-        content.title = "Time to read"
-        content.body  = "Keep your streak going — open a chapter now."
+        content.title = String(localized: "Time to read")
+        content.body  = String(localized: "Open ChapterFlow and read a chapter.")
         content.sound = .default
         content.categoryIdentifier = PushNotificationType.readingReminder.categoryIdentifier
         content.threadIdentifier   = "cf.reading"
         content.interruptionLevel  = .passive
+        // push-payload-core.ts:167-178
+        content.userInfo           = [
+            "type": PushNotificationType.readingReminder.rawValue,
+            "route": "chapterflow://home",
+        ]
 
         let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: true)
         let request = UNNotificationRequest(
@@ -283,19 +328,19 @@ public final class LocalNotificationScheduler {
         now: Date
     ) async {
         guard prefs.streakReminderEnabled else {
-            center.removeRequests(withIdentifiers: [LocalNotificationID.streakAtRisk])
+            removeKind(LocalNotificationID.streakAtRisk)
             return
         }
 
         // "Your streak is at risk" claims there is a streak. Unknown or zero is
         // no streak to lose, so any pending warning goes (CL-096).
         guard let confirmedStreak, confirmedStreak > 0 else {
-            center.removeRequests(withIdentifiers: [LocalNotificationID.streakAtRisk])
+            removeKind(LocalNotificationID.streakAtRisk)
             return
         }
 
         if readToday {
-            center.removeRequests(withIdentifiers: [LocalNotificationID.streakAtRisk])
+            removeKind(LocalNotificationID.streakAtRisk)
             return
         }
 
@@ -310,12 +355,17 @@ public final class LocalNotificationScheduler {
         fireDate = adjustForQuietHours(fireDate, prefs: prefs, cal: cal)
 
         let content = UNMutableNotificationContent()
-        content.title = "Your streak is at risk"
-        content.body  = "Read something today to keep your streak alive."
+        content.title = String(localized: "Your streak is at risk")
+        content.body  = String(localized: "Read something today to keep your streak alive.")
         content.sound = .default
         content.categoryIdentifier = PushNotificationType.streakAtRisk.categoryIdentifier
         content.threadIdentifier   = "cf.streak"
         content.interruptionLevel  = .timeSensitive
+        // push-payload-core.ts:180-190
+        content.userInfo           = [
+            "type": PushNotificationType.streakAtRisk.rawValue,
+            "route": "chapterflow://progress/streak",
+        ]
 
         let triggerComps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
         let trigger = UNCalendarNotificationTrigger(dateMatching: triggerComps, repeats: false)
@@ -338,7 +388,7 @@ public final class LocalNotificationScheduler {
         now: Date
     ) async {
         guard prefs.reviewReminderEnabled else {
-            center.removeRequests(withIdentifiers: [LocalNotificationID.reviewDue])
+            removeKind(LocalNotificationID.reviewDue)
             return
         }
 
@@ -350,7 +400,7 @@ public final class LocalNotificationScheduler {
 
         guard var fireDate = nextDue else {
             // No upcoming due cards — cancel any existing reminder.
-            center.removeRequests(withIdentifiers: [LocalNotificationID.reviewDue])
+            removeKind(LocalNotificationID.reviewDue)
             return
         }
 
@@ -362,10 +412,8 @@ public final class LocalNotificationScheduler {
         }.count
 
         let content = UNMutableNotificationContent()
-        content.title = "Reviews waiting"
-        content.body  = dueCount == 1
-            ? "1 card is due for review."
-            : "\(dueCount) cards are due for review."
+        content.title = String(localized: "Reviews waiting")
+        content.body  = Self.reviewDueBody(count: dueCount)
         content.sound = .default
         content.categoryIdentifier = PushNotificationType.reviewDue.categoryIdentifier
         content.threadIdentifier   = "cf.reviews"
@@ -402,8 +450,8 @@ public final class LocalNotificationScheduler {
                 let cid = String(id.dropFirst("cf.local.commitment.".count))
                 return !activeIds.contains(cid)
             }
-        if !staleCommitmentIds.isEmpty {
-            center.removeRequests(withIdentifiers: staleCommitmentIds)
+        for staleId in staleCommitmentIds {
+            removeKind(staleId)
         }
 
         // Schedule each active commitment whose follow-up is in the future.
@@ -413,15 +461,17 @@ public final class LocalNotificationScheduler {
             let fireDate = adjustForQuietHours(commitment.followUpDate, prefs: prefs, cal: cal)
 
             let content = UNMutableNotificationContent()
-            content.title = "Commitment check-in"
-            content.body  = "If \(commitment.ifStatement) — how did it go?"
+            content.title = String(localized: "Commitment check-in")
+            content.body  = String(localized: "If \(commitment.ifStatement) — how did it go?")
             content.sound = .default
             content.categoryIdentifier = PushNotificationType.commitmentFollowup.categoryIdentifier
             content.threadIdentifier   = "cf.commitments"
             content.interruptionLevel  = .passive
+            // push-payload-core.ts:201-215
             content.userInfo           = [
-                "type": "commitment_followup",
-                "commitmentId": commitment.id
+                "type": PushNotificationType.commitmentFollowup.rawValue,
+                "route": "chapterflow://commitments/\(commitment.id)",
+                "commitmentId": commitment.id,
             ]
 
             let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: fireDate)
@@ -444,32 +494,19 @@ public final class LocalNotificationScheduler {
 
     // MARK: - Quiet hours helpers
 
-    /// Pushes `date` to just after `quietHoursEnd` when it falls in the quiet window.
-    /// Returns `date` unchanged when quiet hours are disabled or the date is clear.
+    /// Moves a one-shot `date` to the end of the quiet-hours window when it falls
+    /// inside it (``NotificationQuietHours/movingOneShot(_:calendar:)``). Returns
+    /// `date` unchanged when quiet hours are not in force or the date is clear.
     func adjustForQuietHours(_ date: Date, prefs: NotificationPreferences, cal: Calendar) -> Date {
-        guard prefs.quietHoursEnabled,
-              let qStart = prefs.quietHoursStart.flatMap({ parseHHMM($0) }),
-              let qEnd   = prefs.quietHoursEnd.flatMap({ parseHHMM($0) }) else { return date }
+        NotificationQuietHours(prefs)?.movingOneShot(date, calendar: cal) ?? date
+    }
 
-        let comps = cal.dateComponents([.hour, .minute], from: date)
-        let minuteOfDay = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+    // MARK: - Copy
 
-        guard isMinuteInQuietHours(minuteOfDay, start: qStart, end: qEnd) else { return date }
-
-        // Move the notification to quietHoursEnd on the same calendar day.
-        var adjustedComps = cal.dateComponents([.year, .month, .day], from: date)
-        adjustedComps.hour   = qEnd.0
-        adjustedComps.minute = qEnd.1
-        adjustedComps.second = 0
-
-        guard var adjusted = cal.date(from: adjustedComps) else { return date }
-
-        // If the end time is earlier in the day than the date (midnight-spanning window),
-        // or the result is still in the past, push to the next day.
-        if adjusted <= date {
-            adjusted = cal.date(byAdding: .day, value: 1, to: adjusted) ?? adjusted
-        }
-        return adjusted
+    /// The review-due body: a real plural, inflected by Foundation for the
+    /// rendering locale (`^[…](inflect: true)`), never an English `== 1` branch.
+    static func reviewDueBody(count: Int) -> String {
+        String(AttributedString(localized: "^[\(count) card](inflect: true) due for review.").characters)
     }
 
     // MARK: - Private parsing helpers
@@ -490,16 +527,10 @@ public final class LocalNotificationScheduler {
         start: (Int, Int),
         end: (Int, Int)
     ) -> Bool {
-        let startMin = start.0 * 60 + start.1
-        let endMin   = end.0   * 60 + end.1
-
-        if startMin == endMin { return false }   // zero-width window — nothing is quiet
-        if startMin < endMin {
-            // Window does not cross midnight, e.g. 09:00–17:00
-            return minuteOfDay >= startMin && minuteOfDay < endMin
-        } else {
-            // Midnight-spanning window, e.g. 22:00–08:00
-            return minuteOfDay >= startMin || minuteOfDay < endMin
-        }
+        NotificationQuietHours.window(
+            contains: minuteOfDay,
+            startMinute: start.0 * 60 + start.1,
+            endMinute: end.0 * 60 + end.1
+        )
     }
 }

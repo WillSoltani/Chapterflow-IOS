@@ -283,6 +283,26 @@ struct LocalizationGuardTests {
         )
     }
 
+    // MARK: - R10: notification content copy is catalog-backed
+
+    /// A `UNMutableNotificationContent` title, subtitle or body assigned a raw
+    /// literal is copy no extraction reaches: it is not a `LocalizedStringKey`,
+    /// so `scripts/l10n-extract.sh` never sees it, and R1 never sees it either
+    /// (R1 inventories localizing sinks, and a property assignment is not one).
+    /// The local reminders shipped exactly that way (CL-135). Every assignment
+    /// must be `String(localized:)` — plural-aware through
+    /// `AttributedString(localized: "^[…](inflect: true)")` where it carries a
+    /// count. Expected count 0 outside ``notificationContentLiteralRegister``.
+    @Test("no notification content title, subtitle or body is a raw literal")
+    func notificationContentIsLocalized() throws {
+        try Self.assertPerFile(
+            counts: LocalizationScan.count(rule: LocalizationScan.notificationContentLiteralRule),
+            register: Self.notificationContentLiteralRegister,
+            rule: "raw notification content literal",
+            remedy: #"assign String(localized: "…") (a counted value: AttributedString(localized: "^[\#\(n) item](inflect: true)"))"#
+        )
+    }
+
     // MARK: - Per-file register comparison
 
     /// Exact match in both directions. A count that GROWS is rot. A count that
@@ -323,6 +343,16 @@ struct LocalizationGuardTests {
 
 extension LocalizationGuardTests {
 
+    /// Raw notification-content literals still in production (R10). The one
+    /// row is `CommitmentRepository`'s direct `UNUserNotificationCenter` path,
+    /// which W5-NOTIFY-PUSH stage 4 removes outright (invariant 16: no second
+    /// path schedules a kind the session's owner schedules), so its copy is not
+    /// localized first. That stage deletes this row; the register then is empty
+    /// and the expected count is 0 everywhere.
+    static let notificationContentLiteralRegister: [String: Int] = [
+        "Packages/EngagementFeature/Sources/EngagementFeature/Commitments/CommitmentRepository.swift": 2,
+    ]
+
     /// Manual plural branches WP-L10N-02 did not convert, and the reason each
     /// one survived. This is the package's honest "what I did not do" — the
     /// numbers are asserted, so the list cannot quietly stop being true.
@@ -360,7 +390,11 @@ extension LocalizationGuardTests {
         // Out of the converted set purely to stay inside the 20-file ceiling.
         // Each is a single site of the same shape already fixed elsewhere; the
         // register keeps them visible instead of letting them disappear.
-        "Packages/DesignSystem/Sources/DesignSystem/Components/OfflineAffordances.swift": 1,
+        // 2, not 1: the accessibility label's ternary is wrapped over three
+        // lines and was invisible until R2 began rejoining wrapped lines
+        // (W5-NOTIFY-PUSH, CL-135). Outside that package's write roots, so it is
+        // registered here rather than converted.
+        "Packages/DesignSystem/Sources/DesignSystem/Components/OfflineAffordances.swift": 2,
         "Packages/EngagementFeature/Sources/EngagementFeature/Dashboard/Charts/CategoryCoverageChart.swift": 2,
         "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneyDetailView.swift": 1,
         "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneysListView.swift": 1,
@@ -371,7 +405,11 @@ extension LocalizationGuardTests {
         "Packages/ReaderFeature/Sources/ReaderFeature/Views/ReadingProgressBar.swift": 1,
         // W2-PAYWALL moved the subscription section (and this site) out of
         // `SettingsView.swift`; the row moved file with the code.
-        "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+SubscriptionSection.swift": 1,
+        // 2, not 1: the visible `Text(remainingFreeStarts == 1` ternary is
+        // wrapped over three lines and was invisible until R2 began rejoining
+        // wrapped lines (W5-NOTIFY-PUSH, CL-135); registered, not converted,
+        // for the same write-root reason.
+        "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+SubscriptionSection.swift": 2,
         "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift": 1,
         "Packages/SocialFeature/Sources/SocialFeature/Views/PublicProfileView.swift": 1,
     ]

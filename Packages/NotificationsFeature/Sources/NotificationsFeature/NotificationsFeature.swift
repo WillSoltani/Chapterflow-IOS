@@ -22,8 +22,9 @@
 //   1. At app startup: `NotificationCoordinator.configure(analytics: analyticsClient)`.
 //   2. Set `PushRoutingBridge.shared.notificationCoordinator = NotificationCoordinator.shared`.
 //   3. Set `PushRoutingBridge.shared.onNotificationSnoozed` to call
-//      `LocalNotificationScheduler.shared.snoozeRequest(identifier:content:until:)` with
-//      `NotificationCoordinator.snoozeFireDate(from: Date())` as the target time.
+//      `LocalNotificationScheduler.snooze(_:originalIdentifier:prefs:)`, which adds the one
+//      request `NotificationSnoozePolicy` derives (snoozeFireDate, moved out of quiet hours).
+//      Every registered action and what it does: `PushCategoryTable`.
 //   4. In `AppDelegate.userNotificationCenter(_:willPresent:)`:
 //      call `PushRoutingBridge.shared.willPresentNotification(notification)`.
 //   `LocalNotificationScheduler.shared` is already wired to the shared coordinator.

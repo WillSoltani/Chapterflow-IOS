@@ -160,10 +160,26 @@ enum LocalizationScan {
     // MARK: - Rules
 
     /// A ternary switching on a comparison against 1 whose branches contain a
-    /// string literal — the manual-plural shape.
+    /// string literal — the manual-plural shape. Wrapped continuation lines are
+    /// rejoined first, so `x = n == 1` / `? "a"` / `: "b"` on three lines is the
+    /// same violation as on one (CL-135: a wrapped ternary evaded this rule).
     static let manualPluralRule = Rule(
         pattern: "(?:==|!=|>=|<=|>|<)\\s*1\\s*\\?[^\n]*\"",
-        stripsStringLiterals: false
+        stripsStringLiterals: false,
+        rejoinsWrappedLines: true
+    )
+
+    /// A `title`, `subtitle` or `body` of a `UNMutableNotificationContent`
+    /// assigned anything but a `String(localized:)` / `AttributedString(localized:)`
+    /// expression while the right-hand side holds a string literal: notification
+    /// copy no catalog can reach (CL-135). Scoped to files that build notification
+    /// content, and evaluated on rejoined lines so a wrapped ternary of literals
+    /// counts too.
+    static let notificationContentLiteralRule = Rule(
+        pattern: "\\.(?:title|subtitle|body)\\s*=(?!=|\\s*(?:String|AttributedString)\\s*\\()[^\n]*\"",
+        stripsStringLiterals: false,
+        rejoinsWrappedLines: true,
+        requiredFileToken: "UNMutableNotificationContent"
     )
 
     /// An absolute horizontal edge or alignment. String literals are stripped
@@ -187,13 +203,20 @@ enum LocalizationScan {
     struct Rule: Sendable {
         let pattern: String
         let stripsStringLiterals: Bool
+        /// Evaluate each statement with its wrapped continuation lines joined
+        /// onto the line it starts on (``rejoinWrappedLines(_:)``).
+        var rejoinsWrappedLines = false
+        /// When set, only a file whose source contains this token is scanned.
+        var requiredFileToken: String?
     }
 
     static func count(rule: Rule) throws -> [String: [Site]] {
         let regex = try NSRegularExpression(pattern: rule.pattern)
         var hits: [String: [Site]] = [:]
         for file in try swiftSources() {
-            let found = matches(of: rule, regex: regex, in: try liveLines(of: file))
+            let lines = try liveLines(of: file)
+            if let token = rule.requiredFileToken, !lines.contains(where: { $0.text.contains(token) }) { continue }
+            let found = matches(of: rule, regex: regex, in: lines)
             if !found.isEmpty { hits[file] = found }
         }
         return hits
@@ -209,11 +232,37 @@ enum LocalizationScan {
     /// for it. Without a control, a future edit that breaks the pattern leaves
     /// §6's zero-tolerance claim enforced by nothing, silently and permanently.
     static func count(rule: Rule, inContents contents: String) throws -> [Site] {
-        matches(
+        let lines = liveLines(inContents: contents)
+        if let token = rule.requiredFileToken, !lines.contains(where: { $0.text.contains(token) }) { return [] }
+        return matches(
             of: rule,
             regex: try NSRegularExpression(pattern: rule.pattern),
-            in: liveLines(inContents: contents)
+            in: lines
         )
+    }
+
+    /// Joins each wrapped continuation onto the line its statement starts on,
+    /// keeping that first line's number. A line continues the previous one when
+    /// it starts with a ternary `?` or `:`, or when the previous line ends with a
+    /// dangling `=`, ` ?` or ` :`. Comments are stripped first, so a `//` on one
+    /// line cannot swallow the next.
+    static func rejoinWrappedLines(_ sites: [Site]) -> [Site] {
+        var joined: [Site] = []
+        for site in sites {
+            let code = stripLineComment(site.text)
+            let trimmed = code.trimmingCharacters(in: .whitespaces)
+            if let previous = joined.last {
+                let tail = previous.text.trimmingCharacters(in: .whitespaces)
+                let continues = trimmed.hasPrefix("?") || trimmed.hasPrefix(":")
+                    || tail.hasSuffix("=") || tail.hasSuffix(" ?") || tail.hasSuffix(" :")
+                if continues && !trimmed.isEmpty {
+                    joined[joined.count - 1] = Site(line: previous.line, text: tail + " " + trimmed)
+                    continue
+                }
+            }
+            joined.append(Site(line: site.line, text: code))
+        }
+        return joined
     }
 
     private static func matches(
@@ -222,7 +271,7 @@ enum LocalizationScan {
         in sites: [Site]
     ) -> [Site] {
         var found: [Site] = []
-        for site in sites {
+        for site in rule.rejoinsWrappedLines ? rejoinWrappedLines(sites) : sites {
             // Comments are stripped first, always: a doc comment that quotes
             // the very pattern it explains must not read as a violation.
             let code = stripLineComment(site.text)

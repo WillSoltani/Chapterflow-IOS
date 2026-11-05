@@ -101,15 +101,28 @@ struct PushNotificationTypeTests {
 
     // MARK: Category identifiers
 
+    /// Adapted with OD-14 (iOS adopts the server's category strings): the
+    /// server files both scenario outcomes under one category, `SCENARIO_REVIEW`
+    /// (`push-payload-core.ts:229-240`), so that one pair shares an identifier
+    /// and every other known type keeps a category of its own.
     @Test("each known type has a unique category identifier")
     func uniqueCategoryIdentifiers() {
-        let ids = PushNotificationType.known.map(\.categoryIdentifier)
+        let ids = PushNotificationType.known
+            .filter { $0 != .scenarioRejected }
+            .map(\.categoryIdentifier)
         let unique = Set(ids)
         #expect(ids.count == unique.count)
+        #expect(
+            PushNotificationType.scenarioApproved.categoryIdentifier
+                == PushNotificationType.scenarioRejected.categoryIdentifier
+        )
     }
 
-    @Test("unknown type maps to CF_GENERAL category")
+    /// Authorized inversion (W5-NOTIFY-PUSH brief): an unknown type lands in the
+    /// server's fallback category `GENERAL` (`push-payload-core.ts:252`), no
+    /// longer the client-only `CF_GENERAL` no server push ever named.
+    @Test("unknown type maps to GENERAL category")
     func unknownCategoryIsGeneral() {
-        #expect(PushNotificationType.unknown("anything").categoryIdentifier == "CF_GENERAL")
+        #expect(PushNotificationType.unknown("anything").categoryIdentifier == "GENERAL")
     }
 }

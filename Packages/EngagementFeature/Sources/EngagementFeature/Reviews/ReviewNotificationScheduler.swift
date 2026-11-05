@@ -58,7 +58,7 @@ public final class ReviewNotificationScheduler {
         guard let nextDue = futureDue else { return }
 
         let content = UNMutableNotificationContent()
-        content.title = "Review time"
+        content.title = String(localized: "Review time")
         content.body  = nextBatchBody(cards: cards, dueDate: nextDue)
         content.sound = .default
         content.threadIdentifier = Self.threadId
@@ -117,9 +117,7 @@ public final class ReviewNotificationScheduler {
             return due <= dueDate.addingTimeInterval(86400)
         }.count
 
-        if dueCount == 1 {
-            return "You have 1 card due for review."
-        }
-        return "You have \(dueCount) cards due for review."
+        // A real plural, inflected for the rendering locale (CL-135).
+        return String(AttributedString(localized: "You have ^[\(dueCount) card](inflect: true) due for review.").characters)
     }
 }

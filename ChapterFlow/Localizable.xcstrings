@@ -5760,6 +5760,16 @@
         }
       }
     },
+    "If %@ — how did it go?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If %@ — how did it go?"
+          }
+        }
+      }
+    },
     "If %@, then %@" : {
       "localizations" : {
         "en" : {
@@ -7544,6 +7554,16 @@
         }
       }
     },
+    "Open ChapterFlow and read a chapter." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open ChapterFlow and read a chapter."
+          }
+        }
+      }
+    },
     "Open ChapterFlow support website in browser" : {
       "localizations" : {
         "en" : {
@@ -8717,6 +8737,16 @@
         }
       }
     },
+    "Read something today to keep your streak alive." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read something today to keep your streak alive."
+          }
+        }
+      }
+    },
     "Read the Privacy Policy" : {
       "comment" : "Link in the AI-processing disclosure that opens the Privacy Policy in the browser.",
       "localizations" : {
@@ -9692,6 +9722,16 @@
         }
       }
     },
+    "Review time" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review time"
+          }
+        }
+      }
+    },
     "Reviewed ^[%lld card](inflect: true)" : {
       "localizations" : {
         "en" : {
@@ -9739,6 +9779,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reviews due: not available"
+          }
+        }
+      }
+    },
+    "Reviews waiting" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviews waiting"
           }
         }
       }
@@ -10646,6 +10696,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Small"
+          }
+        }
+      }
+    },
+    "Snooze" : {
+      "comment" : "Notification action button (lock screen / banner). Re-delivers this reminder once, later; it states no time because the time depends on the hour and the user's quiet hours.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snooze"
           }
         }
       }
@@ -12241,6 +12302,16 @@
         }
       }
     },
+    "Time to read" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time to read"
+          }
+        }
+      }
+    },
     "To fit the new limit, this removed %@." : {
       "localizations" : {
         "en" : {
@@ -12783,6 +12854,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "View"
+          }
+        }
+      }
+    },
+    "View Progress" : {
+      "comment" : "Notification action button on a tier, streak or Insight Points notification. Opens the Progress screen.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Progress"
+          }
+        }
+      }
+    },
+    "View Submission" : {
+      "comment" : "Notification action button on a scenario-review notification. Opens the user's submitted scenario.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Submission"
           }
         }
       }
@@ -13442,6 +13535,16 @@
         }
       }
     },
+    "You have ^[%lld card](inflect: true) due for review." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You have ^[%lld card](inflect: true) due for review."
+          }
+        }
+      }
+    },
     "You haven't blocked anyone" : {
       "localizations" : {
         "en" : {
@@ -13993,6 +14096,16 @@
         }
       }
     },
+    "Your streak is at risk" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your streak is at risk"
+          }
+        }
+      }
+    },
     "Your subscription is active. Enjoy unlimited access." : {
       "localizations" : {
         "en" : {
@@ -14103,6 +14216,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%lld capture](inflect: true) waiting"
+          }
+        }
+      }
+    },
+    "^[%lld card](inflect: true) due for review." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld card](inflect: true) due for review."
           }
         }
       }

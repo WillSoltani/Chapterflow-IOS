@@ -1,0 +1,266 @@
+import Foundation
+import Testing
+@preconcurrency import UserNotifications
+@testable import NotificationsFeature
+
+/// CL-040 (OD-14, invariant 19), the platform-neutral half: what a Snooze tap
+/// schedules, that it opens nothing, and that the delegate's completion waits
+/// for the add to settle (bounded). Assigning the handler while a session is
+/// active is the session owner's job (`PushRoutingBridge.onNotificationSnoozed`).
+@Suite("Snooze routing")
+@MainActor
+struct SnoozeRoutingTests {
+
+    private static var calendar: Calendar { .current }
+
+    private static func date(day: Int = 2, hour: Int, minute: Int = 0) -> Date {
+        calendar.date(from: DateComponents(year: 2026, month: 3, day: day, hour: hour, minute: minute)) ?? .distantPast
+    }
+
+    private static func fireDate(of request: UNNotificationRequest) -> Date? {
+        (request.trigger as? UNCalendarNotificationTrigger).flatMap { calendar.date(from: $0.dateComponents) }
+    }
+
+    private static func pushContent() -> UNMutableNotificationContent {
+        // A delivered server push: buildApnsPayload, push-payload-core.ts:321-339.
+        let content = UNMutableNotificationContent()
+        content.title = "Time to read"
+        content.body = "Your daily reminder"
+        content.categoryIdentifier = PushCategoryIdentifier.readingReminder
+        content.threadIdentifier = "reminders"
+        content.badge = 3
+        content.userInfo = ["type": "reading_reminder", "route": "chapterflow://home"]
+        return content
+    }
+
+    private static let quietEvening = NotificationPreferences(
+        quietHoursEnabled: true, quietHoursStart: "19:00", quietHoursEnd: "21:30"
+    )
+
+    @Test("Snooze adds one cf.local request at snoozeFireDate outside quiet hours and routes nowhere")
+    func snoozeAddsOneRequestOutsideQuietHoursAndRoutesNowhere() async throws {
+        let now = Self.date(hour: 10)
+        // snoozeFireDate(10:00) is 20:00 the same evening, inside 19:00-21:30.
+        #expect(NotificationCoordinator.snoozeFireDate(from: now, cal: Self.calendar) == Self.date(hour: 20))
+
+        let spy = SpyNotificationCenter()
+        let scheduler = LocalNotificationScheduler(center: spy, clock: FixedNotificationClock(now: now))
+        var routed: [URL] = []
+        let content = Self.pushContent()
+
+        let outcome = await PushResponseDispatch.dispatch(
+            actionIdentifier: PushActionIdentifier.snooze,
+            userInfo: content.userInfo,
+            route: { routed.append($0) },
+            snooze: { await scheduler.snooze(content, originalIdentifier: "apns-1", prefs: Self.quietEvening) }
+        )
+
+        #expect(outcome == .snoozed)
+        #expect(routed.isEmpty, "Snooze opened \(routed)")
+        #expect(spy.addedRequests.count == 1)
+        let request = try #require(spy.addedRequests.first)
+        #expect(request.identifier == "cf.local.snooze.apns-1")
+        #expect(request.identifier.hasPrefix("cf.local."), "session end clears only cf.local.* requests")
+        #expect(Self.fireDate(of: request) == Self.date(hour: 21, minute: 30), "moved to the end of quiet hours")
+        #expect((request.trigger as? UNCalendarNotificationTrigger)?.repeats == false)
+    }
+
+    @Test("with quiet hours off, absent or unknown, the snooze fires at snoozeFireDate")
+    func snoozeWithoutQuietHoursKeepsTheProposedTime() {
+        let now = Self.date(hour: 10)
+        let proposed = Self.date(hour: 20)
+        let stored = NotificationPreferences(quietHoursEnabled: false, quietHoursStart: "19:00", quietHoursEnd: "21:30")
+        let malformed = NotificationPreferences(quietHoursEnabled: true, quietHoursStart: "7pm", quietHoursEnd: "21:30")
+        for prefs in [stored, malformed, nil] as [NotificationPreferences?] {
+            #expect(NotificationSnoozePolicy.fireDate(now: now, prefs: prefs, calendar: Self.calendar) == proposed)
+        }
+        // After 18:00 the proposal is two hours on; a midnight-spanning window
+        // moves it to the next morning's end.
+        let late = Self.date(hour: 22)
+        let overnight = NotificationPreferences(quietHoursEnabled: true, quietHoursStart: "23:00", quietHoursEnd: "07:00")
+        #expect(
+            NotificationSnoozePolicy.fireDate(now: late, prefs: overnight, calendar: Self.calendar)
+                == Self.date(day: 3, hour: 7)
+        )
+    }
+
+    @Test("the snoozed copy keeps the notification's content and drops its badge count and attachments")
+    func snoozedCopyContent() {
+        let content = Self.pushContent()
+        let request = NotificationSnoozePolicy.request(
+            snoozing: content, originalIdentifier: "apns-1", now: Self.date(hour: 10), prefs: nil, calendar: Self.calendar
+        )
+        #expect(request.content.title == content.title)
+        #expect(request.content.body == content.body)
+        #expect(request.content.categoryIdentifier == PushCategoryIdentifier.readingReminder)
+        #expect(request.content.threadIdentifier == content.threadIdentifier)
+        #expect(request.content.userInfo["route"] as? String == "chapterflow://home")
+        #expect(request.content.badge == nil, "a stale aps.badge must not be re-applied to the icon")
+        #expect(request.content.attachments.isEmpty)
+    }
+
+    @Test("snoozing the same notification again replaces its copy instead of stacking one")
+    func snoozeIsIdempotentPerNotification() async {
+        let spy = SpyNotificationCenter()
+        let scheduler = LocalNotificationScheduler(center: spy, clock: FixedNotificationClock(now: Self.date(hour: 10)))
+        let content = Self.pushContent()
+        await scheduler.snooze(content, originalIdentifier: "apns-1", prefs: nil)
+        let copy = spy.addedRequests[0]
+        await scheduler.snooze(copy.content, originalIdentifier: copy.identifier, prefs: nil)
+        await scheduler.snooze(content, originalIdentifier: LocalNotificationID.dailyReading, prefs: nil)
+        #expect(spy.pendingIdentifiers == ["cf.local.snooze.apns-1", "cf.local.snooze.daily-reading"])
+        await scheduler.cancelAll()
+        #expect(spy.pendingIdentifiers.isEmpty, "session end removes snoozed copies")
+    }
+
+    @Test("a reminder whose claim stopped being true takes its snoozed copy with it")
+    func cancellingAKindRemovesItsSnoozedCopy() async {
+        let spy = SpyNotificationCenter()
+        let scheduler = LocalNotificationScheduler(center: spy, clock: FixedNotificationClock(now: Self.date(hour: 10)))
+        await scheduler.snooze(Self.pushContent(), originalIdentifier: LocalNotificationID.streakAtRisk, prefs: nil)
+        #expect(spy.hasPending(id: "cf.local.snooze.streak-at-risk"))
+        await scheduler.reschedule(input: LocalSchedulerInput(
+            prefs: NotificationPreferences(streakReminderEnabled: true),
+            cards: [], commitments: [], readToday: true, confirmedStreak: 4
+        ))
+        #expect(!spy.hasPending(id: "cf.local.snooze.streak-at-risk"))
+    }
+
+    // MARK: - Completion timing (the delegate seam)
+
+    @Test("the delegate completion runs after the snooze add settles")
+    func completionWaitsForTheAdd() async {
+        let center = GatedSchedulingCenter()
+        let scheduler = LocalNotificationScheduler(center: center, clock: FixedNotificationClock(now: Self.date(hour: 10)))
+        let content = Self.pushContent()
+        let completed = CompletionFlag()
+
+        let dispatch = Task { @MainActor in
+            let outcome = await PushResponseDispatch.dispatch(
+                actionIdentifier: PushActionIdentifier.snooze,
+                userInfo: content.userInfo,
+                route: nil,
+                snooze: { await scheduler.snooze(content, originalIdentifier: "apns-1", prefs: nil) }
+            )
+            completed.set()   // where PushRoutingBridge calls the delegate's completion handler
+            return outcome
+        }
+
+        await center.waitForAddToStart()
+        for _ in 0..<20 { await Task.yield() }
+        #expect(!completed.isSet, "the completion ran while the add was still in flight")
+        #expect(center.added.isEmpty)
+
+        center.releaseAdd()
+        let outcome = await dispatch.value
+        #expect(outcome == .snoozed)
+        #expect(completed.isSet)
+        #expect(center.added.count == 1, "the add had settled when the completion ran")
+    }
+
+    @Test("a snooze add that never settles releases the completion at the bound")
+    func completionIsBounded() async {
+        let clockStart = ContinuousClock.now
+        let outcome = await PushResponseDispatch.dispatch(
+            actionIdentifier: PushActionIdentifier.snooze,
+            userInfo: [:],
+            route: nil,
+            snooze: { try? await Task.sleep(for: .seconds(30)) },
+            bound: .milliseconds(100)
+        )
+        #expect(outcome == .snoozeTimedOut)
+        #expect(ContinuousClock.now - clockStart < .seconds(10))
+        #expect(PushResponseDispatch.snoozeBound <= .seconds(10))
+    }
+
+    @Test("with no snooze handler installed nothing is scheduled and nothing is opened")
+    func snoozeWithoutHandler() async {
+        var routed: [URL] = []
+        let outcome = await PushResponseDispatch.dispatch(
+            actionIdentifier: PushActionIdentifier.snooze,
+            userInfo: ["type": "reading_reminder"],
+            route: { routed.append($0) },
+            snooze: nil
+        )
+        #expect(outcome == .snoozeUnhandled)
+        #expect(routed.isEmpty)
+    }
+
+    @Test("a tap routes and returns at once")
+    func tapRoutes() async {
+        var routed: [URL] = []
+        let outcome = await PushResponseDispatch.dispatch(
+            actionIdentifier: UNNotificationDefaultActionIdentifier,
+            userInfo: ["type": "reading_reminder", "route": "chapterflow://home"],
+            route: { routed.append($0) },
+            snooze: { Issue.record("a tap must not snooze") }
+        )
+        #expect(outcome == .routed(URL(string: "chapterflow://home")!))
+        #expect(routed == [URL(string: "chapterflow://home")!])
+    }
+}
+
+// MARK: - Test doubles
+
+/// A scheduling center whose `addRequest` suspends until the test releases it.
+private final class GatedSchedulingCenter: NotificationSchedulingCenter, @unchecked Sendable {
+    private let lock = NSLock()
+    private var started = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var release: CheckedContinuation<Void, Never>?
+    private var released = false
+    private var addedStorage: [UNNotificationRequest] = []
+
+    var added: [UNNotificationRequest] { lock.withLock { addedStorage } }
+
+    func isAuthorized() async -> Bool { true }
+
+    func addRequest(_ request: UNNotificationRequest) async throws {
+        let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
+            started = true
+            defer { startWaiters = [] }
+            return startWaiters
+        }
+        waiters.forEach { $0.resume() }
+        await withCheckedContinuation { continuation in
+            let resumeNow: Bool = lock.withLock {
+                if released { return true }
+                release = continuation
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+        lock.withLock { addedStorage.append(request) }
+    }
+
+    func waitForAddToStart() async {
+        await withCheckedContinuation { continuation in
+            let resumeNow: Bool = lock.withLock {
+                if started { return true }
+                startWaiters.append(continuation)
+                return false
+            }
+            if resumeNow { continuation.resume() }
+        }
+    }
+
+    func releaseAdd() {
+        let continuation: CheckedContinuation<Void, Never>? = lock.withLock {
+            released = true
+            defer { release = nil }
+            return release
+        }
+        continuation?.resume()
+    }
+
+    func removeRequests(withIdentifiers ids: [String]) {}
+    func removeAllPendingRequests() {}
+    func pendingRequests() async -> [UNNotificationRequest] { added }
+}
+
+private final class CompletionFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
+}

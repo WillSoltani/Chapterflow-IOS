@@ -499,3 +499,102 @@ struct LocalNotificationSchedulerTests {
         #expect(sched.parseHHMM("") == nil)
     }
 }
+
+// MARK: - Categories, quiet hours and copy (W5-NOTIFY-PUSH stage 2)
+
+@Suite("LocalNotificationScheduler — categories, quiet hours, copy")
+@MainActor
+struct LocalNotificationContentTests {
+
+    private func run(
+        _ prefs: NotificationPreferences, cards: [FsrsCard] = [], commitments: [Commitment] = []
+    ) async -> SpyNotificationCenter {
+        let spy = SpyNotificationCenter()
+        let scheduler = LocalNotificationScheduler(center: spy, clock: FixedNotificationClock(now: makeDate(hour: 10)))
+        await scheduler.reschedule(input: LocalSchedulerInput(
+            prefs: prefs, cards: cards, commitments: commitments, readToday: false, confirmedStreak: 3
+        ))
+        return spy
+    }
+
+    private func hourMinute(_ request: UNNotificationRequest?) -> (Int?, Int?) {
+        let comps = (request?.trigger as? UNCalendarNotificationTrigger)?.dateComponents
+        return (comps?.hour, comps?.minute)
+    }
+
+    /// Invariant 21: the matching server type's category, `type` and `route`
+    /// (push-payload-core.ts:167-215), so actions and taps behave the same.
+    @Test("local requests use the matching server category, type and route")
+    func localRequestsUseServerCategories() async {
+        let prefs = NotificationPreferences.fixture(
+            readingReminderEnabled: true, streakReminderEnabled: true, reviewReminderEnabled: true
+        )
+        let spy = await run(
+            prefs,
+            cards: [makeCard(dueAt: makeDate(day: 16, hour: 9))],
+            commitments: [makeCommitment(id: "com-9", followUpDate: makeDate(day: 17, hour: 9))]
+        )
+        let byId = Dictionary(uniqueKeysWithValues: spy.addedRequests.map { ($0.identifier, $0.content) })
+        // identifier: [category, type, route]
+        let expected: [String: [String?]] = [
+            LocalNotificationID.dailyReading: ["READING_REMINDER", "reading_reminder", "chapterflow://home"],
+            LocalNotificationID.streakAtRisk: ["STREAK_AT_RISK", "streak_at_risk", "chapterflow://progress/streak"],
+            LocalNotificationID.reviewDue: ["CF_REVIEW_DUE", "review_due", nil],
+            LocalNotificationID.commitment("com-9"):
+                ["COMMITMENT_FOLLOWUP", "commitment_followup", "chapterflow://commitments/com-9"],
+        ]
+        for (id, row) in expected {
+            #expect(byId[id]?.categoryIdentifier == row[0], "\(id)")
+            #expect(byId[id]?.userInfo["type"] as? String == row[1], "\(id)")
+            #expect(byId[id]?.userInfo["route"] as? String == row[2], "\(id)")
+        }
+        let registered = Set(PushCategoryTable.registered.map(\.identifier))
+        #expect(spy.addedRequests.allSatisfy { registered.contains($0.content.categoryIdentifier) })
+    }
+
+    /// W1-BE-INFRA-IAP invariant 7: absent/false flag or a malformed time is no window.
+    @Test("quiet hours move nothing unless the flag is true and both times are well-formed HH:MM")
+    func quietHoursInForceOnlyWhenEnabledAndWellFormed() async {
+        let cases: [NotificationPreferences] = [
+            .fixture(readingReminderEnabled: true, reminderTimeLocal: "23:00",
+                     quietHoursEnabled: false, quietHoursStart: "22:00", quietHoursEnd: "08:00"),
+            .fixture(readingReminderEnabled: true, reminderTimeLocal: "23:00",
+                     quietHoursEnabled: true, quietHoursStart: "22:00", quietHoursEnd: "8:00"),
+            .fixture(readingReminderEnabled: true, reminderTimeLocal: "23:00",
+                     quietHoursEnabled: true, quietHoursStart: nil, quietHoursEnd: "08:00"),
+        ]
+        for prefs in cases {
+            let spy = await run(prefs)
+            let reminder = spy.addedRequests.first { $0.identifier == LocalNotificationID.dailyReading }
+            let (hour, minute) = hourMinute(reminder)
+            #expect(hour == 23 && minute == 0, "moved with quietHoursInForce == false: \(prefs)")
+        }
+    }
+
+    @Test("a one-shot inside quiet hours moves to the end of the window, midnight-spanning included")
+    func oneShotMovesToWindowEnd() async {
+        // Streak-at-risk fires at 20:00; 19:30-21:15 moves it to 21:15.
+        let evening = await run(.fixture(
+            streakReminderEnabled: true, quietHoursEnabled: true, quietHoursStart: "19:30", quietHoursEnd: "21:15"
+        ))
+        let (hour, minute) = hourMinute(evening.addedRequests.first { $0.identifier == LocalNotificationID.streakAtRisk })
+        #expect(hour == 21 && minute == 15)
+
+        // A review due at 23:30 inside 22:00-07:00 moves to 07:00 the next day.
+        let due = makeDate(day: 15, hour: 23, minute: 30)
+        let overnight = await run(
+            .fixture(reviewReminderEnabled: true, quietHoursEnabled: true, quietHoursStart: "22:00", quietHoursEnd: "07:00"),
+            cards: [makeCard(dueAt: due)]
+        )
+        let trigger = overnight.addedRequests.first { $0.identifier == LocalNotificationID.reviewDue }?
+            .trigger as? UNCalendarNotificationTrigger
+        #expect(trigger?.dateComponents.day == 16)
+        #expect(trigger?.dateComponents.hour == 7)
+    }
+
+    @Test("the review-due body is a real plural")
+    func reviewDueBodyIsPlural() {
+        #expect(LocalNotificationScheduler.reviewDueBody(count: 1) == "1 card due for review.")
+        #expect(LocalNotificationScheduler.reviewDueBody(count: 3) == "3 cards due for review.")
+    }
+}

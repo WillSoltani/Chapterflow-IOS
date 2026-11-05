@@ -4,10 +4,14 @@ import UserNotificationsUI
 import SwiftUI
 import RichNotificationCore
 
-/// Notification Content Extension — custom expanded UI for `CF_BADGE_EARNED` pushes.
+/// Notification Content Extension — the expanded view of an `ACHIEVEMENT`
+/// push (the server's category for `badge_earned`, `push-payload-core.ts:112-131`;
+/// `Info.plist` `UNNotificationExtensionCategory`).
 ///
-/// Displays a badge celebration view driven exclusively by the push payload and,
-/// optionally, the App Group container snapshot (RF4 — never touches SwiftData).
+/// It renders only what the push carries: the alert title and body, and the
+/// badge identifier from the nested `data.badgeId` (`push-payload-core.ts:128-135`).
+/// A missing field falls back to the alert text; there is no placeholder name
+/// and no empty badge (RF4 — never touches SwiftData or the network).
 final class NotificationViewController: UIViewController, UNNotificationContentExtension {
 
     private var hostingController: UIHostingController<BadgeCelebrationView>?
@@ -18,11 +22,13 @@ final class NotificationViewController: UIViewController, UNNotificationContentE
     }
 
     func didReceive(_ notification: UNNotification) {
-        let payload = PushPayloadParser.parse(notification.request.content.userInfo)
+        let content = notification.request.content
+        let payload = PushPayloadParser.parse(content.userInfo)
 
         let celebrationView = BadgeCelebrationView(
-            badgeName: payload.badgeName ?? notification.request.content.title,
-            badgeKey: payload.badgeKey ?? ""
+            alertTitle: content.title,
+            alertBody: content.body,
+            badgeId: payload.badgeId
         )
 
         if let existing = hostingController {

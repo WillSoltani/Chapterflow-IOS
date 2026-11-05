@@ -10,9 +10,18 @@ public struct PushPayload: Sendable, Equatable {
     /// Image URL to download and attach as a `UNNotificationAttachment`.
     /// Only `https://` URLs are accepted; others are discarded.
     public let imageURL: URL?
-    /// Badge key for `badge_earned` pushes (e.g. `"first_chapter"`).
+    /// `data.badgeId` of a `badge_earned` push (e.g. `"first_chapter"`), read
+    /// from the nested `data` block the server sends
+    /// (`push-payload-core.ts:128-135`, `:334`).
+    public let badgeId: String?
+    /// `data.achievementId` of a `badge_earned` push (`push-payload-core.ts:133`).
+    public let achievementId: String?
+    /// Top-level `badgeKey` / `badge_key`. Legacy: the deployed server never
+    /// sends it (`buildApnsPayload`, `push-payload-core.ts:321-339`), and no
+    /// production code reads it.
     public let badgeKey: String?
-    /// Human-readable badge display name.
+    /// Top-level `badgeName` / `badge_name`. Legacy: the deployed server sends no
+    /// badge display name (owner question 3), and no production code reads it.
     public let badgeName: String?
     /// Book identifier, used to synthesise chapter deep links.
     public let bookId: String?
@@ -28,7 +37,9 @@ public struct PushPayload: Sendable, Equatable {
         badgeName: String?,
         bookId: String?,
         chapterNumber: Int?,
-        deepLink: URL?
+        deepLink: URL?,
+        badgeId: String? = nil,
+        achievementId: String? = nil
     ) {
         self.typeRaw = typeRaw
         self.imageURL = imageURL
@@ -37,5 +48,7 @@ public struct PushPayload: Sendable, Equatable {
         self.bookId = bookId
         self.chapterNumber = chapterNumber
         self.deepLink = deepLink
+        self.badgeId = badgeId
+        self.achievementId = achievementId
     }
 }
