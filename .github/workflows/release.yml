@@ -220,8 +220,10 @@ jobs:
       # CL-008, CL-064, CL-146, CR1-06: read the BUILT app back before anything
       # leaves the runner. Fails on placeholder or template config, a Team ID
       # placeholder in the prepared ExportOptions.plist, any bundle whose
-      # versions differ from this run's, a missing export-compliance key, or
-      # an embedded framework nothing loads (committed allowlist only).
+      # versions differ from this run's, a missing export-compliance key, an
+      # embedded framework nothing loads (committed allowlist only), or
+      # (NL-release-pipeline-08) a missing ChapterFlow.app.dSYM or
+      # <name>.appex.dSYM, or one whose DWARF lacks its binary's LC_UUIDs.
       - name: Verify archive and ExportOptions.plist
         env:
           RELEASE_MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
@@ -232,11 +234,14 @@ jobs:
             --expect-version "$RELEASE_MARKETING_VERSION" \
             --expect-build "$RELEASE_BUILD_NUMBER" \
             --config-check \
-            --export-options "$RUNNER_TEMP/ExportOptions.plist"
+            --export-options "$RUNNER_TEMP/ExportOptions.plist" \
+            --dsyms "$RUNNER_TEMP/ChapterFlow.xcarchive/dSYMs"
 
       # NL-release-pipeline-08: upload the archive's dSYMs to Sentry with a
-      # pinned sentry-cli. No dSYM, a missing Sentry secret or a failed upload
-      # fails the job (fail-closed; see docs/ios/SIGNING-AND-RELEASE.md).
+      # pinned sentry-cli. The verify step above (--dsyms) already failed the
+      # job unless the app and every extension have a dSYM matching their
+      # binaries' LC_UUIDs. Here an empty dSYMs directory, a missing Sentry
+      # secret or a non-zero sentry-cli exit fails the job.
       - name: Upload dSYMs to Sentry
         env:
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}

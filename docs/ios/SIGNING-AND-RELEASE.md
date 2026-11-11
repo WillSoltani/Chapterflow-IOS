@@ -213,19 +213,27 @@ inputs, without Xcode, signing or secrets. In step order:
    in the user search list beside the temporary one.
 4. **Archive (Release)** passes the version and build number as overrides.
 5. **Verify archive and ExportOptions.plist** runs `scripts/release/verify_release_archive.py` on the archived
-   `ChapterFlow.app` with `--config-check` and `--export-options`, before Export and Upload. It fails when a built
+   `ChapterFlow.app` with `--config-check`, `--export-options` and `--dsyms`, before the dSYM upload, Export and
+   Upload. It fails when a built
    configuration value is empty, unexpanded, a template or a placeholder (by the writer's rules); when the prepared
    `ExportOptions.plist` has a `teamID` that is missing, a template or placeholder, `TEAM_ID_PLACEHOLDER`, or not a
    10-character Team ID; when the app or any `PlugIns/*.appex` does not carry exactly
    this run's version and build number; when `ITSAppUsesNonExemptEncryption` is missing or not `false`; or when an
-   embedded framework has a `MinimumOSVersion` above 18.0 or is loaded by nothing. One framework is allowlisted in
+   embedded framework has a `MinimumOSVersion` above 18.0 or is loaded by nothing. With `--dsyms` it also fails
+   when the archive's `dSYMs/` lacks `ChapterFlow.app.dSYM` or a `<name>.appex.dSYM` for any `PlugIns/*.appex`, or
+   when an architecture slice's `LC_UUID` of the app's or an extension's executable is not in a Mach-O under that
+   dSYM's `Contents/Resources/DWARF/`. Other dSYMs there (for example the AWS SDK build plugin's
+   `SmithyCodegenCLI.dSYM`, which an unsigned Release archive of this app holds) neither satisfy nor fail the check, and the symbols of embedded frameworks are
+   not checked. One framework is allowlisted in
    `scripts/release/verifier-allowlist.json`: the Sentry stub (`MinimumOSVersion 100.0`, loaded by nothing because
    Sentry is linked statically). W8-TESTFLIGHT runs App Store validate on the first signed archive and removes the
    stub if Apple rejects it.
 6. **Upload dSYMs to Sentry** installs `@sentry/cli@2.58.6` (pinned, from npm) and uploads the archive's `dSYMs/`
-   with `sentry-cli debug-files upload`. It is fail-closed: a missing `SENTRY_*` secret, no `dSYMs/` directory,
-   zero `.dSYM` bundles or a failed upload fails the job. It runs before Export, so no build is exported or
-   uploaded unless its symbols reached Sentry.
+   with `sentry-cli debug-files upload`. A missing `SENTRY_*` secret, no `dSYMs/` directory, zero `.dSYM` bundles
+   or a non-zero `sentry-cli` exit fails the job. Because step 5 and this step both run before Export, no build is
+   exported or uploaded unless the app and every extension had a dSYM matching its binary's UUIDs and
+   `sentry-cli debug-files upload` of that directory exited 0. The lane does not query Sentry afterwards to confirm
+   the files were processed.
 7. **Export IPA** and **Upload to TestFlight**.
 
 ### Export compliance (OD-23)

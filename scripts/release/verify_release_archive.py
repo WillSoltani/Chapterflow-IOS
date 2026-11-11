@@ -4,7 +4,8 @@
 Usage:
   python3 scripts/release/verify_release_archive.py --app <path/to/ChapterFlow.app> \
       --expect-version X.Y.Z --expect-build N [--config-check] \
-      [--export-options <path/to/ExportOptions.plist>] [--allowlist <path>]
+      [--export-options <path/to/ExportOptions.plist>] [--dsyms <path/to/xcarchive/dSYMs>] \
+      [--allowlist <path>]
 
 Exit 0: clean. Exit 1: violations, one per line on stdout as
 `<rule>: <bundle-relative path>: <field or name>`. Exit 2: usage error, or a
@@ -28,6 +29,14 @@ empty (OD-05).
 `--export-options` (CL-008 invariant 6): `teamID` is present, not a template or
 placeholder, not TEAM_ID_PLACEHOLDER, and a 10-character Apple Team ID
 (`export-team-id`).
+`--dsyms` (NL-release-pipeline-08): the archive's dSYMs directory holds
+`ChapterFlow.app.dSYM` and one `<name>.appex.dSYM` for each PlugIns/*.appex
+(`dsym-missing`), and every LC_UUID of each of those bundles' executables (one
+per architecture slice) appears in a Mach-O under that dSYM's
+Contents/Resources/DWARF/ (`dsym-uuid-mismatch`). Other dSYMs in the directory
+(for example a build plugin's) are ignored; embedded frameworks are not
+checked. An executable whose LC_UUID cannot be read, or a missing directory,
+exits 2. dSYM rules are never allowlistable.
 
 `--test-linkage-map` is a test-only seam: it replaces the otool probe with a JSON
 map of bundle-relative Mach-O path -> linked install names, and says so on
@@ -41,6 +50,7 @@ import json
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -77,6 +87,16 @@ MACHO_MAGICS = frozenset({
     bytes.fromhex("cafebabe"), bytes.fromhex("bebafeca"),
     bytes.fromhex("cafebabf"), bytes.fromhex("bfbafeca"),
 })
+
+LC_UUID = 0x1B
+# Thin Mach-O magic (as read from the file) -> (struct byte order, header size).
+THIN_MACHO = {
+    bytes.fromhex("feedface"): (">", 28), bytes.fromhex("cefaedfe"): ("<", 28),
+    bytes.fromhex("feedfacf"): (">", 32), bytes.fromhex("cffaedfe"): ("<", 32),
+}
+# Fat (universal) magic -> fat_arch entry layout (always big-endian).
+FAT_MACHO = {bytes.fromhex("cafebabe"): ">iiIII", bytes.fromhex("cafebabf"): ">iiQQII"}
+MAX_FAT_SLICES = 32
 
 Violation = Tuple[str, str, str]
 
@@ -198,6 +218,98 @@ def stub_linkage(app: Path, map_path: Path) -> Dict[str, List[str]]:
     return payload
 
 
+def slice_uuid(handle, offset: int, label: str) -> str:
+    """The LC_UUID of the thin Mach-O at `offset` (exactly one is required)."""
+    handle.seek(offset)
+    magic = handle.read(4)
+    if magic not in THIN_MACHO:
+        raise Unreadable(f"{label} is not a Mach-O")
+    order, header_size = THIN_MACHO[magic]
+    header = magic + handle.read(header_size - 4)
+    if len(header) != header_size:
+        raise Unreadable(f"{label} has a truncated Mach-O header")
+    ncmds, sizeofcmds = struct.unpack(order + "II", header[16:24])
+    commands = handle.read(sizeofcmds)
+    if len(commands) != sizeofcmds:
+        raise Unreadable(f"{label} has truncated load commands")
+    uuids: List[str] = []
+    position = 0
+    for _ in range(ncmds):
+        if position + 8 > len(commands):
+            raise Unreadable(f"{label} has truncated load commands")
+        command, size = struct.unpack(order + "II", commands[position:position + 8])
+        if size < 8 or position + size > len(commands):
+            raise Unreadable(f"{label} has a malformed load command")
+        if command == LC_UUID:
+            if size < 24:
+                raise Unreadable(f"{label} has a malformed LC_UUID")
+            uuids.append(commands[position + 8:position + 24].hex().upper())
+        position += size
+    if len(uuids) != 1:
+        raise Unreadable(f"{label} has {len(uuids)} LC_UUID load commands, not 1")
+    return uuids[0]
+
+
+def macho_uuids(path: Path, label: str) -> Set[str]:
+    """Every architecture slice's LC_UUID of a thin or fat Mach-O (unknown is never empty)."""
+    try:
+        with path.open("rb") as handle:
+            magic = handle.read(4)
+            if magic not in FAT_MACHO:
+                return {slice_uuid(handle, 0, label)}
+            raw = handle.read(4)
+            count = struct.unpack(">I", raw)[0] if len(raw) == 4 else 0
+            if not 0 < count <= MAX_FAT_SLICES:
+                raise Unreadable(f"{label} has an unreadable fat header")
+            entry = struct.Struct(FAT_MACHO[magic])
+            offsets = []
+            for _ in range(count):
+                raw = handle.read(entry.size)
+                if len(raw) != entry.size:
+                    raise Unreadable(f"{label} has a truncated fat header")
+                offsets.append(entry.unpack(raw)[2])
+            return {slice_uuid(handle, offset, label) for offset in offsets}
+    except OSError as error:
+        raise Unreadable(f"cannot read {label}: {type(error).__name__}") from None
+
+
+def dsym_uuids(dsym: Path) -> Set[str]:
+    """LC_UUIDs of the Mach-O files under <name>.dSYM/Contents/Resources/DWARF/ (a bad file adds none)."""
+    found: Set[str] = set()
+    dwarf = dsym / "Contents" / "Resources" / "DWARF"
+    for path in sorted(p for p in dwarf.glob("*") if p.is_file()) if dwarf.is_dir() else []:
+        try:
+            found |= macho_uuids(path, f"{dsym.name}/{path.name}")
+        except Unreadable:
+            continue  # a payload whose UUID cannot be read symbolicates nothing: the match below fails
+    return found
+
+
+def check_dsyms(app: Path, app_plist: dict, appexes: List[Path], dsyms: Path) -> Tuple[List[Violation], int]:
+    if not dsyms.is_dir():
+        raise Unreadable("--dsyms is not a directory")
+    bundles = [(app, app_plist, "Info.plist")] + [
+        (appex, load_plist(appex / "Info.plist", f"{bundle_rel(app, appex)}/Info.plist"), f"{bundle_rel(app, appex)}/Info.plist")
+        for appex in appexes
+    ]
+    found: List[Violation] = []
+    for bundle, plist, plist_label in bundles:
+        executable = plist.get("CFBundleExecutable")
+        if not isinstance(executable, str) or not executable.strip() or "/" in executable:
+            raise Unreadable(f"{plist_label} has no usable CFBundleExecutable")
+        binary = bundle / executable
+        rel = bundle_rel(app, binary)
+        if not binary.is_file():
+            raise Unreadable(f"{rel} is not in the bundle")
+        expected = macho_uuids(binary, rel)
+        dsym = dsyms / f"{bundle.name}.dSYM"
+        if not dsym.is_dir():
+            found.append(("dsym-missing", rel, dsym.name))
+        elif not expected <= dsym_uuids(dsym):
+            found.append(("dsym-uuid-mismatch", rel, dsym.name))
+    return found, len(bundles) - 1
+
+
 def embedded_frameworks(app: Path) -> List[Path]:
     containers = [app] + sorted(p for p in (app / "PlugIns").glob("*.appex") if p.is_dir())
     found: List[Path] = []
@@ -275,6 +387,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--expect-build", required=True, help="expected CFBundleVersion (positive integer)")
     parser.add_argument("--config-check", action="store_true", help="check the built configuration keys (invariant 3)")
     parser.add_argument("--export-options", help="prepared ExportOptions.plist to check for a real teamID (invariant 6)")
+    parser.add_argument("--dsyms", help="the archive's dSYMs directory: require a matching dSYM per app and appex")
     parser.add_argument("--allowlist", default=str(DEFAULT_ALLOWLIST), help="framework allowlist JSON")
     parser.add_argument("--test-linkage-map", help=argparse.SUPPRESS)
     return parser
@@ -317,6 +430,11 @@ def run(args: argparse.Namespace) -> int:
         violations += check_config(app_plist)
     if args.export_options:
         violations += check_export_options(Path(args.export_options))
+    dsym_note = "dSYMs off"
+    if args.dsyms:
+        dsym_violations, dsym_appexes = check_dsyms(app, app_plist, appexes, Path(args.dsyms))
+        violations += dsym_violations
+        dsym_note = f"dSYMs checked for app + {dsym_appexes} appex"
 
     failing, allowed, used = split_allowlisted(violations, entries)
     for rule, rel, field in allowed:
@@ -328,7 +446,8 @@ def run(args: argparse.Namespace) -> int:
             print(f"verify_release_archive: note: allowlist entry {entry['path']} matched nothing", file=sys.stderr)
     print(
         f"verify_release_archive: checked app + {len(appexes)} appex, {len(frameworks)} framework(s); "
-        f"config-check {'on' if args.config_check else 'off'}, export-options {'on' if args.export_options else 'off'}; "
+        f"config-check {'on' if args.config_check else 'off'}, export-options {'on' if args.export_options else 'off'}, "
+        f"{dsym_note}; "
         f"{len(failing)} violation(s), {len(allowed)} allowlisted",
         file=sys.stderr,
     )

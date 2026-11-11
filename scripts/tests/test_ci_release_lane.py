@@ -7,8 +7,9 @@ validation would reject (CL-008, invariants 1-2). `scripts/release/
 verify_release_archive.py` reads the built app bundle and the prepared
 `ExportOptions.plist` and fails on placeholder configuration, a placeholder
 Team ID, mismatched bundle versions, a missing export-compliance declaration,
-or an embedded framework that is newer than the deployment target or loaded by
-nothing (invariants 3, 6, 8, 11 and 14). `ReleaseWorkflowTests` reads
+an embedded framework that is newer than the deployment target or loaded by
+nothing, or (with `--dsyms`) an app or extension without a dSYM whose DWARF
+carries its executable's LC_UUIDs (invariants 3, 6, 8, 11, 13 and 14). `ReleaseWorkflowTests` reads
 `.github/workflows/release.yml` and `docs/ios/SIGNING-AND-RELEASE.md`
 (invariants 1-10, 13 and 16), `ReleaseHygienePlistTests` reads
 `Config/Info.plist` (invariant 11), and `StoreKitConfigTests` pins
@@ -23,12 +24,14 @@ runs of the scripts. No Xcode, no network, no real secrets. The verifier's
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import plistlib
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -300,6 +303,34 @@ def valid_config_plist_values() -> Dict[str, str]:
 
 
 MACHO_MAGIC_64 = bytes.fromhex("cffaedfe")
+LC_UUID = 0x1B
+MH_EXECUTE, MH_DSYM = 0x2, 0xA
+CPU_ARM64, CPU_X86_64 = 0x0100000C, 0x01000007
+
+
+def thin_macho(uuid: bytes, filetype: int = MH_EXECUTE, cputype: int = CPU_ARM64) -> bytes:
+    """A minimal 64-bit little-endian Mach-O: one filler load command, then LC_UUID."""
+    filler = struct.pack("<II", 0x2, 24) + b"\0" * 16  # an LC_SYMTAB-sized command before the UUID
+    uuid_command = struct.pack("<II", LC_UUID, 24) + uuid
+    commands = filler + uuid_command
+    header = struct.pack("<IiiIIIII", 0xFEEDFACF, cputype, 0, filetype, 2, len(commands), 0, 0)
+    return header + commands + b"\0" * 64
+
+
+def fat_macho(slices: List[bytes]) -> bytes:
+    """A big-endian fat (universal) wrapper around thin slices, each at a 4 KiB boundary."""
+    header = struct.pack(">II", 0xCAFEBABE, len(slices))
+    offset, entries, body = 4096, b"", b""
+    for index, payload in enumerate(slices):
+        entries += struct.pack(">iiIII", CPU_ARM64 if index == 0 else CPU_X86_64, 0, offset, len(payload), 12)
+        body += payload + b"\0" * (4096 - len(payload) % 4096)
+        offset += len(payload) + (4096 - len(payload) % 4096)
+    head = header + entries
+    return head + b"\0" * (4096 - len(head)) + body
+
+
+def synthetic_uuid(label: str) -> bytes:
+    return hashlib.md5(label.encode("utf-8")).digest()
 
 
 class SyntheticApp:
@@ -334,6 +365,34 @@ class SyntheticApp:
         for name in APPEXES:
             self.linkage[f"PlugIns/{name}.appex/{name}"] = ["/usr/lib/libSystem.B.dylib"]
         self.frameworks: List[tuple] = []
+        # bundle-relative executable path -> Mach-O bytes carrying LC_UUID (dSYM checks only)
+        self.executables: Dict[str, bytes] = {}
+
+    def bundles(self) -> List[tuple]:
+        """(dSYM bundle name, bundle-relative executable path, executable name) for the app and each appex."""
+        found = [("ChapterFlow.app.dSYM", "ChapterFlow", "ChapterFlow")]
+        found += [(f"{name}.appex.dSYM", f"PlugIns/{name}.appex/{name}", name) for name in APPEXES]
+        return found
+
+    def give_executables_uuids(self) -> Dict[str, bytes]:
+        """Make the app's and every appex's executable a Mach-O with its own LC_UUID."""
+        uuids = {}
+        for _, rel, _ in self.bundles():
+            uuids[rel] = synthetic_uuid(rel)
+            self.executables[rel] = thin_macho(uuids[rel])
+        return uuids
+
+    def write_dsyms(self, directory: Path, skip: tuple = (), uuid_for: Optional[Dict[str, bytes]] = None) -> Path:
+        """Write one matching <bundle>.dSYM per bundle into `directory`, except the dSYM names in `skip`."""
+        directory.mkdir(parents=True, exist_ok=True)
+        for dsym, rel, executable in self.bundles():
+            if dsym in skip:
+                continue
+            uuid = (uuid_for or {}).get(rel, synthetic_uuid(rel))
+            dwarf = directory / dsym / "Contents/Resources/DWARF" / executable
+            dwarf.parent.mkdir(parents=True, exist_ok=True)
+            dwarf.write_bytes(thin_macho(uuid, filetype=MH_DSYM))
+        return directory
 
     def add_framework(self, container: str, name: str, min_os: Optional[str], linked_by: Optional[str]) -> str:
         """Embed `name`.framework under `container` ("" for the app, or an appex path)."""
@@ -360,7 +419,7 @@ class SyntheticApp:
         for rel in self.linkage:
             path = self.app / rel
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(content)
+            path.write_bytes(self.executables.get(rel, content))
         return self.app
 
 
@@ -708,6 +767,107 @@ class ArchiveVerifierTests(unittest.TestCase):
         result = self.verify(materialize=False)
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
 
+    # -- I (verifier half): --dsyms ---------------------------------------
+    def all_dsyms_missing(self, skip: tuple = ()) -> set:
+        return {
+            ("dsym-missing", rel, dsym) for dsym, rel, _ in self.bundle.bundles() if dsym not in skip
+        }
+
+    def write_unrelated_dsym(self, directory: Path) -> None:
+        # Every real Release archive also holds this host build-plugin dSYM from the AWS SDK.
+        dwarf = directory / "SmithyCodegenCLI.dSYM/Contents/Resources/DWARF/SmithyCodegenCLI"
+        dwarf.parent.mkdir(parents=True, exist_ok=True)
+        dwarf.write_bytes(thin_macho(synthetic_uuid("SmithyCodegenCLI"), filetype=MH_DSYM))
+
+    def test_requires_a_matching_dsym_for_the_app_and_every_extension(self) -> None:
+        self.bundle.give_executables_uuids()
+        complete = self.bundle.write_dsyms(self.tmp / "complete")
+        self.write_unrelated_dsym(complete)
+        result = self.verify("--dsyms", str(complete), allowlist=self.empty_allowlist)
+        self.assert_clean(result)
+        self.assertIn("dSYMs checked for app + 5 appex", result.stderr)
+
+        # Only the unrelated plugin dSYM: a count of `*.dSYM` is 1, yet nothing of the build is symbolicated.
+        unrelated_only = self.tmp / "unrelated-only"
+        self.write_unrelated_dsym(unrelated_only)
+        self.assert_violations(
+            self.verify("--dsyms", str(unrelated_only), allowlist=self.empty_allowlist),
+            self.all_dsyms_missing(),
+        )
+        # Zero dSYMs.
+        empty = self.tmp / "empty"
+        empty.mkdir()
+        self.assert_violations(self.verify("--dsyms", str(empty), allowlist=self.empty_allowlist), self.all_dsyms_missing())
+        # Every extension's dSYM but not the app's.
+        appex_only = self.bundle.write_dsyms(self.tmp / "appex-only", skip=("ChapterFlow.app.dSYM",))
+        self.assert_violations(
+            self.verify("--dsyms", str(appex_only), allowlist=self.empty_allowlist),
+            {("dsym-missing", "ChapterFlow", "ChapterFlow.app.dSYM")},
+        )
+        # One extension's dSYM missing.
+        one_short = self.bundle.write_dsyms(self.tmp / "one-short", skip=("NotificationService.appex.dSYM",))
+        self.assert_violations(
+            self.verify("--dsyms", str(one_short), allowlist=self.empty_allowlist),
+            {("dsym-missing", "PlugIns/NotificationService.appex/NotificationService", "NotificationService.appex.dSYM")},
+        )
+        # A dSYM rule can never be allowlisted.
+        allowlist = self.tmp / "dsym-allowlist.json"
+        allowlist.write_text(json.dumps({"schemaVersion": 1, "entries": [{
+            "path": "ChapterFlow", "rules": ["dsym-missing"], "reason": "r", "validation": "v", "issue": "i",
+        }]}))
+        self.assertEqual(self.verify("--dsyms", str(appex_only), allowlist=allowlist).returncode, 2)
+
+    def test_rejects_a_dsym_whose_uuid_does_not_match_the_binary(self) -> None:
+        self.bundle.give_executables_uuids()
+        share = "PlugIns/ShareExtension.appex/ShareExtension"
+        stale = self.bundle.write_dsyms(self.tmp / "stale", uuid_for={share: synthetic_uuid("an older build")})
+        self.assert_violations(
+            self.verify("--dsyms", str(stale), allowlist=self.empty_allowlist),
+            {("dsym-uuid-mismatch", share, "ShareExtension.appex.dSYM")},
+        )
+        # A dSYM bundle with no DWARF payload symbolicates nothing.
+        hollow = self.bundle.write_dsyms(self.tmp / "hollow")
+        shutil.rmtree(hollow / "ChapterFlow.app.dSYM/Contents/Resources/DWARF")
+        self.assert_violations(
+            self.verify("--dsyms", str(hollow), allowlist=self.empty_allowlist),
+            {("dsym-uuid-mismatch", "ChapterFlow", "ChapterFlow.app.dSYM")},
+        )
+        # A universal binary: every slice's UUID must be in the dSYM.
+        arm, intel = synthetic_uuid("arm64 slice"), synthetic_uuid("x86_64 slice")
+        self.bundle.executables["ChapterFlow"] = fat_macho([thin_macho(arm), thin_macho(intel, cputype=CPU_X86_64)])
+        half = self.bundle.write_dsyms(self.tmp / "half", uuid_for={"ChapterFlow": arm})
+        self.assert_violations(
+            self.verify("--dsyms", str(half), allowlist=self.empty_allowlist),
+            {("dsym-uuid-mismatch", "ChapterFlow", "ChapterFlow.app.dSYM")},
+        )
+        both = self.bundle.write_dsyms(self.tmp / "both")
+        (both / "ChapterFlow.app.dSYM/Contents/Resources/DWARF/ChapterFlow").write_bytes(
+            fat_macho([thin_macho(arm, filetype=MH_DSYM), thin_macho(intel, filetype=MH_DSYM, cputype=CPU_X86_64)])
+        )
+        self.assert_clean(self.verify("--dsyms", str(both), allowlist=self.empty_allowlist))
+
+    def test_unreadable_dsym_inputs_are_unknown_not_clean(self) -> None:
+        self.bundle.give_executables_uuids()
+        complete = self.bundle.write_dsyms(self.tmp / "complete")
+        # No dSYMs directory at all.
+        result = self.verify("--dsyms", str(self.tmp / "absent"), allowlist=self.empty_allowlist)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        # An executable whose UUID cannot be read: not a Mach-O, no LC_UUID, truncated load commands.
+        no_uuid = thin_macho(synthetic_uuid("x"))
+        no_uuid = no_uuid[:32] + struct.pack("<II", 0x2, 24) + b"\0" * 16 + struct.pack("<II", 0x26, 24) + no_uuid[80:]
+        truncated = struct.pack("<IiiIIIII", 0xFEEDFACF, CPU_ARM64, 0, MH_EXECUTE, 2, 4096, 0, 0) + b"\0" * 16
+        for label, payload in (("not-macho", b"synthetic, not a Mach-O\n"), ("no-uuid", no_uuid), ("truncated", truncated)):
+            with self.subTest(executable=label):
+                self.bundle.executables["PlugIns/ActionExtension.appex/ActionExtension"] = payload
+                result = self.verify("--dsyms", str(complete), allowlist=self.empty_allowlist)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn("ActionExtension", result.stderr)
+        # An appex Info.plist with no CFBundleExecutable: the binary is unknown.
+        self.bundle.give_executables_uuids()
+        del self.bundle.appex_plists["ChapterflowWidgets"]["CFBundleExecutable"]
+        result = self.verify("--dsyms", str(complete), allowlist=self.empty_allowlist)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+
 
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
 INFO_PLIST = ROOT / "Config/Info.plist"
@@ -851,7 +1011,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertEqual(len(lines), 1, f"{step.name!r} must run {program} exactly once")
         return shlex.split(lines[0], posix=True)
 
-    def run_step(self, step: WorkflowStep, env: Dict[str, str], path_prefix: Optional[Path] = None) -> subprocess.CompletedProcess:
+    def run_step(
+        self, step: WorkflowStep, env: Dict[str, str], path_prefix: Optional[Path] = None, cwd: Optional[Path] = None
+    ) -> subprocess.CompletedProcess:
         script = self.tmp / f"step-{step.index}.sh"
         script.write_text(step.run)
         path = os.environ.get("PATH", "/usr/bin:/bin")
@@ -864,7 +1026,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             text=True,
             timeout=60,
             check=False,
-            cwd=str(self.tmp),
+            cwd=str(cwd or self.tmp),
         )
 
     @property
@@ -1130,6 +1292,80 @@ class ReleaseWorkflowTests(unittest.TestCase):
             with self.subTest(missing=name):
                 result, log, _ = attempt(1, drop=name)
                 self.assertNotEqual(result.returncode, 0)
+                self.assertNotIn("debug-files upload", log)
+
+        # The upload step alone only refuses an empty directory. What the job guarantees about the
+        # BUILD's symbols comes from the verifier step's --dsyms, which runs before this step and
+        # before Export: a dSYM for the app and for every extension, matching each binary's LC_UUID.
+        verifier, export = self.verifier_step(), self.export_step()
+        self.assertLess(self.archive_step().index, verifier.index)
+        self.assertLess(verifier.index, step.index)
+        self.assertLess(step.index, export.index)
+        flags = self.command_args(verifier, "verify_release_archive.py")[2:]
+        self.assertIn("--dsyms", flags)
+        self.assertEqual(flags[flags.index("--dsyms") + 1], "$RUNNER_TEMP/ChapterFlow.xcarchive/dSYMs")
+        self.assertIn('DSYMS="$RUNNER_TEMP/ChapterFlow.xcarchive/dSYMs"', step.run)
+
+        def job(skip: tuple = (), unrelated_only: bool = False, uuid_for: Optional[Dict[str, bytes]] = None) -> tuple:
+            """Run the verifier step, then (only if it passed) the upload step, as the job does."""
+            runner = Path(tempfile.mkdtemp(dir=self.tmp))
+            archive = runner / "ChapterFlow.xcarchive"
+            bundle = SyntheticApp(archive / "Products/Applications")
+            bundle.give_executables_uuids()
+            bundle.materialize()
+            dsyms = archive / "dSYMs"
+            smithy = dsyms / "SmithyCodegenCLI.dSYM/Contents/Resources/DWARF/SmithyCodegenCLI"
+            smithy.parent.mkdir(parents=True)
+            smithy.write_bytes(thin_macho(synthetic_uuid("SmithyCodegenCLI"), filetype=MH_DSYM))
+            if not unrelated_only:
+                bundle.write_dsyms(dsyms, skip=skip, uuid_for=uuid_for)
+            with EXPORT_OPTIONS.open("rb") as handle:
+                options = plistlib.load(handle)
+            options["teamID"] = "SYNTH00001"
+            write_plist(runner / "ExportOptions.plist", options)
+            env = {
+                "RUNNER_TEMP": str(runner),
+                "RELEASE_MARKETING_VERSION": "9.8.7",
+                "RELEASE_BUILD_NUMBER": "4242",
+                "PYTHONDONTWRITEBYTECODE": "1",
+                "SENTRY_AUTH_TOKEN": "synthetic-token-q7z",
+                "SENTRY_ORG": "synthetic-org",
+                "SENTRY_PROJECT": "synthetic-project",
+            }
+            calls.write_text("")
+            sentry_exit.write_text("0")
+            verified = self.run_step(verifier, env, cwd=ROOT)
+            if verified.returncode != 0:
+                return verified, None, calls.read_text()
+            return verified, self.run_step(step, env, path_prefix=stubs), calls.read_text()
+
+        def missing(rows) -> set:
+            return {match.groups() for match in VIOLATION_LINE.finditer(rows.stdout) if match.group(1).startswith("dsym-")}
+
+        verified, uploaded, log = job()
+        self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+        self.assertEqual(uploaded.returncode, 0, uploaded.stdout + uploaded.stderr)
+        self.assertEqual(len([line for line in log.splitlines() if line.startswith("sentry-cli debug-files upload")]), 1, log)
+
+        app_dsym = ("dsym-missing", "ChapterFlow", "ChapterFlow.app.dSYM")
+        scenarios = {
+            "only the unrelated SmithyCodegenCLI.dSYM": (dict(unrelated_only=True), app_dsym),
+            "extension dSYMs without the app's": (dict(skip=("ChapterFlow.app.dSYM",)), app_dsym),
+            "one extension's dSYM missing": (
+                dict(skip=("ShareExtension.appex.dSYM",)),
+                ("dsym-missing", "PlugIns/ShareExtension.appex/ShareExtension", "ShareExtension.appex.dSYM"),
+            ),
+            "the app's dSYM from another build": (
+                dict(uuid_for={"ChapterFlow": synthetic_uuid("another build")}),
+                ("dsym-uuid-mismatch", "ChapterFlow", "ChapterFlow.app.dSYM"),
+            ),
+        }
+        for label, (kwargs, violation) in scenarios.items():
+            with self.subTest(archive=label):
+                verified, uploaded, log = job(**kwargs)
+                self.assertEqual(verified.returncode, 1, verified.stdout + verified.stderr)
+                self.assertIn(violation, missing(verified))
+                self.assertIsNone(uploaded, "the job stops before the upload and before Export")
                 self.assertNotIn("debug-files upload", log)
 
     # -- J --------------------------------------------------------------
