@@ -41,7 +41,7 @@ struct ExtensionPayloadResolverTests {
     func trulyEmptyShareIsNothingShared() {
         var resolver = ExtensionPayloadResolver()
 
-        let changed1 = resolver.receive(.nothingShared, sourceTitle: "Safari")
+        let changed1 = resolver.receive(.nothingShared, attempt: resolver.attempt, sourceTitle: "Safari").changed
         #expect(changed1)
 
         #expect(resolver.state == .nothingShared(sourceTitle: "Safari"))
@@ -57,7 +57,7 @@ struct ExtensionPayloadResolverTests {
     func unrecognizedItemIsUnreadable() {
         var resolver = ExtensionPayloadResolver()
 
-        let changed3 = resolver.receive(.unrecognized, sourceTitle: nil)
+        let changed3 = resolver.receive(.unrecognized, attempt: resolver.attempt, sourceTitle: nil).changed
         #expect(changed3)
 
         #expect(resolver.state == .unreadable(.unrecognizedItem))
@@ -94,7 +94,7 @@ struct ExtensionPayloadResolverTests {
         let changed8 = resolver.deadlineExpired(attempt: resolver.attempt)
         #expect(changed8)
 
-        let changed = resolver.receive(.text("A passage worth keeping."), sourceTitle: "Books")
+        let changed = resolver.receive(.text("A passage worth keeping."), attempt: resolver.attempt, sourceTitle: "Books").changed
 
         #expect(changed)
         #expect(resolver.state == .content(
@@ -108,9 +108,9 @@ struct ExtensionPayloadResolverTests {
         let changed9 = resolver.deadlineExpired(attempt: resolver.attempt)
         #expect(changed9)
 
-        let changed10 = resolver.receive(.nothingShared, sourceTitle: nil)
+        let changed10 = resolver.receive(.nothingShared, attempt: resolver.attempt, sourceTitle: nil).changed
         #expect(!changed10)
-        let changed11 = resolver.receive(.unrecognized, sourceTitle: nil)
+        let changed11 = resolver.receive(.unrecognized, attempt: resolver.attempt, sourceTitle: nil).changed
         #expect(!changed11)
         #expect(resolver.state == .unreadable(.timedOut))
     }
@@ -122,16 +122,16 @@ struct ExtensionPayloadResolverTests {
     @Test("first response wins once content is on screen")
     func firstContentWins() {
         var resolver = ExtensionPayloadResolver()
-        let changed12 = resolver.receive(.text("first"), sourceTitle: "A")
+        let changed12 = resolver.receive(.text("first"), attempt: resolver.attempt, sourceTitle: "A").changed
         #expect(changed12)
 
-        let changed13 = resolver.receive(.text("second"), sourceTitle: "B")
+        let changed13 = resolver.receive(.text("second"), attempt: resolver.attempt, sourceTitle: "B").changed
         #expect(!changed13)
-        let changed14 = resolver.receive(.url("https://example.com/late"), sourceTitle: "B")
+        let changed14 = resolver.receive(.url("https://example.com/late"), attempt: resolver.attempt, sourceTitle: "B").changed
         #expect(!changed14)
-        let changed15 = resolver.receive(.nothingShared, sourceTitle: nil)
+        let changed15 = resolver.receive(.nothingShared, attempt: resolver.attempt, sourceTitle: nil).changed
         #expect(!changed15)
-        let changed16 = resolver.receive(.unrecognized, sourceTitle: nil)
+        let changed16 = resolver.receive(.unrecognized, attempt: resolver.attempt, sourceTitle: nil).changed
         #expect(!changed16)
         let changed17 = resolver.deadlineExpired(attempt: resolver.attempt)
         #expect(!changed17)
@@ -144,7 +144,7 @@ struct ExtensionPayloadResolverTests {
     @Test("a retry reloads: back to loading, and the next payload is shown")
     func retryReturnsToLoading() {
         var resolver = ExtensionPayloadResolver()
-        let changed19 = resolver.receive(.unrecognized, sourceTitle: nil)
+        let changed19 = resolver.receive(.unrecognized, attempt: resolver.attempt, sourceTitle: nil).changed
         #expect(changed19)
         let before = resolver.attempt
 
@@ -153,7 +153,7 @@ struct ExtensionPayloadResolverTests {
 
         #expect(resolver.state == .loading)
         #expect(resolver.attempt == before + 1)
-        let changed21 = resolver.receive(.url("https://example.com/a"), sourceTitle: nil)
+        let changed21 = resolver.receive(.url("https://example.com/a"), attempt: resolver.attempt, sourceTitle: nil).changed
         #expect(changed21)
         #expect(resolver.state == .content(
             ExtensionPayload(text: nil, url: "https://example.com/a", sourceTitle: nil)
@@ -169,7 +169,7 @@ struct ExtensionPayloadResolverTests {
         #expect(loading.attempt == 1)
 
         var empty = ExtensionPayloadResolver()
-        let changed23 = empty.receive(.nothingShared, sourceTitle: nil)
+        let changed23 = empty.receive(.nothingShared, attempt: empty.attempt, sourceTitle: nil).changed
         #expect(changed23)
         let changed24 = empty.retry()
         #expect(!changed24)
@@ -235,10 +235,22 @@ struct ExtensionPayloadResolverTests {
         { index, type in table[index].contains(type) }
     }
 
+    /// The first question a fresh launch asks: the shipping
+    /// ``ExtensionPayloadResolver/begin(providerCount:accepting:conforms:)``,
+    /// which both controllers call (V3-10 retired the static `request`).
+    private static func firstQuestion(
+        providerCount: Int,
+        accepting accepted: [ExtensionPayloadSlot],
+        conforms: (Int, String) -> Bool
+    ) -> ExtensionPayloadRequest? {
+        var resolver = ExtensionPayloadResolver()
+        return resolver.begin(providerCount: providerCount, accepting: accepted, conforms: conforms)
+    }
+
     @Test("a URL is preferred over text, wherever it sits among the attachments")
     func urlPreferredOverText() {
         let table = [["public.plain-text"], ["public.url"]]
-        let request = ExtensionPayloadResolver.request(
+        let request = Self.firstQuestion(
             providerCount: table.count,
             accepting: [.text, .url],
             conforms: Self.conformance(table)
@@ -250,7 +262,7 @@ struct ExtensionPayloadResolverTests {
     @Test("text is asked for when no attachment is a URL")
     func textWhenNoURL() {
         let table = [["public.image"], ["public.plain-text"]]
-        let request = ExtensionPayloadResolver.request(
+        let request = Self.firstQuestion(
             providerCount: table.count,
             accepting: [.url, .text],
             conforms: Self.conformance(table)
@@ -263,14 +275,14 @@ struct ExtensionPayloadResolverTests {
     func onlyAcceptedSlots() {
         let table = [["public.url"], ["public.plain-text"]]
         #expect(
-            ExtensionPayloadResolver.request(
+            Self.firstQuestion(
                 providerCount: table.count,
                 accepting: [.text],
                 conforms: Self.conformance(table)
             ) == ExtensionPayloadRequest(providerIndex: 1, slot: .text)
         )
         #expect(
-            ExtensionPayloadResolver.request(
+            Self.firstQuestion(
                 providerCount: 1,
                 accepting: [.text],
                 conforms: Self.conformance([["public.url"]])
@@ -281,19 +293,129 @@ struct ExtensionPayloadResolverTests {
     @Test("no readable attachment means nothing to ask for")
     func noReadableAttachment() {
         #expect(
-            ExtensionPayloadResolver.request(
+            Self.firstQuestion(
                 providerCount: 0,
                 accepting: [.url, .text],
                 conforms: { _, _ in true }
             ) == nil
         )
         #expect(
-            ExtensionPayloadResolver.request(
+            Self.firstQuestion(
                 providerCount: 1,
                 accepting: [.url, .text],
                 conforms: Self.conformance([["public.image"]])
             ) == nil
         )
+    }
+
+    // MARK: - The URL slot falls back to text (V3-10, red-team I)
+
+    /// A page shared with an empty link item and its text beside it: at the
+    /// wave-5 base the attempt ended "nothing to save" with the text unread.
+    private static func startedWithLinkAndText(
+        _ table: [[String]] = [["public.url"], ["public.plain-text"]]
+    ) -> (ExtensionPayloadResolver, ExtensionPayloadRequest?) {
+        var resolver = ExtensionPayloadResolver()
+        let first = resolver.begin(
+            providerCount: table.count,
+            accepting: [.url, .text],
+            conforms: Self.conformance(table)
+        )
+        return (resolver, first)
+    }
+
+    @Test("a URL slot that reads blank falls back to the text slot, and the capture is text")
+    func blankURLSlotFallsBackToText() {
+        var (resolver, first) = Self.startedWithLinkAndText()
+        #expect(first == ExtensionPayloadRequest(providerIndex: 0, slot: .url))
+
+        let blank = resolver.receive(
+            ExtensionPayloadResolver.read("   ", as: .url), attempt: resolver.attempt, sourceTitle: "Safari"
+        )
+        #expect(blank == ExtensionPayloadUpdate(changed: false, next: ExtensionPayloadRequest(providerIndex: 1, slot: .text)))
+        #expect(resolver.state == .loading, "a blank link slot ended the attempt before the text was read")
+
+        let fallback = resolver.receive(
+            ExtensionPayloadResolver.read("quoted passage", as: .text), attempt: resolver.attempt, sourceTitle: "Safari"
+        )
+        #expect(fallback == ExtensionPayloadUpdate(changed: true, next: nil))
+        #expect(resolver.state == .content(ExtensionPayload(text: "quoted passage", url: nil, sourceTitle: "Safari")))
+    }
+
+    @Test("a URL slot that reads unreadable falls back to text from the same attachment")
+    func unreadableURLSlotFallsBackToText() {
+        var (resolver, first) = Self.startedWithLinkAndText([["public.url", "public.plain-text"]])
+        #expect(first == ExtensionPayloadRequest(providerIndex: 0, slot: .url))
+
+        let update = resolver.receive(
+            ExtensionPayloadResolver.read(nil, as: .url), attempt: resolver.attempt, sourceTitle: nil
+        )
+        #expect(update.next == ExtensionPayloadRequest(providerIndex: 0, slot: .text))
+        #expect(resolver.state == .loading)
+        resolver.receive(.text("the passage"), attempt: resolver.attempt, sourceTitle: nil)
+        #expect(resolver.state == .content(ExtensionPayload(text: "the passage", url: nil, sourceTitle: nil)))
+    }
+
+    @Test("a fallback answer is labelled text even when it reads like a link")
+    func fallbackIsNeverALink() {
+        var (resolver, _) = Self.startedWithLinkAndText()
+        resolver.receive(.nothingShared, attempt: resolver.attempt, sourceTitle: nil)
+        // Whatever reading the controller reports for the text-slot question,
+        // the capture is text: the reader shared text, not this link.
+        resolver.receive(.url("https://example.com/quoted"), attempt: resolver.attempt, sourceTitle: nil)
+        #expect(resolver.state == .content(
+            ExtensionPayload(text: "https://example.com/quoted", url: nil, sourceTitle: nil)
+        ))
+        #expect(
+            ExtensionPayloadResolver.read(URL(string: "https://example.com/quoted")!, as: .text)
+                == .text("https://example.com/quoted")
+        )
+    }
+
+    @Test("a URL slot that reads a link asks nothing more")
+    func linkEndsTheAttempt() {
+        var (resolver, _) = Self.startedWithLinkAndText()
+        let update = resolver.receive(.url("https://example.com/a"), attempt: resolver.attempt, sourceTitle: nil)
+        #expect(update == ExtensionPayloadUpdate(changed: true, next: nil))
+        #expect(resolver.state == .content(ExtensionPayload(text: nil, url: "https://example.com/a", sourceTitle: nil)))
+    }
+
+    @Test("without a text attachment there is no fallback: blank is nothing, unreadable stays unreadable")
+    func noTextAttachmentNoFallback() {
+        var (blank, _) = Self.startedWithLinkAndText([["public.url"]])
+        let outcome1 = blank.receive(.nothingShared, attempt: blank.attempt, sourceTitle: "Notes")
+        #expect(outcome1
+            == ExtensionPayloadUpdate(changed: true, next: nil))
+        #expect(blank.state == .nothingShared(sourceTitle: "Notes"))
+
+        var (unread, _) = Self.startedWithLinkAndText([["public.url"]])
+        let outcome2 = unread.receive(.unrecognized, attempt: unread.attempt, sourceTitle: nil)
+        #expect(outcome2.next == nil)
+        #expect(unread.state == .unreadable(.unrecognizedItem))
+    }
+
+    @Test("an unreadable link slot then a blank text slot is unreadable, never nothing shared")
+    func unreadableThenBlankIsUnreadable() {
+        var (resolver, _) = Self.startedWithLinkAndText()
+        resolver.receive(.unrecognized, attempt: resolver.attempt, sourceTitle: nil)
+        let update = resolver.receive(.nothingShared, attempt: resolver.attempt, sourceTitle: nil)
+        #expect(update == ExtensionPayloadUpdate(changed: true, next: nil))
+        #expect(resolver.state == .unreadable(.unrecognizedItem))
+    }
+
+    @Test("a text-slot answer that is blank ends the attempt; the text slot never falls back")
+    func textSlotDoesNotFallBack() {
+        var resolver = ExtensionPayloadResolver()
+        let first = resolver.begin(
+            providerCount: 2,
+            accepting: [.text],
+            conforms: Self.conformance([["public.url"], ["public.plain-text"]])
+        )
+        #expect(first == ExtensionPayloadRequest(providerIndex: 1, slot: .text))
+        let outcome3 = resolver.receive(.nothingShared, attempt: resolver.attempt, sourceTitle: nil)
+        #expect(outcome3
+            == ExtensionPayloadUpdate(changed: true, next: nil))
+        #expect(resolver.state == .nothingShared(sourceTitle: nil))
     }
 
     // MARK: - The controllers delegate (red-team E)
@@ -337,18 +459,29 @@ struct ExtensionPayloadResolverTests {
             for decision in Self.forbiddenDecisions {
                 #expect(!text.contains(decision), "\(path) still decides for itself: \(decision)")
             }
-            for call in [
-                "ExtensionPayloadResolver()",
-                "ExtensionPayloadResolver.request(",
-                "ExtensionPayloadResolver.read(",
-                "ExtensionPayloadResolver.deadline",
-                ".deadlineExpired(attempt:",
-                ".receive(",
-                ".retry()",
-            ] {
-                #expect(text.contains(call), "\(path) does not call the resolver: \(call)")
-            }
+            // V3-10 remediation: the controllers reach the resolver through
+            // `ExtensionPayloadLoader`, which `ExtensionPayloadLoaderTests`
+            // executes; `ExtensionAttemptTests` bans a loop of their own.
+            #expect(text.contains("ExtensionPayloadLoader("), "\(path) does not call the resolver through the loader")
         }
+        // ...and the loader they delegate to is the one making these calls,
+        // in the file the extension targets compile.
+        let loader = try Self.source("SharedExtensionKit/ExtensionPayloadResolver.swift")
+        let loop = try #require(loader.range(of: "// MARK: - ExtensionPayloadLoader"))
+        let body = String(loader[loop.lowerBound...])
+        for call in [
+            // The resolver chooses each attempt's questions, so the loader
+            // starts an attempt with `begin` and never picks the request.
+            "resolver.begin(",
+            "ExtensionPayloadResolver.read(",
+            "ExtensionPayloadResolver.deadline",
+            "resolver.deadlineExpired(attempt: attempt)",
+            "resolver.receive(reading, attempt: attempt,",
+            "resolver.retry()",
+        ] {
+            #expect(body.contains(call), "ExtensionPayloadLoader does not call the resolver: \(call)")
+        }
+        #expect(!body.contains("ExtensionPayloadResolver.request("))
     }
 
     @Test("both screens draw the unreadable state with a retry")

@@ -28,11 +28,11 @@ public struct Endpoint: Sendable, Equatable {
     public let httpBody: Data?
     /// Whether the request must carry `Authorization: Bearer <id_token>`.
     public let requiresAuth: Bool
-    /// An explicit reliability override. Existing endpoint factories leave this
-    /// unset so the conservative HTTP-method default remains authoritative.
+    /// An explicit reliability override; factories leave it unset, so the HTTP-method default rules.
     var reliabilityPolicyOverride: EndpointReliabilityPolicy? = nil
-    /// Stable client mutation identity → `Idempotency-Key` header; stamped by
-    /// ``APIClientProtocol/send(_:idempotencyKey:)`` for retryable durable writes.
+    /// Streams only: a 2xx `application/json` reply is one ``ServerSentEvent/jsonReplyType`` event.
+    var streamAcceptsJSONReply = false
+    /// Client mutation identity → `Idempotency-Key`, stamped by ``APIClientProtocol/send(_:idempotencyKey:)``.
     public internal(set) var idempotencyKey: String? = nil
 
     /// Creates an endpoint with an already-encoded (or absent) body.

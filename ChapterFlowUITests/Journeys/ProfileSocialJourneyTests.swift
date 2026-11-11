@@ -142,6 +142,110 @@ final class ProfilePartnerHiddenJourneyTests: JourneyTestCase {
     }
 }
 
+// MARK: - W5-REFLECT-CAPTURE: reflection AI feedback behind OD-09 consent
+
+/// V2-14, red-team G. Added here as an extension of the class in
+/// `CentralLoopJourneyTests.swift` (that file is at the 600-line limit), so the
+/// journeys keep the `SocialSurfacesJourneyTests` ids and run in its
+/// `CF_STUB_SOCIAL_SURFACES=1` world: an examples-bearing chapter 1, and
+/// reflections `GET`/`POST` whose read-back carries `exampleId` and no
+/// `feedbackText`. The feedback route answers with the deployed stream
+/// (`CFStubJourneyFixtures.reflectionFeedbackStream(for:method:)`, quoted from
+/// `feedback/route.ts:165` and `:171`).
+///
+/// | Step | Assertion only reachable by doing it |
+/// |---|---|
+/// | Agree on Ask's disclosure | the Ask answer, so this account's consent is recorded |
+/// | Save a reflection | the server-confirmed row the control belongs to |
+/// | Get AI feedback | the route's `done` text marked complete, which only a client that reads the stream can show |
+///
+/// Without the Agree step the same saved row carries no control at all: the
+/// absence is asserted on the element, after the row that would carry it exists.
+extension SocialSurfacesJourneyTests {
+
+    /// `CFStubJourneyFixtures.reflectionFeedbackText`: the stream's `done.fullText`.
+    static let feedbackText = "Coffee is a cue you already keep, so one page rides on it every morning."
+
+    func testReflectionFeedbackStreamsWithConsent() {
+        let steps = ProfileSocialSteps(app: app, robot: robot)
+
+        // Consent first, through the real Ask disclosure in this launch.
+        let ask = ReaderLoopAskSteps(app: app, robot: robot)
+        ask.openAskFromDetail()
+        ask.send("What does Clear say about small habits?")
+        robot.waitUntil("the AI-processing disclosure on the first Ask") { ask.agree.exists }
+        robot.tap(ask.agree, "Agree on the AI-processing disclosure")
+        robot.waitUntil("the streamed answer after consent", timeout: 30) { ask.answer.exists }
+        robot.tap(app.navigationBars["Ask the Book"].buttons["Done"], "Done on the Ask sheet")
+        robot.waitUntil("the Ask sheet to close") { !self.app.descendants(matching: .any)["ask-input"].exists }
+
+        robot.startReading()
+        saveReflectionFromChapterEnd(steps)
+
+        let request = app.buttons["reflection.feedback.request"]
+        steps.reveal(request, "the reflection's Get AI feedback control")
+        robot.tap(request, "Get AI feedback (reflection.feedback.request)")
+
+        let complete = app.descendants(matching: .any)["reflection.feedback.complete"]
+        robot.waitUntil("the streamed feedback, completed by the route's done event", timeout: 30) {
+            complete.exists && complete.label.contains(Self.feedbackText)
+        }
+        XCTAssertFalse(app.descendants(matching: .any)["reflection.feedback.incomplete"].exists)
+        XCTAssertFalse(app.descendants(matching: .any)["reflection.feedback.arriving"].exists)
+        XCTAssertFalse(request.exists, "Complete feedback offers no second request")
+    }
+
+    func testReflectionFeedbackAbsentWithoutConsent() {
+        let steps = ProfileSocialSteps(app: app, robot: robot)
+        robot.waitForShell()
+        robot.openBookFromCatalog()
+        robot.startReading()
+        let saved = saveReflectionFromChapterEnd(steps)
+
+        // The saved row the control would sit under exists; the control does not.
+        let request = app.descendants(matching: .any)["reflection.feedback.request"]
+        XCTAssertTrue(saved.exists)
+        XCTAssertFalse(request.exists, "Without consent no feedback control may be drawn")
+        XCTAssertFalse(steps.labelled("Get AI feedback on this reflection").exists)
+
+        // The server's read-back in a new sheet: still no control.
+        robot.tap(app.navigationBars["Apply this chapter"].buttons["Done"], "Done on the chapter sheet")
+        robot.waitUntil("the chapter sheet to close") { !self.app.navigationBars["Apply this chapter"].exists }
+        robot.tap(app.buttons["Write a reflection on this chapter"], "the chapter-end Reflect action again")
+        robot.waitUntil("the chapter sheet again", timeout: 30) { self.app.navigationBars["Apply this chapter"].exists }
+        steps.reveal(saved, "the saved reflection")
+        robot.waitUntil("the saved reflection read back from the server", timeout: 30) { saved.exists }
+        XCTAssertFalse(request.exists, "Without consent the read-back row carries no feedback control")
+        XCTAssertFalse(app.descendants(matching: .any)["reflection.feedback.complete"].exists)
+    }
+
+    /// From an open reader: the chapter-end Reflect action, then the example's
+    /// first reflection typed and saved. Returns the row once it reads Saved.
+    @discardableResult
+    private func saveReflectionFromChapterEnd(_ steps: ProfileSocialSteps) -> XCUIElement {
+        let reflect = app.buttons["Write a reflection on this chapter"]
+        robot.readForward(until: "the chapter-end Reflect action") { reflect.exists }
+        robot.tap(reflect, "the chapter-end Reflect action")
+        robot.waitUntil("the chapter sheet", timeout: 30) { self.app.navigationBars["Apply this chapter"].exists }
+
+        let write = steps.labelled("Write a reflection")
+        steps.reveal(write, "the example's Write a reflection button")
+        robot.tap(write, "Write a reflection")
+        let editor = app.textViews["Your reflection"]
+        robot.tap(editor, "the reflection editor")
+        editor.typeText(Self.reflectionText)
+        let save = steps.labelled("Save reflection")
+        steps.reveal(save, "Save reflection")
+        robot.tap(save, "Save reflection")
+
+        let saved = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "Saved", Self.reflectionText))
+            .firstMatch
+        robot.waitUntil("the reflection to read Saved", timeout: 30) { saved.exists }
+        return saved
+    }
+}
+
 // MARK: - Steps
 
 @MainActor

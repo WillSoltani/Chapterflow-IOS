@@ -297,6 +297,25 @@ nonisolated enum CFStubJourneyFixtures {
     static func reflectionsAfterSave(chapter: Int) -> String {
         #"{"reflections":["# + storedReflection(chapter: chapter) + "]}"
     }
+
+    /// `POST /book/me/reflections/b-atomic-habits/1/feedback` (W5-REFLECT-CAPTURE,
+    /// V2-14): `200 text/event-stream`, framed by the deployed route's own writer
+    /// (`ef6f6a7ee` `me/reflections/[bookId]/[chapterNumber]/feedback/route.ts`):
+    /// one `data: {"type":"token","text":…}` per chunk (`:165`), then
+    /// `data: {"type":"done","fullText":…,"cached":false}` (`:171`), each ending
+    /// `\n\n`, keys in `JSON.stringify` order, headers `:230-236`. One chunk, as
+    /// a buffering proxy delivers it. `nil` for any other request; the stub reads
+    /// no body, so it answers for the one reflection the journey saved.
+    static func reflectionFeedbackStream(for path: String, method: String) -> String? {
+        guard method == "POST", path == "/book/me/reflections/b-atomic-habits/1/feedback" else { return nil }
+        return reflectionFeedbackTokens.map { #"data: {"type":"token","text":"\#($0)"}"# + "\n\n" }.joined()
+            + #"data: {"type":"done","fullText":"\#(reflectionFeedbackText)","cached":false}"# + "\n\n"
+    }
+
+    /// The feedback the journey reads back, in the route's chunks; `done`'s
+    /// `fullText` is their concatenation (`route.ts:162`).
+    static let reflectionFeedbackTokens = ["Coffee is a cue ", "you already keep, ", "so one page rides ", "on it every morning."]
+    static var reflectionFeedbackText: String { reflectionFeedbackTokens.joined() }
 }
 
 // MARK: - W2-SURFACES engagement bodies

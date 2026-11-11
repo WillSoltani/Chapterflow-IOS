@@ -1029,6 +1029,76 @@
         }
       }
     },
+    "AI feedback" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback"
+          }
+        }
+      }
+    },
+    "AI feedback incomplete" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback incomplete"
+          }
+        }
+      }
+    },
+    "AI feedback incomplete. %@ %@. %@. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback incomplete. %1$@ %2$@. %3$@. %4$@"
+          }
+        }
+      }
+    },
+    "AI feedback is arriving…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback is arriving…"
+          }
+        }
+      }
+    },
+    "AI feedback unavailable. %@. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback unavailable. %1$@. %2$@"
+          }
+        }
+      }
+    },
+    "AI feedback, still arriving: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback, still arriving: %@"
+          }
+        }
+      }
+    },
+    "AI feedback: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback: %@"
+          }
+        }
+      }
+    },
     "AI processing consent withdrawn. Ask the Book will ask again before your next question." : {
       "localizations" : {
         "en" : {
@@ -1754,6 +1824,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ask anything about this book"
+          }
+        }
+      }
+    },
+    "Ask for AI feedback again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask for AI feedback again"
           }
         }
       }
@@ -5543,6 +5623,26 @@
         }
       }
     },
+    "Get AI feedback" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get AI feedback"
+          }
+        }
+      }
+    },
+    "Get AI feedback on this reflection" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get AI feedback on this reflection"
+          }
+        }
+      }
+    },
     "Get Started" : {
       "localizations" : {
         "en" : {
@@ -7711,6 +7811,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "On this device only"
+          }
+        }
+      }
+    },
+    "Only part of the feedback arrived." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only part of the feedback arrived."
           }
         }
       }
@@ -10455,6 +10565,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Send this again for %@"
+          }
+        }
+      }
+    },
+    "Sends this reflection to ChapterFlow's AI processor." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sends this reflection to ChapterFlow's AI processor."
           }
         }
       }
