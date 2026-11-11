@@ -18,12 +18,24 @@
 	    • Other user content (notebook entries, highlights, "Ask the Book"
 	      questions, social posts) → the API.
 	    • Product interaction (funnel events, no PII) → the API analytics beacon.
+	    • Coarse location → the API derives it from the request IP address and
+	      CDN headers and stores it with reading sessions, only while Share
+	      Usage Analytics is on (linked, Analytics; NL-app-store-submission-08).
 	    • Crash / performance / other diagnostic data → Sentry, NOT linked to
 	      the account (no user ID is attached; sendDefaultPii is off; email and
 	      Bearer tokens are scrubbed before send).
 	  Everything is used only for App Functionality / Analytics and is NOT used
 	  for tracking. Sentry and Amplify ship their own privacy manifests, which
-	  Apple aggregates with this one.
+	  Apple aggregates with this one; docs/ios/SDK-PRIVACY-MANIFESTS.json
+	  records every manifest the built app ships.
+
+	  Required-reason APIs (NL-release-pipeline-04): UserDefaults (CA92.1,
+	  1C8F.1); FileTimestamp C617.1 (the download inventory reads file sizes
+	  and the data-export cleanup reads export files' modification dates, all
+	  inside the app's own container); DiskSpace E174.1 (free space is checked before a book
+	  download writes) and 85F4.1 (the "not enough storage" message shows the
+	  free space to the reader). CoreKitTests PrivacyManifestAuditTests
+	  .everyTargetDeclaresTheRequiredReasonAPIsItsSourcesUse pins them.
 	-->
 	<key>NSPrivacyTracking</key>
 	<false/>
@@ -140,6 +152,18 @@
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
 			</array>
 		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeCoarseLocation</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+			</array>
+		</dict>
 	</array>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
@@ -155,6 +179,34 @@
 			<array>
 				<string>CA92.1</string>
 				<string>1C8F.1</string>
+			</array>
+		</dict>
+		<dict>
+			<!--
+			  FileTimestamp: the download inventory reads file sizes
+			  (attributesOfItem) and the data-export cleanup reads export files'
+			  modification dates (contentModificationDateKey), all inside the
+			  app container (C617.1).
+			-->
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>C617.1</string>
+			</array>
+		</dict>
+		<dict>
+			<!--
+			  DiskSpace: volumeAvailableCapacityForImportantUsageKey checks free
+			  space before a download writes (E174.1), and the "not enough
+			  storage" message shows that free space to the reader (85F4.1).
+			-->
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>E174.1</string>
+				<string>85F4.1</string>
 			</array>
 		</dict>
 	</array>

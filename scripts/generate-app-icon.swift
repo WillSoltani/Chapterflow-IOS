@@ -1,9 +1,10 @@
 #!/usr/bin/env swift
 //
-// generate-app-icon.swift — provisional ChapterFlow app-icon generator
+// generate-app-icon.swift — ChapterFlow app-icon generator
 // (WP-DS-00 deliverable 9).
 //
-// PROVISIONAL MARK — owner-tunable final mark. Renders a flat 1024×1024 icon:
+// The ratified v1 mark (OD-24). The owner may replace it with a commissioned
+// icon before W9; until then this script regenerates it. Renders a flat 1024×1024 icon:
 // a brand-accent field with a centered white open-book glyph (two rounded-corner
 // page shapes meeting at a spine). Produces the three iOS-18 appearance slots:
 //   icon-any.png     any-appearance (accent field, white glyph)
@@ -13,11 +14,17 @@
 // Run:  swift scripts/generate-app-icon.swift
 // Writes into ChapterFlow/Assets.xcassets/AppIcon.appiconset/.
 //
-// Uses AppKit/CoreGraphics only (macOS build tooling), no external assets.
+// Every icon is written as an opaque RGB PNG (colour type 2, no alpha channel,
+// no tRNS chunk): the App Store rejects an app icon with an alpha channel
+// (ITMS-90717). The drawing context has no alpha channel, so a regenerated icon
+// cannot bring one back (scripts/tests/test_ci_binary_hygiene.py AppIconTests).
+//
+// Uses CoreGraphics and ImageIO only (macOS build tooling), no external assets.
 
-import AppKit
 import CoreGraphics
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 let side = 1024
 let outputDir = "ChapterFlow/Assets.xcassets/AppIcon.appiconset"
@@ -49,7 +56,8 @@ func renderIcon(field: CGColor, glyph: CGColor, to filename: String) {
         bitsPerComponent: 8,
         bytesPerRow: 0,
         space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        // No alpha channel: the icon is opaque by construction.
+        bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
     ) else {
         fputs("failed to create CGContext\n", stderr)
         exit(1)
@@ -82,19 +90,19 @@ func renderIcon(field: CGColor, glyph: CGColor, to filename: String) {
         fputs("failed to make image\n", stderr)
         exit(1)
     }
-    let rep = NSBitmapImageRep(cgImage: image)
-    guard let data = rep.representation(using: .png, properties: [:]) else {
-        fputs("failed to encode PNG\n", stderr)
-        exit(1)
-    }
     let url = URL(fileURLWithPath: "\(outputDir)/\(filename)")
-    do {
-        try data.write(to: url)
-        print("wrote \(url.path)")
-    } catch {
-        fputs("failed to write \(filename): \(error)\n", stderr)
+    guard let destination = CGImageDestinationCreateWithURL(
+        url as CFURL, UTType.png.identifier as CFString, 1, nil
+    ) else {
+        fputs("failed to create PNG destination for \(filename)\n", stderr)
         exit(1)
     }
+    CGImageDestinationAddImage(destination, image, nil)
+    guard CGImageDestinationFinalize(destination) else {
+        fputs("failed to write \(filename)\n", stderr)
+        exit(1)
+    }
+    print("wrote \(url.path)")
 }
 
 renderIcon(field: accent, glyph: white, to: "icon-any.png")

@@ -89,13 +89,26 @@ struct PrivacyManifestAuditTests {
                 "NSPrivacyCollectedDataTypeProductInteraction",
                 "NSPrivacyCollectedDataTypeCrashData",
                 "NSPrivacyCollectedDataTypePerformanceData",
-                "NSPrivacyCollectedDataTypeOtherDiagnosticData"
+                "NSPrivacyCollectedDataTypeOtherDiagnosticData",
+                // NL-app-store-submission-08: IP-derived coarse location stored
+                // with reading sessions while analytics is on.
+                "NSPrivacyCollectedDataTypeCoarseLocation"
             ]
             #expect(ids == expected)
             // Nothing is flagged as used for tracking.
             for type in types {
                 #expect((type["NSPrivacyCollectedDataTypeTracking"] as? Bool) == false)
             }
+            // Coarse location is stored with the account's reading sessions
+            // (linked) and only for analytics (W2-BE-WEB-LEGAL report).
+            let coarse = types.first {
+                $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypeCoarseLocation"
+            }
+            #expect((coarse?["NSPrivacyCollectedDataTypeLinked"] as? Bool) == true)
+            #expect(
+                (coarse?["NSPrivacyCollectedDataTypePurposes"] as? [String])
+                    == ["NSPrivacyCollectedDataTypePurposeAnalytics"]
+            )
         }
     }
 
@@ -131,6 +144,117 @@ struct PrivacyManifestAuditTests {
                 !source.contains("for crash correlation, Sentry"),
                 "the header still says the user id goes to Sentry"
             )
+        }
+    }
+
+    // MARK: - Required-reason APIs (NL-release-pipeline-04)
+
+    /// The required-reason API families Apple lists, as the source patterns that
+    /// reach them. A manifest must declare a category whenever code compiled
+    /// into its target matches one of these.
+    static let requiredReasonFamilies: [(category: String, patterns: [String])] = [
+        ("NSPrivacyAccessedAPICategoryFileTimestamp", [
+            #"\.(creationDate|modificationDate|fileModificationDate)\b"#,
+            #"\b(creationDate|contentModificationDate|contentAccessDate|attributeModificationDate|addedToDirectoryDate)Key\b"#,
+            #"\battributesOfItem\("#,
+            #"(?<![A-Za-z0-9_.])(getattrlist|getattrlistbulk|fgetattrlist|getattrlistat|stat|fstat|fstatat|lstat)\("#
+        ]),
+        ("NSPrivacyAccessedAPICategorySystemBootTime", [
+            #"\bsystemUptime\b"#, #"\bmach_absolute_time\("#, #"\bKERN_BOOTTIME\b"#
+        ]),
+        ("NSPrivacyAccessedAPICategoryDiskSpace", [
+            #"\bvolume(Available|Total)Capacity"#, #"\.system(Free)?Size\b"#, #"(?<![A-Za-z0-9_.])f?statv?fs\("#
+        ]),
+        ("NSPrivacyAccessedAPICategoryActiveKeyboards", [#"\bactiveInputModes\b"#]),
+        ("NSPrivacyAccessedAPICategoryUserDefaults", [
+            #"\bUserDefaults\b"#, #"@AppStorage\b"#, #"\bNSUserDefaults\b"#
+        ])
+    ]
+
+    /// A source root of a shipping target: a directory walked recursively, or
+    /// (SharedExtensionKit, whose `Package.swift` uses `path: "."`) only its
+    /// top-level `*.swift`.
+    struct SourceRoot: Sendable, CustomStringConvertible {
+        let path: String
+        let recursive: Bool
+        var description: String { recursive ? "\(path)/**" : "\(path)/*.swift" }
+    }
+
+    /// Each shipping target's manifest and the source roots compiled into it.
+    /// The app's roots are expanded to every `Packages/*/Sources` at run time.
+    static func shippingTargets(root: URL) throws -> [(manifest: String, roots: [SourceRoot])] {
+        let packages = try FileManager.default
+            .contentsOfDirectory(atPath: root.appendingPathComponent("Packages").path)
+            .sorted()
+            .filter {
+                FileManager.default.fileExists(atPath: root.appendingPathComponent("Packages/\($0)/Sources").path)
+            }
+            .map { SourceRoot(path: "Packages/\($0)/Sources", recursive: true) }
+        try #require(!packages.isEmpty, "no Packages/*/Sources found: the scan would certify nothing")
+        let extensionKit = SourceRoot(path: "SharedExtensionKit", recursive: false)
+        return [
+            ("ChapterFlow/PrivacyInfo.xcprivacy", [SourceRoot(path: "ChapterFlow", recursive: true)] + packages),
+            ("ShareExtension/PrivacyInfo.xcprivacy",
+             [SourceRoot(path: "ShareExtension", recursive: true), extensionKit]),
+            ("ActionExtension/PrivacyInfo.xcprivacy",
+             [SourceRoot(path: "ActionExtension", recursive: true), extensionKit]),
+            ("ChapterflowWidgets/PrivacyInfo.xcprivacy", [SourceRoot(path: "ChapterflowWidgets", recursive: true)]),
+            ("NotificationService/PrivacyInfo.xcprivacy", [SourceRoot(path: "NotificationService", recursive: true)]),
+            ("NotificationContent/PrivacyInfo.xcprivacy", [SourceRoot(path: "NotificationContent", recursive: true)])
+        ]
+    }
+
+    /// The Swift sources under `sourceRoot`, excluding test targets and build
+    /// products. Never empty: a root that yields nothing would certify nothing.
+    static func swiftSources(of sourceRoot: SourceRoot, in root: URL) throws -> [(path: String, source: String)] {
+        let base = root.appendingPathComponent(sourceRoot.path)
+        let urls: [URL]
+        if sourceRoot.recursive {
+            let walker = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil)
+            urls = (walker?.allObjects as? [URL]) ?? []
+        } else {
+            urls = try FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)
+        }
+        let files = try urls
+            .filter { $0.pathExtension == "swift" && $0.lastPathComponent != "Package.swift" }
+            .filter { !$0.path.contains("/Tests/") && !$0.path.contains("/.build/") }
+            .map { url in
+                (path: String(url.path.dropFirst(root.path.count + 1)),
+                 source: try String(contentsOf: url, encoding: .utf8))
+            }
+        try #require(!files.isEmpty, "\(sourceRoot) yields no Swift source: the scan would certify nothing")
+        return files
+    }
+
+    @Test("every shipping target declares each required-reason API its sources use")
+    func everyTargetDeclaresTheRequiredReasonAPIsItsSourcesUse() throws {
+        try withKnownIssueIfNoRepo {
+            let root = try #require(Self.repoRoot())
+            let regexes = try Self.requiredReasonFamilies.map { family in
+                (family.category, try family.patterns.map { try NSRegularExpression(pattern: $0) })
+            }
+            for target in try Self.shippingTargets(root: root) {
+                let manifest = try load(target.manifest)
+                let apis = try #require(manifest["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+                var declared: [String: [String]] = [:]
+                for api in apis {
+                    if let category = api["NSPrivacyAccessedAPIType"] as? String {
+                        declared[category] = api["NSPrivacyAccessedAPITypeReasons"] as? [String] ?? []
+                    }
+                }
+                let sources = try target.roots.flatMap { try Self.swiftSources(of: $0, in: root) }
+                for (category, patterns) in regexes {
+                    let users = sources.filter { file in
+                        let range = NSRange(file.source.startIndex..., in: file.source)
+                        return patterns.contains { $0.firstMatch(in: file.source, range: range) != nil }
+                    }.map(\.path)
+                    guard !users.isEmpty else { continue }
+                    #expect(
+                        !(declared[category] ?? []).isEmpty,
+                        "\(target.manifest) does not declare \(category) with a reason, but \(users.sorted()) use it"
+                    )
+                }
+            }
         }
     }
 
