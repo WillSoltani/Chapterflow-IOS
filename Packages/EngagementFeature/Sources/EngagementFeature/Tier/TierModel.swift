@@ -115,16 +115,6 @@ public final class TierModel {
         return state.isTopTier
     }
 
-    /// The server's loops percentage as a 0–1 fraction, or `nil` when unsent.
-    public var loopsFraction: Double? { nextTier?.loopsPercent.map(Self.fraction) }
-
-    /// The server's categories percentage as a 0–1 fraction, or `nil` when unsent.
-    public var categoriesFraction: Double? { nextTier?.categoriesPercent.map(Self.fraction) }
-
-    private static func fraction(_ percent: Int) -> Double {
-        min(1, max(0, Double(percent) / 100))
-    }
-
     // MARK: - Private load
 
     private func performFetch(forceRefresh: Bool) async {

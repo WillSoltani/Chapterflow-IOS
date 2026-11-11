@@ -67,17 +67,17 @@ private func makeOfflineRepo() -> EngagementRepository {
 @Suite("EngagementRepository — badges")
 struct EngagementRepositoryBadgeTests {
 
-    @Test("fetchBadges returns list from server")
+    @Test("readBadges returns list from server")
     func fetchBadgesSuccess() async throws {
         let badges: [BadgeItem] = [.fixture(), .fixture(id: "badge-2", isEarned: false, earnedAt: nil)]
         let repo = makeBadgesRepo(badges)
 
-        let result = try await repo.fetchBadges()
+        let result = try await repo.readBadges().value
         #expect(result.count == 2)
         #expect(result[0].badgeId == "badge-1")
     }
 
-    @Test("fetchBadges caches within TTL")
+    @Test("readBadges caches within TTL")
     func fetchBadgesCachesResult() async throws {
         let callCount = Box(0)
         let client = StubBadgesClient { endpoint in
@@ -87,12 +87,12 @@ struct EngagementRepositoryBadgeTests {
         }
         let repo = EngagementRepository(apiClient: client, modelContainer: nil)
 
-        _ = try await repo.fetchBadges()
-        _ = try await repo.fetchBadges()
+        _ = try await repo.readBadges().value
+        _ = try await repo.readBadges().value
         #expect(callCount.value == 1, "Second call should use in-memory cache")
     }
 
-    @Test("fetchBadges forceRefresh bypasses cache")
+    @Test("readBadges forceRefresh bypasses cache")
     func fetchBadgesForceRefresh() async throws {
         let callCount = Box(0)
         let client = StubBadgesClient { endpoint in
@@ -102,40 +102,36 @@ struct EngagementRepositoryBadgeTests {
         }
         let repo = EngagementRepository(apiClient: client, modelContainer: nil)
 
-        _ = try await repo.fetchBadges()
-        _ = try await repo.fetchBadges(forceRefresh: true)
+        _ = try await repo.readBadges().value
+        _ = try await repo.readBadges(forceRefresh: true).value
         #expect(callCount.value == 2)
     }
 
-    @Test("currentBadges is nil before first fetch")
-    func currentBadgesNilBeforeFetch() async {
-        let repo = makeBadgesRepo([])
-        let current = await repo.currentBadges
-        #expect(current == nil)
-    }
-
-    @Test("currentBadges reflects last-fetched value")
-    func currentBadgesAfterFetch() async throws {
-        let repo = makeBadgesRepo([.fixture()])
-        _ = try await repo.fetchBadges()
-        let current = await repo.currentBadges
-        #expect(current?.count == 1)
-    }
+    // V2-22: `currentBadges` had no production caller and was removed, with
+    // its two tests that pinned only it. The cache it read is pinned by the
+    // TTL and forceRefresh tests above and by the invalidation test below.
 
     @Test("invalidateAll clears badge cache")
     func invalidateAllClearsBadges() async throws {
-        let repo = makeBadgesRepo([.fixture()])
-        _ = try await repo.fetchBadges()
+        let callCount = Box(0)
+        let client = StubBadgesClient { endpoint in
+            guard endpoint.path == "/book/me/badges" else { throw AppError.notFound }
+            callCount.value += 1
+            return try JSONCoding.encoder.encode(BadgesResponse(badges: [.fixture()]))
+        }
+        let repo = EngagementRepository(apiClient: client, modelContainer: nil)
+        _ = try await repo.readBadges().value
         await repo.invalidateAll()
-        let current = await repo.currentBadges
-        #expect(current == nil)
+        // The cached badges are gone: the next read asks the server again.
+        _ = try await repo.readBadges().value
+        #expect(callCount.value == 2, "invalidateAll must drop the cached badges")
     }
 
     @Test("offline with no cache propagates error")
     func offlineNoCacheThrows() async {
         let repo = makeOfflineRepo()
         do {
-            _ = try await repo.fetchBadges()
+            _ = try await repo.readBadges().value
             Issue.record("Expected AppError.offline")
         } catch AppError.offline {
             // expected
@@ -446,7 +442,7 @@ struct BadgeNamingTests {
             return deployedAwardsBody
         }
         let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        let badges = try await repo.fetchBadges()
+        let badges = try await repo.readBadges().value
         let known = try #require(badges.first { $0.badgeId == "first-chapter" })
         #expect(known.name == "First Chapter")
         #expect(known.category == "Getting Started")
@@ -463,11 +459,13 @@ struct BadgeNamingTests {
         #expect(model.displayedBadges.map(\.name).sorted() == ["Journey badge", "First Chapter"].sorted())
     }
 
-    @Test("a journey or event definition names its own badge")
+    // V2-07: the `definitionNames` parameter had no production caller and was
+    // removed; a badge is named by the catalog, then by the name its body carried.
+    @Test("a journey or event badge is named by the name its body carried")
     func definitionNamesItsBadge() {
-        let award = BadgeItem(badgeId: "journey-habits", name: BadgeItem.genericName, description: "",
+        let award = BadgeItem(badgeId: "journey-habits", name: "Habit Builder", description: "",
                               category: "achievement", isEarned: true, earnedAt: nil, icon: nil)
-        #expect(BadgeCatalog.named(award, definitionNames: ["journey-habits": "Habit Builder"]).name == "Habit Builder")
+        #expect(BadgeCatalog.named(award).name == "Habit Builder")
         // A cached row written by an older build that named the badge by its id is renamed.
         let legacy = BadgeItem(badgeId: "mystery", name: "mystery", description: "",
                                category: "achievement", isEarned: true, earnedAt: nil, icon: nil)
@@ -505,8 +503,7 @@ struct BadgeNamingTests {
         // A name the app was given still wins over the class label, and the
         // catalog still wins over everything.
         #expect(BadgeCatalog.named(award("journey-habit-builder", name: "Habit Builder")).name == "Habit Builder")
-        #expect(BadgeCatalog.named(award("event-z"), definitionNames: ["event-z": "Spring Clarity"]).name
-            == "Spring Clarity")
+        #expect(BadgeCatalog.named(award("event-z", name: "Spring Clarity")).name == "Spring Clarity")
         #expect(BadgeCatalog.named(award("first-chapter")).name == "First Chapter")
         for badge in [journey, event, other] {
             #expect(badge.name != badge.badgeId)
@@ -517,7 +514,7 @@ struct BadgeNamingTests {
     func badgesBodyWithoutAwardsIsFailureNotEmpty() async {
         let client = StubBadgesClient { _ in Data(#"{"ok":true}"#.utf8) }
         let repo = EngagementRepository(apiClient: client, modelContainer: nil)
-        await #expect(throws: AppError.self) { _ = try await repo.fetchBadges() }
+        await #expect(throws: AppError.self) { _ = try await repo.readBadges().value }
         let model = BadgesModel(repository: repo)
         model.load()
         await waitUntil { if case .loading = model.loadState { return false } else { return true } }

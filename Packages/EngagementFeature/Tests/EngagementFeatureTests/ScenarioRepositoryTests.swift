@@ -426,7 +426,8 @@ struct ScenariosModelTests {
             bookId: "book-1",
             chapterNumber: 1
         )
-        model.title = String(repeating: "a", count: ScenariosModel.titleLimit + 1)
+        // V2-22: the dead `ScenariosModel.titleLimit` is gone; the model checks `ScenarioBounds`.
+        model.title = String(repeating: "a", count: ScenarioBounds.title.upperBound + 1)
         #expect(model.isTitleOverLimit)
         #expect(model.hasAnyOverLimit)
     }
@@ -438,7 +439,7 @@ struct ScenariosModelTests {
             bookId: "book-1",
             chapterNumber: 1
         )
-        model.scenario = String(repeating: "a", count: ScenariosModel.fieldLimit + 1)
+        model.scenario = String(repeating: "a", count: ScenarioBounds.scenario.upperBound + 1)
         #expect(model.isScenarioOverLimit)
     }
 

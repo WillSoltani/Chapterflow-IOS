@@ -71,7 +71,7 @@ struct ShopPurchaseHTTPTests {
         } catch let error as AppError {
             let outcome = ShopPurchaseOutcome.classify(error)
             #expect(outcome == .purchasedDetailsUnavailable)
-            #expect(outcome.isPurchased)
+            #expect(isConfirmedPurchase(outcome))
             #expect(outcome.title.key == "Purchased")
         } catch {
             Issue.record("unexpected error \(error)")
@@ -88,7 +88,7 @@ struct ShopPurchaseHTTPTests {
         } catch let error as AppError {
             let outcome = ShopPurchaseOutcome.classify(error)
             #expect(outcome == .notConfirmed)
-            #expect(!outcome.isPurchased)
+            #expect(!isConfirmedPurchase(outcome))
             #expect(outcome.title.key == "Purchase Not Confirmed")
         } catch {
             Issue.record("unexpected error \(error)")
@@ -108,7 +108,7 @@ struct ShopPurchaseHTTPTests {
     func otherErrorsAreHonest() {
         #expect(ShopPurchaseOutcome.classify(.server(code: "server_error", message: "x", requestId: nil)) == .failed(message: "x"))
         #expect(ShopPurchaseOutcome.classify(.offline) == .notConfirmed)
-        #expect(ShopPurchaseOutcome.classify(.rateLimited(retryAfter: nil)).isPurchased == false)
+        #expect(isConfirmedPurchase(ShopPurchaseOutcome.classify(.rateLimited(retryAfter: nil))) == false)
         #expect(!ShopPurchaseOutcome.notConfirmed.message.lowercased().contains("purchased."))
     }
 }
@@ -172,4 +172,13 @@ private struct StaticShopToken: TokenProviding {
     func refresh() async throws { throw AppError.unauthenticated }
     func stepUp() async throws { throw AppError.unauthenticated }
     func reportSessionError(_ error: AppError) async {}
+}
+
+/// The two outcomes the server answered 2xx to. Replaces the production
+/// `ShopPurchaseOutcome.isPurchased`, which nothing in the app called (V2-22).
+private func isConfirmedPurchase(_ outcome: ShopPurchaseOutcome) -> Bool {
+    switch outcome {
+    case .purchased, .purchasedDetailsUnavailable: return true
+    default: return false
+    }
 }

@@ -264,10 +264,6 @@ public actor EngagementRepository {
 
     // MARK: - Public: Badges
 
-    public func fetchBadges(forceRefresh: Bool = false) async throws -> [BadgeItem] {
-        try await readBadges(forceRefresh: forceRefresh).value
-    }
-
     /// The earned badges, named from ``BadgeCatalog`` (never by raw id), with
     /// when the server answered and whether they came from cache.
     public func readBadges(forceRefresh: Bool = false) async throws -> EngagementRead<[BadgeItem]> {
@@ -279,10 +275,6 @@ public actor EngagementRepository {
     // MARK: - Public: Insight Points
 
     /// The balance, ledger and rewards (`GET /book/me/flow-points`).
-    public func fetchFlowPoints(forceRefresh: Bool = false) async throws -> FlowPointsResponse {
-        try await readFlowPoints(forceRefresh: forceRefresh).value
-    }
-
     public func readFlowPoints(forceRefresh: Bool = false) async throws -> EngagementRead<FlowPointsResponse> {
         try await read(CacheKey.flowPoints, ttl: flowPointsTTL, forceRefresh: forceRefresh) {
             try await self.apiClient.send(Endpoints.getFlowPoints())
@@ -292,10 +284,6 @@ public actor EngagementRepository {
     // MARK: - Public: Shop
 
     /// The cosmetics catalogue (`GET /book/me/shop`).
-    public func fetchShop(forceRefresh: Bool = false) async throws -> ShopResponse {
-        try await readShop(forceRefresh: forceRefresh).value
-    }
-
     public func readShop(forceRefresh: Bool = false) async throws -> EngagementRead<ShopResponse> {
         try await read(CacheKey.shop, ttl: shopTTL, forceRefresh: forceRefresh) {
             try await self.apiClient.send(Endpoints.getShop())
@@ -307,10 +295,6 @@ public actor EngagementRepository {
     /// The user's tier progress (`GET /book/me/tier`). The body carries no
     /// promotion flag: ``TierModel`` derives a promotion by comparing against
     /// this account's last celebrated tier.
-    public func fetchTier(forceRefresh: Bool = false) async throws -> TierState {
-        try await readTier(forceRefresh: forceRefresh).value
-    }
-
     public func readTier(forceRefresh: Bool = false) async throws -> EngagementRead<TierState> {
         try await read(CacheKey.tier, ttl: tierTTL, forceRefresh: forceRefresh) { () async throws -> TierResponse in
             try await self.apiClient.send(Endpoints.postTier())
@@ -331,15 +315,6 @@ public actor EngagementRepository {
         return try await apiClient.send(Endpoints.purchaseShopItem(itemId: itemId))
     }
 
-    /// Claims a reward with `POST /book/me/flow-points/redeem {rewardId}`.
-    /// iOS offers no reward today (``FlowPointsModel/rewardsOffered``, Q1); the
-    /// wire is kept correct so enabling it is a one-line change.
-    public func redeemReward(rewardId: String) async throws -> RedeemFlowPointsResponse {
-        let response: RedeemFlowPointsResponse = try await apiClient.send(Endpoints.redeemFlowPoints(rewardId: rewardId))
-        invalidateSpend()
-        return response
-    }
-
     private func invalidateSpend() {
         memory[CacheKey.flowPoints] = nil
         memory[CacheKey.shop] = nil
@@ -350,9 +325,6 @@ public actor EngagementRepository {
     public var currentDashboard: Dashboard? { memDashboard?.value }
     public var currentStreak: StreakState? { (memory[CacheKey.streak] as? MemEntry<StreakResponse>)?.value.streak }
     public var currentProgress: [ProgressOverviewItem]? { memProgress?.value }
-    public var currentBadges: [BadgeItem]? {
-        (memory[CacheKey.badges] as? MemEntry<BadgesResponse>)?.value.badges.map { BadgeCatalog.named($0) }
-    }
 
     public var flowPointsBalance: Int? { memDashboard?.value.flowPoints }
     public var tier: String? { memDashboard?.value.tier }

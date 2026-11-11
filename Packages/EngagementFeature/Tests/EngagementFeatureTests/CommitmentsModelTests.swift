@@ -24,12 +24,15 @@ struct CommitmentsModelTests {
         #expect(model.activeCommitments[0].id == "test-001")
     }
 
-    @Test("doneCommitments filters to only done status")
+    // V2-07: `doneCommitments` had no production caller and was removed; the
+    // screen lists every non-active commitment through `pastCommitments`.
+    @Test("pastCommitments holds the done commitment and not the active one")
     func doneCommitmentsFiltered() {
         let model = CommitmentsModel(repository: CommitmentRepository.previewEmpty)
         model.loadState = .loaded([.testActive, .testDone])
-        #expect(model.doneCommitments.count == 1)
-        #expect(model.doneCommitments[0].id == "test-002")
+        #expect(model.pastCommitments.count == 1)
+        #expect(model.pastCommitments[0].id == "test-002")
+        #expect(model.pastCommitments[0].status == .done)
     }
 
     @Test("overdueCommitments returns active commitments past follow-up date")
@@ -86,8 +89,14 @@ struct CommitmentsModelTests {
         let model = CommitmentsModel(repository: repo)
         model.load()
         await waitUntil { if case .loaded = model.loadState { return true } else { return false } }
-        #expect(model.commitment(id: "test-002")?.status == .done)
-        #expect(try await repo.commitment(id: "test-001", forceRefresh: true)?.id == "test-001")
+        // V2-07: `commitment(id:)` on the model and the repository had no
+        // production caller and were removed; the detail is read from the list.
+        guard case .loaded(let loaded) = model.loadState else {
+            Issue.record("the list did not load")
+            return
+        }
+        #expect(loaded.first { $0.id == "test-002" }?.status == .done)
+        #expect(try await repo.fetchCommitments(forceRefresh: true).value.first { $0.id == "test-001" }?.id == "test-001")
         #expect(client.requests.allSatisfy { $0 == "GET /book/me/commitments" })
         #expect(client.requests.count == 2)
     }

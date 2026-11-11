@@ -7,14 +7,24 @@ import CoreKit
 
 /// The Insight Points screen.
 ///
-/// Shows the server's balance ("—" until it answers), the transaction ledger,
-/// and the cosmetics shop. A purchase is shown only once the server confirms
-/// it. There is no equip, ownership, gift or referral surface: the server has
-/// none of them for iOS (OD-11).
+/// Shows the server's balance ("—" until it answers) and the transaction
+/// ledger. The cosmetics shop is drawn only when the served flags explicitly
+/// enable `shop` (V2-16, OD-35 under OD-19): iOS has no equip route and nothing
+/// that applies a theme or frame, so by default it sells nothing. A purchase is
+/// shown only once the server confirms it. There is no equip, ownership, gift
+/// or referral surface: the server has none of them for iOS (OD-11).
 public struct FlowPointsView: View {
 
     private let model: FlowPointsModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.featureFlags) private var featureFlags
+
+    /// Whether the cosmetics shop is offered: only on an explicit served
+    /// `true`. Absent, `nil` (no config held) or `false` hide it; `false` also
+    /// removes the whole Insight Points route (`RemoteKillSwitches`).
+    static func offersCosmeticsShop(_ flags: FeatureFlags) -> Bool {
+        flags.served?[FeatureFlags.Flag.shop.rawValue] == true
+    }
 
     public init(model: FlowPointsModel) {
         self.model = model
@@ -72,21 +82,30 @@ public struct FlowPointsView: View {
         ScrollView {
             VStack(spacing: .cfSpacing20) {
                 EngagementFreshnessNote(
-                    freshness: model.selectedTab == .shop ? model.shopFreshness : model.freshness,
+                    freshness: showsShop ? model.shopFreshness : model.freshness,
                     refreshFailed: model.refreshFailure != nil
                 )
                 balanceHero
-                tabPicker
-                switch model.selectedTab {
-                case .ledger:
+                if Self.offersCosmeticsShop(featureFlags) {
+                    tabPicker
+                    switch model.selectedTab {
+                    case .ledger:
+                        ledgerSection
+                    case .shop:
+                        shopSection
+                    }
+                } else {
                     ledgerSection
-                case .shop:
-                    shopSection
                 }
             }
             .padding(.cfSpacing16)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.selectedTab)
         }
+    }
+
+    /// The shop tab is on screen: offered and selected.
+    private var showsShop: Bool {
+        Self.offersCosmeticsShop(featureFlags) && model.selectedTab == .shop
     }
 
     // MARK: - Balance hero
@@ -403,8 +422,10 @@ private struct ShopSkeletonView: View {
     }
 }
 
-#Preview("Flow Points — shop tab") {
+#Preview("Flow Points — shop tab (shop switch on)") {
     NavigationStack {
         FlowPointsView(model: .previewShop)
     }
+    // The cosmetics shop is drawn only on an explicit served `true` (V2-16).
+    .environment(\.featureFlags, FeatureFlags(served: [FeatureFlags.Flag.shop.rawValue: true]))
 }

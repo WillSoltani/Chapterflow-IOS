@@ -14,7 +14,7 @@ private let log = Logger(subsystem: "com.chapterflow.engagement", category: "com
 ///
 /// Endpoints:
 /// - `GET  /book/me/commitments` — the only read. A single commitment's detail
-///   is derived from this list (``commitment(id:)``): the server has no item GET.
+///   is derived from this list: the server has no item GET.
 /// - `POST /book/me/commitments` — `{bookId, chapterNumber, ifThenPlan, followUpDays}`
 ///   with an `Idempotency-Key` per create attempt.
 /// - `PATCH /book/me/commitments/{id}` — `{action:"complete", …}` or `{action:"skip"}`.
@@ -64,11 +64,6 @@ public actor CommitmentRepository {
             }
             throw AppError.offline
         }
-    }
-
-    /// One commitment's detail, derived from the list (never `GET …/{id}`).
-    public func commitment(id: String, forceRefresh: Bool = false) async throws -> Commitment? {
-        try await fetchCommitments(forceRefresh: forceRefresh).value.first { $0.id == id }
     }
 
     // MARK: - Create

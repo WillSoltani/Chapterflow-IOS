@@ -31,7 +31,6 @@
 /// - ``EngagementRepository.readFlowPoints(forceRefresh:)`` — balance + ledger + rewards, with freshness
 /// - ``EngagementRepository.readShop(forceRefresh:)`` — the cosmetics catalogue, with freshness
 /// - ``EngagementRepository.purchaseShopItem(itemId:)`` — `POST /book/me/shop {itemId}`
-/// - ``EngagementRepository.redeemReward(rewardId:)`` — `POST /book/me/flow-points/redeem {rewardId}`
 ///
 /// Public API added in P5.5 (reworked W2-SURFACES):
 /// - ``TierView`` — current tier, the server's per-metric progress, the server's ladder
