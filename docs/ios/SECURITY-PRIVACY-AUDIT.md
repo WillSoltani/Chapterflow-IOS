@@ -62,13 +62,22 @@ touch UserDefaults only.
 - **Not used** (source scan): system-boot-time APIs and active-keyboard APIs.
 
 **Pinned.** `PrivacyManifestAuditTests.everyTargetDeclaresTheRequiredReasonAPIsItsSourcesUse`
-(CoreKit package suite) scans the sources compiled into each of the six targets
-(the app: `ChapterFlow/**` and every `Packages/*/Sources`; Share and Action:
-their own directory plus SharedExtensionKit's top-level sources; Widgets and the
-two notification extensions: their own directory) for the FileTimestamp,
-SystemBootTime, DiskSpace, ActiveKeyboards and UserDefaults API families, and
-fails when a target uses a category its manifest does not declare. It refuses a
-root that yields no source. The scan is a source-pattern match, not a binary
+(CoreKit package suite) scans the source roots of each of the six targets (the
+app: `ChapterFlow/**` and every `Packages/*/Sources`; Share and Action: their own
+directory plus SharedExtensionKit's top-level sources; Widgets: its own
+directory, `ChapterFlow/LiveActivities/**` and SharedExtensionKit's top-level
+sources; the two notification extensions: their own directory and
+`Packages/NotificationsFeature/Sources/RichNotificationCore/**`) for the
+FileTimestamp, SystemBootTime, DiskSpace, ActiveKeyboards and UserDefaults API
+families, and fails when a target uses a category its manifest does not declare.
+It refuses a root that yields no source. A root may hold files its target does
+not compile (an over-scan only demands more declarations). That these roots
+cover everything each target compiles is pinned by
+`PrivacyManifestAuditTests.scanRootsCoverEveryCompiledSource`, which reads
+`project.pbxproj` (each target's Sources phase, synchronized folders, linked
+local-package products and the local modules they import, transitively) and
+fails when a compiled source lies outside its target's roots or when a non-test
+target has no scanned manifest. The scan is a source-pattern match, not a binary
 analysis: it sees only the API spellings listed in the test.
 
 ---

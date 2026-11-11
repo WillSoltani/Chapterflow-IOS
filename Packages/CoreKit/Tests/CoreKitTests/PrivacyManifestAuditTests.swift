@@ -192,15 +192,25 @@ struct PrivacyManifestAuditTests {
             .map { SourceRoot(path: "Packages/\($0)/Sources", recursive: true) }
         try #require(!packages.isEmpty, "no Packages/*/Sources found: the scan would certify nothing")
         let extensionKit = SourceRoot(path: "SharedExtensionKit", recursive: false)
+        // The widget also compiles the Live Activity attributes and intents from
+        // the app folder; both notification extensions link RichNotificationCore.
+        // `scanRootsCoverEveryCompiledSource` pins these lists to project.pbxproj.
+        let liveActivities = SourceRoot(path: "ChapterFlow/LiveActivities", recursive: true)
+        let richNotificationCore = SourceRoot(
+            path: "Packages/NotificationsFeature/Sources/RichNotificationCore", recursive: true
+        )
         return [
             ("ChapterFlow/PrivacyInfo.xcprivacy", [SourceRoot(path: "ChapterFlow", recursive: true)] + packages),
             ("ShareExtension/PrivacyInfo.xcprivacy",
              [SourceRoot(path: "ShareExtension", recursive: true), extensionKit]),
             ("ActionExtension/PrivacyInfo.xcprivacy",
              [SourceRoot(path: "ActionExtension", recursive: true), extensionKit]),
-            ("ChapterflowWidgets/PrivacyInfo.xcprivacy", [SourceRoot(path: "ChapterflowWidgets", recursive: true)]),
-            ("NotificationService/PrivacyInfo.xcprivacy", [SourceRoot(path: "NotificationService", recursive: true)]),
-            ("NotificationContent/PrivacyInfo.xcprivacy", [SourceRoot(path: "NotificationContent", recursive: true)])
+            ("ChapterflowWidgets/PrivacyInfo.xcprivacy",
+             [SourceRoot(path: "ChapterflowWidgets", recursive: true), liveActivities, extensionKit]),
+            ("NotificationService/PrivacyInfo.xcprivacy",
+             [SourceRoot(path: "NotificationService", recursive: true), richNotificationCore]),
+            ("NotificationContent/PrivacyInfo.xcprivacy",
+             [SourceRoot(path: "NotificationContent", recursive: true), richNotificationCore])
         ]
     }
 
@@ -267,6 +277,153 @@ struct PrivacyManifestAuditTests {
             }
         } else {
             try body()
+        }
+    }
+}
+
+// MARK: - Scan-root coverage against the Xcode project
+
+/// The required-reason scan claims to read "the sources compiled into each of
+/// the six targets". That claim is only as good as `shippingTargets`, so this
+/// extension reads what `project.pbxproj` actually compiles into each shipping
+/// target (its Sources build phase, its synchronized folders, the local-package
+/// products it links and every local module those import) and fails when a
+/// compiled source lies outside that target's scan roots.
+extension PrivacyManifestAuditTests {
+
+    /// One compiled input of a target: a single file, or a directory compiled
+    /// whole (a synchronized folder, or a linked local-package module).
+    struct CompiledInput: Hashable, CustomStringConvertible {
+        let path: String
+        let isDirectory: Bool
+        var description: String { isDirectory ? "\(path)/**" : path }
+
+        func isCovered(by roots: [SourceRoot]) -> Bool {
+            roots.contains { root in
+                if isDirectory {
+                    return root.recursive && (path == root.path || path.hasPrefix(root.path + "/"))
+                }
+                if root.recursive { return path.hasPrefix(root.path + "/") }
+                return (path as NSString).deletingLastPathComponent == root.path
+            }
+        }
+    }
+
+    /// The project's objects table, read with Foundation's OpenStep plist parser.
+    static func projectObjects(root: URL) throws -> (objects: [String: [String: Any]], targets: [String: String]) {
+        let url = root.appendingPathComponent("ChapterFlow.xcodeproj/project.pbxproj")
+        let plist = try PropertyListSerialization.propertyList(from: try Data(contentsOf: url), format: nil)
+        let objects = try #require((plist as? [String: Any])?["objects"] as? [String: [String: Any]])
+        var targets: [String: String] = [:]
+        for (id, object) in objects where object["isa"] as? String == "PBXNativeTarget" {
+            if let name = object["name"] as? String { targets[name] = id }
+        }
+        return (objects, targets)
+    }
+
+    /// The repo-relative path of a `<group>`-relative file or folder reference.
+    static func resolvedPath(of id: String, in objects: [String: [String: Any]]) throws -> String {
+        var parent: [String: String] = [:]
+        for (owner, object) in objects {
+            for child in object["children"] as? [String] ?? [] { parent[child] = owner }
+        }
+        var parts: [String] = []
+        var current: String? = id
+        while let ref = current, let object = objects[ref] {
+            if let path = object["path"] as? String { parts.append(path) }
+            let tree = object["sourceTree"] as? String ?? "<group>"
+            if tree == "SOURCE_ROOT" { break }
+            try #require(tree == "<group>", "\(parts.reversed()) is relative to \(tree), not the repo")
+            current = parent[ref]
+        }
+        return parts.reversed().joined(separator: "/")
+    }
+
+    /// Everything the project compiles into `target`, including the source
+    /// directory of every local module reachable through its linked products.
+    static func compiledInputs(of target: String, root: URL) throws -> Set<CompiledInput> {
+        let (objects, targets) = try projectObjects(root: root)
+        let targetID = try #require(targets[target], "no native target named \(target) in project.pbxproj")
+        let native = try #require(objects[targetID])
+        var inputs: Set<CompiledInput> = []
+        for phase in native["buildPhases"] as? [String] ?? []
+        where objects[phase]?["isa"] as? String == "PBXSourcesBuildPhase" {
+            for file in objects[phase]?["files"] as? [String] ?? [] {
+                let ref = try #require(objects[file]?["fileRef"] as? String, "build file \(file) has no file reference")
+                inputs.insert(CompiledInput(path: try resolvedPath(of: ref, in: objects), isDirectory: false))
+            }
+        }
+        for group in native["fileSystemSynchronizedGroups"] as? [String] ?? [] {
+            inputs.insert(CompiledInput(path: try resolvedPath(of: group, in: objects), isDirectory: true))
+        }
+        var pending: [String] = []
+        for dependency in native["packageProductDependencies"] as? [String] ?? [] {
+            let product = try #require(objects[dependency]?["productName"] as? String)
+            let package = try #require(objects[dependency]?["package"] as? String, "\(product) has no package")
+            let packagePath = try #require(
+                objects[package]?["relativePath"] as? String, "\(product) is not a local package"
+            )
+            pending.append("\(packagePath)/Sources/\(product)")
+        }
+        try inputs.formUnion(localModuleClosure(from: pending, root: root))
+        return inputs
+    }
+
+    /// The source directories of `start` and of every local module they
+    /// import, transitively. A linked product that is not a directory fails.
+    static func localModuleClosure(from start: [String], root: URL) throws -> Set<CompiledInput> {
+        let packages = root.appendingPathComponent("Packages")
+        var modules: [String: String] = [:]
+        for package in try FileManager.default.contentsOfDirectory(atPath: packages.path) {
+            let sources = packages.appendingPathComponent("\(package)/Sources").path
+            for module in (try? FileManager.default.contentsOfDirectory(atPath: sources)) ?? [] {
+                modules[module] = "Packages/\(package)/Sources/\(module)"
+            }
+        }
+        // `@testable`/`@preconcurrency`, an access level and a kind (`import struct M.T`) may precede the module.
+        let importPattern = try NSRegularExpression(
+            pattern: #"^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|package|internal|fileprivate|private)\s+)?"#
+                + #"import\s+(?:(?:struct|class|enum|protocol|typealias|func|let|var)\s+)?(\w+)"#,
+            options: .anchorsMatchLines
+        )
+        var seen: Set<String> = []
+        var pending = start
+        while let directory = pending.popLast() {
+            guard seen.insert(directory).inserted else { continue }
+            let sources = try swiftSources(of: SourceRoot(path: directory, recursive: true), in: root)
+            for file in sources {
+                let range = NSRange(file.source.startIndex..., in: file.source)
+                for match in importPattern.matches(in: file.source, range: range) {
+                    guard let name = Range(match.range(at: 1), in: file.source).map({ String(file.source[$0]) }),
+                          let path = modules[name] else { continue }
+                    pending.append(path)
+                }
+            }
+        }
+        return Set(seen.map { CompiledInput(path: $0, isDirectory: true) })
+    }
+
+    @Test("the required-reason scan roots cover every source the project compiles into each shipping target")
+    func scanRootsCoverEveryCompiledSource() throws {
+        try withKnownIssueIfNoRepo {
+            let root = try #require(Self.repoRoot())
+            let scanned = try Self.shippingTargets(root: root)
+            // Exhaustive over targets too: every non-test native target ships
+            // a manifest that the scan visits, and nothing else is listed.
+            let (objects, targets) = try Self.projectObjects(root: root)
+            let shipping = Set(targets.compactMap { name, id -> String? in
+                let type = objects[id]?["productType"] as? String ?? ""
+                return type.contains("test") ? nil : name
+            })
+            let listed = Set(scanned.map { ($0.manifest as NSString).deletingLastPathComponent })
+            #expect(listed == shipping, "scanned targets \(listed.sorted()) differ from shipping targets \(shipping.sorted())")
+            for target in scanned {
+                let name = (target.manifest as NSString).deletingLastPathComponent
+                let inputs = try Self.compiledInputs(of: name, root: root)
+                try #require(!inputs.isEmpty, "\(name) compiles nothing per project.pbxproj: the check would certify nothing")
+                let missed = inputs.filter { !$0.isCovered(by: target.roots) }.map(\.description).sorted()
+                #expect(missed.isEmpty, "\(name) compiles \(missed) outside its scan roots \(target.roots)")
+            }
         }
     }
 }
