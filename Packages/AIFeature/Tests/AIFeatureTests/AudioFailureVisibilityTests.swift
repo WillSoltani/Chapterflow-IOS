@@ -271,7 +271,7 @@ private actor FlakyPlanRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        increment: ReadingSessionIncrement
+        increment: KeyedListeningIncrement
     ) async throws {
         try await base.postAudioSessionEvent(
             event: event,

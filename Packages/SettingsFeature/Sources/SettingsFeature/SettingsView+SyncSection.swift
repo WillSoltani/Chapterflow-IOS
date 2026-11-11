@@ -39,6 +39,13 @@ extension SettingsView {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(syncAccessibilityLabel(status))
+                if let held = SyncHeldWritesContent(
+                    status: status,
+                    canRetry: onRetryHeldWrites != nil,
+                    isOffline: heldWritesRetryIsOffline
+                ) {
+                    SyncHeldWritesRow(content: held, onRetry: onRetryHeldWrites)
+                }
             }
         }
     }
@@ -114,6 +121,90 @@ extension SettingsView {
     }
 }
 
+// MARK: - Held writes (CL-078)
+
+/// What the held-writes row says and offers.
+///
+/// A held count is its own row, never merged with the pending backlog, and no
+/// `sync.quarantine.*` code reaches it. Try Again acts only on rows held at the
+/// retry ceiling, so the control appears only when there are some, its label
+/// counts only those, and the rows it cannot help are named as such.
+struct SyncHeldWritesContent: Equatable {
+    /// "2 items could not be sent".
+    let title: String
+    /// Says what stays held whatever the reader does; `nil` when nothing does.
+    let detail: String?
+    /// What VoiceOver says for Try Again; `nil` when no retry is on offer.
+    let retryAccessibilityLabel: String?
+    /// `false` while a drain runs or while offline.
+    let isRetryEnabled: Bool
+
+    /// `nil` when nothing is held.
+    init?(status: SyncStatus, canRetry: Bool, isOffline: Bool) {
+        let held = status.quarantinedCount
+        guard held > 0 else { return nil }
+        let retryable = min(status.retryableQuarantinedCount, held)
+        let structural = held - retryable
+        title = Self.inflected(AttributedString(localized: "^[\(held) item](inflect: true) could not be sent"))
+        detail = structural == 0 ? nil : Self.inflected(
+            AttributedString(localized: "^[\(structural) item](inflect: true) can't be sent and will stay on this device.")
+        )
+        let offersRetry = canRetry && retryable > 0
+        retryAccessibilityLabel = offersRetry
+            ? Self.inflected(AttributedString(localized: "Try sending ^[\(retryable) item](inflect: true) again"))
+            : nil
+        isRetryEnabled = offersRetry && status.phase != .syncing && !isOffline
+    }
+
+    private static func inflected(_ text: AttributedString) -> String {
+        String(text.characters)
+    }
+}
+
+/// Holds the row's own "a retry is running" state, which `SettingsView` has no
+/// place for.
+private struct SyncHeldWritesRow: View {
+    let content: SyncHeldWritesContent
+    let onRetry: (() async -> Void)?
+
+    @State private var isRetrying = false
+
+    var body: some View {
+        HStack(spacing: .cfSpacing12) {
+            Image(systemName: "tray.full")
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .frame(width: .cfIconSmall, alignment: .center)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: .cfSpacing2) {
+                Text(content.title)
+                    .font(.cf(.subhead))
+                    .foregroundStyle(Color.cfLabel)
+                if let detail = content.detail {
+                    Text(detail)
+                        .font(.cf(.caption))
+                        .foregroundStyle(Color.cfTertiaryLabel)
+                }
+            }
+            Spacer()
+            if let label = content.retryAccessibilityLabel {
+                Button("Try Again") {
+                    guard !isRetrying else { return }
+                    isRetrying = true
+                    Task {
+                        await onRetry?()
+                        isRetrying = false
+                    }
+                }
+                .font(.cf(.subhead))
+                .buttonStyle(.borderless)
+                .disabled(!content.isRetryEnabled || isRetrying)
+                .accessibilityLabel(label)
+                .accessibilityIdentifier("settings-held-writes-retry")
+            }
+        }
+    }
+}
+
 // MARK: - Sync section preview
 
 #if DEBUG
@@ -143,6 +234,29 @@ extension SettingsView {
     status.lastError = "sync.failure.offline"
     return NavigationStack {
         Form { SettingsView(syncStatus: status).syncSection }
+    }
+}
+
+#Preview("Sync — held writes") {
+    let status = SyncStatus()
+    status.phase = .idle
+    status.quarantinedCount = 3
+    status.retryableQuarantinedCount = 2
+    return NavigationStack {
+        Form {
+            SettingsView(planState: .unknown, onRetryPlan: nil, syncStatus: status, onRetryHeldWrites: {}).syncSection
+        }
+    }
+}
+
+#Preview("Sync — held writes that cannot be sent") {
+    let status = SyncStatus()
+    status.phase = .idle
+    status.quarantinedCount = 1
+    return NavigationStack {
+        Form {
+            SettingsView(planState: .unknown, onRetryPlan: nil, syncStatus: status, onRetryHeldWrites: {}).syncSection
+        }
     }
 }
 

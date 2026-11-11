@@ -63,10 +63,6 @@ extension SyncEngine {
             switch kind {
             case .progressCursor:
                 return try await dispatchProgressCursor(snapshot)
-            case .quizSubmit:
-                // Legacy quiz payloads predate the attemptNumber contract and
-                // cannot be replayed safely. Quarantine before decoding or transport.
-                return .quarantined(.unsupportedPayloadVersion)
             case .notebookWrite:
                 return try await dispatchNotebookWrite(snapshot)
             case .highlightWrite:
@@ -75,8 +71,6 @@ extension SyncEngine {
                 return try await dispatchNotebookDelete(snapshot)
             case .reviewGrade:
                 return try await dispatchReviewGrade(snapshot)
-            case .commitment:
-                return try await dispatchCommitment(snapshot)
             case .savedToggle:
                 return try await dispatchSavedToggle(snapshot)
             case .readingSession:
@@ -305,49 +299,6 @@ extension SyncEngine {
         return .applied
     }
 
-    private func dispatchCommitment(
-        _ snapshot: SyncMutationSnapshot
-    ) async throws -> MutationDispatchOutcome {
-        let payload = try decodeStoredPayload(snapshot, as: CommitmentPayload.self)
-        if let commitmentId = payload.commitmentId {
-            // Reflection/outcome update.
-            guard let reflection = payload.reflection,
-                  let outcome = payload.outcome else {
-                return .quarantined(.missingRequiredField)
-            }
-            let endpoint = try Endpoints.updateCommitment(
-                id: commitmentId,
-                reflection: reflection,
-                outcomeRawValue: outcome
-            )
-            struct CommitmentUpdateResponse: Decodable, Sendable {
-                struct WrappedCommitment: Decodable, Sendable { let commitmentId: String? }
-                let commitment: WrappedCommitment?
-            }
-            let _: CommitmentUpdateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
-        } else {
-            // Create new commitment.
-            guard let ifStatement = payload.ifStatement,
-                  let thenStatement = payload.thenStatement,
-                  let followUpDays = payload.followUpDays else {
-                return .quarantined(.missingRequiredField)
-            }
-            let endpoint = try Endpoints.createCommitment(
-                bookId: payload.bookId,
-                chapterId: payload.chapterId,
-                ifStatement: ifStatement,
-                thenStatement: thenStatement,
-                followUpDays: followUpDays
-            )
-            struct CommitmentCreateResponse: Decodable, Sendable {
-                struct WrappedCommitment: Decodable, Sendable { let commitmentId: String? }
-                let commitment: WrappedCommitment?
-            }
-            let _: CommitmentCreateResponse = try await apiClient.send(endpoint, idempotencyKey: snapshot.mutationId)
-        }
-        return .applied
-    }
-
     private func dispatchSavedToggle(
         _ snapshot: SyncMutationSnapshot
     ) async throws -> MutationDispatchOutcome {
@@ -376,7 +327,7 @@ extension SyncEngine {
                 chapterId: payload.chapterId,
                 sessionId: payload.sessionId,
                 increment: ReadingSessionIncrement(
-                    deltaMs: deltaMs, occurredAt: payload.occurredAt
+                    deltaMs: deltaMs, occurredAt: payload.occurredAt, timezone: payload.timezone
                 )
             )
         } catch is ReadingSessionContractError {
@@ -418,7 +369,9 @@ extension SyncEngine {
                 // The producer clamped this into the deployed 1…3_600_000 range
                 // before the row was written; the body validates it again.
                 listeningSeconds: Double(deltaMs) / 1000,
-                occurredAt: payload.occurredAt
+                occurredAt: payload.occurredAt,
+                // The zone it was measured in, never the zone at replay (H6).
+                timezone: payload.timezone
             )
         } catch is ReadingSessionContractError {
             // Outside the deployed range: unrepresentable, not transient.
@@ -437,10 +390,12 @@ extension SyncEngine {
         struct SettingsResponse: Decodable, Sendable {}
         let body = ReadingSettingsBody(
             settings: .init(
-                defaultDepth: payload.defaultDepth,
-                readingTone: payload.readingTone,
-                fontScale: payload.fontScale,
-                audioSpeed: payload.audioSpeed
+                reading: .init(
+                    defaultDepth: payload.defaultDepth,
+                    readingTone: payload.readingTone,
+                    fontScale: payload.fontScale,
+                    audioSpeed: payload.audioSpeed
+                )
             )
         )
         let endpoint = try Endpoints.updateSettings(body)
@@ -533,20 +488,25 @@ extension SyncEngine {
 
 // MARK: - Request bodies (private to dispatch)
 
-/// The `{ settings: {...} }` wire shape `PATCH /book/me/settings` reads.
+/// The `{ settings: { reading: {...} } }` wire shape `PATCH /book/me/settings`
+/// reads. The deployed allowlist has `reading` and none of the four preference
+/// names (`app/app/api/book/me/settings/route.ts:23-38`), so a flat body answers
+/// 400 `invalid_settings_key` (`:112-120`) and would walk the row to quarantine.
+/// An absent preference is omitted.
 ///
-/// Replays what the online repository sends, reconstructed here because the
-/// dispatch layer must not depend on the SettingsFeature repository type. It is
-/// declared at file scope rather than inside `dispatchReadingSettings` so the
+/// Declared at file scope rather than inside `dispatchReadingSettings` so the
 /// native contract verifier can resolve the body type it pins for this call
 /// site: a function-local struct hides the wire identity the gate exists to
 /// prove.
 private struct ReadingSettingsBody: Encodable, Sendable {
-    struct Settings: Encodable, Sendable {
+    struct Reading: Encodable, Sendable {
         let defaultDepth: String?
         let readingTone: String?
         let fontScale: Double?
         let audioSpeed: Double?
+    }
+    struct Settings: Encodable, Sendable {
+        let reading: Reading
     }
     let settings: Settings
 }

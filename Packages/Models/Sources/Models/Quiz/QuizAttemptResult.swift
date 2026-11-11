@@ -90,23 +90,28 @@ public struct QuizAttemptResult: Codable, Sendable {
             } else {
                 scorePercent = 0
             }
-            cooldownSeconds = quiz.decodeFirst(Int.self, keys: [.cooldownSeconds]) ?? 0
+            // Load-bearing and always sent by the deployed session
+            // (`_lib/quiz-session.ts:448,451` @ ef6f6a7ee): a missing cooldown is
+            // not "retry now" and a missing flag is not "nothing unlocked".
+            cooldownSeconds = try quiz.decodeRequiredFirst(Int.self, keys: [.cooldownSeconds])
             nextEligibleAttemptAt = quiz.decodeFirst(
                 String.self, keys: [.nextAttemptAvailableAt])
-            unlockedNextChapter =
-                quiz.decodeFirst(Bool.self, keys: [.unlockedNextChapter]) ?? false
+            unlockedNextChapter = try quiz.decodeRequiredFirst(Bool.self, keys: [.unlockedNextChapter])
             questionResults = gradedResults
             return
         }
 
-        // Canonical flat shape (caches, fixtures, future server versions).
-        passed = root.decodeFirst(Bool.self, keys: [.passed]) ?? false
-        scorePercent = root.decodeFirst(Int.self, keys: [.scorePercent]) ?? 0
-        correctCount = root.decodeFirst(Int.self, keys: [.correctCount]) ?? 0
-        totalQuestions = root.decodeFirst(Int.self, keys: [.totalQuestions]) ?? 0
-        cooldownSeconds = root.decodeFirst(Int.self, keys: [.cooldownSeconds]) ?? 0
+        // Canonical flat shape (caches, fixtures, future server versions). The
+        // client's own encoder always writes every one of these, so a flat body
+        // without them is not a failed 0% attempt that unlocked nothing: it
+        // fails to decode (CR2-persistence-schema-and-data-actors-05).
+        passed = try root.decodeRequiredFirst(Bool.self, keys: [.passed])
+        scorePercent = try root.decodeRequiredFirst(Int.self, keys: [.scorePercent])
+        correctCount = try root.decodeRequiredFirst(Int.self, keys: [.correctCount])
+        totalQuestions = try root.decodeRequiredFirst(Int.self, keys: [.totalQuestions])
+        cooldownSeconds = try root.decodeRequiredFirst(Int.self, keys: [.cooldownSeconds])
         nextEligibleAttemptAt = root.decodeFirst(String.self, keys: [.nextEligibleAttemptAt])
-        unlockedNextChapter = root.decodeFirst(Bool.self, keys: [.unlockedNextChapter]) ?? false
+        unlockedNextChapter = try root.decodeRequiredFirst(Bool.self, keys: [.unlockedNextChapter])
         questionResults =
             (try? root.decodeLossy(QuizQuestionResult.self, forKey: .questionResults)) ?? []
     }

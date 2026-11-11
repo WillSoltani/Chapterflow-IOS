@@ -1,9 +1,31 @@
+import CoreKit
 import Foundation
 import os
 
 #if canImport(UIKit)
 import UIKit
 #endif
+
+/// A privacy-safe required-session bootstrap failure.
+public struct AppBootstrapSessionFailure: Equatable, Sendable {
+    public static let supportCode = "CF-BOOT-SESSION-001"
+
+    public init() {}
+
+    public var supportCode: String { Self.supportCode }
+}
+
+/// Closed launch state. Exactly one configured graph is published only after
+/// configuration validation, required storage, and required session setup pass.
+@MainActor
+public enum AppBootstrapState {
+    case preparing
+    case waitingForProtectedData(AppBootstrapStorageFailure)
+    case ready(config: ValidatedAppConfig, model: AppModel)
+    case invalidConfiguration(AppConfigurationDiagnosticRecord)
+    case storageUnavailable(AppBootstrapStorageFailure)
+    case sessionConfigurationFailed(AppBootstrapSessionFailure)
+}
 
 /// Closed, value-free categories that may stop required storage bootstrap.
 public enum AppBootstrapStorageFailureCategory: Equatable, Sendable {

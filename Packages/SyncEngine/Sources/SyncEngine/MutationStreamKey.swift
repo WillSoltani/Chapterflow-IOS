@@ -10,12 +10,10 @@ import Persistence
 // same stream. Mutations in *different* streams are independent and proceed.
 //
 // The entity scope is derived from the decoded payload:
-//   - book-scoped kinds (cursor, saved, reading session, commitment-create) → `book:<bookId>`
-//   - commitment-update → `commitment:<commitmentId>`
+//   - book-scoped kinds (cursor, saved, reading session) → `book:<bookId>`
 //   - annotation kinds (notebook/highlight write, notebook delete) → `annotation:<localId>`
 //     (falling back to `entry:<serverEntryId>`, then `book:<bookId>`)
 //   - review grade → `card:<cardId>`
-//   - quiz submit → `quiz:<bookId>:<chapterNumber>`
 //   - reading settings → `settings` (account-wide, last-write-wins)
 //
 // When the payload cannot be decoded or a kind is unknown, the mutation gets a
@@ -52,12 +50,6 @@ extension SyncMutationSnapshot {
                 // cursor and saved-state writes until the retry ceiling. Rows in
                 // this stream still drain in `createdAt` order among themselves.
                 return "audio:\(try decodePayload(as: ListeningSessionPayload.self).bookId)"
-            case .commitment:
-                let payload = try decodePayload(as: CommitmentPayload.self)
-                if let commitmentId = payload.commitmentId, !commitmentId.isEmpty {
-                    return "commitment:\(commitmentId)"
-                }
-                return "book:\(payload.bookId)"
             case .reviewGrade:
                 return "card:\(try decodePayload(as: ReviewGradePayload.self).cardId)"
             case .notebookWrite:
@@ -71,9 +63,6 @@ extension SyncMutationSnapshot {
                           entryId: payload.serverEntryId,
                           bookId: nil)
                 )
-            case .quizSubmit:
-                let payload = try decodePayload(as: QuizSubmitPayload.self)
-                return "quiz:\(payload.bookId):\(payload.chapterNumber)"
             case .readingSettings:
                 // Account-wide settings scope: every reading-settings write for one
                 // account shares a single causal stream, so a stalled earlier PATCH

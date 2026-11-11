@@ -172,14 +172,15 @@ enum DownloadedAudioPlanFile {
     }
 
     /// What this book's plan records occupy, re-read from disk like every other
-    /// number in the inventory.
-    static func totalBytes(bookId: String, in fileStore: FileStore) -> Int64 {
-        keys(bookId: bookId, in: fileStore).reduce(Int64(0)) { total, key in
-            let attributes = try? FileManager.default.attributesOfItem(
-                atPath: fileStore.url(for: key).path
-            )
-            return total + ((attributes?[.size] as? Int64) ?? 0)
+    /// number in the inventory, or `nil` when any record's size cannot be read
+    /// (unknown, never counted as 0: V1-08).
+    static func totalBytes(bookId: String, in fileStore: FileStore) -> Int64? {
+        var total: Int64 = 0
+        for key in keys(bookId: bookId, in: fileStore) {
+            guard let size = DownloadFileSize.read(at: fileStore.url(for: key)) else { return nil }
+            total += size
         }
+        return total
     }
 
     /// Removes every plan record for this book, including an interrupted run's.

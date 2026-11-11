@@ -50,9 +50,8 @@ extension SyncMutationSnapshot {
             guard let key = try? decodePayload(as: SafetyReportPayload.self).reportKey,
                   !key.isEmpty else { return nil }
             return key
-        case .progressCursor, .quizSubmit, .notebookWrite, .highlightWrite,
-             .notebookDelete, .commitment, .savedToggle, .readingSession,
-             .listeningSession, .readingSettings:
+        case .progressCursor, .notebookWrite, .highlightWrite, .notebookDelete,
+             .savedToggle, .readingSession, .listeningSession, .readingSettings:
             return nil
         }
     }

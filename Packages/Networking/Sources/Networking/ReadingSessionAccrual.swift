@@ -68,19 +68,62 @@ public enum ReadingSessionContractError: Error, Equatable, Sendable {
     case deltaOutOfRange(Int)
 }
 
+// MARK: - The reader's own day (H6, OD-29)
+
+/// The reader's IANA time zone, as the reading-day routes take it.
+///
+/// W2-BE-READING-DAY (backend `f6c776d`, `me/reading-sessions/route.ts:59-84`,
+/// `me/dashboard/route.ts:43-47`, `me/streak/route.ts:33-37`) buckets reading minutes
+/// in the zone the request names; an invalid zone is treated as absent, never a
+/// 4xx. The deployed server (`ef6f6a7ee`) ignores it until the W8 deploy.
+public enum ReadingDayZone {
+    /// The zone the process treats as current, for tests (``current()``).
+    @TaskLocal public static var override: TimeZone?
+
+    /// The device's IANA identifier now, or `nil` when its zone has none.
+    public static func current() -> String? {
+        identifier(of: override ?? .current)
+    }
+
+    /// `zone`'s identifier when it is an IANA name (`Area/Location`, or `UTC` /
+    /// `GMT`), else `nil`: an offset zone (`GMT+0530`) or an abbreviation (`EST`)
+    /// is never sent, so the server falls back to the zone it stored.
+    public static func identifier(of zone: TimeZone) -> String? {
+        let id = zone.identifier
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "/_+-"))
+        let isRegion = id.contains("/") && !id.hasPrefix("/") && !id.hasSuffix("/")
+        guard isRegion || id == "UTC" || id == "GMT",
+              id.unicodeScalars.allSatisfy(allowed.contains),
+              TimeZone(identifier: id) != nil else { return nil }
+        return id
+    }
+
+    /// The `timezone` query item, or none when no IANA zone is known.
+    static func queryItems(_ zone: String?) -> [URLQueryItem] {
+        zone.map { [URLQueryItem(name: "timezone", value: $0)] } ?? []
+    }
+}
+
 /// One measured span offered to `POST /book/me/reading-sessions`.
 ///
 /// `occurredAt` is when the span ENDED. It selects the server-side reading-DAY
 /// bucket (`route.ts:56-60`), so an increment posted late — after a failed
 /// attempt, an offline stretch, or an outbox drain the next morning — is still
 /// credited to the day it was read. `nil` lets the route default to server now.
+///
+/// `timezone` is the IANA zone the span was measured in (``ReadingDayZone``),
+/// captured with `occurredAt` and replayed verbatim, so the server files it on
+/// the reader's own day even when the outbox replays it after a trip. `nil` is
+/// omitted on the wire. It never enters an idempotency key.
 public struct ReadingSessionIncrement: Sendable, Equatable {
     public let deltaMs: Int
     public let occurredAt: Date?
+    public let timezone: String?
 
-    public init(deltaMs: Int, occurredAt: Date? = nil) {
+    public init(deltaMs: Int, occurredAt: Date? = nil, timezone: String? = nil) {
         self.deltaMs = deltaMs
         self.occurredAt = occurredAt
+        self.timezone = timezone
     }
 }
 
@@ -110,11 +153,24 @@ public struct ReadingSessionAcceptedResponse: Decodable, Sendable, Equatable {
     }
 
     public let readingDay: ReadingDay?
+    /// The total for ``dayKey``, which an outbox replay can make an earlier
+    /// date: never today's total (`reading-sessions/route.ts:174-176` at `f6c776d`).
     public let trackedMinutesToday: Int?
+    /// The reader-day key this delivery was filed under, once W2-BE-READING-DAY
+    /// is deployed; `nil` before (the deployed route sends none).
+    public let dayKey: String?
+    /// The canonical zone ``dayKey`` is in (`Intl`'s name, which can differ from
+    /// the identifier sent); `nil` before the deploy.
+    public let readingDayTimezone: String?
 
-    public init(readingDay: ReadingDay?, trackedMinutesToday: Int?) {
+    public init(
+        readingDay: ReadingDay?, trackedMinutesToday: Int?,
+        dayKey: String? = nil, readingDayTimezone: String? = nil
+    ) {
         self.readingDay = readingDay
         self.trackedMinutesToday = trackedMinutesToday
+        self.dayKey = dayKey
+        self.readingDayTimezone = readingDayTimezone
     }
 }
 
@@ -165,16 +221,21 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
         /// When the interval ENDED — decides the server-side reading-day bucket,
         /// so a post replayed after midnight still lands on the day it was read.
         public let occurredAt: Date
+        /// The IANA zone the interval was measured in, captured with
+        /// ``occurredAt`` (``ReadingDayZone/current()``); `nil` when the device's
+        /// zone has no IANA name.
+        public let timezone: String?
 
-        public init(token: UInt64, deltaMs: Int, occurredAt: Date) {
+        public init(token: UInt64, deltaMs: Int, occurredAt: Date, timezone: String? = nil) {
             self.token = token
             self.deltaMs = deltaMs
             self.occurredAt = occurredAt
+            self.timezone = timezone
         }
 
         /// The wire-facing span, minus the local retry identity.
         public var increment: ReadingSessionIncrement {
-            ReadingSessionIncrement(deltaMs: deltaMs, occurredAt: occurredAt)
+            ReadingSessionIncrement(deltaMs: deltaMs, occurredAt: occurredAt, timezone: timezone)
         }
     }
 
@@ -257,7 +318,9 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
         guard bankedMs >= ReadingSessionContract.minDeltaMs else { return nil }
         let deltaMs = min(bankedMs, ReadingSessionContract.maxDeltaMs)
         bankedMs -= deltaMs
-        let post = PendingPost(token: nextToken, deltaMs: deltaMs, occurredAt: now)
+        let post = PendingPost(
+            token: nextToken, deltaMs: deltaMs, occurredAt: now, timezone: ReadingDayZone.current()
+        )
         nextToken &+= 1
         inFlight = post
         isTransmitting = true
@@ -350,7 +413,9 @@ public struct ReadingSessionAccrual: Sendable, Equatable {
         while bankedMs >= ReadingSessionContract.minDeltaMs {
             let deltaMs = min(bankedMs, ReadingSessionContract.maxDeltaMs)
             bankedMs -= deltaMs
-            claimed.append(PendingPost(token: nextToken, deltaMs: deltaMs, occurredAt: now))
+            claimed.append(PendingPost(
+                token: nextToken, deltaMs: deltaMs, occurredAt: now, timezone: ReadingDayZone.current()
+            ))
             nextToken &+= 1
         }
         // Whatever is still on the wire can no longer be answered by re-banking:

@@ -300,9 +300,9 @@ struct DownloadFailureAndReclaimTests {
         // payload a download writes, so the sum this test enumerates has to name
         // them too — an equality that quietly stopped covering a payload would
         // be the exact drift it exists to catch.
-        let planBytes = DownloadedAudioPlanFile.totalBytes(
+        let planBytes = try #require(DownloadedAudioPlanFile.totalBytes(
             bookId: DownloadHarness.bookId, in: harness.resources.downloadFileStore
-        )
+        ))
         #expect(planBytes > 0)
         #expect(
             reported == segmentBytes + chapterBytes + quizBytes + manifestBytes + planBytes,
@@ -411,9 +411,9 @@ struct DownloadFailureAndReclaimTests {
         try await harness.downloadBook()
 
         #expect(harness.planRecordKeys().count == 2)
-        let recordBytes = DownloadedAudioPlanFile.totalBytes(
+        let recordBytes = try #require(DownloadedAudioPlanFile.totalBytes(
             bookId: OfflineAudioHarness.bookId, in: harness.resources.downloadFileStore
-        )
+        ))
         #expect(recordBytes > 0)
 
         let total = await harness.manager.totalUsedBytes(userId: OfflineAudioHarness.accountA)

@@ -36,6 +36,8 @@ public actor FakeAudioRepository: AudioRepository {
         /// dropped it credited a retry to the wrong day and no counter could see
         /// it happen.
         public let occurredAt: Date?
+        /// The interval's identity as it reached the transport.
+        public let idempotencyKey: String
     }
 
     /// Every session delivery, in order, with the arguments it carried.
@@ -86,7 +88,7 @@ public actor FakeAudioRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        increment: ReadingSessionIncrement
+        increment: KeyedListeningIncrement
     ) async throws {
         sessionEventCount += 1
         sessionEventHistory.append(
@@ -96,7 +98,8 @@ public actor FakeAudioRepository: AudioRepository {
                 chapterNumber: chapterNumber,
                 sessionId: sessionId,
                 listeningSeconds: Double(increment.deltaMs) / 1000,
-                occurredAt: increment.occurredAt
+                occurredAt: increment.occurredAt,
+                idempotencyKey: increment.idempotencyKey
             )
         )
     }
@@ -115,7 +118,9 @@ public actor FakeAudioRepository: AudioRepository {
         /// The identity the live repository derives, so a test can assert that
         /// two sittings cannot collide on one row.
         public var mutationId: String {
-            "audio-session:\(bookId):\(chapterNumber):\(sessionId):\(token)"
+            ListeningSessionKey.mutationId(
+                bookId: bookId, chapterNumber: chapterNumber, sessionId: sessionId, token: token
+            )
         }
     }
 

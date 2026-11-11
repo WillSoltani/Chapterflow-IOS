@@ -63,7 +63,7 @@ actor CountingAudioPlanRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        increment: ReadingSessionIncrement
+        increment: KeyedListeningIncrement
     ) async throws {}
 
     func enqueueUnpostedListeningSession(

@@ -166,14 +166,14 @@ public enum Endpoints {
 
     // MARK: - Engagement
 
-    /// `GET /book/me/dashboard` → `{ dashboard: { ... } }`.
-    public static func getDashboard() -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/dashboard", requiresAuth: true)
+    /// `GET /book/me/dashboard`, carrying the device's IANA zone (``ReadingDayZone``, H6).
+    public static func getDashboard(timezone: String? = ReadingDayZone.current()) -> Endpoint {
+        Endpoint(method: .get, path: "/book/me/dashboard", query: ReadingDayZone.queryItems(timezone))
     }
 
-    /// `GET /book/me/streak` → `{ streak: { ... } }`.
-    public static func getStreak() -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/streak", requiresAuth: true)
+    /// `GET /book/me/streak` → `{ streak: { ... } }`, with the zone as above.
+    public static func getStreak(timezone: String? = ReadingDayZone.current()) -> Endpoint {
+        Endpoint(method: .get, path: "/book/me/streak", query: ReadingDayZone.queryItems(timezone))
     }
 
     /// `GET /book/me/flow-points` → `{ summary: {balance…}, rewards, recentTransactions, … }`.
@@ -384,14 +384,14 @@ public enum Endpoints {
     ///   increment is absent, non-finite, or rounds below one millisecond.
     public static func postAudioSessionEvent(
         event: String, bookId: String, chapterNumber: Int,
-        sessionId: String?, listeningSeconds: Double?, occurredAt: Date? = nil
+        sessionId: String?, listeningSeconds: Double?, occurredAt: Date? = nil, timezone: String? = nil
     ) throws -> Endpoint {
         try Endpoint(
             method: .post,
             path: "/book/me/reading-sessions",
             body: try AudioSessionEventBody(
-                event: event, bookId: bookId, chapterNumber: chapterNumber,
-                sessionId: sessionId, listeningSeconds: listeningSeconds, occurredAt: occurredAt
+                event: event, bookId: bookId, chapterNumber: chapterNumber, sessionId: sessionId,
+                listeningSeconds: listeningSeconds, occurredAt: occurredAt, timezone: timezone
             )
         )
     }

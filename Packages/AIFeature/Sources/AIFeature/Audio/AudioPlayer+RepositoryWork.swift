@@ -413,7 +413,8 @@ extension AudioPlayer {
     public func postListeningSession(
         event: String,
         sessionId: String?,
-        increment: ReadingSessionIncrement
+        increment: ReadingSessionIncrement,
+        identity: ListeningIntervalIdentity
     ) async -> Bool {
         guard acceptsRemoteWork(), let context = remoteListeningContext else { return false }
         // Nothing has gone on the wire yet, so this increment is provably
@@ -427,7 +428,7 @@ extension AudioPlayer {
                 sessionId: sessionId,
                 // Whole: wall-clock milliseconds already clamped to the deployed
                 // 1…3_600_000 range by the accrual, plus the instant they ended.
-                increment: increment
+                increment: KeyedListeningIncrement(increment, idempotencyKey: identity.key(playing: context))
             )
             return true
         } catch is CancellationError {

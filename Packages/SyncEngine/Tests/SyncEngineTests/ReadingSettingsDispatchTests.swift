@@ -10,8 +10,8 @@ import Testing
 ///
 /// The reading-settings write is a first-class durable outbox mutation. These
 /// prove that a queued `readingSettings` row (1) drains to `PATCH /book/me/settings`
-/// stamping the stable journal identity as the idempotency key with the same
-/// `{ settings: {...} }` wire body the online repository sends, (2) is **retained
+/// stamping the stable journal identity as the idempotency key with the
+/// `{ settings: { reading: {...} } }` wire body, (2) is **retained
 /// as retryable** when the PATCH fails and later drains once it succeeds — never
 /// silently discarded — and (3) shares one account-wide `settings` causal stream
 /// so rapid preference edits serialize last-write-wins.
@@ -88,6 +88,57 @@ struct ReadingSettingsDispatchTests {
         #expect(bodyJSON.contains("\"settings\""))
         #expect(bodyJSON.contains("\"defaultDepth\":\"hard\""))
         #expect(bodyJSON.contains("\"readingTone\":\"competitive\""))
+    }
+
+    // MARK: - Wire contract: nested under `settings.reading` (H1)
+
+    /// The deployed allowlist (`~/cf-wt/backend-ref` @ ef6f6a7ee,
+    /// `app/app/api/book/me/settings/route.ts:23-38`) has `reading` and no
+    /// `defaultDepth`, so the flat body answers 400 `invalid_settings_key`
+    /// (`:112-120`), and the row spent its retries toward quarantine. The canonical
+    /// body is W1-BE-PROFILE-PREFS invariant 4.
+    @Test("a queued row replays exactly {settings:{reading:{...}}}, never flat")
+    @MainActor
+    func replaysReadingPrefsNestedUnderSettingsReading() async throws {
+        let mutation = try PendingMutation.make(
+            mutationId: "reading-settings:account-a",
+            userId: "account-a",
+            kind: .readingSettings,
+            payload: ReadingSettingsPayload(
+                defaultDepth: "medium", readingTone: "direct", fontScale: 1.0, audioSpeed: 1.0
+            )
+        )
+        let client = ReadingSettingsClient()
+        let engine = SyncEngine(apiClient: client, container: readingSettingsContainer)
+
+        #expect(try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation)) == .applied)
+
+        let body = try #require(await client.lastEndpoint?.httpBody)
+        let sent = try JSONSerialization.jsonObject(with: body) as? NSDictionary
+        let canonical = try JSONSerialization.jsonObject(with: Data("""
+        {"settings":{"reading":{"defaultDepth":"medium","readingTone":"direct","fontScale":1.0,"audioSpeed":1.0}}}
+        """.utf8)) as? NSDictionary
+        #expect(sent == canonical)
+    }
+
+    @Test("absent preferences are omitted from settings.reading, not sent as null")
+    @MainActor
+    func absentPreferencesAreOmitted() async throws {
+        let mutation = try PendingMutation.make(
+            mutationId: "reading-settings:partial",
+            userId: "account-a",
+            kind: .readingSettings,
+            payload: ReadingSettingsPayload(defaultDepth: "hard")
+        )
+        let client = ReadingSettingsClient()
+        let engine = SyncEngine(apiClient: client, container: readingSettingsContainer)
+
+        #expect(try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation)) == .applied)
+
+        let body = try #require(await client.lastEndpoint?.httpBody)
+        let sent = try JSONSerialization.jsonObject(with: body) as? NSDictionary
+        let canonical = ["settings": ["reading": ["defaultDepth": "hard"]]] as NSDictionary
+        #expect(sent == canonical)
     }
 
     // MARK: - Causal stream: account-wide settings scope

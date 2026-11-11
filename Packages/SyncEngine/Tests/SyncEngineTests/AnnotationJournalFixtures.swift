@@ -13,13 +13,16 @@ actor AnnotationRecordingClient: APIClientProtocol {
     private(set) var callCount = 0
     private(set) var endpoints: [Endpoint] = []
     private let stubbedError: AppError?
+    private let deleteError: AppError?
     private let responseJSON: String
 
     init(
         stubbedError: AppError? = nil,
+        deleteError: AppError? = nil,
         responseJSON: String = "{\"entry\":{\"id\":\"highlight:entry-test\"}}"
     ) {
         self.stubbedError = stubbedError
+        self.deleteError = deleteError
         self.responseJSON = responseJSON
     }
 
@@ -28,6 +31,9 @@ actor AnnotationRecordingClient: APIClientProtocol {
         callCount += 1
         if let stubbedError {
             throw stubbedError
+        }
+        if let deleteError, endpoint.method == .delete {
+            throw deleteError
         }
         return try JSONDecoder().decode(T.self, from: Data(responseJSON.utf8))
     }

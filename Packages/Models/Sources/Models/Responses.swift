@@ -126,7 +126,10 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
 ///
 /// ## Wire-shape tolerance (contract reconciliation)
 /// The deployed route returns `{"summary": …, "books": […]}`; the canonical
-/// shape is `{"progress": […]}`. Both decode; encoding stays canonical.
+/// shape is `{"progress": […]}`. Both decode; encoding stays canonical. A body
+/// with neither key is not a reader with no books: it fails to decode (H4,
+/// CR2-…-05), since the deployed route sends `books` on its one success path
+/// (`me/progress/route.ts:40-42` at `ef6f6a7ee`).
 public struct ProgressOverviewResponse: Codable, Sendable {
     public let progress: [ProgressOverviewItem]
 
@@ -140,10 +143,8 @@ public struct ProgressOverviewResponse: Codable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if container.contains(.progress) {
             self.progress = try container.decodeLossy(ProgressOverviewItem.self, forKey: .progress)
-        } else if container.contains(.books) {
-            self.progress = try container.decodeLossy(ProgressOverviewItem.self, forKey: .books)
         } else {
-            self.progress = []
+            self.progress = try container.decodeLossy(ProgressOverviewItem.self, forKey: .books)
         }
     }
 

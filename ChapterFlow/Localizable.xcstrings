@@ -2650,6 +2650,16 @@
         }
       }
     },
+    "ChapterFlow can't read every unsent change in the damaged library. It keeps the ones it can read; any others will be lost." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow can't read every unsent change in the damaged library. It keeps the ones it can read; any others will be lost."
+          }
+        }
+      }
+    },
     "ChapterFlow can't read the captures already saved to this account on this device, so it won't write over them. These are still here, exactly as they were, and nothing was deleted." : {
       "localizations" : {
         "en" : {
@@ -2867,6 +2877,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Checking offline copy…"
+          }
+        }
+      }
+    },
+    "Checking the library" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking the library"
           }
         }
       }
@@ -5101,6 +5121,16 @@
         }
       }
     },
+    "Everything else this library stores on this device is deleted. What's saved to your account downloads again when the library reopens; anything else kept only on this device is lost. Downloaded books need to be downloaded again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Everything else this library stores on this device is deleted. What's saved to your account downloads again when the library reopens; anything else kept only on this device is lost. Downloaded books need to be downloaded again."
+          }
+        }
+      }
+    },
     "Everything you have done on this device has synced." : {
       "localizations" : {
         "en" : {
@@ -5835,6 +5865,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "If this happens…"
+          }
+        }
+      }
+    },
+    "If trying again doesn't help, you can reset the library on this device. You'll see what it keeps before anything is deleted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If trying again doesn't help, you can reset the library on this device. You'll see what it keeps before anything is deleted."
           }
         }
       }
@@ -9471,6 +9511,36 @@
         }
       }
     },
+    "Reset" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset"
+          }
+        }
+      }
+    },
+    "Reset Library on This Device?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Library on This Device?"
+          }
+        }
+      }
+    },
+    "Reset Library…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Library…"
+          }
+        }
+      }
+    },
     "Reset Password" : {
       "localizations" : {
         "en" : {
@@ -9497,6 +9567,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reset to Global Defaults"
+          }
+        }
+      }
+    },
+    "Resetting the library" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetting the library"
           }
         }
       }
@@ -10488,6 +10568,16 @@
         }
       }
     },
+    "Shows what a reset keeps and deletes before anything is deleted" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows what a reset keeps and deletes before anything is deleted"
+          }
+        }
+      }
+    },
     "Sign In Again" : {
       "localizations" : {
         "en" : {
@@ -10699,12 +10789,32 @@
         }
       }
     },
+    "Some Ask conversations, saved quiz answers or imported captures can't be read and may be lost." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some Ask conversations, saved quiz answers or imported captures can't be read and may be lost."
+          }
+        }
+      }
+    },
     "Some of your profile couldn't be loaded. Pull down to try again." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Some of your profile couldn't be loaded. Pull down to try again."
+          }
+        }
+      }
+    },
+    "Some older queued changes may be lost." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some older queued changes may be lost."
           }
         }
       }
@@ -11735,6 +11845,16 @@
         }
       }
     },
+    "The library couldn't be reset. Nothing more was deleted. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The library couldn't be reset. Nothing more was deleted. Try again."
+          }
+        }
+      }
+    },
     "The quiz changed on the server. Review it before submitting again." : {
       "localizations" : {
         "en" : {
@@ -11792,6 +11912,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The server has already recorded a passing attempt for this chapter."
+          }
+        }
+      }
+    },
+    "The server is still working on a change. It is still on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server is still working on a change. It is still on this device."
           }
         }
       }
@@ -11902,6 +12032,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Then I will…"
+          }
+        }
+      }
+    },
+    "There are no unsent changes to keep." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There are no unsent changes to keep."
           }
         }
       }
@@ -12561,6 +12701,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Try loading your plan again"
+          }
+        }
+      }
+    },
+    "Try sending ^[%lld item](inflect: true) again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try sending ^[%lld item](inflect: true) again"
           }
         }
       }
@@ -13822,6 +13972,16 @@
         }
       }
     },
+    "Your account data is still protected. Try again, sign out, or reset this library on this device. You'll see what a reset keeps before anything is deleted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your account data is still protected. Try again, sign out, or reset this library on this device. You'll see what a reset keeps before anything is deleted."
+          }
+        }
+      }
+    },
     "Your account has not been deleted yet. Once you confirm, the deletion continues." : {
       "localizations" : {
         "en" : {
@@ -14276,6 +14436,16 @@
         }
       }
     },
+    "^[%lld Ask conversation](inflect: true) will be kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld Ask conversation](inflect: true) will be kept."
+          }
+        }
+      }
+    },
     "^[%lld book](inflect: true) couldn't be deleted. Try again." : {
       "localizations" : {
         "en" : {
@@ -14366,6 +14536,16 @@
         }
       }
     },
+    "^[%lld held change](inflect: true) will be kept, still held in Settings." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld held change](inflect: true) will be kept, still held in Settings."
+          }
+        }
+      }
+    },
     "^[%lld highlight](inflect: true) in %@ · %@" : {
       "localizations" : {
         "en" : {
@@ -14386,12 +14566,32 @@
         }
       }
     },
-    "^[%lld item](inflect: true) failed to sync" : {
+    "^[%lld imported capture](inflect: true) will be kept." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "^[%lld item](inflect: true) failed to sync"
+            "value" : "^[%lld imported capture](inflect: true) will be kept."
+          }
+        }
+      }
+    },
+    "^[%lld item](inflect: true) can't be sent and will stay on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld item](inflect: true) can't be sent and will stay on this device."
+          }
+        }
+      }
+    },
+    "^[%lld item](inflect: true) could not be sent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld item](inflect: true) could not be sent"
           }
         }
       }
@@ -14402,6 +14602,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%1$lld minute](inflect: true) to your %2$lld-minute goal."
+          }
+        }
+      }
+    },
+    "^[%lld older queued change](inflect: true) can't be kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld older queued change](inflect: true) can't be kept."
           }
         }
       }
@@ -14432,6 +14642,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%lld streak shield](inflect: true) held"
+          }
+        }
+      }
+    },
+    "^[%lld unsent change](inflect: true) will be kept and sent when the library reopens." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld unsent change](inflect: true) will be kept and sent when the library reopens."
+          }
+        }
+      }
+    },
+    "^[%lld unsubmitted quiz](inflect: true) will be kept, with saved answers." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld unsubmitted quiz](inflect: true) will be kept, with saved answers."
           }
         }
       }

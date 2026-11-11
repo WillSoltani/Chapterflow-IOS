@@ -518,3 +518,72 @@ struct DailyGoalModelTests {
         #expect(model.goalMinutes == 30)
     }
 }
+
+// MARK: - The reader's own day (H6, OD-29, invariant 47)
+
+/// W2-BE-READING-DAY's `dashboard.get` fixture, from the owning branch (backend `f6c776d`,
+/// `_contracts/native-contract-registry.ts:3400-3420, :3770-3792`): a Toronto reader at
+/// 22:30 on 2026-09-26 (02:30Z on 09-27); a legacy UTC row and a zoned row. Abbreviated:
+/// keys the client does not read are dropped.
+private func zoneBucketedClient(zone: String = "America/Toronto", today: String = "2026-09-26", minutes: String = "12") -> StubAPIClient {
+    let body = Data(("""
+    {"settings":{"privacy":{"saveReadingHistory":true}},"progress":[],"readingDays":[{"userId":"user-synthetic",    "dayKey":"2026-09-25","totalActiveMs":540000},{"userId":"user-synthetic","dayKey":"2026-09-26","totalActiveMs":720000,    "timezone":"America/Toronto"}],"insightPointsBalance":140,"readingDayTimezone":"\(zone)","readingDayToday":"\(today)",
+    """ + #""todayReadingMinutes":\#(minutes),"partial":false,"warnings":[]}"#).utf8)
+    return StubAPIClient { endpoint in
+        if endpoint.isReviewStats { return DeployedEngagementBody.reviewStats(dueCards: 0) }
+        switch endpoint.path {
+        case "/book/me/dashboard": return body
+        case "/book/me/streak": return DeployedEngagementBody.streak
+        case "/book/me/progress": return DeployedEngagementBody.emptyProgress
+        default: throw AppError.notFound
+        }
+    }
+}
+
+@Suite("DailyGoal on the reader's own day (H6)")
+@MainActor struct DailyGoalReaderDayTests {
+    /// 22:30 on 2026-09-26 in Toronto = 02:30Z on 2026-09-27.
+    static let torontoEvening = ReadingDayClock.fixed("2026-09-27T02:30:00Z", zone: "America/Toronto")
+
+    @Test("a zone-bucketed body anchors today and the week on readingDayToday, not the UTC date")
+    func zoneBucketedBodyAnchorsTodayAndWeekOnReadingDayToday() async throws {
+        let model = await loadedModel(zoneBucketedClient(), clock: Self.torontoEvening)
+        let state = try #require(model.currentState, "not loaded: \(model.loadState)")
+        #expect(state.todayMinutes == 12 && state.todayGap == nil && !state.daysAreUTC)
+        #expect(state.weekActivity.map(\.dayKey) == (20...26).map { "2026-09-\($0)" })
+        #expect(state.weekActivity.map(\.isToday) == Array(repeating: false, count: 6) + [true])
+        #expect(state.weekActivity.last?.minutesRead == 12 && state.weekActivity.last?.accessibilityLabel.contains("26") == true)
+        #expect(state.weekActivity.dropLast().last?.minutesRead == 9)
+    }
+
+    @Test("the server's zone is a zone, never compared with the one sent; null minutes and a passed day are unknown")
+    func aliasNullAndPassedDay() async throws {
+        // 02:30Z on 09-27 is 08:00 on 09-27 in India: sent Asia/Kolkata, reported Asia/Calcutta.
+        let india = ReadingDayClock.fixed("2026-09-27T02:30:00Z", zone: "Asia/Kolkata")
+        let alias = await loadedModel(zoneBucketedClient(zone: "Asia/Calcutta", today: "2026-09-27", minutes: "4"), clock: india)
+        #expect(alias.currentState?.todayMinutes == 4 && alias.currentState?.weekActivity.last?.isToday == true)
+        let null = await loadedModel(zoneBucketedClient(minutes: "null"), clock: Self.torontoEvening)
+        #expect(null.currentState?.todayMinutes == nil && null.currentState?.todayGap == .notReported)
+        #expect(null.currentState?.weekActivity.last?.minutesRead == nil)
+        let passed = await loadedModel(zoneBucketedClient(), clock: ReadingDayClock.fixed("2026-09-28T02:30:00Z", zone: "America/Toronto"))
+        #expect(passed.currentState?.todayMinutes == nil && passed.currentState?.weekActivity.contains(where: \.isToday) == false)
+    }
+
+    @Test("the App Group publish states the reader-day minutes the screen shows")
+    func publishUsesTheReaderDay() async throws {
+        let store = DailyGoalStore(defaults: UserDefaults(suiteName: "cf-reader-day-\(UUID().uuidString)"), keyPrefix: "a.")
+        let recorder = ReaderDayPublishRecorder()
+        _ = try await EngagementRepository(
+            apiClient: zoneBucketedClient(), modelContainer: nil, dailyGoalStore: store,
+            sharedState: recorder, readingDayClock: Self.torontoEvening
+        ).fetchDashboardSnapshot()
+        #expect(await recorder.published.last?.confirmedGoalProgressMinutes == 12)
+    }
+}
+
+private actor ReaderDayPublishRecorder: SharedAppStatePublishing {
+    private(set) var published: [SharedAppStateSnapshot] = []
+    func publish(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async { published.append(snapshot) }
+    func publishNow(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async { published.append(snapshot) }
+    func updateGoalState(goalMinutes: Int, progressMinutes: Int?, seal: (any SharedStateWriteSeal)?) async {}
+}

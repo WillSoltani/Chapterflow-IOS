@@ -20,6 +20,11 @@ struct ChapterFlowApp: App {
     @State private var bootstrap: AppBootstrapCoordinator
 
     init() {
+        // NL-app-store-submission-17. Every BGTask identifier is registered
+        // here, first, synchronously: before the DEBUG/non-DEBUG bootstrap
+        // split, before the asynchronous storage open, and before the adaptor's
+        // didFinishLaunching. The services attach their handlers later.
+        BackgroundTaskLaunchRegistrar.shared.registerAtLaunch()
         #if DEBUG
         // Apply XCUITest stub-server and auth-bypass overrides before any
         // configuration selection or AppFeature initialisation touches services.
