@@ -66,7 +66,7 @@ public final class APNSRegistrationManager {
     private let pendingDefaultsKey: String
     private let removalDefaultsKey: String
     private let bridgeOwnerID = UUID()
-    private let log = AppLog(category: .notifications)
+    let log = AppLog(category: .notifications)
 
     private var isStarted = false
     private var isPaused = false
@@ -502,7 +502,7 @@ public final class APNSRegistrationManager {
         return try? JSONDecoder().decode(PendingDeviceRegistration.self, from: data)
     }
 
-    private func clearPendingRegistration(ifMatching claim: PendingDeviceRegistration? = nil) {
+    func clearPendingRegistration(ifMatching claim: PendingDeviceRegistration? = nil) {
         if let claim, let current = pendingRegistration(), current != claim { return }
         defaults.removeObject(forKey: pendingDefaultsKey)
     }
@@ -510,7 +510,7 @@ public final class APNSRegistrationManager {
     /// Writes (or reuses) this account's owed removal claim, under the same
     /// per-account, per-claim mutation identity as the register direction.
     @discardableResult
-    private func retainRemovalClaim(hex: String) -> PendingDeviceRemoval {
+    func retainRemovalClaim(hex: String) -> PendingDeviceRemoval {
         if let existing = retainedRemoval(), existing.apnsToken == hex {
             return existing
         }

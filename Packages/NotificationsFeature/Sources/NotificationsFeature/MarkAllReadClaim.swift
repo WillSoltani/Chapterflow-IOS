@@ -134,7 +134,9 @@ extension NotificationsResponse {
                     deepLink: $0.deepLink
                 )
             },
-            unreadCount: 0
+            unreadCount: 0,
+            nextCursor: nextCursor,
+            hasMore: hasMore
         )
     }
 }

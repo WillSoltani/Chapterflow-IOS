@@ -384,3 +384,48 @@ struct CommitmentEvolutionTests {
         }
     }
 }
+
+// MARK: - One owner for commitment follow-ups (CL-041, invariant 16)
+
+extension CommitmentRepositoryTests {
+
+    /// The session's local-reminder owner (`SessionNotifications`) is the only
+    /// path that schedules a commitment follow-up. The repository announces a
+    /// confirmed change and the owner reschedules from the server's list; it
+    /// never adds (or removes) a notification request itself. A source pin,
+    /// because the old direct path was compiled only where UIKit exists, so a
+    /// host test could never observe the request it added.
+    @Test("creating a commitment adds no notification request directly")
+    func createAddsNoNotificationRequestDirectly() async throws {
+        let source = try String(
+            contentsOf: URL(fileURLWithPath: "\(#filePath)")
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appending(path: "Sources/EngagementFeature/Commitments/CommitmentRepository.swift"),
+            encoding: .utf8
+        )
+        for direct in ["UNUserNotificationCenter", "UNNotificationRequest", "UNMutableNotificationContent",
+                       "UNCalendarNotificationTrigger", "commitment_followup_", "import UserNotifications"] {
+            #expect(!source.contains(direct), "CommitmentRepository still touches notifications: \(direct)")
+        }
+
+        // What it does instead: a confirmed create is announced, once.
+        let client = StubCommitmentsClient { endpoint in
+            if endpoint.method == .get {
+                return try JSONCoding.encoder.encode(CommitmentsResponse(commitments: []))
+            }
+            return try JSONCoding.encoder.encode(CommitmentResponse(commitment: .testActive, created: true))
+        }
+        let repo = CommitmentRepository(apiClient: client)
+        let announcements = Box(0)
+        let observer = NotificationCenter.default.addObserver(
+            forName: CommitmentRepository.didChangeNotification, object: repo, queue: nil
+        ) { _ in announcements.value += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        _ = try await repo.createCommitment(
+            bookId: "book-a", chapterNumber: 1, ifThenPlan: "If I wake up, then I will read",
+            followUpDays: 3, idempotencyKey: "attempt-announce"
+        )
+        #expect(announcements.value == 1)
+    }
+}

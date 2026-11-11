@@ -77,7 +77,7 @@ struct NotificationInboxClaimScopeTests {
             NotificationsResponse(notifications: laterItems + mondayItems, unreadCount: 7),
             for: inboxPath
         )
-        let response = try await repository.fetchNotifications()
+        let response = try await repository.fetchNotifications().response
 
         let posts = await client.recordedEndpoints.filter { $0.path == readAllPath }.count
         // The deployed read-all route is unscoped: replaying it here would mark
@@ -114,7 +114,7 @@ struct NotificationInboxClaimScopeTests {
         #expect(retained == .retained)
 
         await client.setStub(.success(Data("{}".utf8)), for: readAllPath)
-        let response = try await repository.fetchNotifications()
+        let response = try await repository.fetchNotifications().response
 
         let posts = await client.recordedEndpoints.filter { $0.path == readAllPath }.count
         #expect(posts == 2)

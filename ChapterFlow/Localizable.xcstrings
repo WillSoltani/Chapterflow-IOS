@@ -182,16 +182,6 @@
         }
       }
     },
-    "%@ – %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ – %2$@"
-          }
-        }
-      }
-    },
     "%@ — %@" : {
       "localizations" : {
         "en" : {
@@ -1240,16 +1230,6 @@
         }
       }
     },
-    "Achievements & Social" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Achievements & Social"
-          }
-        }
-      }
-    },
     "Active" : {
       "localizations" : {
         "en" : {
@@ -1478,6 +1458,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "An invite is created only after you agree to the pairing terms."
+          }
+        }
+      }
+    },
+    "Announcement Pushes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Announcement Pushes"
+          }
+        }
+      }
+    },
+    "Announcement pushes %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Announcement pushes %@"
+          }
+        }
+      }
+    },
+    "Announcements" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Announcements"
           }
         }
       }
@@ -1952,32 +1962,12 @@
         }
       }
     },
-    "Badge and tier alerts %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Badge and tier alerts %@"
-          }
-        }
-      }
-    },
     "Badges" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Badges"
-          }
-        }
-      }
-    },
-    "Badges & Tier Unlocks" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Badges & Tier Unlocks"
           }
         }
       }
@@ -2447,6 +2437,26 @@
         }
       }
     },
+    "Celebration Emails" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Celebration Emails"
+          }
+        }
+      }
+    },
+    "Celebration emails %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Celebration emails %@"
+          }
+        }
+      }
+    },
     "Ch. %lld" : {
       "localizations" : {
         "en" : {
@@ -2493,16 +2503,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Change or disable notifications any time in Settings."
-          }
-        }
-      }
-    },
-    "Changes are saved on this device but need recovery before they can sync." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Changes are saved on this device but need recovery before they can sync."
           }
         }
       }
@@ -2700,6 +2700,16 @@
         }
       }
     },
+    "ChapterFlow couldn't reach the server." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't reach the server."
+          }
+        }
+      }
+    },
     "ChapterFlow couldn't read the changes kept on this device, so it can't say whether they're saved. Nothing was deleted." : {
       "localizations" : {
         "en" : {
@@ -2777,6 +2787,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow support"
+          }
+        }
+      }
+    },
+    "ChapterFlow's server doesn't send pushes between %@ and %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow's server doesn't send pushes between %1$@ and %2$@."
+          }
+        }
+      }
+    },
+    "ChapterFlow's server rejected this change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow's server rejected this change."
           }
         }
       }
@@ -3068,16 +3098,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Commitment"
-          }
-        }
-      }
-    },
-    "Commitment Follow-ups" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Commitment Follow-ups"
           }
         }
       }
@@ -3624,6 +3644,26 @@
         }
       }
     },
+    "Couldn't load more notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load more notifications."
+          }
+        }
+      }
+    },
+    "Couldn't load more. You're offline." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load more. You're offline."
+          }
+        }
+      }
+    },
     "Couldn't load notifications" : {
       "localizations" : {
         "en" : {
@@ -3660,6 +3700,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't load your highlights"
+          }
+        }
+      }
+    },
+    "Couldn't load your notification settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load your notification settings"
           }
         }
       }
@@ -3715,6 +3765,16 @@
         }
       }
     },
+    "Couldn't refresh. Showing notifications saved earlier." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't refresh. Showing notifications saved earlier."
+          }
+        }
+      }
+    },
     "Couldn't remove it" : {
       "localizations" : {
         "en" : {
@@ -3751,6 +3811,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cover art"
+          }
+        }
+      }
+    },
+    "Covers announcement pushes only, such as news about ChapterFlow. Off unless you turn it on." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Covers announcement pushes only, such as news about ChapterFlow. Off unless you turn it on."
+          }
+        }
+      }
+    },
+    "Covers badge and commitment check-in emails. It doesn't change push notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Covers badge and commitment check-in emails. It doesn't change push notifications."
           }
         }
       }
@@ -4337,12 +4417,33 @@
         }
       }
     },
+    "Discard Change" : {
+      "comment" : "Button on Notification Settings that drops a preference change the server rejected and reloads the saved settings. 'Change' is a noun.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard Change"
+          }
+        }
+      }
+    },
     "Discard Note" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Discard Note"
+          }
+        }
+      }
+    },
+    "Discard the rejected change and reload your saved settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard the rejected change and reload your saved settings"
           }
         }
       }
@@ -4397,16 +4498,6 @@
         }
       }
     },
-    "Dismiss notification prompt" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dismiss notification prompt"
-          }
-        }
-      }
-    },
     "Dismiss subscription management" : {
       "localizations" : {
         "en" : {
@@ -4433,6 +4524,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dismiss the email verification reminder"
+          }
+        }
+      }
+    },
+    "Dismiss the reload notice" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss the reload notice"
           }
         }
       }
@@ -4819,32 +4920,22 @@
         }
       }
     },
-    "Email Digests" : {
+    "Email Notifications" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Email Digests"
+            "value" : "Email Notifications"
           }
         }
       }
     },
-    "Email digests %@" : {
+    "Email notifications %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Email digests %@"
-          }
-        }
-      }
-    },
-    "Enable Notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable Notifications"
+            "value" : "Email notifications %@"
           }
         }
       }
@@ -4865,26 +4956,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enable in iOS Settings"
-          }
-        }
-      }
-    },
-    "Enable notifications in Settings to receive reading reminders and streak alerts." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable notifications in Settings to receive reading reminders and streak alerts."
-          }
-        }
-      }
-    },
-    "Enable push notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable push notifications"
           }
         }
       }
@@ -5492,16 +5563,6 @@
         }
       }
     },
-    "Get reminders for your reading streak, upcoming reviews, and chapters you've committed to finishing." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Get reminders for your reading streak, upcoming reviews, and chapters you've committed to finishing."
-          }
-        }
-      }
-    },
     "Gift" : {
       "comment" : "Where the reader's Pro access comes from: a gift.",
       "localizations" : {
@@ -5835,6 +5896,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "If"
+          }
+        }
+      }
+    },
+    "If %@ — how did it go?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If %@ — how did it go?"
           }
         }
       }
@@ -6466,6 +6537,27 @@
         }
       }
     },
+    "Load More" : {
+      "comment" : "Button at the end of the notification inbox that loads the next, older page of notifications.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load More"
+          }
+        }
+      }
+    },
+    "Load more notifications" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load more notifications"
+          }
+        }
+      }
+    },
     "Loading" : {
       "localizations" : {
         "en" : {
@@ -6502,6 +6594,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Loading dashboard…"
+          }
+        }
+      }
+    },
+    "Loading more notifications" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading more notifications"
           }
         }
       }
@@ -6563,16 +6665,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Loading your reflections…"
-          }
-        }
-      }
-    },
-    "Local Notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Local Notifications"
           }
         }
       }
@@ -7072,16 +7164,6 @@
         }
       }
     },
-    "No notifications will be scheduled to fire between %@ and %@. Reminders that fall in this window are moved to just after it ends." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No notifications will be scheduled to fire between %1$@ and %2$@. Reminders that fall in this window are moved to just after it ends."
-          }
-        }
-      }
-    },
     "No notifications yet" : {
       "localizations" : {
         "en" : {
@@ -7541,16 +7623,6 @@
         }
       }
     },
-    "Notifications are turned off" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Notifications are turned off"
-          }
-        }
-      }
-    },
     "Nudge sent successfully" : {
       "localizations" : {
         "en" : {
@@ -7633,12 +7705,32 @@
         }
       }
     },
+    "On this device only" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On this device only"
+          }
+        }
+      }
+    },
     "Open Book" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open Book"
+          }
+        }
+      }
+    },
+    "Open ChapterFlow and read a chapter." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open ChapterFlow and read a chapter."
           }
         }
       }
@@ -7693,26 +7785,6 @@
         }
       }
     },
-    "Open Settings" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Settings"
-          }
-        }
-      }
-    },
-    "Open Settings to enable push notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Settings to enable push notifications"
-          }
-        }
-      }
-    },
     "Open Source Chapter" : {
       "localizations" : {
         "en" : {
@@ -7739,16 +7811,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open a chapter to start your reading habit for today."
-          }
-        }
-      }
-    },
-    "Open iOS Settings to enable notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open iOS Settings to enable notifications"
           }
         }
       }
@@ -8634,6 +8696,16 @@
         }
       }
     },
+    "Push covers every push ChapterFlow's server sends to your devices. Email covers every reminder, streak, digest and celebration email." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push covers every push ChapterFlow's server sends to your devices. Email covers every reminder, streak, digest and celebration email."
+          }
+        }
+      }
+    },
     "Push notifications %@" : {
       "localizations" : {
         "en" : {
@@ -8736,16 +8808,6 @@
         }
       }
     },
-    "Quiet hours active" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quiet hours active"
-          }
-        }
-      }
-    },
     "Quiet hours end time" : {
       "localizations" : {
         "en" : {
@@ -8812,6 +8874,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Read something today to keep your %lld-day streak."
+          }
+        }
+      }
+    },
+    "Read something today to keep your streak alive." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read something today to keep your streak alive."
           }
         }
       }
@@ -8953,16 +9025,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reading Preferences"
-          }
-        }
-      }
-    },
-    "Reading Reminders" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reading Reminders"
           }
         }
       }
@@ -9361,6 +9423,26 @@
         }
       }
     },
+    "Reminders need notification permission. None are scheduled on this device until you allow notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reminders need notification permission. None are scheduled on this device until you allow notifications."
+          }
+        }
+      }
+    },
+    "Reminders this device schedules between %@ and %@ are moved to %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reminders this device schedules between %1$@ and %2$@ are moved to %3$@."
+          }
+        }
+      }
+    },
     "Remove %@ from recent searches" : {
       "localizations" : {
         "en" : {
@@ -9691,12 +9773,32 @@
         }
       }
     },
+    "Retry loading notification settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry loading notification settings"
+          }
+        }
+      }
+    },
     "Retry loading notifications" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Retry loading notifications"
+          }
+        }
+      }
+    },
+    "Retry syncing notification settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry syncing notification settings"
           }
         }
       }
@@ -9761,6 +9863,16 @@
         }
       }
     },
+    "Review Reminders" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review Reminders"
+          }
+        }
+      }
+    },
     "Review not saved" : {
       "localizations" : {
         "en" : {
@@ -9787,6 +9899,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Review progress: %1$lld of %2$lld cards reviewed"
+          }
+        }
+      }
+    },
+    "Review reminders on this device %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review reminders on this device %@"
+          }
+        }
+      }
+    },
+    "Review time" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review time"
           }
         }
       }
@@ -9838,6 +9970,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reviews due: not available"
+          }
+        }
+      }
+    },
+    "Reviews waiting" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviews waiting"
           }
         }
       }
@@ -9913,16 +10055,6 @@
         }
       }
     },
-    "Save error: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Save error: %@"
-          }
-        }
-      }
-    },
     "Save for later" : {
       "localizations" : {
         "en" : {
@@ -9990,6 +10122,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Saved on this device · waiting to sync"
+          }
+        }
+      }
+    },
+    "Saved on this device, not yet synced." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved on this device, not yet synced."
           }
         }
       }
@@ -10297,6 +10439,16 @@
         }
       }
     },
+    "Send the rejected notification change again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send the rejected notification change again"
+          }
+        }
+      }
+    },
     "Send this again for %@" : {
       "localizations" : {
         "en" : {
@@ -10514,16 +10666,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Show the card's answer"
-          }
-        }
-      }
-    },
-    "Showing cached notifications — you're offline." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Showing cached notifications — you're offline."
           }
         }
       }
@@ -10779,6 +10921,17 @@
         }
       }
     },
+    "Snooze" : {
+      "comment" : "Notification action button (lock screen / banner). Re-delivers this reminder once, later; it states no time because the time depends on the hour and the user's quiet hours.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snooze"
+          }
+        }
+      }
+    },
     "Social features are hidden while your Focus is on." : {
       "localizations" : {
         "en" : {
@@ -11019,16 +11172,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stay in current chapter"
-          }
-        }
-      }
-    },
-    "Stay on track with ChapterFlow" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stay on track with ChapterFlow"
           }
         }
       }
@@ -11855,6 +11998,16 @@
         }
       }
     },
+    "The list changed, so it was reloaded from the newest notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The list changed, so it was reloaded from the newest notifications."
+          }
+        }
+      }
+    },
     "The quiz changed on the server. Review it before submitting again." : {
       "localizations" : {
         "en" : {
@@ -11892,6 +12045,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The server didn't accept this reflection."
+          }
+        }
+      }
+    },
+    "The server didn't confirm this change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server didn't confirm this change."
           }
         }
       }
@@ -12228,12 +12391,32 @@
         }
       }
     },
+    "This change couldn't be saved on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This change couldn't be saved on this device."
+          }
+        }
+      }
+    },
     "This change took too long to send. It is still on this device." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This change took too long to send. It is still on this device."
+          }
+        }
+      }
+    },
+    "This change wasn't saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This change wasn't saved."
           }
         }
       }
@@ -12480,6 +12663,16 @@
         }
       }
     },
+    "Time to read" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time to read"
+          }
+        }
+      }
+    },
     "To fit the new limit, this removed %@." : {
       "localizations" : {
         "en" : {
@@ -12701,6 +12894,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Try loading your plan again"
+          }
+        }
+      }
+    },
+    "Try refreshing notifications again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try refreshing notifications again"
           }
         }
       }
@@ -13022,6 +13225,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "View"
+          }
+        }
+      }
+    },
+    "View Progress" : {
+      "comment" : "Notification action button on a tier, streak or Insight Points notification. Opens the Progress screen.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Progress"
+          }
+        }
+      }
+    },
+    "View Submission" : {
+      "comment" : "Notification action button on a scenario-review notification. Opens the user's submitted scenario.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Submission"
           }
         }
       }
@@ -13731,6 +13956,16 @@
         }
       }
     },
+    "You have ^[%lld card](inflect: true) due for review." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You have ^[%lld card](inflect: true) due for review."
+          }
+        }
+      }
+    },
     "You haven't blocked anyone" : {
       "localizations" : {
         "en" : {
@@ -13832,12 +14067,12 @@
         }
       }
     },
-    "You're offline. Showing cached notifications." : {
+    "You're offline. Showing notifications saved earlier." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You're offline. Showing cached notifications."
+            "value" : "You're offline. Showing notifications saved earlier."
           }
         }
       }
@@ -14362,6 +14597,16 @@
         }
       }
     },
+    "Your streak is at risk" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your streak is at risk"
+          }
+        }
+      }
+    },
     "Your subscription is active. Enjoy unlimited access." : {
       "localizations" : {
         "en" : {
@@ -14482,6 +14727,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%lld capture](inflect: true) waiting"
+          }
+        }
+      }
+    },
+    "^[%lld card](inflect: true) due for review." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld card](inflect: true) due for review."
           }
         }
       }

@@ -13,9 +13,12 @@ private let log = Logger(subsystem: "com.chapterflow.engagement", category: "rev
 /// Runs on the main actor so all `UNUserNotificationCenter` calls happen on the
 /// same isolation domain as the framework type itself.
 ///
-/// New scheduling is disabled until notification requests have an
-/// account-scoped owner. The scheduling implementation is retained for a later
-/// migration, but production repositories do not invoke it.
+/// It schedules nothing in production. The review-due reminder now has its
+/// account-scoped owner, the session's `SessionNotifications` (AppFeature),
+/// which schedules it as `cf.local.review-due`; ``scheduleNotifications(for:)``
+/// has no production caller and must not gain one (W5-NOTIFY-PUSH invariant
+/// 16: no second path schedules a kind the owner schedules). ``cancelAll()``
+/// still removes the legacy `review-due-<epoch>` requests an older build left.
 @MainActor
 public final class ReviewNotificationScheduler {
 
@@ -58,7 +61,7 @@ public final class ReviewNotificationScheduler {
         guard let nextDue = futureDue else { return }
 
         let content = UNMutableNotificationContent()
-        content.title = "Review time"
+        content.title = String(localized: "Review time")
         content.body  = nextBatchBody(cards: cards, dueDate: nextDue)
         content.sound = .default
         content.threadIdentifier = Self.threadId
@@ -117,9 +120,7 @@ public final class ReviewNotificationScheduler {
             return due <= dueDate.addingTimeInterval(86400)
         }.count
 
-        if dueCount == 1 {
-            return "You have 1 card due for review."
-        }
-        return "You have \(dueCount) cards due for review."
+        // A real plural, inflected for the rendering locale (CL-135).
+        return String(AttributedString(localized: "You have ^[\(dueCount) card](inflect: true) due for review.").characters)
     }
 }

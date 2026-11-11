@@ -6,7 +6,15 @@ import Networking
 // MARK: - Protocol
 
 public protocol NotificationInboxRepository: Sendable {
-    func fetchNotifications() async throws -> NotificationsResponse
+    /// One page of the inbox: the first for `cursor == nil`, else the page after
+    /// the one whose `nextCursor` this is.
+    ///
+    /// The result says where its rows came from. Only the first page has a
+    /// stored fallback: when its request fails and the account has a stored
+    /// first page, that page comes back marked ``NotificationInboxOrigin/cache(failure:)``
+    /// with the failure's class, never as if the server had answered. A later
+    /// page that fails throws.
+    func fetchNotifications(cursor: String?) async throws -> NotificationInboxFetch
     func markAllRead() async throws
     /// What the app still owes the user for mark-all-read, or the terminal
     /// outcome it has not yet been able to tell them about.
@@ -20,6 +28,52 @@ public protocol NotificationInboxRepository: Sendable {
     func discardMarkAllReadClaim() async
     /// Clears a terminal outcome once the user has been shown it.
     func acknowledgeMarkAllReadResolution() async
+}
+
+public extension NotificationInboxRepository {
+    /// The first page of the inbox.
+    func fetchNotifications() async throws -> NotificationInboxFetch {
+        try await fetchNotifications(cursor: nil)
+    }
+}
+
+// MARK: - Fetch result
+
+/// The class of a failed inbox request, which decides what the screen says.
+public enum NotificationInboxFailure: Sendable, Equatable {
+    /// `AppError.offline`, and only that.
+    case offline
+    /// Everything else: a 5xx, a decode failure, a rate limit, a refused or
+    /// expired session. The device may well be online.
+    case couldNotRefresh
+
+    public init(_ error: any Error) {
+        if case AppError.offline = error {
+            self = .offline
+        } else {
+            self = .couldNotRefresh
+        }
+    }
+}
+
+/// Where the rows of one fetch came from.
+public enum NotificationInboxOrigin: Sendable, Equatable {
+    /// The server answered this request.
+    case server
+    /// The request failed with `failure`; these are the account's stored rows
+    /// from the last first page the server answered.
+    case cache(failure: NotificationInboxFailure)
+}
+
+/// One page of the inbox and where it came from.
+public struct NotificationInboxFetch: Sendable {
+    public let response: NotificationsResponse
+    public let origin: NotificationInboxOrigin
+
+    public init(response: NotificationsResponse, origin: NotificationInboxOrigin) {
+        self.response = response
+        self.origin = origin
+    }
 }
 
 // MARK: - Cache
@@ -142,8 +196,19 @@ public struct LiveNotificationInboxRepository: NotificationInboxRepository {
         self.now = now
     }
 
-    public func fetchNotifications() async throws -> NotificationsResponse {
+    public func fetchNotifications(cursor: String?) async throws -> NotificationInboxFetch {
         let ticket = try workPermit.begin()
+        guard let cursor else { return try await fetchFirstPage(ticket: ticket) }
+        // A later page is never settled against the claim (its scope is what
+        // the first page showed), never stored, and has no fallback: a stored
+        // first page is not that page.
+        let response: NotificationsResponse = try await apiClient.send(Endpoints.getNotifications(cursor: cursor))
+        try workPermit.validate(ticket)
+        log.info("Fetched a later inbox page: \(response.notifications.count) notifications")
+        return NotificationInboxFetch(response: response, origin: .server)
+    }
+
+    private func fetchFirstPage(ticket: UInt64) async throws -> NotificationInboxFetch {
         do {
             let response: NotificationsResponse = try await apiClient.send(Endpoints.getNotifications())
             // Settle a retained mark-all-read AGAINST server truth rather than
@@ -156,13 +221,14 @@ public struct LiveNotificationInboxRepository: NotificationInboxRepository {
                 cache.store(settled)
             }
             log.info("Fetched \(settled.notifications.count) notifications, \(settled.unreadCount) unread")
-            return settled
+            return NotificationInboxFetch(response: settled, origin: .server)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
             if let cached = cache.load() {
-                log.info("Network error — returning cached inbox")
-                return cached
+                let failure = NotificationInboxFailure(error)
+                log.info("Inbox refresh failed (\(String(describing: failure))) — returning the stored first page, marked as stored")
+                return NotificationInboxFetch(response: cached, origin: .cache(failure: failure))
             }
             throw error
         }
@@ -309,6 +375,13 @@ public final class FakeNotificationInboxRepository: NotificationInboxRepository,
     public var stubbedUnreadCount: Int
     public private(set) var markAllReadCallCount = 0
     public var shouldThrow: Bool = false
+    /// Where the first page says it came from; `.cache` mimics a failed
+    /// refresh that fell back to the stored page.
+    public var stubbedFirstPageOrigin: NotificationInboxOrigin = .server
+    /// The first page's `nextCursor`; `nil` makes it the last page.
+    public var stubbedNextCursor: String?
+    /// Later pages by the cursor that names them.
+    public var stubbedLaterPages: [String: NotificationsResponse] = [:]
     /// What a failed `markAllRead()` leaves owed. Defaults to `none`, so a
     /// failure that retains nothing still reads as a plain failure.
     public var stubbedClaimState: MarkAllReadClaimState = .none
@@ -320,9 +393,21 @@ public final class FakeNotificationInboxRepository: NotificationInboxRepository,
         self.stubbedUnreadCount = unreadCount
     }
 
-    public func fetchNotifications() async throws -> NotificationsResponse {
+    public func fetchNotifications(cursor: String?) async throws -> NotificationInboxFetch {
         if shouldThrow { throw AppError.offline }
-        return NotificationsResponse(notifications: stubbedNotifications, unreadCount: stubbedUnreadCount)
+        if let cursor {
+            guard let page = stubbedLaterPages[cursor] else { throw AppError.notFound }
+            return NotificationInboxFetch(response: page, origin: .server)
+        }
+        return NotificationInboxFetch(
+            response: NotificationsResponse(
+                notifications: stubbedNotifications,
+                unreadCount: stubbedUnreadCount,
+                nextCursor: stubbedNextCursor,
+                hasMore: stubbedNextCursor != nil
+            ),
+            origin: stubbedFirstPageOrigin
+        )
     }
 
     public func markAllRead() async throws {

@@ -7,9 +7,10 @@ import CoreKit
 
 /// The in-app notification inbox.
 ///
-/// Lists past notifications with unread state. Tapping a row routes the user
-/// via the `onOpenURL` callback (deep-link). A "Mark All Read" button posts
-/// to the server and clears the unread badge optimistically.
+/// Lists past notifications with unread state, a page at a time (Load More
+/// appears only while the server says more follow). Tapping a row routes the
+/// user via the `onOpenURL` callback (deep-link). "Mark All Read" posts to the
+/// server and marks the rows read once the server acknowledges it.
 public struct NotificationInboxView: View {
 
     @State private var model: NotificationInboxModel
@@ -35,6 +36,7 @@ public struct NotificationInboxView: View {
                                 Task { await model.markAllRead() }
                             }
                             .font(.cfSubheadline)
+                            .disabled(model.isMarkingAllRead)
                             .accessibilityLabel("Mark all notifications as read")
                         }
                         #else
@@ -42,6 +44,7 @@ public struct NotificationInboxView: View {
                             Button("Mark All Read") {
                                 Task { await model.markAllRead() }
                             }
+                            .disabled(model.isMarkingAllRead)
                             .accessibilityLabel("Mark all notifications as read")
                         }
                         #endif
@@ -78,8 +81,11 @@ public struct NotificationInboxView: View {
 
     private var listView: some View {
         List {
-            if model.isOffline {
-                offlineBanner
+            if model.rowsOrigin == .cached, let failure = model.refreshFailure {
+                refreshFailedBanner(failure)
+            }
+            if model.paginationNotice == .restartedFromFirstPage {
+                restartedNotice
             }
             ForEach(model.notifications) { notification in
                 NotificationRowView(notification: notification) { url in
@@ -92,9 +98,72 @@ public struct NotificationInboxView: View {
                     trailing: .cfSpacing16
                 ))
             }
+            if model.hasMore {
+                loadMoreRow
+            }
         }
         .listStyle(.plain)
         .refreshable { await model.fetch() }
+    }
+
+    // MARK: - Paging
+
+    /// Shown only while the server says more rows follow (`hasMore`).
+    @ViewBuilder
+    private var loadMoreRow: some View {
+        VStack(spacing: .cfSpacing8) {
+            if model.isLoadingMore {
+                ProgressView()
+                    .accessibilityLabel("Loading more notifications")
+            } else {
+                if let failure = model.loadMoreFailure {
+                    Group {
+                        switch failure {
+                        case .offline:
+                            Text("Couldn't load more. You're offline.")
+                        case .couldNotRefresh:
+                            Text("Couldn't load more notifications.")
+                        }
+                    }
+                    .font(.cfFootnote)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                }
+                Button {
+                    Task { await model.loadMore() }
+                } label: {
+                    if model.loadMoreFailure == nil {
+                        Text("Load More").font(.cfSubheadline)
+                    } else {
+                        Text("Try Again").font(.cfSubheadline)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("notifications.loadMore")
+                .accessibilityLabel("Load more notifications")
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, .cfSpacing8)
+    }
+
+    /// The server refused the saved place in the list (400 `invalid_cursor`).
+    private var restartedNotice: some View {
+        HStack(alignment: .firstTextBaseline, spacing: .cfSpacing8) {
+            Image(systemName: "arrow.clockwise")
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .accessibilityHidden(true)
+            Text("The list changed, so it was reloaded from the newest notifications.")
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Dismiss") { model.dismissPaginationNotice() }
+                .font(.cfFootnote)
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Dismiss the reload notice")
+        }
+        .padding(.vertical, .cfSpacing4)
+        .listRowBackground(Color.cfSecondaryBackground)
     }
 
     // MARK: - States
@@ -231,18 +300,33 @@ public struct NotificationInboxView: View {
         .background(Color.cfSecondaryBackground)
     }
 
-    private var offlineBanner: some View {
-        HStack(spacing: .cfSpacing8) {
-            Image(systemName: "wifi.slash")
+    /// The rows on screen are not from this refresh; the banner names why
+    /// (CL-165): "offline" only for `AppError.offline`.
+    private func refreshFailedBanner(_ failure: NotificationInboxFailure) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: .cfSpacing8) {
+            Image(systemName: failure == .offline ? "wifi.slash" : "exclamationmark.arrow.circlepath")
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .accessibilityHidden(true)
-            Text("Showing cached notifications — you're offline.")
+            Group {
+                switch failure {
+                case .offline:
+                    Text("You're offline. Showing notifications saved earlier.")
+                case .couldNotRefresh:
+                    Text("Couldn't refresh. Showing notifications saved earlier.")
+                }
+            }
+            .font(.cfFootnote)
+            .foregroundStyle(Color.cfSecondaryLabel)
+            .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 0)
+            Button("Try Again") { Task { await model.fetch() } }
                 .font(.cfFootnote)
-                .foregroundStyle(Color.cfSecondaryLabel)
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Try refreshing notifications again")
         }
         .padding(.vertical, .cfSpacing4)
         .listRowBackground(Color.cfSecondaryBackground)
-        .accessibilityLabel("You're offline. Showing cached notifications.")
+        .accessibilityIdentifier("notifications.refreshFailed")
     }
 }
 
@@ -254,7 +338,9 @@ private func makeModel(
     notifications: [AppNotification] = sampleNotifications,
     unreadCount: Int = 2,
     shouldThrow: Bool = false,
-    claimState: MarkAllReadClaimState = .none
+    claimState: MarkAllReadClaimState = .none,
+    origin: NotificationInboxOrigin = .server,
+    nextCursor: String? = nil
 ) -> NotificationInboxModel {
     let repo = FakeNotificationInboxRepository(
         notifications: notifications,
@@ -262,6 +348,8 @@ private func makeModel(
     )
     repo.shouldThrow = shouldThrow
     repo.stubbedClaimState = claimState
+    repo.stubbedFirstPageOrigin = origin
+    repo.stubbedNextCursor = nextCursor
     return NotificationInboxModel(repository: repo)
 }
 
@@ -348,10 +436,22 @@ private let sampleNotifications: [AppNotification] = [
         .preferredColorScheme(.dark)
 }
 
-#Preview("Inbox — offline cache") {
+#Preview("Inbox — offline, saved rows") {
     NotificationInboxView(
-        model: makeModel(notifications: sampleNotifications, unreadCount: 2),
+        model: makeModel(origin: .cache(failure: .offline)),
         onOpenURL: { _ in }
     )
+}
+
+#Preview("Inbox — couldn't refresh (XXL)") {
+    NotificationInboxView(
+        model: makeModel(origin: .cache(failure: .couldNotRefresh)),
+        onOpenURL: { _ in }
+    )
+    .dynamicTypeSize(.accessibility3)
+}
+
+#Preview("Inbox — more to load") {
+    NotificationInboxView(model: makeModel(nextCursor: "preview-page-2"), onOpenURL: { _ in })
 }
 #endif
