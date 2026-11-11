@@ -397,17 +397,31 @@ struct NotificationPresentationGateTests {
         #expect(await gate.shouldPresent(LocalNotificationID.streakAtRisk))
     }
 
-    @Test("a check that outlives the bound shows the notification at the bound")
+    @Test("a check that outlives the bound shows the notification at the bound, and is cancelled there")
     func slowCheckFallsBackToShowing() async {
         let gate = NotificationPresentationGate()
+        let checkEnded = PresentationLatch()
+        let sawCancellation = CompletionFlag()
         gate.install(owner: UUID()) { _ in
             try? await Task.sleep(for: .seconds(30))
+            if Task.isCancelled { sawCancellation.set() }
+            checkEnded.release()
             return false
         }
         let start = ContinuousClock.now
         #expect(await gate.shouldPresent(LocalNotificationID.streakAtRisk, bound: .milliseconds(50)))
         #expect(ContinuousClock.now - start < .seconds(10), "willPresent waited for the check, not the bound")
         #expect(NotificationPresentationGate.bound <= .seconds(5))
+
+        // Bounded wait for the check to end: cancelled at the bound, it wakes at once;
+        // left running, it sleeps its 30 s and the watchdog ends this wait at 10 s.
+        let watchdog = Task {
+            try? await Task.sleep(for: .seconds(10))
+            checkEnded.release()
+        }
+        await checkEnded.wait()
+        watchdog.cancel()
+        #expect(sawCancellation.isSet, "the check kept running after willPresent had answered at the bound")
     }
 
     @Test("a check that ignores cancellation still releases willPresent at the bound")
