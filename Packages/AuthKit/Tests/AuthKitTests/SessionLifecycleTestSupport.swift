@@ -181,6 +181,8 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
 
     func signIn(username: String, password: String) async throws -> CognitoSignInOutcome {
         signInCallCount += 1
+        signInPasswords.append(password)
+        if let signInFailure { throw signInFailure }
         let ready = signInStartWaiters.filter { $0.0 <= signInCallCount }
         signInStartWaiters.removeAll { $0.0 <= signInCallCount }
         ready.forEach { $0.1.resume() }
@@ -223,6 +225,89 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
         currentUserCallCount += 1
         if let currentUserFailure { throw currentUserFailure }
         return user
+    }
+
+    // MARK: Account operations (W5-SIGNIN-ACCOUNT ERRMAP, VERIFY)
+
+    /// The answer `signUp` gives once it stops failing.
+    private var signUpStep: SignUpStep = .confirmationRequired
+    /// When set, `signUp`, `confirmSignUp`, `resendCode`, `resetPassword` and
+    /// `confirmResetPassword` throw this, exactly as the Amplify client rethrows.
+    private var accountOperationFailure: Error?
+    /// When set, `signIn` throws this.
+    private var signInFailure: Error?
+
+    private(set) var signInPasswords: [String] = []
+    private(set) var signUpUsernames: [String] = []
+    private(set) var confirmedUsernames: [String] = []
+    private(set) var resentUsernames: [String] = []
+    private(set) var resetUsernames: [String] = []
+    private(set) var confirmedResetUsernames: [String] = []
+
+    var accountOperationCallCount: Int {
+        signUpUsernames.count + confirmedUsernames.count + resentUsernames.count
+            + resetUsernames.count + confirmedResetUsernames.count
+    }
+
+    func signUp(username: String, password: String, email: String, name: String?) async throws -> SignUpStep {
+        signUpUsernames.append(username)
+        if let accountOperationFailure { throw accountOperationFailure }
+        return signUpStep
+    }
+
+    func confirmSignUp(username: String, code: String) async throws {
+        confirmedUsernames.append(username)
+        if let accountOperationFailure { throw accountOperationFailure }
+    }
+
+    func resendCode(username: String) async throws {
+        resentUsernames.append(username)
+        if let accountOperationFailure { throw accountOperationFailure }
+    }
+
+    func resetPassword(username: String) async throws {
+        resetUsernames.append(username)
+        if let accountOperationFailure { throw accountOperationFailure }
+    }
+
+    func confirmResetPassword(username: String, newPassword: String, code: String) async throws {
+        confirmedResetUsernames.append(username)
+        if let accountOperationFailure { throw accountOperationFailure }
+    }
+
+    func answerSignUp(with step: SignUpStep) {
+        signUpStep = step
+    }
+
+    func failAccountOperations(with error: Error?) {
+        accountOperationFailure = error
+    }
+
+    func failSignIns(with error: Error?) {
+        signInFailure = error
+    }
+
+    func answerSignIn(with outcome: CognitoSignInOutcome) {
+        signInOutcome = outcome
+    }
+
+    // MARK: Hosted UI (W5-SIGNIN-ACCOUNT FEDERATED)
+
+    /// What the next `signInWithHostedUI` answers. A `.signedIn` answer also
+    /// installs `signInSession`, as a real sign-in installs its tokens.
+    private var hostedUIAnswer: Result<CognitoHostedUISignInOutcome, Error> = .success(.signedIn)
+    private(set) var hostedUIProviders: [ChapterFlowAuthProvider] = []
+
+    func signInWithHostedUI(_ provider: ChapterFlowAuthProvider) async throws -> CognitoHostedUISignInOutcome {
+        hostedUIProviders.append(provider)
+        if case .success(.signedIn) = hostedUIAnswer, let signInSession {
+            session = signInSession
+        }
+        return try hostedUIAnswer.get()
+    }
+
+    func answerHostedUI(with answer: Result<CognitoHostedUISignInOutcome, Error>) {
+        hostedUIAnswer = answer
     }
 
     // MARK: Scripted failures (W4-SESSION-NETWORK)

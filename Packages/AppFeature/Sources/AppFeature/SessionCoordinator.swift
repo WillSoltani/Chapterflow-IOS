@@ -25,6 +25,16 @@ import SyncEngine
 import WidgetKit
 #endif
 
+/// How a sign-out transaction may end when the provider's local sign-out fails.
+private enum SessionEndKind {
+    /// An ordinary sign-out: hand the session back and say it failed.
+    case reversible
+    /// The server deleted the account: never resume.
+    case accountDeleted
+    /// The server deactivated the account: never quiesce, never resume.
+    case accountDeactivated
+}
+
 private enum SessionTransitionTarget: Equatable {
     case signedIn(SessionIdentity)
     case signedOut
@@ -74,6 +84,19 @@ final class SessionCoordinator {
     /// when the session ends (D2-EXTENSION-ATTRIBUTION). Injectable so a test
     /// writes a hermetic suite rather than the group the device shares.
     @ObservationIgnored private let captureIdentity: SharedCaptureIdentityStore
+    /// The launch's purge settlement, and the gate it keeps: no scope opens for
+    /// an account a purge is owed for (LAUNCH-PURGE, CL-027). Also where a
+    /// server-reported deletion records its debt (REMOTE-DELETE, CL-026).
+    @ObservationIgnored private let owedPurge: any AccountPurgeDebtSettling
+    /// The device-level notice the signed-out entry surface reads once.
+    @ObservationIgnored private let lifecycleNotices: any AccountLifecycleNoticeStoring
+    /// Removes the app's Spotlight index. Production calls
+    /// `environment.spotlightIndexer.removeAll()`; a test records it (SPOTLIGHT).
+    @ObservationIgnored private let removeSpotlightIndex: @MainActor () async -> Void
+    /// Held while a deleted account's session is being ended, so repeat signals
+    /// and the 403s the teardown's own requests draw start nothing new.
+    @ObservationIgnored private var isEndingDeletedAccount = false
+    @ObservationIgnored private var didRemoveSpotlightForLaunchPurge = false
 
     // MARK: - Session-transition state machine
 
@@ -85,8 +108,13 @@ final class SessionCoordinator {
     @ObservationIgnored private var sessionTransitionID: UUID?
     @ObservationIgnored private var sessionPreparationGeneration: UInt64 = 0
     @ObservationIgnored private var signOutTask: Task<Bool, Never>?
+    /// What the sign-out transaction in flight is for, while one runs.
+    @ObservationIgnored private var signOutKindInFlight: SessionEndKind?
     private(set) var isCoordinatingSignOut = false
     public private(set) var showsSignOutFailure = false
+    /// Held while a sign-out started from the Reauth surface is unconfirmed,
+    /// so a sign-out that fails leaves that surface up (REAUTH-SIGNOUT, CL-090).
+    private(set) var isHoldingReauthSurface = false
 
     /// Display name resolved from the Cognito id_token JWT; owned here because it
     /// is written and cleared by the session transition, not by presentation.
@@ -102,12 +130,20 @@ final class SessionCoordinator {
         router: AppRouter,
         sessionFeatureModelsBuilder:
             @escaping @MainActor (SessionScope, AppModel) -> SessionFeatureModels,
-        captureIdentity: SharedCaptureIdentityStore = SharedCaptureIdentityStore()
+        captureIdentity: SharedCaptureIdentityStore = SharedCaptureIdentityStore(),
+        owedPurge: any AccountPurgeDebtSettling = NoopAccountPurgeDebtSettlement(),
+        lifecycleNotices: any AccountLifecycleNoticeStoring = UserDefaultsAccountLifecycleNoticeStore(),
+        spotlightRemoval: (@MainActor () async -> Void)? = nil
     ) {
         self.environment = environment
         self.router = router
         self.sessionFeatureModelsBuilder = sessionFeatureModelsBuilder
         self.captureIdentity = captureIdentity
+        self.owedPurge = owedPurge
+        self.lifecycleNotices = lifecycleNotices
+        self.removeSpotlightIndex = spotlightRemoval ?? { [indexer = environment.spotlightIndexer] in
+            await indexer.removeAll()
+        }
     }
 
     /// Binds the composition root and starts observing session transitions.
@@ -115,6 +151,15 @@ final class SessionCoordinator {
     func bind(appModel: AppModel) {
         self.appModel = appModel
         didBindAppModel = true
+        // WIPER (CL-025): a sign-out may only wipe the store of the account
+        // that signs out, so no wiper is bound until a scope activates. The
+        // launch composition's shared-store wiper is never the one that runs.
+        clearUnsyncedRetentionWiper()
+        // REMOTE-DELETE (CL-026): a `403 account_deleted` for the current
+        // account ends its session from here.
+        environment.session.serverDeletedAccountHandler = { [weak self] accountID in
+            self?.serverReportedAccountDeleted(accountID)
+        }
         observeAPIObservationSessionTransitions()
     }
 
@@ -134,7 +179,7 @@ final class SessionCoordinator {
 
     /// Runs one idempotent reversible sign-out transaction.
     func signOut() async {
-        await runSignOut(accountDeleted: false)
+        await runSignOut(.reversible)
     }
 
     /// Ends the session for an account the SERVER has confirmed deleted.
@@ -152,14 +197,31 @@ final class SessionCoordinator {
     /// device. The account is gone whether or not Cognito's local sign-out
     /// succeeded, so this ends the session either way.
     func signOutAfterAccountDeletion() async {
-        await runSignOut(accountDeleted: true)
+        await runSignOut(.accountDeleted)
         // Unconditional, and idempotent: after a clean sign-out there is
         // nothing left to end. It also covers the case where an ordinary
         // sign-out was already in flight and this call merely joined it.
-        await endDeletedAccountSession()
+        await endClosedAccountSession(.accountDeleted)
     }
 
-    private func runSignOut(accountDeleted: Bool) async {
+    /// Ends the session for an account the SERVER has confirmed deactivated
+    /// (DEACTIVATE, CL-028), and sends nothing more for it.
+    ///
+    /// Two things the ordinary sign-out does are wrong here. It quiesces the
+    /// scope, and quiescing unregisters the device with
+    /// `POST /book/me/devices/unregister`, whose account guard REACTIVATES a
+    /// deactivated account (`me/devices/unregister/route.ts:13`,
+    /// `account-guard-policy.ts:15-20`); and when the provider's local sign-out
+    /// fails it resumes the scope, whose next request reactivates it too. So
+    /// this closes the scope for good FIRST, without quiescing it, and ends the
+    /// session whatever the local sign-out returns. `SessionScope.invalidate()`
+    /// sends no request (W5-NOTIFY-PUSH keeps it that way).
+    func signOutAfterAccountDeactivation() async {
+        await runSignOut(.accountDeactivated)
+        await endClosedAccountSession(.accountDeactivated)
+    }
+
+    private func runSignOut(_ kind: SessionEndKind) async {
         if environment.session.authState == .signedOut, activeSessionScope == nil,
            sessionTransitionTask == nil {
             endSessionFeatureModels()
@@ -174,19 +236,28 @@ final class SessionCoordinator {
             return
         }
         let task = Task { @MainActor [weak self] in
-            await self?.performSignOutTransaction(accountDeleted: accountDeleted) ?? false
+            await self?.performSignOutTransaction(kind) ?? false
         }
         signOutTask = task
+        signOutKindInFlight = kind
         _ = await task.value
         signOutTask = nil
+        signOutKindInFlight = nil
     }
 
-    /// Closes a session whose account no longer exists, whatever the provider
-    /// managed to do. Does nothing when the session has already ended.
-    private func endDeletedAccountSession() async {
+    /// Closes a session whose account the server deleted or deactivated,
+    /// whatever the provider managed to do. Does nothing when the session has
+    /// already ended.
+    private func endClosedAccountSession(_ kind: SessionEndKind) async {
         guard activeSessionScope != nil || environment.session.authState != .signedOut else {
             showsSignOutFailure = false
             return
+        }
+        if kind == .accountDeactivated {
+            // First, while this scope's wiper is still bound: a deactivated
+            // account comes back, so its unsynced writes are kept and only its
+            // rebuildable cache goes, exactly as a sign-out would leave it.
+            environment.session.endSessionForDeactivatedAccount()
         }
         await cancelSpotlightIndexingAndRemoveAll()
         await cancelAccountBackgroundWork()
@@ -204,12 +275,14 @@ final class SessionCoordinator {
         router.showAuthGate = false
         clearAccountPresentationState()
         // Locally and unconditionally signed out: the entry surface that reads
-        // the recorded deletion notice is only constructed from `.signedOut`.
-        environment.session.endSessionForDeletedAccount()
+        // the recorded notice is only constructed from `.signedOut`.
+        if kind == .accountDeleted {
+            environment.session.endSessionForDeletedAccount()
+        }
         showsSignOutFailure = false
     }
 
-    private func performSignOutTransaction(accountDeleted: Bool = false) async -> Bool {
+    private func performSignOutTransaction(_ kind: SessionEndKind = .reversible) async -> Bool {
         guard !isCoordinatingSignOut else { return false }
         showsSignOutFailure = false
         isCoordinatingSignOut = true
@@ -219,7 +292,12 @@ final class SessionCoordinator {
         await cancelSpotlightIndexing()
         await cancelAccountBackgroundWork()
         let scope = activeSessionScope
-        if let scope {
+        if let scope, kind == .accountDeactivated {
+            // Closed for good before anything else, never quiesced: quiescing
+            // unregisters through a route that reactivates the account.
+            sessionScopePhase = .quiescing
+            await scope.invalidate()
+        } else if let scope {
             sessionScopePhase = .quiescing
             await scope.quiesce()
         }
@@ -236,12 +314,13 @@ final class SessionCoordinator {
             router.showAuthGate = false
             clearAccountPresentationState()
             await environment.spotlightIndexer.removeAll()
-        } else if accountDeleted {
-            // The account is deleted server-side. Resuming the scope here would
-            // re-open the work permit for an account that no longer exists, and
-            // reporting a sign-out failure would bury the deletion the user
-            // actually needs to be told about. Close the scope for good instead;
-            // `endDeletedAccountSession()` finishes the session state.
+        } else if kind != .reversible {
+            // The account is deleted or deactivated server-side. Resuming the
+            // scope here would re-open the work permit for an account that no
+            // longer exists (or, deactivated, reactivate it with its next
+            // request), and reporting a sign-out failure would bury what the
+            // user actually needs to be told. Close the scope for good instead;
+            // `endClosedAccountSession(_:)` finishes the session state.
             if let scope { await scope.invalidate() }
             activeSessionScope = nil
             sessionScopePhase = .none
@@ -260,6 +339,102 @@ final class SessionCoordinator {
 
     func dismissSignOutFailure() {
         showsSignOutFailure = false
+    }
+
+    // MARK: - Deleted accounts (REMOTE-DELETE, LAUNCH-PURGE, SPOTLIGHT)
+
+    /// The server refused one of the current account's requests with
+    /// `403 account_deleted`: the account was deleted on the web or by an admin
+    /// (CL-026). `SessionManager.accountDeletedByServer(forAccountID:)` has
+    /// already bound the signal to the current account; this does not check
+    /// it a second time.
+    ///
+    /// Synchronous up to the teardown, and the teardown is not awaited here:
+    /// the signal arrives inside a request, and the teardown waits for this
+    /// account's work (a sync drain) that may be waiting on that same request.
+    /// In order:
+    /// 1. single-flight: repeat signals, and the 403s the teardown's own
+    ///    requests draw, start nothing;
+    /// 2. the purge debt is recorded BEFORE anything is torn down, so the next
+    ///    launch purges the account's storage even if this process dies;
+    /// 3. the notice says the account was deleted and that nothing was removed
+    ///    yet, because nothing has measured a removal;
+    /// 4. the session ends through the deleted-account teardown, which never
+    ///    resumes the scope, whatever the provider's local sign-out returns.
+    ///
+    /// A deletion the Settings flow is itself completing is left to it: it
+    /// records its own debt and a notice from what its purge measured. So is
+    /// the deleted-account teardown it then runs: that teardown quiesces the
+    /// scope, whose APNs unregister the server refuses with the same 403, and
+    /// a second debt and a "nothing removed yet" notice would replace the
+    /// notice its purge measured.
+    private func serverReportedAccountDeleted(_ accountID: String) {
+        guard !isEndingDeletedAccount,
+              signOutKindInFlight != .accountDeleted,
+              let identity = environment.session.currentIdentity,
+              activeSessionFeatureModels?.settings.isDangerousOperationInProgress != true else { return }
+        isEndingDeletedAccount = true
+        let context = activeSessionScope?.context
+            ?? AccountContext(identity: identity, config: environment.validatedConfig)
+        owedPurge.recordDebt(AccountPurgeDebt(accountID: accountID, storageNamespace: context.storageNamespace))
+        lifecycleNotices.record(.deletedOnServer)
+        Task { @MainActor [weak self] in
+            await self?.signOutAfterAccountDeletion()
+            self?.isEndingDeletedAccount = false
+        }
+    }
+
+    /// The session restored an account a purge is owed for: its deletion was
+    /// confirmed, and the purge that followed was interrupted (CL-027). Its
+    /// scope never opens. The purge runs first (or the launch's attempt is
+    /// joined), the notice says what that purge measured, and the session ends
+    /// with the token mirror and the provider session cleared.
+    private func endRestoredDeletedAccount(_ identity: SessionIdentity) async {
+        guard !isEndingDeletedAccount else { return }
+        isEndingDeletedAccount = true
+        defer { isEndingDeletedAccount = false }
+        await owedPurge.settleOwedPurge()
+        await removeSpotlightIndexForLaunchPurge()
+        let measured = owedPurge.launchOutcome.flatMap { $0.accountID == identity.subject ? $0 : nil }
+        // Without this launch's measurement (a debt a server-reported deletion
+        // recorded in this same process), nothing was removed yet.
+        lifecycleNotices.record(measured?.notice ?? .deletedOnServer)
+        await signOutAfterAccountDeletion()
+    }
+
+    /// SPOTLIGHT (CL-161): whenever a launch finds an owed purge, the app's
+    /// Spotlight index goes with it, once per launch. The settlement that
+    /// removed the account's storage has no index to remove: the indexer is
+    /// this layer's.
+    private func removeSpotlightIndexForLaunchPurge() async {
+        guard owedPurge.launchOutcome != nil, !didRemoveSpotlightForLaunchPurge else { return }
+        didRemoveSpotlightForLaunchPurge = true
+        await removeSpotlightIndex()
+    }
+
+    // MARK: - Reauth surface (STEPUP, REAUTH-SIGNOUT)
+
+    /// Whether the app's Reauth sheet is up: a step-up the shell hosts (not
+    /// one a sheet hosts in place), or a sign-out from it that has not been
+    /// confirmed.
+    var presentsReauthSurface: Bool {
+        environment.session.stepUpPresentation == .sheet || isHoldingReauthSurface
+    }
+
+    /// The Reauth surface's sign-out, through this coordinator's sign-out
+    /// transaction (invariant 16): a failure raises the SignOutFailure alert
+    /// and the surface stays until a sign-out is confirmed.
+    func signOutFromReauthSurface() async {
+        isHoldingReauthSurface = true
+        await signOut()
+        if !showsSignOutFailure { isHoldingReauthSurface = false }
+    }
+
+    /// The reader closed the Reauth surface: nothing is confirmed, nothing is
+    /// replayed, and the session stays as it is.
+    func dismissReauthSurface() {
+        isHoldingReauthSurface = false
+        environment.session.cancelStepUp()
     }
 
     // MARK: - API observation
@@ -296,6 +471,7 @@ final class SessionCoordinator {
     /// Deterministic test seam and the sole auth-observer reconciliation path.
     func reconcileCurrentSession() async {
         guard !isCoordinatingSignOut else { return }
+        await removeSpotlightIndexForLaunchPurge()
         let target: SessionTransitionTarget
         switch environment.session.authState {
         case .signedIn(let identity):
@@ -306,6 +482,12 @@ final class SessionCoordinator {
                sessionTransitionTask == nil {
                 installSessionFeatureModels(for: activeMatchingScope)
                 sessionScopePhase = .active
+                return
+            }
+            // LAUNCH-PURGE (CL-027): never a scope for an account a purge is
+            // owed for, in either order of the launch race.
+            if owedPurge.owesPurge(forAccountID: identity.subject) {
+                await endRestoredDeletedAccount(identity)
                 return
             }
             target = .signedIn(identity)
@@ -415,6 +597,7 @@ final class SessionCoordinator {
             }
             activeSessionScope = scope
             installSessionFeatureModels(for: scope)
+            installUnsyncedRetentionWiper(for: scope)
             #if DEBUG
             if AppModel.isHermeticDeferredAuthUITest() {
                 scope.graph?.preferences.onboardingCompleted = true
@@ -503,6 +686,7 @@ final class SessionCoordinator {
         captureIdentity.clear()
         // Non-navigation presentation state owned by the composition root.
         showsSignOutFailure = false
+        isHoldingReauthSurface = false
         appModel?.resetExtensionInboxPresentation()
         IntentActionStore.shared.pendingRoute = nil
         IntentActionStore.shared.pendingAudioPlay = nil
@@ -523,6 +707,29 @@ final class SessionCoordinator {
         #if os(iOS)
         await environment.platform.backgroundSyncCoordinator.cancelActiveWork()
         #endif
+    }
+
+    // MARK: - Unsynced-retention wiper (WIPER, CL-025)
+
+    /// Binds the sign-out wiper to `scope`'s OWN account store
+    /// (`accounts/<namespace>/ChapterFlow.private.store`) for as long as the
+    /// scope is active. It wipes only that account's rebuildable cache, keeps
+    /// its unsynced writes, and refuses any other account.
+    private func installUnsyncedRetentionWiper(for scope: SessionScope) {
+        guard let persistence = scope.graph?.persistence else { return }
+        let accountID = scope.context.accountID
+        environment.session.unsyncedRetentionWiper = { userId in
+            guard userId == accountID else { return nil }
+            return try UserDataWipe.wipeCacheRetainingUnsyncedWrites(
+                userId: userId,
+                context: persistence.controller.mainContext
+            )
+        }
+    }
+
+    /// No scope is active, so no sign-out may wipe anything.
+    private func clearUnsyncedRetentionWiper() {
+        environment.session.unsyncedRetentionWiper = nil
     }
 
     // MARK: - Active scope authority
@@ -641,6 +848,8 @@ final class SessionCoordinator {
     private func endSessionFeatureModels() {
         sessionFeatureModelsStorage?.endScope()
         sessionFeatureModelsStorage = nil
+        // WIPER (CL-025): the scope's sign-out wiper ends with it.
+        clearUnsyncedRetentionWiper()
     }
 
     private func installSessionFeatureModels(for scope: SessionScope) {

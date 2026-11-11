@@ -28,13 +28,27 @@ public struct FileStore: Sendable {
         return try FileStore(root: root)
     }
 
-    /// A store rooted in the shared App Group container (readable by extensions).
-    public static func appGroup(subdirectory: String = "Downloads") throws -> FileStore {
+    /// A store rooted in the shared App Group container (readable by extensions),
+    /// under ONE account's storage namespace: `Downloads/<storageNamespace>/<subdirectory>`.
+    ///
+    /// The namespace is required (SHARED-DL, CL-162). The shared tree used to be
+    /// `Downloads/<subdirectory>` for every account, so an account's erasure
+    /// could only remove all of it, another account's files included. Each
+    /// account now owns exactly its own subtree, and the erasure removes only
+    /// that (``AppGroupContainerPaths/sharedDownloadsSubtree(storageNamespace:)``).
+    /// A namespace the account loader would refuse addresses no account and is
+    /// refused here too.
+    public static func appGroup(storageNamespace: String, subdirectory: String = "Downloads") throws -> FileStore {
+        guard DefaultAccountPersistenceLoader.isValid(storageNamespace: storageNamespace) else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
         guard let base = FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier) else {
             throw PersistenceError.appGroupUnavailable
         }
-        let root = base.appending(path: "Downloads").appending(path: subdirectory)
+        let root = base.appending(path: "Downloads")
+            .appending(path: storageNamespace, directoryHint: .isDirectory)
+            .appending(path: subdirectory)
         return try FileStore(root: root)
     }
 

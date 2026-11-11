@@ -13,23 +13,46 @@ import Persistence
 public final class AuthService {
     let tokenStore: any TokenStoring
 
-    private let config: AppConfig
+    /// The configuration Amplify and the provider gate read: the value this
+    /// service was given, with the hosted-UI keys of `hostedUISource` when it
+    /// carries none (see `init(config:tokenStore:)`).
+    let config: AppConfig
     let sessionClient: any CognitoSessionClient
+    let sessionRecords: SessionEndRecords
+    /// The external providers this build may offer (OD-12). Empty unless the
+    /// hosted UI is completely configured.
+    public let federatedSignIn: FederatedSignInAvailability
 
-    public init(config: AppConfig, tokenStore: (any TokenStoring)? = nil) {
-        self.config = config
-        self.tokenStore = tokenStore ?? TokenStore()
-        self.sessionClient = AmplifyCognitoSessionClient()
+    /// The production service.
+    ///
+    /// The composition root passes the validated value, and `validate()`
+    /// normalizes only the five required values, so that value carries no
+    /// hosted-UI key. The keys are therefore read from the configuration they
+    /// came from, the main bundle's Info.plist (the bundle `AppConfig.fromInfoPlist()`
+    /// reads at launch); a `config` that carries any keeps its own.
+    public convenience init(config: AppConfig, tokenStore: (any TokenStoring)? = nil) {
+        self.init(
+            config: config,
+            tokenStore: tokenStore ?? TokenStore(),
+            sessionClient: AmplifyCognitoSessionClient(),
+            sessionRecords: .device(),
+            hostedUISource: AppConfig.fromInfoPlist(.main)
+        )
     }
 
     init(
         config: AppConfig,
         tokenStore: any TokenStoring,
-        sessionClient: any CognitoSessionClient
+        sessionClient: any CognitoSessionClient,
+        sessionRecords: SessionEndRecords = .inert,
+        hostedUISource: AppConfig? = nil
     ) {
-        self.config = config
+        let effective = hostedUISource.map(config.carryingHostedUIKeys(from:)) ?? config
+        self.config = effective
         self.tokenStore = tokenStore
         self.sessionClient = sessionClient
+        self.sessionRecords = sessionRecords
+        self.federatedSignIn = FederatedSignInAvailability(config: effective)
     }
 
     /// Configures the one Amplify/Cognito session implementation.
@@ -44,46 +67,33 @@ public final class AuthService {
         name: String? = nil
     ) async throws -> SignUpStep {
         do {
-            var attributes = [AuthUserAttribute(.email, value: email)]
-            if let name, !name.isEmpty {
-                attributes.append(AuthUserAttribute(.name, value: name))
-            }
-            let options = AuthSignUpRequest.Options(userAttributes: attributes)
-            let result = try await Amplify.Auth.signUp(
-                username: username,
-                password: password,
-                options: options
-            )
-            return result.isSignUpComplete ? .done : .confirmationRequired
-        } catch let error as AuthError {
-            throw mapAmplifyError(error)
+            return try await sessionClient.signUp(username: username, password: password, email: email, name: name)
+        } catch {
+            throw mapAuthRequestError(error, path: .accountRequest)
         }
     }
 
     public func confirmSignUp(username: String, code: String) async throws {
         do {
-            _ = try await Amplify.Auth.confirmSignUp(
-                for: username,
-                confirmationCode: code
-            )
-        } catch let error as AuthError {
-            throw mapAmplifyError(error)
+            try await sessionClient.confirmSignUp(username: username, code: code)
+        } catch {
+            throw mapAuthRequestError(error, path: .confirmSignUp)
         }
     }
 
     public func resendCode(username: String) async throws {
         do {
-            _ = try await Amplify.Auth.resendSignUpCode(for: username)
-        } catch let error as AuthError {
-            throw mapAmplifyError(error)
+            try await sessionClient.resendCode(username: username)
+        } catch {
+            throw mapAuthRequestError(error, path: .accountRequest)
         }
     }
 
     public func forgotPassword(username: String) async throws {
         do {
-            _ = try await Amplify.Auth.resetPassword(for: username)
-        } catch let error as AuthError {
-            throw mapAmplifyError(error)
+            try await sessionClient.resetPassword(username: username)
+        } catch {
+            throw mapAuthRequestError(error, path: .accountRequest)
         }
     }
 
@@ -93,25 +103,10 @@ public final class AuthService {
         code: String
     ) async throws {
         do {
-            try await Amplify.Auth.confirmResetPassword(
-                for: username,
-                with: newPassword,
-                confirmationCode: code
-            )
-        } catch let error as AuthError {
-            throw mapAmplifyError(error)
+            try await sessionClient.confirmResetPassword(username: username, newPassword: newPassword, code: code)
+        } catch {
+            throw mapAuthRequestError(error, path: .accountRequest)
         }
-    }
-
-    /// The previous native authorization-code exchange created credentials
-    /// outside Amplify and could not be restored or refreshed by the app's
-    /// authoritative session. Apple remains unavailable until WP-AUTH-01B
-    /// provides the signed provider, callback, linking, and revocation proof.
-    public func signInWithApple(
-        authorizationCode _: Data,
-        name _: PersonNameComponents?
-    ) async throws {
-        throw AuthProviderError.unavailable(.apple)
     }
 
     // MARK: - Session operations consumed only by SessionManager
@@ -122,7 +117,9 @@ public final class AuthService {
             case .signedIn:
                 return try await requireVerifiedSession(forceRefresh: false)
             case .resetPassword:
-                throw AppError.invalidInput("Your password must be reset before signing in.")
+                throw AppError.invalidInput(String(localized: "Your password must be reset before signing in."))
+            case .confirmSignUp:
+                throw AppError.userNotConfirmed
             case .additionalStepRequired:
                 throw AppError.server(
                     code: "sign_in_step_required",
@@ -131,7 +128,32 @@ public final class AuthService {
                 )
             }
         } catch {
-            throw mapSessionError(error)
+            throw mapAuthRequestError(error, path: .signIn)
+        }
+    }
+
+    /// Federated sign-in through the Cognito hosted UI. Proves the session
+    /// exactly as email sign-in does (`verify`: the token subject must be the
+    /// current user's) and returns it for `SessionManager` to commit, or `nil`
+    /// when the reader closed the web sheet. A provider the build does not
+    /// offer fails closed before Cognito is touched.
+    func signIn(with provider: AuthProvider) async throws -> VerifiedSession? {
+        guard federatedSignIn.offers(provider) else { throw AuthProviderError.unavailable(provider) }
+        do {
+            switch try await sessionClient.signInWithHostedUI(provider) {
+            case .signedIn:
+                return try await requireVerifiedSession(forceRefresh: false)
+            case .cancelled:
+                return nil
+            case .notSignedIn:
+                // No session to prove; SessionManager ends signed out.
+                throw AppError.authServiceFailure
+            }
+        } catch let error as AuthError where AmplifyFailureShape.cognitoCause(of: error) == .userCancelled {
+            // The same cancel, if it ever arrives thrown rather than returned.
+            return nil
+        } catch {
+            throw mapAuthRequestError(error, path: .signIn)
         }
     }
 
@@ -148,7 +170,7 @@ public final class AuthService {
             }
             return try await verify(snapshot, knownFreshness: freshness)
         } catch {
-            throw mapSessionError(error, path: .restore)
+            throw mapAuthRequestError(error, path: .restore)
         }
     }
 
@@ -156,7 +178,7 @@ public final class AuthService {
         do {
             return try await requireVerifiedSession(forceRefresh: true)
         } catch {
-            throw mapSessionError(error, path: .refresh)
+            throw mapAuthRequestError(error, path: .refresh)
         }
     }
 
@@ -216,11 +238,10 @@ public final class AuthService {
     }
 }
 
-/// Sign-in's mapping (unchanged); restore and refresh pass their own path.
-private func mapSessionError(_ error: Error) -> Error {
-    mapSessionError(error, path: .signIn)
-}
-
+/// The one Amplify-to-app mapping behind sign-in, sign-up, confirm, resend,
+/// forgot and reset. A Cognito failure is read from the typed
+/// `AWSCognitoAuthError` inside `AuthError.service`, never from text: Amplify's
+/// descriptions are prose and never name the exception.
 func mapAmplifyError(_ error: AuthError) -> AppError {
     // Typed network branch (NETMAP): Amplify's offline shape is `.offline`,
     // never the generic "couldn't complete sign-in" server error, so every
@@ -228,49 +249,63 @@ func mapAmplifyError(_ error: AuthError) -> AppError {
     if AmplifyFailureShape.isNetworkUnavailable(error) { return .offline }
     switch error {
     case .notAuthorized:
-        return .invalidInput("The email or password is incorrect.")
+        return .invalidInput(String(localized: "The email or password is incorrect."))
     case .sessionExpired:
         return .reauthRequired
     case .signedOut:
         return .unauthenticated
-    case .service(_, _, let underlying):
-        let description = underlying?.localizedDescription ?? ""
-        if description.contains("UserNotFoundException") || description.contains("User does not exist") {
-            return .notFound
-        }
-        if description.contains("LimitExceededException") || description.contains("TooManyRequestsException") {
-            return .rateLimited(retryAfter: nil)
-        }
-        if description.contains("CodeMismatchException") {
-            return .invalidInput("The verification code is incorrect. Please try again.")
-        }
-        if description.contains("ExpiredCodeException") {
-            return .invalidInput("The verification code has expired. Please request a new one.")
-        }
-        if description.contains("UsernameExistsException") {
-            return .invalidInput("An account with this email already exists.")
-        }
-        if description.contains("UserNotConfirmedException") {
-            return .invalidInput("Please verify your email before signing in.")
-        }
-        return .server(
-            code: "auth_service",
-            message: "We couldn't complete sign-in. Please try again.",
-            requestId: nil
-        )
+    case .service:
+        return AmplifyFailureShape.cognitoCause(of: error).flatMap(mapCognitoError) ?? .authServiceFailure
     case .validation:
-        return .invalidInput("Check your sign-in details and try again.")
+        return .invalidInput(String(localized: "Check your sign-in details and try again."))
     case .configuration:
         return .server(
             code: "amplify_config",
-            message: "Sign-in is temporarily unavailable.",
+            message: String(localized: "Sign-in is temporarily unavailable."),
             requestId: nil
         )
     default:
         return .server(
             code: "auth_error",
-            message: "We couldn't complete sign-in. Please try again.",
+            message: String(localized: "We couldn't complete sign-in. Please try again."),
             requestId: nil
         )
+    }
+}
+
+/// The message each recognised Cognito failure earns, or `nil` for a case that
+/// only the generic sentence can describe.
+private func mapCognitoError(_ error: AWSCognitoAuthError) -> AppError? {
+    switch error {
+    case .codeMismatch:
+        return .invalidInput(String(localized: "The verification code is incorrect. Please try again."))
+    case .codeExpired:
+        return .invalidInput(String(localized: "The verification code has expired. Please request a new one."))
+    case .usernameExists, .aliasExists:
+        return .invalidInput(String(localized: "An account with this email already exists."))
+    case .invalidPassword:
+        return .invalidInput(String(
+            localized: "That password doesn't meet the rules. Try a longer one with a mix of letters, numbers and symbols."
+        ))
+    case .userNotFound:
+        return .invalidInput(String(localized: "We couldn't find an account with this email."))
+    case .userNotConfirmed:
+        return .userNotConfirmed
+    case .limitExceeded, .limitExceededException, .requestLimitExceeded, .failedAttemptsLimitExceeded:
+        return .rateLimited(retryAfter: nil)
+    case .codeDelivery:
+        return .invalidInput(String(localized: "We couldn't send the code. Check the email address and try again."))
+    case .passwordResetRequired:
+        return .invalidInput(String(localized: "Your password must be reset before signing in."))
+    case .invalidParameter:
+        return .invalidInput(String(localized: "Check your sign-in details and try again."))
+    case .errorLoadingUI:
+        return .server(
+            code: "hosted_ui_unavailable",
+            message: String(localized: "We couldn't open the sign-in page. Please try again."),
+            requestId: nil
+        )
+    default:
+        return nil
     }
 }

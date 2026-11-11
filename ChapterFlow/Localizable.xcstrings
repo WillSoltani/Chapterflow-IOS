@@ -1452,6 +1452,16 @@
         }
       }
     },
+    "An account with this email already exists." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An account with this email already exists."
+          }
+        }
+      }
+    },
     "An if-then plan for this chapter, with a check-in after 3 or 7 days." : {
       "localizations" : {
         "en" : {
@@ -2731,16 +2741,6 @@
         }
       }
     },
-    "ChapterFlow is Locked" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ChapterFlow is Locked"
-          }
-        }
-      }
-    },
     "ChapterFlow is waiting for iOS to make your protected local data available. Startup will continue automatically." : {
       "localizations" : {
         "en" : {
@@ -2851,6 +2851,16 @@
         }
       }
     },
+    "Check your sign-in details and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check your sign-in details and try again."
+          }
+        }
+      }
+    },
     "Checking offline copy…" : {
       "localizations" : {
         "en" : {
@@ -2887,6 +2897,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Clear"
+          }
+        }
+      }
+    },
+    "Clears the saved sign-in on this device and opens sign-in" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clears the saved sign-in on this device and opens sign-in"
           }
         }
       }
@@ -2981,12 +3001,32 @@
         }
       }
     },
+    "Closes this without confirming. Nothing is changed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Closes this without confirming. Nothing is changed."
+          }
+        }
+      }
+    },
     "Code of Conduct" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Code of Conduct"
+          }
+        }
+      }
+    },
+    "Code resent to %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code resent to %@."
           }
         }
       }
@@ -3132,6 +3172,26 @@
         }
       }
     },
+    "Confirm it's you" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirm it's you"
+          }
+        }
+      }
+    },
+    "Confirm it's you with %@ to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirm it's you with %@ to continue."
+          }
+        }
+      }
+    },
     "Confirmation phrase" : {
       "localizations" : {
         "en" : {
@@ -3148,6 +3208,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Confirming your purchase"
+          }
+        }
+      }
+    },
+    "Confirming…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirming…"
           }
         }
       }
@@ -3279,6 +3349,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Continue to the next chapter"
+          }
+        }
+      }
+    },
+    "Continue with %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue with %@"
+          }
+        }
+      }
+    },
+    "Continue with Apple" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue with Apple"
+          }
+        }
+      }
+    },
+    "Continue with Google" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue with Google"
           }
         }
       }
@@ -4307,6 +4407,26 @@
         }
       }
     },
+    "Dismiss the email verification reminder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss the email verification reminder"
+          }
+        }
+      }
+    },
+    "Dismiss the unsynced changes notice" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss the unsynced changes notice"
+          }
+        }
+      }
+    },
     "Dismiss this report update" : {
       "localizations" : {
         "en" : {
@@ -4789,16 +4909,6 @@
         }
       }
     },
-    "Ends this session and opens the secure sign-in flow" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ends this session and opens the secure sign-in flow"
-          }
-        }
-      }
-    },
     "Enter Invite Code" : {
       "localizations" : {
         "en" : {
@@ -4839,12 +4949,32 @@
         }
       }
     },
+    "Enter the 6-digit code we emailed to\n**%@**" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the 6-digit code we emailed to\n**%@**"
+          }
+        }
+      }
+    },
     "Enter the invite code your reading partner shared with you." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enter the invite code your reading partner shared with you."
+          }
+        }
+      }
+    },
+    "Enter the password for %@ to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the password for %@ to continue."
           }
         }
       }
@@ -5685,6 +5815,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "If %1$@, then %2$@"
+          }
+        }
+      }
+    },
+    "If it can't be confirmed, you'll be signed out and can sign in again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If it can't be confirmed, you'll be signed out and can sign in again."
           }
         }
       }
@@ -7210,6 +7350,16 @@
         }
       }
     },
+    "Not yet synced: ^[%lld change](inflect: true) from your last session, kept on this device for that account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not yet synced: ^[%lld change](inflect: true) from your last session, kept on this device for that account."
+          }
+        }
+      }
+    },
     "Note" : {
       "comment" : "Noun — a saved notebook note, not the verb 'to note'.",
       "localizations" : {
@@ -7281,12 +7431,12 @@
         }
       }
     },
-    "Nothing is removed from this device until the server confirms the deletion." : {
+    "Nothing is removed from this device until the server confirms the deletion. If you last signed in more than 10 minutes ago, you'll be asked to confirm it's you first." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nothing is removed from this device until the server confirms the deletion."
+            "value" : "Nothing is removed from this device until the server confirms the deletion. If you last signed in more than 10 minutes ago, you'll be asked to confirm it's you first."
           }
         }
       }
@@ -8187,6 +8337,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Playback speed: %@"
+          }
+        }
+      }
+    },
+    "Please verify your email before signing in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Please verify your email before signing in."
           }
         }
       }
@@ -10358,6 +10518,16 @@
         }
       }
     },
+    "Sign in again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in again"
+          }
+        }
+      }
+    },
     "Sign in again to finish syncing. Your changes are still on this device." : {
       "localizations" : {
         "en" : {
@@ -10394,6 +10564,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sign up or sign in to start reading"
+          }
+        }
+      }
+    },
+    "Sign-in is temporarily unavailable." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-in is temporarily unavailable."
+          }
+        }
+      }
+    },
+    "Signs out of this account on this device" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signs out of this account on this device"
           }
         }
       }
@@ -11434,6 +11624,16 @@
         }
       }
     },
+    "That password doesn't meet the rules. Try a longer one with a mix of letters, numbers and symbols." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That password doesn't meet the rules. Try a longer one with a mix of letters, numbers and symbols."
+          }
+        }
+      }
+    },
     "The App Store completed your purchase, but ChapterFlow hasn't confirmed Pro for your account yet." : {
       "localizations" : {
         "en" : {
@@ -11491,6 +11691,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The email includes this app's version and build, and nothing about your account."
+          }
+        }
+      }
+    },
+    "The email or password is incorrect." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The email or password is incorrect."
           }
         }
       }
@@ -11642,6 +11852,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The time you pick becomes your reading-reminder setting."
+          }
+        }
+      }
+    },
+    "The verification code has expired. Please request a new one." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The verification code has expired. Please request a new one."
+          }
+        }
+      }
+    },
+    "The verification code is incorrect. Please try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The verification code is incorrect. Please try again."
           }
         }
       }
@@ -11807,6 +12037,26 @@
         }
       }
     },
+    "This account can't be confirmed here. Sign out, then sign in again to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This account can't be confirmed here. Sign out, then sign in again to continue."
+          }
+        }
+      }
+    },
+    "This account was deleted, so you've been signed out. Its data on this device hasn't been removed yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This account was deleted, so you've been signed out. Its data on this device hasn't been removed yet."
+          }
+        }
+      }
+    },
     "This achievement is a secret." : {
       "localizations" : {
         "en" : {
@@ -11855,6 +12105,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This chapter has no examples to reflect on."
+          }
+        }
+      }
+    },
+    "This code can't be used. Your email may already be verified. Try logging in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This code can't be used. Your email may already be verified. Try logging in."
+          }
+        }
+      }
+    },
+    "This device couldn't read your saved sign-in. Sign in again to keep going. Your books and anything waiting to sync stay on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device couldn't read your saved sign-in. Sign in again to keep going. Your books and anything waiting to sync stay on this device."
           }
         }
       }
@@ -11945,6 +12215,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This journey isn't offered any more."
+          }
+        }
+      }
+    },
+    "This needs a recent sign-in. Confirm who you are to finish what you started." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This needs a recent sign-in. Confirm who you are to finish what you started."
           }
         }
       }
@@ -12386,26 +12666,6 @@
         }
       }
     },
-    "Unlock" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unlock"
-          }
-        }
-      }
-    },
-    "Unlock app with Face ID or Touch ID" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unlock app with Face ID or Touch ID"
-          }
-        }
-      }
-    },
     "Unlock to Continue" : {
       "localizations" : {
         "en" : {
@@ -12572,6 +12832,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Verify Email"
+          }
+        }
+      }
+    },
+    "Verify your email" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verify your email"
           }
         }
       }
@@ -12750,6 +13020,26 @@
         }
       }
     },
+    "We couldn't complete sign-in. Please try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't complete sign-in. Please try again."
+          }
+        }
+      }
+    },
+    "We couldn't confirm it's you, so nothing changed. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't confirm it's you, so nothing changed. Try again."
+          }
+        }
+      }
+    },
     "We couldn't confirm the purchase. Check your balance once you're back online before trying again." : {
       "localizations" : {
         "en" : {
@@ -12791,6 +13081,16 @@
         }
       }
     },
+    "We couldn't find an account with this email." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't find an account with this email."
+          }
+        }
+      }
+    },
     "We couldn't load more cards. Try again in a moment." : {
       "localizations" : {
         "en" : {
@@ -12822,22 +13122,42 @@
         }
       }
     },
+    "We couldn't open the sign-in page. Please try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't open the sign-in page. Please try again."
+          }
+        }
+      }
+    },
+    "We couldn't reach ChapterFlow, so nothing changed. Check your connection and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't reach ChapterFlow, so nothing changed. Check your connection and try again."
+          }
+        }
+      }
+    },
+    "We couldn't send the code. Check the email address and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't send the code. Check the email address and try again."
+          }
+        }
+      }
+    },
     "We found a previous purchase, but ChapterFlow couldn't confirm it yet." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "We found a previous purchase, but ChapterFlow couldn't confirm it yet."
-          }
-        }
-      }
-    },
-    "We sent a 6-digit code to\n**%@**" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "We sent a 6-digit code to\n**%@**"
           }
         }
       }
@@ -13502,6 +13822,16 @@
         }
       }
     },
+    "Your account has not been deleted yet. Once you confirm, the deletion continues." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your account has not been deleted yet. Once you confirm, the deletion continues."
+          }
+        }
+      }
+    },
     "Your account is paused and you are signed out. Sign in again to reactivate it. Nothing is deleted. A subscription bought on the web stops renewing at the end of the current period; an App Store subscription is managed in the App Store." : {
       "localizations" : {
         "en" : {
@@ -13548,6 +13878,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your data export couldn't be prepared. Try again later."
+          }
+        }
+      }
+    },
+    "Your email is verified. Log in to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your email is verified. Log in to continue."
           }
         }
       }
@@ -13610,6 +13950,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your other due cards will be ready once your grades sync. Try again in a moment."
+          }
+        }
+      }
+    },
+    "Your password" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your password"
+          }
+        }
+      }
+    },
+    "Your password must be reset before signing in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your password must be reset before signing in."
           }
         }
       }
@@ -13791,6 +14151,26 @@
         }
       }
     },
+    "Your saved sign-in on this device can't be used. Sign in again to keep going." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your saved sign-in on this device can't be used. Sign in again to keep going."
+          }
+        }
+      }
+    },
+    "Your saved sign-in on this device is damaged and can't be used. Sign in again to keep going. Your books and anything waiting to sync stay on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your saved sign-in on this device is damaged and can't be used. Sign in again to keep going. Your books and anything waiting to sync stay on this device."
+          }
+        }
+      }
+    },
     "Your selection: %@" : {
       "comment" : "Ask the Book banner quoting the passage the reader selected. %@ is the selected text.",
       "localizations" : {
@@ -13802,12 +14182,22 @@
         }
       }
     },
-    "Your session needs fresh verification. Sign in again to continue securely." : {
+    "Your session expired. Sign in again to continue." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your session needs fresh verification. Sign in again to continue securely."
+            "value" : "Your session expired. Sign in again to continue."
+          }
+        }
+      }
+    },
+    "Your sign-in isn't confirmed yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your sign-in isn't confirmed yet."
           }
         }
       }

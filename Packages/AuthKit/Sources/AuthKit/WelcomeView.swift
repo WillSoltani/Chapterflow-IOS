@@ -3,8 +3,9 @@ import SwiftUI
 
 /// The brand landing screen — the root of the `AuthFlowView` navigation stack.
 ///
-/// Apple remains hidden until the signed provider path is proven in
-/// WP-AUTH-01B. The available paths share the authoritative email session.
+/// Apple and Google appear only when the build configures the Cognito hosted
+/// UI (``FederatedSignInAvailability``); otherwise this is the email-only
+/// screen. Every path commits through the one `SessionManager`.
 public struct WelcomeView: View {
     @Bindable var model: AuthFlowModel
 
@@ -23,6 +24,45 @@ public struct WelcomeView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 24)
+    }
+
+    /// What the last sign-out kept on this device because it had not synced
+    /// (D2-UNSYNCED-SIGNOUT): shown once, and only for a measured nonzero count.
+    private func unsyncedRetentionBanner(_ count: Int) -> some View {
+        VStack(spacing: 10) {
+            Text("Not yet synced: ^[\(count) change](inflect: true) from your last session, kept on this device for that account.")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("OK") { model.dismissUnsyncedRetentionWarning() }
+                .font(.footnote.weight(.semibold))
+                .accessibilityLabel("Dismiss the unsynced changes notice")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 24)
+    }
+
+    /// The way back to the code screen for a person who signed up and never
+    /// entered their code. They would otherwise be locked out of a new account.
+    private var pendingVerificationEntry: some View {
+        VStack(spacing: 4) {
+            CFTextButton(String(localized: "Verify your email")) {
+                model.openPendingVerification()
+            }
+            .disabled(model.isLoading)
+            .accessibilityValue(model.pendingUsername)
+
+            Text(model.pendingUsername)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+
+            Button("Dismiss") { model.dismissPendingVerification() }
+                .font(.footnote.weight(.semibold))
+                .disabled(model.isLoading)
+                .accessibilityLabel("Dismiss the email verification reminder")
+        }
+        .frame(maxWidth: .infinity)
     }
 
     public var body: some View {
@@ -61,10 +101,25 @@ public struct WelcomeView: View {
                     .padding(.top, 32)
             }
 
+            if let count = model.unsyncedRetainedWriteCount {
+                unsyncedRetentionBanner(count)
+                    .padding(.top, 16)
+            }
+
             Spacer().frame(height: 60)
 
             // Sign-in actions
             VStack(spacing: 14) {
+                if model.hasPendingVerification {
+                    pendingVerificationEntry
+                }
+
+                FederatedSignInButtons(
+                    providers: model.federatedProviders,
+                    isLoading: model.isLoading,
+                    signIn: model.performFederatedSignIn
+                )
+
                 CFPrimaryButton("Create an account") {
                     model.navigate(to: .signUp)
                 }
@@ -103,5 +158,13 @@ public struct WelcomeView: View {
 
 #Preview("Welcome") {
     WelcomeView(model: previewAuthFlowModel())
+}
+
+#Preview("Welcome, Apple and Google configured") {
+    WelcomeView(model: previewAuthFlowModel(federated: true))
+}
+
+#Preview("Welcome, verification pending") {
+    WelcomeView(model: previewAuthFlowModel(pendingUsername: "you@example.com"))
 }
 #endif // os(iOS)

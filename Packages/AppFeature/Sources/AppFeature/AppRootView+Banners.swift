@@ -1,4 +1,5 @@
 import AuthKit
+import CoreKit
 import DesignSystem
 import SwiftUI
 
@@ -6,21 +7,33 @@ import SwiftUI
 
 /// The one non-blocking shell indicator for the signed-in session's health
 /// (W4-SESSION-NETWORK Invariants 4 and 18). At most one shows at a time.
+///
+/// A session restored from local evidence says only what the app measured
+/// (V4-06): "offline" when the device's network path was measured unavailable,
+/// otherwise that the sign-in is not confirmed yet. A restore deadline on a
+/// live network, or a local-degrade failure, is not "offline".
 enum SessionStatusIndicator: Equatable {
-    /// The session was restored from local evidence while ChapterFlow could
-    /// not be reached, and nothing has verified it yet. Says "offline", never
-    /// "Reconnecting…".
+    /// Restored from local evidence, and the device measured no network path.
     case offline
+    /// Restored from local evidence while a network path exists or has not
+    /// been measured: all that is known is that nothing verified the session.
+    case unverified
     /// The server's sign-in verifier was unavailable (503
     /// `verifier_unavailable`); clears on the next authenticated success.
     case reconnecting
 
-    /// A local-evidence session always reads as offline, even while a verifier
-    /// outage is also recorded; a verified session shows nothing.
-    static func resolve(authState: AuthState, isRestoredFromLocalEvidence: Bool) -> SessionStatusIndicator? {
+    /// A local-evidence session never reads "Reconnecting…", even while a
+    /// verifier outage is also recorded; a verified session shows nothing.
+    /// `hasNetworkPath` is `false` only when reachability measured no path;
+    /// `nil` is unmeasured.
+    static func resolve(
+        authState: AuthState,
+        isRestoredFromLocalEvidence: Bool,
+        hasNetworkPath: Bool?
+    ) -> SessionStatusIndicator? {
         switch authState {
         case .signedIn, .reauthRequired, .reconnecting:
-            if isRestoredFromLocalEvidence { return .offline }
+            if isRestoredFromLocalEvidence { return hasNetworkPath == false ? .offline : .unverified }
             return authState == .reconnecting ? .reconnecting : nil
         case .unknown, .signedOut:
             return nil
@@ -28,10 +41,11 @@ enum SessionStatusIndicator: Equatable {
     }
 
     @MainActor
-    init?(session: SessionManager) {
+    init?(session: SessionManager, hasNetworkPath: Bool?) {
         guard let indicator = Self.resolve(
             authState: session.authState,
-            isRestoredFromLocalEvidence: session.isRestoredFromLocalEvidence
+            isRestoredFromLocalEvidence: session.isRestoredFromLocalEvidence,
+            hasNetworkPath: hasNetworkPath
         ) else { return nil }
         self = indicator
     }
@@ -40,14 +54,22 @@ enum SessionStatusIndicator: Equatable {
 /// Mounts whichever ``SessionStatusIndicator`` applies over the tab shell.
 struct SessionStatusOverlay: View {
     let session: SessionManager
+    /// The measured network path; `nil` reads the shell's reachability.
+    var hasNetworkPath: Bool?
+    @Environment(ReachabilityService.self) private var reachability: ReachabilityService?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let indicator = SessionStatusIndicator(session: session)
+        let indicator = SessionStatusIndicator(
+            session: session,
+            hasNetworkPath: hasNetworkPath ?? reachability?.isConnected
+        )
         Group {
             switch indicator {
             case .offline?:
                 OfflineSessionBanner()
+            case .unverified?:
+                UnverifiedSessionBanner()
             case .reconnecting?:
                 ReconnectingBanner()
             case nil:
@@ -60,22 +82,58 @@ struct SessionStatusOverlay: View {
 
 // MARK: - Offline banner
 
-/// The copy of the local-evidence indicator. It claims only what is true
-/// offline: the books shown are the ones saved on this device.
+/// The copy of the local-evidence indicator on a device with no network path.
+/// It claims only what is true offline: the books shown are the ones saved on
+/// this device.
 enum OfflineSessionContent {
     static let message: LocalizedStringResource = "You're offline. Showing saved books."
 }
 
-/// A floating pill shown while the session rests on local evidence.
+/// A floating pill shown while the session rests on local evidence and the
+/// device has no network path.
 struct OfflineSessionBanner: View {
+    var body: some View {
+        SessionStatusPill(systemImage: "wifi.slash", message: OfflineSessionContent.message)
+    }
+}
+
+#Preview("Offline banner") {
+    OfflineSessionBanner()
+}
+
+// MARK: - Unverified banner
+
+/// The copy of the local-evidence indicator when the device has a network
+/// path, or none was measured: the only known fact is that nothing has
+/// confirmed the sign-in yet.
+enum UnverifiedSessionContent {
+    static let message: LocalizedStringResource = "Your sign-in isn't confirmed yet."
+}
+
+/// A floating pill shown while the session rests on local evidence and the
+/// app cannot say the device is offline.
+struct UnverifiedSessionBanner: View {
+    var body: some View {
+        SessionStatusPill(systemImage: "person.badge.clock", message: UnverifiedSessionContent.message)
+    }
+}
+
+#Preview("Unverified banner") {
+    UnverifiedSessionBanner()
+}
+
+/// The pill both local-evidence indicators draw.
+private struct SessionStatusPill: View {
+    let systemImage: String
+    let message: LocalizedStringResource
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         HStack(spacing: .cfSpacing8) {
-            Image(systemName: "wifi.slash")
+            Image(systemName: systemImage)
                 .font(.cf(.caption))
                 .accessibilityHidden(true)
-            Text(OfflineSessionContent.message).font(.cf(.footnote))
+            Text(message).font(.cf(.footnote))
         }
         .foregroundStyle(.secondary)
         .padding(.horizontal, .cfSpacing16)
@@ -84,7 +142,7 @@ struct OfflineSessionBanner: View {
         .padding(.top, .cfSpacing8)
         .transition(.move(edge: .top).combined(with: .opacity))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(OfflineSessionContent.message))
+        .accessibilityLabel(Text(message))
     }
 
     private var bannerBackground: some ShapeStyle {
@@ -92,10 +150,6 @@ struct OfflineSessionBanner: View {
             ? AnyShapeStyle(Color.cfSecondaryBackground)
             : AnyShapeStyle(.regularMaterial)
     }
-}
-
-#Preview("Offline banner") {
-    OfflineSessionBanner()
 }
 
 // MARK: - Reconnecting banner
