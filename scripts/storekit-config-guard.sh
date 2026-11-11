@@ -19,7 +19,17 @@
 #        SK_*_PRODUCT_ID key.
 #     2. Config/StoreKit/ChapterFlow.storekit declares exactly those two product ids,
 #        as auto-renewable subscriptions with "familyShareable": false, and no other
-#        product of any kind.
+#        product of any kind. It also mirrors the App Store Connect record (OD-04,
+#        OD-36): exactly one subscription group, whose "id" is the string "22211821";
+#        com.chapterflow.pro.monthly has "displayPrice" "7.99" and
+#        "recurringSubscriptionPeriod" "P1M"; com.chapterflow.pro.annual has
+#        "displayPrice" "44.99" and "recurringSubscriptionPeriod" "P1Y". No
+#        localization text (every string field except "locale" in the group's and
+#        each subscription's "localizations") states a price or a saving: a "%",
+#        the word "percent", a currency sign ($ € £ ¥), an amount with two decimals
+#        (such as 44.99), or the words save, saves, saving, savings, discount* or
+#        cheaper, in any case. The app shows prices only through
+#        Product.displayPrice, so a written figure could only drift.
 #     3. No *.storekit file exists under the synchronized app folder ChapterFlow/.
 #     4. No shared scheme (*.xcscheme) and no *.xctestplan mentions a .storekit file,
 #        which is what keeps the "wired to no scheme" sentence above true.
@@ -41,6 +51,10 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 MONTHLY="com.chapterflow.pro.monthly"
 ANNUAL="com.chapterflow.pro.annual"
+# App Store Connect record (OD-04, OD-36): subscription group and US prices.
+ASC_GROUP_ID="22211821"
+MONTHLY_PRICE="7.99"
+ANNUAL_PRICE="44.99"
 
 if [[ $# -gt 0 ]]; then
   status=0
@@ -87,10 +101,10 @@ print(value if isinstance(value, str) else "")' "$bundle/Info.plist")"
   exit "$status"
 fi
 
-python3 - "$REPO" "$MONTHLY" "$ANNUAL" <<'PY'
+python3 - "$REPO" "$MONTHLY" "$ANNUAL" "$ASC_GROUP_ID" "$MONTHLY_PRICE" "$ANNUAL_PRICE" <<'PY'
 import json, os, re, sys
 
-repo, monthly, annual = sys.argv[1:4]
+repo, monthly, annual, group_id, monthly_price, annual_price = sys.argv[1:7]
 problems = []
 
 # 1. Secrets.example.xcconfig
@@ -155,6 +169,45 @@ for sub in subscriptions:
     if sub.get("type") != "RecurringSubscription":
         problems.append(f"ChapterFlow.storekit {sub.get('productID')} type = {sub.get('type')!r}")
 
+# 2b. The App Store Connect record: one group 22211821, each id at its price and period.
+groups = config.get("subscriptionGroups")
+if not isinstance(groups, list) or len(groups) != 1:
+    count = len(groups) if isinstance(groups, list) else groups
+    problems.append(f"ChapterFlow.storekit has {count!r} subscription groups (expected exactly one)")
+for group in groups if isinstance(groups, list) else []:
+    if group.get("id") != group_id:
+        problems.append(
+            f"ChapterFlow.storekit subscription group id = {group.get('id')!r} "
+            f"(expected {group_id!r}, the App Store Connect group)"
+        )
+catalogue = {monthly: (monthly_price, "P1M"), annual: (annual_price, "P1Y")}
+for sub in subscriptions:
+    want = catalogue.get(sub.get("productID"))
+    if want is None:
+        continue
+    for field, expected_value in zip(("displayPrice", "recurringSubscriptionPeriod"), want):
+        if sub.get(field) != expected_value:
+            problems.append(
+                f"ChapterFlow.storekit {sub.get('productID')} {field} = {sub.get(field)!r} "
+                f"(expected {expected_value!r}, App Store Connect)"
+            )
+
+# 2c. No localization text states a price or a saving.
+price_or_saving = re.compile(
+    r"%|percent|[$€£¥]|\b\d+[.,]\d{2}\b|\b(?:save|saves|saving|savings|discount\w*|cheaper)\b",
+    re.IGNORECASE,
+)
+for group in groups if isinstance(groups, list) else []:
+    owners = [(f"group {group.get('id')}", group)]
+    owners += [(str(sub.get("productID")), sub) for sub in group.get("subscriptions") or []]
+    for owner, item in owners:
+        for entry in item.get("localizations") or []:
+            for field, value in entry.items():
+                if field != "locale" and isinstance(value, str) and price_or_saving.search(value):
+                    problems.append(
+                        f"ChapterFlow.storekit {owner} localization {field} states a price or a saving: {value!r}"
+                    )
+
 # 3. No StoreKit configuration inside the synchronized app folder.
 for root, _dirs, files in os.walk(os.path.join(repo, "ChapterFlow")):
     for name in files:
@@ -180,5 +233,7 @@ if problems:
     sys.exit(1)
 print(f"✓ product ids are the OD-05 set in Secrets.example.xcconfig and ChapterFlow.storekit "
       f"({monthly}, {annual}; upfront empty; familyShareable false)")
+print(f"✓ ChapterFlow.storekit mirrors App Store Connect: group {group_id}, "
+      f"{monthly} {monthly_price} P1M, {annual} {annual_price} P1Y; no price or saving in localizations")
 print(f"✓ no *.storekit under ChapterFlow/; {scanned} schemes/test plans reference none")
 PY
