@@ -4,14 +4,14 @@
 AIFeature 51
 AppFeature 65
 AuthKit 2
-CoreKit 2
+CoreKit 0
 DesignSystem 57
 EngagementFeature 331
 Fixtures 0
 LibraryFeature 64
 Models 0
 Networking 0
-NotificationsFeature 23
+NotificationsFeature 16
 OnboardingFeature 13
 PaywallFeature 57
 Persistence 0
