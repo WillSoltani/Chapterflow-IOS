@@ -269,7 +269,6 @@ final class IPadContextJourneyTests: JourneyTestCase {
         robot.waitUntil("the app to open on Home") {
             self.app.navigationBars["Home"].exists
         }
-        robot.awaitKeyboardFocusHandoff()
 
         robot.pressCommand("2")
         robot.waitUntil(
@@ -316,7 +315,6 @@ final class IPadContextJourneyTests: JourneyTestCase {
     func testCommandFOpensTheSearchItIsNamedFor() throws {
         try requireIPad()
         robot.waitForShell()
-        robot.awaitKeyboardFocusHandoff()
 
         robot.pressCommand("f")
         robot.waitUntil(
