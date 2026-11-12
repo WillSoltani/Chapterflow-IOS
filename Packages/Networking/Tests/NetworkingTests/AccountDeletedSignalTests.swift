@@ -90,3 +90,94 @@ extension NetworkingTests {
         #expect(await provider.signalCount() == 0)
     }
 }
+
+// V5-17 (W6-WIRE-SAFETY): the streamed transport (`APIClient+Streaming.swift`
+// `failHTTP`) mirrors `send`. Additions only; every row above is unchanged.
+/// A streaming client: `ManualClock` never advances by itself, so the stream's
+/// no-bytes watchdog cannot fire before the stubbed reply is read.
+private func makeStreamingClient(_ provider: DeletionSignalRecorder) -> APIClient {
+    APIClient(
+        baseURL: URL(string: "https://api.chapterflow.test")!,
+        tokenProvider: provider,
+        session: TestFactory.session(),
+        maxRetries: 0,
+        retryBaseDelay: .zero,
+        clock: ManualClock()
+    )
+}
+
+extension NetworkingTests {
+    private func drainStream(_ client: APIClient, _ endpoint: Endpoint) async -> (any Error)? {
+        do {
+            for try await _ in client.streamEvents(endpoint) {}
+            return nil
+        } catch {
+            return error
+        }
+    }
+
+    @Test("a streamed 403 account_deleted signals once, error unchanged")
+    func streamedAccountDeletedIsSignalledOnce() async throws {
+        StubURLProtocol.reset()
+        StubURLProtocol.responder = { _ in .init(statusCode: 403, body: accountDeletedBody) }
+        let provider = DeletionSignalRecorder()
+        let client = makeStreamingClient(provider)
+        let endpoint = try Endpoints.askBook(bookId: "b-atomic-habits", question: "q")
+        #expect(endpoint.requiresAuth)
+
+        let thrown = await drainStream(client, endpoint)
+
+        #expect(await provider.signalCount() == 1)
+        guard case let .server(code, _, _, refusal)? = thrown as? AppError else {
+            Issue.record("expected the typed account-status refusal, got \(String(describing: thrown))")
+            return
+        }
+        #expect(code == "account_deleted")
+        #expect(refusal == .forbidden)
+        #expect(StubURLProtocol.recordedRequests.count == 1)
+    }
+
+    @Test("a streamed generic or other typed 403 emits no account-deleted signal", arguments: [
+        "forbidden", "forbidden_origin", "chapter_locked", "pro_required",
+    ])
+    func streamedOtherForbiddenCodesAreNotSignalled(_ code: String) async throws {
+        StubURLProtocol.reset()
+        StubURLProtocol.responder = { _ in .init(statusCode: 403, body: TestFactory.errorEnvelope(code: code)) }
+        let provider = DeletionSignalRecorder()
+        let client = makeStreamingClient(provider)
+
+        let thrown = await drainStream(client, try Endpoints.askBook(bookId: "b-atomic-habits", question: "q"))
+
+        #expect(thrown is AppError)
+        #expect(await provider.signalCount() == 0)
+    }
+
+    @Test("a streamed 503 verifier_unavailable still reports to the session and is not a deletion")
+    func streamedVerifierUnavailableIsNotADeletion() async throws {
+        StubURLProtocol.reset()
+        StubURLProtocol.responder = { _ in
+            .init(statusCode: 503, body: TestFactory.errorEnvelope(code: "verifier_unavailable"))
+        }
+        let provider = DeletionSignalRecorder()
+        let client = makeStreamingClient(provider)
+
+        let thrown = await drainStream(client, try Endpoints.askBook(bookId: "b-atomic-habits", question: "q"))
+
+        #expect(thrown as? AppError == .verifierUnavailable)
+        #expect(await provider.signalCount() == 0)
+    }
+
+    @Test("a streamed request that carried no account's token signals nothing")
+    func streamedUnauthenticatedRequestIsNotSignalled() async throws {
+        StubURLProtocol.reset()
+        StubURLProtocol.responder = { _ in .init(statusCode: 403, body: accountDeletedBody) }
+        let provider = DeletionSignalRecorder()
+        let client = makeStreamingClient(provider)
+        let endpoint = Endpoint(method: .get, path: "/book/catalog", requiresAuth: false)
+
+        let thrown = await drainStream(client, endpoint)
+
+        #expect(thrown is AppError)
+        #expect(await provider.signalCount() == 0)
+    }
+}
