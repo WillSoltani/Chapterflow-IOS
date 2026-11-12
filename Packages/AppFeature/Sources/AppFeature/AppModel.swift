@@ -6,6 +6,7 @@ import AuthKit
 import Networking
 import Persistence
 import PaywallFeature
+import LibraryFeature
 import CoreSpotlight
 #if canImport(UIKit)
 import NotificationsFeature
@@ -132,7 +133,11 @@ public final class AppModel {
         scopeBuilder injectedScopeBuilder: (@MainActor (AccountContext) async throws -> SessionScope)?,
         sessionFeatureModelsBuilder injectedSessionFeatureModelsBuilder:
             (@MainActor (SessionScope, AppModel) -> SessionFeatureModels)? = nil,
-        owedPurge: any AccountPurgeDebtSettling = LiveAccountPurgeDebtSettlement(),
+        // The launch purge also erases the process's book-cover cache (CL-176):
+        // Persistence cannot reach LibraryFeature, so the eraser is composed here.
+        owedPurge: any AccountPurgeDebtSettling = LiveAccountPurgeDebtSettlement(
+            purge: AccountStoragePurge(eraseBookArtworkCache: { await BookArtworkCache.eraseAll() })
+        ),
         captureIdentity: SharedCaptureIdentityStore = SharedCaptureIdentityStore(),
         lifecycleNotices: any AccountLifecycleNoticeStoring = UserDefaultsAccountLifecycleNoticeStore(),
         spotlightRemoval: (@MainActor () async -> Void)? = nil
