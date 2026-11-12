@@ -83,31 +83,46 @@ search** (OD-16, CL-173, W6-IPAD-LIBRARY). They are scene commands —
 so they add **nothing** to the view or accessibility tree. They act on the
 `AppCommandContext` that `AppRootView` publishes as a focused scene value where
 it chooses the shell, for the signed-in and the guest shell alike (`nil`, so
-disabled, on the auth flow and progress screens). While the reader or any modal
-covers the shell they are drawn disabled and refuse at the press: the shell's own
-modals (paywall, subscription, inbox, blocked people, the guest's sign-in sheet,
-onboarding, Reauth) are read from state, and anything else presented over the key
-window (a screen's own sheet, an alert, a share popover) is checked at the press.
+disabled, on the auth flow and progress screens). Under the reader, or a modal
+the shell itself owns (paywall, subscription, inbox, blocked people, the guest's
+sign-in sheet, onboarding, Reauth — read from state), they are **drawn disabled**
+in the Go menu and the ⌘ overlay, and refuse at the press. A modal a screen
+presents on its own (its own sheet, an alert, a share popover) is recorded by no
+shell state and nothing tells the published context when one appears, so under it
+the commands are **drawn enabled** and **refused at the press** (`perform` checks
+the key window for a presented controller then): they never navigate the hidden
+shell, but the menu offers a command that does nothing. That remaining
+enabled-but-inert state is an owner question in the W6-IPAD-LIBRARY report.
 ⌘F calls `AppModel.showGlobalSearch()`: Library root, then exactly one search
-screen however often it is pressed. The zero-opacity `IPadKeyboardShortcutsView`
+screen however often it is pressed, and `GlobalSearchView` gives its field
+keyboard focus when it is shown with an empty query (PARENT RULING S26 (d)), so
+the next keystrokes are the query. The zero-opacity `IPadKeyboardShortcutsView`
 is deleted.
 
-Pinned by `AppCommandsTests` (AppFeature: routing of all six, the guest shell,
-"with a presented reader or modal the tab and search commands are disabled") and
+Pinned by `AppCommandsTests` (AppFeature: routing of all six; the guest shell;
+"with a presented reader or modal the tab and search commands are disabled" —
+refused at the press under the reader, a shell-owned modal and a screen-presented
+one; and `drawnDisabledState` — drawn disabled with no shell, under the reader
+and under a shell-owned modal, drawn enabled and refused under a screen-presented
+modal, through the `AppCommands.isDrawnDisabled` rule every menu button uses) and
 `GlobalSearchShortcutTests`, and on the lane by
 `testCommandNumberShortcutsReachThePrimaryTabs` (⌘2, ⌘3, ⌘4, ⌘5, ⌘1) and
-`testCommandFOpensTheSearchItIsNamedFor`, each run in a fresh simulator boot (the
-next section says why). Not shown by any lane: that the search
-field is **focused** after ⌘F (the journey requires the field to exist;
-`GlobalSearchView` does not focus it, and is outside W6-IPAD-LIBRARY's roots), and
-the commands in the guest shell (unit-tested only).
+`testCommandFOpensTheSearchItIsNamedFor` (Search opens and its field holds
+keyboard focus), each run in a fresh simulator boot (the next section says why).
+Not shown by any lane: the drawn state of the Go menu and the ⌘ overlay on screen
+(XCUITest does not read them; unit-tested only), the search field's focus on
+iPhone (no iPhone journey opens Search), and the commands in the guest shell
+(unit-tested only).
 
 ### `IPAD-KEYCOMMAND-UNPROVEN` — CLOSED (W6-IPAD-LIBRARY), with a measured simulator limit
 
 **Proved by `testCommandNumberShortcutsReachThePrimaryTabs` and
 `testCommandFOpensTheSearchItIsNamedFor`**, both executed and green in every
 default lane at `9cb322f`: three on iPad Pro 13-inch (M5) (`D1`, `D2`, `D3`) and
-one on iPad Pro 11-inch (M5) (`E1`). Each journey presses the keys through
+one on iPad Pro 11-inch (M5) (`E1`); and again at `af6a94e` (`L1`, `L2`, `L3` on
+the 13-inch, `L4` on the 11-inch), where the ⌘F journey also requires the search
+field to hold keyboard focus (red without the `GlobalSearchView` hunk:
+`R1-red-cmdF-13`, timed out waiting for focus; green with it: `R2-green-cmdF-13`). Each journey presses the keys through
 `XCUIApplication.typeKey` and passes only when the app shows the screen the
 command names.
 
@@ -713,21 +728,28 @@ revision inline, and the provenance table at the end of this file is the index.
 Every claim above is either in this table or is not enforced — **exhaustive over
 this file, not over the app**, and each row names the lane that holds it up.
 
-**The full iPad lanes at `9cb322f` are green** (W6-IPAD-LIBRARY; counts read from
-the result bundles — each default run is three bundles: the main pass and one per
-key-pressing journey; logs and bundles under `~/cf-wt/_scratch/W6-IPAD-LIBRARY/implementer/`).
+**The full iPad lanes at `af6a94e` are green** (W6-IPAD-LIBRARY remediation round 1;
+counts read from the result bundles — each default run is three bundles: the main
+pass and one per key-pressing journey; logs and bundles under
+`~/cf-wt/_scratch/W6-IPAD-LIBRARY/remediation-r1/`). The `9cb322f` runs below them
+are the earlier certification (`~/cf-wt/_scratch/W6-IPAD-LIBRARY/implementer/`).
 
 | Run | Device | Started → finished (UTC) | Bundles (12 tests) |
 |---|---|---|---|
+| `L1-default-13` at `af6a94e` | iPad Pro 13-inch (M5) / iOS 26.5 | 2026-11-12T15:54:11Z → 16:01:43Z | 10 + 1 + 1 executed, 0 skipped, 12 passed, 0 failed |
+| `L2-default-13` at `af6a94e` | iPad Pro 13-inch (M5) / iOS 26.5 | 2026-11-12T16:01:45Z → 16:09:15Z | 10 + 1 + 1 executed, 0 skipped, 12 passed, 0 failed |
+| `L3-default-13` at `af6a94e` | iPad Pro 13-inch (M5) / iOS 26.5 | 2026-11-12T16:09:16Z → 16:16:41Z | 10 + 1 + 1 executed, 0 skipped, 12 passed, 0 failed |
+| `L4-default-11` at `af6a94e` | iPad Pro 11-inch (M5) / iOS 26.5 | 2026-11-12T16:16:43Z → 16:24:32Z | 10 + 1 + 1 executed, 0 skipped, 12 passed, 0 failed |
+| `V2-catalog10-13` at `af6a94e` (`-test-iterations 10`) | iPad Pro 13-inch (M5) / iOS 26.5 | 2026-11-12T16:25:45Z → 16:29:47Z | `testTappingACatalogCardOpensBookDetail` 10 of 10 passed |
 | `D1-default-13` at `9cb322f` | iPad Pro 13-inch (M5) / iOS 26.5 | 2026-11-12T09:41:02Z → 09:48:33Z | 10 + 1 + 1 executed, 0 skipped, 12 passed, 0 failed |
 | `D2-default-13` at `9cb322f` | iPad Pro 13-inch (M5) / iOS 26.5 | 2026-11-12T09:49:23Z → 09:56:46Z | 10 + 1 + 1 executed, 0 skipped, 12 passed, 0 failed |
 | `D3-default-13` at `9cb322f` | iPad Pro 13-inch (M5) / iOS 26.5 | 2026-11-12T09:56:48Z → 10:04:13Z | 10 + 1 + 1 executed, 0 skipped, 12 passed, 0 failed |
 | `E1-default-11` at `9cb322f` | iPad Pro 11-inch (M5) / iOS 26.5 | 2026-11-12T10:04:15Z → 10:11:49Z | 10 + 1 + 1 executed, 0 skipped, 12 passed, 0 failed |
 | `V1-catalog10-13` at `9cb322f` (`-test-iterations 10`) | iPad Pro 13-inch (M5) / iOS 26.5 | 2026-11-12T10:11:50Z → 10:15:52Z | `testTappingACatalogCardOpensBookDetail` 10 of 10 passed |
 
-Each run printed "This run certifies 9cb322f… (clean tree, unchanged for the whole
-run)". `9cb322f` is the last commit that changes code or the lane; the commit after
-it changes this file only (`git diff --name-only 9cb322f HEAD`).
+Each run printed "This run certifies <its revision>… (clean tree, unchanged for the
+whole run)". `af6a94e` is the last commit that changes code or the lane; the commit
+after it changes this file only (`git diff --name-only af6a94e HEAD`).
 
 All twelve journeys are **required** to execute (`REQUIRED_EXECUTED_TESTS`), so a
 skip of any one fails the lane, and so does a failure. Each lane run also checks
@@ -737,7 +759,7 @@ Which rows have been **watched fail**, and at which revision:
 
 | Row | Seen red |
 |---|---|
-| The ⌘ journeys | At base `46ba9f7` with their gate flipped (lead `A2`): ⌘2 and ⌘F both timed out — no commands were registered. At `0bec308` (`I1`–`I3`), in one pass: the second key-pressing launch timed out |
+| The ⌘ journeys | At base `46ba9f7` with their gate flipped (lead `A2`): ⌘2 and ⌘F both timed out — no commands were registered. At `0bec308` (`I1`–`I3`), in one pass: the second key-pressing launch timed out. The ⌘F focus requirement at `4a91806` plus the assertion (`R1-red-cmdF-13`): Search opened, then "Timed out after 20s waiting for: the search field to hold keyboard focus" |
 | Rotation — the tabs | At base `46ba9f7` (lead `A2`): the landscape wait timed out on the button-only locator |
 | The sidebar position | At base `46ba9f7` with the skip guard flipped, 11-inch, 2 of 2 (lead `C2`); and at `0bec308` on the 11-inch (`I3`); green at `9cb322f` (`E1`) |
 | The Share journey | At `0bec308` on the 11-inch (`I3`), the control in "More" |
@@ -754,7 +776,7 @@ Which rows have been **watched fail**, and at which revision:
 | The reader's measured position holds across a turn to landscape | `testTheReadersMeasuredPositionSurvivesRotation` |
 | The reader's measured position holds for 3 s after the contents sidebar opens, on both iPad sizes | `testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar` |
 | The contents sidebar opens and closes, through Hide Contents and through the Contents control | `testTheContentsSidebarCanBeClosedAgain` |
-| ⌘2, ⌘3, ⌘4, ⌘5, ⌘1 reach their tabs; ⌘F opens Search with a field | `testCommandNumberShortcutsReachThePrimaryTabs`, `testCommandFOpensTheSearchItIsNamedFor`, each the first key-pressing launch of its own simulator boot (`KEY_PRESSING_TESTS`) |
+| ⌘2, ⌘3, ⌘4, ⌘5, ⌘1 reach their tabs; ⌘F opens Search with its field holding keyboard focus | `testCommandNumberShortcutsReachThePrimaryTabs`, `testCommandFOpensTheSearchItIsNamedFor`, each the first key-pressing launch of its own simulator boot (`KEY_PRESSING_TESTS`) |
 | One tap on Home's Discover control opens Discover on Home's stack; a book opens there and Back returns to Discover | `testDiscoverOpensFromHomeWithOneTap` |
 | One tap on Book Detail's Share shows the share sheet | `testBookDetailSharesWithOneTap` |
 | No button carrying a primary tab's name is in the accessibility tree without being hittable | `testTheKeyboardShortcutHostIsNotInTheAccessibilityTree` |
@@ -764,14 +786,15 @@ Which rows have been **watched fail**, and at which revision:
 | No phase of the lane can outlast its bound | `scripts/ipad-ui-lane.sh`, `run_bounded` |
 | The run names the revision it measured, unchanged start to end; a dirty tree certifies no commit | `scripts/ipad-ui-lane.sh`, phase 0 and phase 6 |
 | Neither the app nor the runner is left installed from a previous run | `scripts/ipad-ui-lane.sh`, `purge_bundle` |
-| The command routing, enablement and the guest shell | `AppCommandsTests`, `GlobalSearchShortcutTests` (AppFeature package tests — not an iPad lane) |
+| The command routing; drawn disabled with no shell, under the reader and under a shell-owned modal; refused at the press under any presented modal; the guest shell | `AppCommandsTests`, `GlobalSearchShortcutTests` (AppFeature package tests — not an iPad lane) |
 | The width-change re-anchor | `ReaderWidthChangeAnchorTests` (ReaderFeature package test — not an iPad lane) |
 | `ChapterNavModel.toggleTableOfContents()` flips both ways | `ChapterNavToCPresentationTests` (ReaderFeature package test — not an iPad lane) |
 
 **NOT enforced by anything.**
 
 - That a ⌘ press reaches the app in a launch that is not the first key-pressing launch of its simulator boot (the measured simulator limit, `IPAD-KEYCOMMAND-UNPROVEN`), or anything about a physical keyboard on a physical iPad (W9).
-- That the search field is focused after ⌘F.
+- That the Go menu and the ⌘ overlay draw the commands disabled under a modal a screen presents on its own: they do not — there they are drawn enabled and only refused at the press (owner question). Nor is the drawn state checked on screen at all (unit-tested only).
+- That the search field takes focus on iPhone (no iPhone journey opens Search).
 - That the commands work in the **guest** shell on a device (unit-tested only).
 - That the sidebar's Hide Contents control is 44×44 pt in a laid-out view.
 - That the ⌘-host check holds on **iPhone** (iPad destination only).
@@ -782,7 +805,8 @@ Which rows have been **watched fail**, and at which revision:
 
 The app ships universal, so rotation, resize, Split View, Stage Manager and
 relaunch must not lose the reader's position, the open book, an in-flight action
-or unsaved work. Status at `9cb322f` (lanes `D1`–`D3` on the 13-inch, `E1` on the 11-inch).
+or unsaved work. Status at `af6a94e` (lanes `L1`–`L3` on the 13-inch, `L4` on the 11-inch;
+first measured at `9cb322f`, lanes `D1`–`D3` and `E1`; "at `9cb322f`" below holds at both).
 
 | Context change | Status on iPad | What that rests on |
 |---|---|---|
@@ -820,6 +844,10 @@ certifies nothing about that revision.**
 
 | Measurement | Revision | When (UTC) | Device |
 |---|---|---|---|
+| W6 remediation lanes `L1`, `L2`, `L3` (13-inch) and `L4` (11-inch): each 12 executed (10 + 1 + 1 over three bundles), 0 skipped, 0 failed | **`af6a94e`** | 2026-11-12T15:54:11Z → 16:24:32Z | iPad Pro 13-inch / 11-inch (M5) / iOS 26.5 |
+| W6 remediation `V2-catalog10-13`: `testTappingACatalogCardOpensBookDetail` 10 of 10 | **`af6a94e`** | 2026-11-12T16:25:45Z → 16:29:47Z | iPad Pro 13-inch (M5) / iOS 26.5 |
+| W6 remediation `swift test` LibraryFeature 543 / AppFeature 540, all passed | **`af6a94e`** | 2026-11-12T15:45:57Z → 15:54:10Z | macOS host |
+| W6 remediation ⌘F focus proof: `R1-red-cmdF-13` (`4a91806` + the focus assertion, `GlobalSearchView` at `4a91806`): 1 executed, 1 failed at the focus wait; `R2-green-cmdF-13` (the same plus the hunk): 1 executed, 1 passed — uncommitted trees, certify no commit | `4a91806` + edits | 2026-11-12T15:36:32Z → 15:44:50Z | iPad Pro 13-inch (M5) / iOS 26.5 |
 | W6 lanes `D1`, `D2`, `D3` (13-inch) and `E1` (11-inch): each 12 executed (10 + 1 + 1 over three bundles), 0 skipped, 0 failed | **`9cb322f`** | 2026-11-12T09:41:02Z → 10:11:49Z | iPad Pro 13-inch / 11-inch (M5) / iOS 26.5 |
 | W6 `V1-catalog10-13`: `testTappingACatalogCardOpensBookDetail` 10 of 10 | **`9cb322f`** | 2026-11-12T10:11:50Z → 10:15:52Z | iPad Pro 13-inch (M5) / iOS 26.5 |
 | W6 full iPhone `ChapterFlowUITests` (`F1-iphone-full`, the shared harness): 151 tests, 133 passed, 0 failed, 18 skipped (the 12 iPad journeys skip on iPhone by idiom); `swift test` LibraryFeature 543 / ReaderFeature 458 / AppFeature 539, all passed; Debug and Release simulator builds and the Release `generic/platform=iOS` build succeeded | **`9cb322f`** | 2026-11-12T10:16:41Z → 11:04:13Z | iPhone 17 Pro / iOS 26.5; macOS host |
