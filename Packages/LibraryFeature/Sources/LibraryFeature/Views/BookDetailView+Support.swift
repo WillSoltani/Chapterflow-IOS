@@ -132,7 +132,7 @@ extension BookDetailView {
     var shareToolbarButton: some ToolbarContent {
         if let manifest = model.manifest,
            let payload = BookSharePayload(title: manifest.title, author: manifest.author) {
-            ToolbarItem(placement: .primaryAction) {
+            ToolbarItem(placement: Self.sharePlacement) {
                 BookShareLink(payload: payload) {
                     Image(systemName: "square.and.arrow.up")
                         .frame(minWidth: .cfIconLarge, minHeight: .cfIconLarge)
@@ -142,6 +142,18 @@ extension BookDetailView {
                 .accessibilityIdentifier("book-detail-share")
             }
         }
+    }
+}
+
+extension BookDetailView {
+    /// Trailing and pinned: a `.primaryAction` item may fold into the bar's
+    /// "More" overflow at the 11-inch iPad's width, and Share is one tap.
+    static var sharePlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarTrailing
+        #else
+        .primaryAction
+        #endif
     }
 }
 
