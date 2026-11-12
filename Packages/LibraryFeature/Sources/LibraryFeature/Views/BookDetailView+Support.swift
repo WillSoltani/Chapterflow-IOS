@@ -120,6 +120,31 @@ extension BookDetailView {
     }
 }
 
+// MARK: - Share toolbar (CL-131)
+
+extension BookDetailView {
+
+    /// One tap shares the book: a `ShareLink`, so the system sheet presents
+    /// itself (anchored on iPad) and VoiceOver activates it like any button.
+    /// Drawn once the manifest names the book — before that there is nothing
+    /// to share. The payload comes from ``BookSharePayload``, the one builder.
+    @ToolbarContentBuilder
+    var shareToolbarButton: some ToolbarContent {
+        if let manifest = model.manifest,
+           let payload = BookSharePayload(title: manifest.title, author: manifest.author) {
+            ToolbarItem(placement: .primaryAction) {
+                BookShareLink(payload: payload) {
+                    Image(systemName: "square.and.arrow.up")
+                        .frame(minWidth: .cfIconLarge, minHeight: .cfIconLarge)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Share \(payload.title)")
+                .accessibilityIdentifier("book-detail-share")
+            }
+        }
+    }
+}
+
 // MARK: - Loading and terminal error states (extracted for file length)
 
 extension BookDetailView {
