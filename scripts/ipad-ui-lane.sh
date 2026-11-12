@@ -387,20 +387,28 @@ fi
 
 # --- What a default run has to have EXECUTED ---------------------------------
 #
-# Exactly the iPad rows of the "What the lane enforces today" table in
-# docs/ios/IPAD-SUPPORT.md. These are the journeys that run rather than skip on
-# an iPad destination; everything else in the file is gated behind a named,
-# documented blocker (IPAD-KEYCOMMAND-UNPROVEN, IPAD-JOURNEY-DETAIL-ENTRY,
-# IPAD-ROTATION-UNDRIVEABLE) and is expected to skip.
+# Every journey in IPadContextJourneyTests, by name: on an iPad destination none
+# of them is gated (W6-IPAD-LIBRARY closed IPAD-KEYCOMMAND-UNPROVEN,
+# IPAD-ROTATION-UNDRIVEABLE and IPAD-READER-REFLOW-UNANCHORED), so a default run
+# that skips or loses any one of them fails here. These are the iPad rows of the
+# "What the lane enforces today" table in docs/ios/IPAD-SUPPORT.md.
 #
 # This list is the lane's scope, stated. It is NOT "the iPad works": it is these
-# three journeys plus the multiwindow assertion below, on one simulated device,
-# full-screen and portrait.
+# journeys plus the multiwindow assertion below, on one simulated device,
+# full-screen, starting portrait.
 REQUIRED_EXECUTED_TESTS=(
-  testEveryPrimaryTabIsReachableAtRegularWidth
-  testTheIPadShellComesBackAtRegularWidthAfterRelaunch
-  testTheKeyboardShortcutHostIsNotInTheAccessibilityTree
   testTappingACatalogCardOpensBookDetail
+  testEveryPrimaryTabIsReachableAtRegularWidth
+  testTheKeyboardShortcutHostIsNotInTheAccessibilityTree
+  testTheIPadShellComesBackAtRegularWidthAfterRelaunch
+  testEveryPrimaryTabIsStillReachableAfterRotation
+  testCommandNumberShortcutsReachThePrimaryTabs
+  testCommandFOpensTheSearchItIsNamedFor
+  testDiscoverOpensFromHomeWithOneTap
+  testBookDetailSharesWithOneTap
+  testTheReadersMeasuredPositionSurvivesRotation
+  testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar
+  testTheContentsSidebarCanBeClosedAgain
 )
 
 # --- Multiwindow: one claim, checked against the built artifact ---------------
