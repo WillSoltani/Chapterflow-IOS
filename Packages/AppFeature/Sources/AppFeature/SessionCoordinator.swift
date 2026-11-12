@@ -98,8 +98,9 @@ final class SessionCoordinator {
     @ObservationIgnored private var isEndingDeletedAccount = false
     /// Held while `endClosedAccountSession` runs. It closes the scope BEFORE it
     /// waits on Core Spotlight (V5-45), and the session is still signed in
-    /// until its last step, so a reconcile in that wait must not open a scope
-    /// for the deleted or deactivated account.
+    /// until its last step, so in that wait a reconcile starts nothing (no
+    /// launch-purge settlement, no transition) and a transition already in
+    /// flight publishes no scope for the deleted or deactivated account.
     @ObservationIgnored private var isEndingClosedAccountSession = false
     @ObservationIgnored private var didRemoveSpotlightForLaunchPurge = false
     /// Counts the scopes this process has made active: the only way content
@@ -529,7 +530,7 @@ final class SessionCoordinator {
         if sessionTransitionTask != nil {
             await cancelSessionTransition()
         }
-        guard !isCoordinatingSignOut, !isEndingClosedAccountSession else { return }
+        guard !isCoordinatingSignOut else { return }
 
         sessionPreparationGeneration &+= 1
         let generation = sessionPreparationGeneration

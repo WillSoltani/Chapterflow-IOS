@@ -364,7 +364,9 @@ struct AccountErasureTests {
         }
 
         #expect(await gate.waitUntilEntered(), "the erasure never ran the injected cover-cache eraser")
-        for _ in 0..<50 { await Task.yield() }
+        // A second of the eraser holding: an erasure that does not wait for
+        // it finishes well inside this.
+        for _ in 0..<100 where !finished.value { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(!finished.value, "the erasure returned while the cover-cache eraser had not")
         await gate.release()
         let receipt = await running.value

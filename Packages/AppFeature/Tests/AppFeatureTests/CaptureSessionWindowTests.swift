@@ -358,6 +358,83 @@ extension AccountEndTeardownTests {
         #expect(invalidations.value == 1)
         #expect(scope.state == .invalidated)
     }
+
+    /// V5-45 moved the scope's invalidation ahead of the Spotlight wait, while
+    /// the session is still signed in. Nothing may reopen the deleted account
+    /// in that wait: a reconcile that started just before it builds no scope
+    /// that activates, and a reconcile during it settles no launch purge.
+    @Test("a closed-account end reopens nothing for the deleted account while it waits on Spotlight")
+    func closedAccountEndReopensNothingWhileItWaits() async throws {
+        let groupName = "test.appfeature.window.closedend.\(UUID().uuidString)"
+        let suite = try #require(UserDefaults(suiteName: groupName))
+        let container = FileManager.default.temporaryDirectory
+            .appending(path: "cf-window-closedend-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        defer {
+            suite.removePersistentDomain(forName: groupName)
+            try? FileManager.default.removeItem(at: container)
+        }
+        let debts = WindowDebts()
+        let settlement = LiveAccountPurgeDebtSettlement(debts: debts, purge: AccountStoragePurge(
+            accountsRoot: container.appending(path: "accounts"), defaultsSuites: [suite],
+            appGroup: AppGroupAccountPurge(
+                sharedState: SharedStateWriter(suiteName: groupName, debounceInterval: 0),
+                staging: suite, containerRoot: container, widgets: NoopWidgetSurfaceRefresh()
+            )
+        ))
+        let notices = WindowNotices()
+        let seam = HeldSeam(held: true)
+        let laterBuild = HeldSeam(held: true)
+        let builds = Box(0)
+        let activations = Box(0)
+        let reconciles = Box<[Task<Void, Never>]>([])
+        let session = try windowSession("window-a", signOut: { false })
+        let modelBox = Box<AppModel?>(nil)
+        let model = try windowModel(session: session, captureSuite: captureSuiteName(), scopeBuilder: { context in
+            builds.value += 1
+            if builds.value > 1 { await laterBuild.pass() }
+            return SessionScope(context: context, operations: SessionScopeOperations(
+                activate: { activations.value += 1 },
+                quiesce: {}, resume: {},
+                invalidate: {
+                    // The failed local sign-out closes A's scope; a reconcile
+                    // queued now runs as soon as that transaction ends.
+                    guard reconciles.value.isEmpty, let model = modelBox.value else { return }
+                    reconciles.value.append(Task { @MainActor in
+                        while model.isCoordinatingSignOut { await Task.yield() }
+                        await model.reconcileCurrentSession()
+                    })
+                }
+            ))
+        }, owedPurge: settlement, notices: notices, spotlight: { await seam.pass() })
+        modelBox.value = model
+        await model.reconcileCurrentSession()
+        #expect(activations.value == 1)
+
+        let deletion = Task { await model.signOutAfterAccountDeletion() }
+        #expect(await waitFor { seam.entered >= 1 }, "precondition: the closed-account end reached the Spotlight seam")
+        // A build held in the builder (only if one started) is let through
+        // while the end still waits on Spotlight.
+        laterBuild.release()
+        // The purge debt for A is owed from here: a reconcile in the wait must
+        // not settle it (that is the Settings deletion's to settle).
+        let context = AccountContext(identity: try windowIdentity("window-a"), config: makeTestValidatedConfig())
+        settlement.recordDebt(AccountPurgeDebt(accountID: "window-a", storageNamespace: context.storageNamespace))
+        reconciles.value.append(Task { await model.reconcileCurrentSession() })
+        for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(10)) }
+
+        #expect(activations.value == 1, "a scope was activated for the deleted account during the Spotlight wait")
+        #expect(model.activeSessionScope == nil)
+        #expect(debts.pending() != nil, "a reconcile during the closed-account end settled a launch purge")
+        #expect(notices.recorded.isEmpty)
+
+        seam.release()
+        await deletion.value
+        for task in reconciles.value { await task.value }
+        #expect(seam.entered == 1)
+        #expect(activations.value == 1)
+        #expect(session.authState == .signedOut)
+    }
 }
 
 @MainActor

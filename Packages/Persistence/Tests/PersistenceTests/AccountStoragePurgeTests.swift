@@ -195,7 +195,9 @@ struct AccountStoragePurgeTests {
         }
 
         #expect(await gate.waitUntilEntered(), "the launch purge never ran the injected cover-cache eraser")
-        for _ in 0..<50 { await Task.yield() }
+        // A second of the eraser holding: an erasure that does not wait for
+        // it finishes well inside this.
+        for _ in 0..<100 where !finished.value { try? await Task.sleep(for: .milliseconds(10)) }
         #expect(!finished.value, "the launch purge answered while the cover-cache eraser had not returned")
         await gate.release()
 
