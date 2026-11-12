@@ -210,11 +210,14 @@ struct EngagementItemFailureView: View {
     let title: String
     let retry: () -> Void
 
+    /// Catalog-backed: `CFErrorState` takes `String`, which renders verbatim.
+    private static let retryLabel = String(localized: "Try Again")
+
     var body: some View {
         CFErrorState(
             title: title,
             message: (UserFacingError.mapping(error) ?? UserFacingError(category: .serviceUnavailable)).message,
-            retryLabel: String(localized: "Try Again"),
+            retryLabel: Self.retryLabel,
             retry: retry
         )
         .padding(.cfSpacing24)
