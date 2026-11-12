@@ -415,25 +415,30 @@ extension NotificationSessionCompositionTests {
     func liveSourcesBypassTheEngagementCache() async throws {
         // Deployed me/streak/route.ts:29-43 and me/reviews/route.ts:27-31
         // (`DeployedEngagementWire`): today's reading is confirmed, 3 cards due.
-        let today = NotificationOwnerHarness.dayKey(Date())
-        let client = RecordingEngagementClient(
-            streak: DeployedEngagementWire.streak(current: 4, lastActiveDate: today), dueCards: 3
-        )
-        let engagement = EngagementRepository(apiClient: client)
-        // The streak screen and the dashboard read first and fill the cache.
-        _ = try await engagement.readStreak()
-        _ = await engagement.fetchDueReviewTotal()
-        #expect(client.sent == ["/book/me/streak", "/book/me/reviews?mode=stats"])
+        // Every streak GET carries the current zone (`Endpoint.getStreak`, W5-SYNC-RESILIENCE),
+        // so the zone is pinned and the exact request counted, whatever the host's zone.
+        let streakRequest = "/book/me/streak?timezone=America/Toronto"
+        try await ReadingDayZone.$override.withValue(TimeZone(identifier: "America/Toronto")) {
+            let today = NotificationOwnerHarness.dayKey(Date())
+            let client = RecordingEngagementClient(
+                streak: DeployedEngagementWire.streak(current: 4, lastActiveDate: today), dueCards: 3
+            )
+            let engagement = EngagementRepository(apiClient: client)
+            // The streak screen and the dashboard read first and fill the cache.
+            _ = try await engagement.readStreak()
+            _ = await engagement.fetchDueReviewTotal()
+            #expect(client.sent == [streakRequest, "/book/me/reviews?mode=stats"])
 
-        let live = SessionReminderSources.live(engagement: engagement, commitments: CommitmentRepository(apiClient: client))
-        let streak = try await live.streak()
-        let due = await live.dueReviews()
+            let live = SessionReminderSources.live(engagement: engagement, commitments: CommitmentRepository(apiClient: client))
+            let streak = try await live.streak()
+            let due = await live.dueReviews()
 
-        #expect(client.count("/book/me/streak") == 2, "the pass took the streak from the cache")
-        #expect(!streak.isFromCache)
-        #expect(ConfirmedStreak(streak, now: Date())?.readToday == true, "a cached read can never confirm a reading")
-        #expect(client.count("/book/me/reviews?mode=stats") == 2, "the pass took the due total from the cache")
-        #expect(due == 3)
+            #expect(client.count(streakRequest) == 2, "the pass took the streak from the cache")
+            #expect(!streak.isFromCache)
+            #expect(ConfirmedStreak(streak, now: Date())?.readToday == true, "a cached read can never confirm a reading")
+            #expect(client.count("/book/me/reviews?mode=stats") == 2, "the pass took the due total from the cache")
+            #expect(due == 3)
+        }
     }
 
     @Test("the system triggers relay the app's foreground, background and commitment notifications")
