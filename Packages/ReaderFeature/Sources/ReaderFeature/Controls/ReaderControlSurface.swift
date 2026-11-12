@@ -105,8 +105,12 @@ public struct ReaderControlSurface: View {
         ZStack(alignment: .bottom) {
             contentArea(appearance: appearance)
                 .contentShape(Rectangle())
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { oldWidth, width in
                     columnWidth = width
+                    // A width change re-flows the chapter under the reader; hold
+                    // the block measured before it (Invariant 8). The sidebar
+                    // hands the change off earlier, from `ReaderView`.
+                    model.columnWidthDidChange(from: oldWidth, to: width)
                 }
                 // Tap-centre is immersion; the side bands toggle the toolbar
                 // only — and while chrome is hidden every tap brings it back, so
