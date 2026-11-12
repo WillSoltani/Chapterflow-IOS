@@ -15,7 +15,10 @@ a lane run against a Release-iphoneos build (W5-BINARY-HYGIENE brief, Lanes step
 * ``DeadModelApiTests`` (V2-07, V2-22) and ``BillingClientRemainderTests`` (CL-121 remainder):
   every model or billing API the wave-2 reports found with no production caller ends in
   exactly one recorded state in ``JUSTIFICATIONS`` — removed, kept for a named blocker, or
-  deferred to the wave-5 sibling whose write root holds it — and the source agrees.
+  deferred to the later package that owns its delete-or-justify duty (W7-RATCHETS) — and the
+  source agrees.
+* ``ShopSwitchDocTests`` (V2-16): the kill-switch document, the ``FeatureFlags`` doc comments
+  and the Profile entry state the ``shop`` key's three states and promise no shop.
 """
 
 from __future__ import annotations
@@ -386,7 +389,8 @@ ENTITLEMENT_PAIR_FILES = [PAYWALL + "EntitlementRepository.swift", PAYWALL + "Li
 #   edit; `blockers` cites file:line ranges that must still name it, `own_files` are the only
 #   production files allowed to mention it (so it gains no production caller unnoticed), and
 #   `pointer_files` must point readers back at this table.
-# - "deferred": the member lives in a wave-5 sibling's write root; that sibling owns it.
+# - "deferred": the member stays declared, and a named later package owns its delete-or-justify
+#   duty under a named carried id; nothing here deletes it.
 JUSTIFICATIONS = {
     "EngagementRepository.fetchBadges": {
         "state": "removed", "surviving_pin": "BadgesModelTests (readBadges(forceRefresh:).value)"},
@@ -415,8 +419,9 @@ JUSTIFICATIONS = {
         "own_files": ["Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeTodayLane.swift"],
         "follow_up": DEAD_API_FOLLOW_UP},
     "EquippedCosmetics": {
-        "state": "deferred", "owner": "W5-SYNC-RESILIENCE",
-        "reason": "Packages/Models decoders are W5-SYNC-RESILIENCE's write root (brief, Do not touch)"},
+        "state": "deferred", "owner": "W7-RATCHETS",
+        "reason": "V5-06: W7-RATCHETS' delete-or-justify duty (OWNER_DECISIONS S15 a); the Packages/Models "
+                  "declaration is outside the W6-BINARY-HYGIENE write roots"},
     "ShopPurchaseOutcome.isPurchased": {
         "state": "removed", "surviving_pin": "FlowPointsModelTests / ShopPurchaseHTTPTests (pattern match on the outcome)"},
     "EngagementRepository.currentBadges": {
@@ -438,8 +443,9 @@ JUSTIFICATIONS = {
         "own_files": ["Packages/CoreKit/Sources/CoreKit/AppError.swift"],
         "follow_up": DEAD_API_FOLLOW_UP},
     "AskTheBookModel.isQuestionTooLong": {
-        "state": "deferred", "owner": "W5-SYNC-RESILIENCE",
-        "reason": "AIFeature AskTheBookModel is W5-SYNC-RESILIENCE's write root (brief, Do not touch)"},
+        "state": "deferred", "owner": "W7-RATCHETS",
+        "reason": "V5-07: W7-RATCHETS' delete-or-justify duty (OWNER_DECISIONS S15 a, c); AIFeature "
+                  "AskTheBookModel is outside the W6-BINARY-HYGIENE write roots"},
     "LockReason": {"state": "removed", "surviving_pin": "removed by W2-PAYWALL; pinned here against reappearance"},
     "EntitlementService.lockReason(for:)": {
         "state": "removed", "surviving_pin": "removed by W2-PAYWALL; pinned here against reappearance"},
@@ -558,6 +564,110 @@ class BillingClientRemainderTests(unittest.TestCase):
         self.assertFalse((ROOT / PAYWALL / "LockReason.swift").exists(), "LockReason.swift is back")
         failures = justification_failures(symbols, {k: v for k, v in JUSTIFICATIONS.items() if k in symbols}, files)
         self.assertEqual(failures, [], "\n".join(failures))
+
+
+# --- The shop switch's documents and Profile copy (V2-16, S14 items 2 and 3) -------------------
+
+KILL_SWITCH_DOC = ROOT / "docs/ios/REMOTE-KILL-SWITCHES.md"
+FEATURE_FLAGS = ROOT / "Packages/CoreKit/Sources/CoreKit/Config/FeatureFlags.swift"
+PROFILE_ROUTE = ROOT / "Packages/SocialFeature/Sources/SocialFeature/Routes/ProfileRoute.swift"
+SOCIAL_SOURCES = ROOT / "Packages/SocialFeature/Sources"
+L10N_COMMENTS = ROOT / "scripts/l10n-comments.json"
+
+
+def markdown_bullet(text, opening):
+    """The whole bullet that starts with `opening`, continuation lines included."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if line.startswith(opening):
+            bullet = [line]
+            for follow in lines[index + 1:]:
+                if not follow.startswith("  ") or not follow.strip():
+                    break
+                bullet.append(follow.strip())
+            return " ".join(bullet)
+    return ""
+
+
+def doc_comment_above(text, anchor):
+    """The contiguous `///` lines directly above the first line that contains `anchor`."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if anchor in line:
+            comment = []
+            for above in reversed(lines[:index]):
+                if not above.strip().startswith("///"):
+                    break
+                comment.insert(0, above.strip()[3:].strip())
+            return " ".join(comment)
+    return ""
+
+
+class ShopSwitchDocTests(unittest.TestCase):
+    """V2-16 (S14 items 2 and 3): the `shop` key has three states, and the documents and the
+    Profile entry say exactly that. Explicit `true` shows the Profile row and draws the cosmetics
+    section, which sells items nothing on iOS applies (OD-35); explicit `false` removes the
+    Insight Points row; key absent or no config held shows the row with balance and ledger only.
+    The behaviour itself is pinned by `FlowPointsShopSwitchTests` and `RemoteKillSwitchesTests`."""
+
+    def assert_three_states(self, where, text):
+        lowered = text.lower()
+        self.assertTrue(text, f"{where}: not found")
+        self.assertIn("explicit `true`", lowered, f"{where} does not say only an explicit `true` draws the shop")
+        self.assertIn("cosmetics section", lowered, f"{where} does not name the cosmetics section")
+        self.assertIn("nothing on ios applies", lowered, f"{where} does not say the items do nothing on iOS")
+        self.assertIn("od-35", lowered, f"{where} does not cite OD-35")
+        self.assertIn("balance and ledger only", lowered,
+                      f"{where} does not say absent or no config shows the balance and ledger only")
+
+    def test_shop_key_three_states_are_documented(self):
+        doc = KILL_SWITCH_DOC.read_text(encoding="utf-8")
+        rows = [row for row in table_rows(doc) if row and row[0] == "`shop`"]
+        self.assertEqual(len(rows), 1, "the kill-switch table must hold exactly one `shop` row")
+        row = " | ".join(rows[0])
+        self.assert_three_states("the `shop` row", row)
+        self.assertIn("explicit `false`", row.lower(), "the `shop` row does not say what `false` removes")
+        self.assertIn("insight points row", row.lower(), "the `shop` row does not say `false` removes the row")
+        self.assertNotIn("only route", row, "the `shop` row still calls the row the shop's only route")
+
+        absent = markdown_bullet(doc, "- **Key absent or `true`:**")
+        self.assert_three_states("the absent-or-`true` rule", absent)
+        self.assertIn("`shop`", absent, "the absent-or-`true` rule does not name the `shop` exception")
+
+        no_config = markdown_bullet(doc, "- **No config ever fetched:**")
+        self.assertIn("`shop`", no_config, "the no-config rule does not name the `shop` exception")
+        self.assertIn("balance and ledger only", no_config.lower(),
+                      "the no-config rule does not say the row shows the balance and ledger only")
+        self.assertIn("no cosmetics section", no_config.lower(),
+                      "the no-config rule does not say the cosmetics section is not drawn")
+
+        source = FEATURE_FLAGS.read_text(encoding="utf-8")
+        struct_doc = doc_comment_above(source, "public struct FeatureFlags")
+        self.assert_three_states("the FeatureFlags doc comment", struct_doc)
+        self.assertIn("`shop`", struct_doc, "the FeatureFlags doc comment does not name the `shop` exception")
+        self.assertIn("served == nil", struct_doc, "the FeatureFlags doc comment lost the no-config state")
+        case_doc = doc_comment_above(source, 'case shop = "shop"')
+        self.assert_three_states("the Flag.shop doc comment", case_doc)
+        self.assertIn("explicit `false`", case_doc.lower(), "the Flag.shop doc comment does not say what `false` removes")
+        self.assertNotIn("one Profile route", case_doc, "the Flag.shop doc comment still calls the row the shop's route")
+
+    def test_profile_entry_names_only_the_balance(self):
+        source = PROFILE_ROUTE.read_text(encoding="utf-8")
+        match = re.search(r'case \.insightPoints:\s*entry\(route, icon: "[^"]*", title: "([^"]*)",\s*'
+                          r'hint: "([^"]*)", id: "insightPoints"\)', source)
+        self.assertIsNotNone(match, "the Profile Insight Points entry was not found")
+        title, hint = match.group(1), match.group(2)
+        self.assertEqual(title, "Insight Points")
+        self.assertIn("balance", hint.lower(), "the Profile entry's hint does not name the balance")
+        self.assertNotIn("shop", hint.lower(), "the Profile entry's hint still promises a shop")
+        self.assertNotIn("featureFlags", source, "ProfileRoute reads a flag; the entry copy is unconditional")
+        for path in sorted(SOCIAL_SOURCES.rglob("*.swift")):
+            self.assertNotRegex(path.read_text(encoding="utf-8"), r"isEnabled\(\.shop\)|Flag\.shop",
+                                f"{path.relative_to(ROOT)} reads the shop flag")
+        comments = json.loads(L10N_COMMENTS.read_text(encoding="utf-8"))
+        self.assertFalse("Insight Points & Shop" in comments, "the old Profile title's comment key is left")
+        self.assertTrue("Insight Points" in comments, "the Profile title's translator comment did not move with it")
+        self.assertNotIn("shop", comments["Insight Points"].lower(), "the title's translator comment names a shop")
 
 
 if __name__ == "__main__":

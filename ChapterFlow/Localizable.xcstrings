@@ -6091,22 +6091,12 @@
       }
     },
     "Insight Points" : {
+      "comment" : "Title of the Insight Points (reward points) screen, and of the Profile row that opens its balance.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Insight Points"
-          }
-        }
-      }
-    },
-    "Insight Points & Shop" : {
-      "comment" : "Profile row that opens the Insight Points (reward points) balance and the cosmetic shop.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Insight Points & Shop"
           }
         }
       }
@@ -8176,12 +8166,12 @@
         }
       }
     },
-    "Opens your Insight Points balance and the shop" : {
+    "Opens your Insight Points balance" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Opens your Insight Points balance and the shop"
+            "value" : "Opens your Insight Points balance"
           }
         }
       }
