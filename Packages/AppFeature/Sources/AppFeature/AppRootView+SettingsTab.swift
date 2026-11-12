@@ -59,6 +59,8 @@ extension AppRootView {
             notificationSettingsModel: model.sessionCoordinator.notificationSettingsModel,
             settingsModel: model.requiredSessionFeatureModels.settings,
             syncStatus: model.sessionCoordinator.syncStatus,
+            onRetryHeldWrites: { await model.sessionCoordinator.retryHeldWrites() },
+            heldWritesRetryIsOffline: !model.reachability.isConnected,
             userEmail: model.displayName.isEmpty ? nil : {
                 if let token = model.session.currentIdToken(),
                    let profile = UserProfile.from(idToken: token) {

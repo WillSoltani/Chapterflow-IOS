@@ -64,6 +64,8 @@ enum SyncFailureCopy {
             return String(localized: "Saved changes are waiting until ChapterFlow can use the sign-in saved on this device.")
         case "sync.failure.deadline_exceeded":
             return String(localized: "This change took too long to send. It is still on this device.")
+        case "sync.failure.idempotency_in_progress":
+            return String(localized: "The server is still working on a change. It is still on this device.")
         default:
             return nil
         }

@@ -1,5 +1,6 @@
-import SwiftUI
+import AuthKit
 import DesignSystem
+import SwiftUI
 
 /// The confirmation surface for permanent account deletion.
 ///
@@ -23,6 +24,8 @@ struct DeleteAccountSheet: View {
             Form {
                 if let completion = stage.completionMessage {
                     Section { Text(completion).font(.cfSubheadline) }
+                } else if case .confirmingIdentity(let stepUp) = stage {
+                    confirmIdentitySection(stepUp)
                 } else {
                     if case .blocked(let block) = stage {
                         blockedSection(block)
@@ -44,6 +47,47 @@ struct DeleteAccountSheet: View {
                 }
             }
             .task { await onPrepare() }
+        }
+        // While a deletion is in flight, or waits on the reader to confirm who
+        // they are, the only way out is a control that resolves it (the
+        // form's Cancel). A swipe-down would hide a deletion that is still
+        // pending.
+        .interactiveDismissDisabled(Self.blocksInteractiveDismissal(isLoading: isLoading, stage: stage))
+        .onDisappear { Self.surfaceDidDisappear(stage: stage) }
+    }
+
+    /// Whether a swipe-down may close the sheet.
+    static func blocksInteractiveDismissal(isLoading: Bool, stage: AccountDeletionStage) -> Bool {
+        if isLoading { return true }
+        if case .confirmingIdentity = stage { return true }
+        return false
+    }
+
+    /// The sheet is gone however it went (invariant 14: dismissal resolves the
+    /// waiter). A confirmation this sheet was hosting is cancelled: the
+    /// deletion it parked fails with `reauth_required` and is never replayed
+    /// by a step-up confirmed anywhere else.
+    static func surfaceDidDisappear(stage: AccountDeletionStage) {
+        guard case .confirmingIdentity(let stepUp) = stage else { return }
+        stepUp.cancel()
+    }
+
+    // MARK: - Confirm identity (STEPUP)
+
+    /// The server asked for a recent sign-in. The app's Reauth sheet cannot
+    /// present over this sheet, so the step-up for this account is drawn here,
+    /// and the deletion is sent once more when it succeeds.
+    private func confirmIdentitySection(_ stepUp: AccountStepUp) -> some View {
+        Section {
+            StepUpReauthenticationForm(sessionManager: stepUp.session, presentation: .inline)
+                .padding(.vertical, .cfSpacing8)
+        } header: {
+            Text("Confirm it's you")
+                .accessibilityAddTraits(.isHeader)
+        } footer: {
+            Text("Your account has not been deleted yet. Once you confirm, the deletion continues.")
+                .font(.cf(.footnote))
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -175,7 +219,11 @@ struct DeleteAccountSheet: View {
                     : "Disabled until you type the confirmation phrase"
             )
         } footer: {
-            Text("Nothing is removed from this device until the server confirms the deletion.")
+            Text("""
+            Nothing is removed from this device until the server confirms the \
+            deletion. If you last signed in more than 10 minutes ago, you'll be \
+            asked to confirm it's you first.
+            """)
                 .font(.cfFootnote)
                 .foregroundStyle(.secondary)
         }

@@ -468,6 +468,8 @@ public actor APIClient: APIClientProtocol {
 
         if case .verifierUnavailable = mappedError {
             await tokenProvider.reportSessionError(mappedError)
+        } else if endpoint.requiresAuth, mappedError.isAccountDeletedRefusal {
+            await tokenProvider.accountDeletedByServer()
         }
         recordHTTPFailure(failedAttempt)
         throw mappedError

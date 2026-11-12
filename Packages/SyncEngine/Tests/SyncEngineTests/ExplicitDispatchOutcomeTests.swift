@@ -96,15 +96,19 @@ struct ExplicitDispatchOutcomeTests {
         #expect(await client.callCount == 0)
     }
 
-    @Test("incomplete commitment is retained in quarantine without changing its bytes")
+    @Test("a row missing a required field is retained in quarantine without changing its bytes")
     @MainActor
-    func incompleteCommitmentIsQuarantined() async throws {
+    func missingRequiredFieldIsQuarantined() async throws {
         let container = explicitOutcomeContainer
         let context = try freshExplicitOutcomeContext()
+        // No `deltaMs`: the deployed validator rejects it and there is no truthful
+        // duration to send. Re-pointed from the deleted `.commitment` kind.
         let queuedMutation = try PendingMutation.make(
             userId: "account-a",
-            kind: .commitment,
-            payload: CommitmentPayload(bookId: "book-a", chapterId: "chapter-a")
+            kind: .readingSession,
+            payload: ReadingSessionPayload(
+                event: "end", bookId: "book-a", chapterId: "chapter-a", sessionId: "s", deltaMs: nil
+            )
         )
         let mutationID = queuedMutation.mutationId
         let originalPayload = queuedMutation.payloadJSON
@@ -117,10 +121,12 @@ struct ExplicitDispatchOutcomeTests {
         #expect(mutation.status == .quarantined)
         #expect(mutation.lastError == MutationQuarantineReason.missingRequiredField.safeCode)
         #expect(mutation.payloadJSON == originalPayload)
-        let updatePayload = CommitmentPayload(commitmentId: "commitment-a", bookId: "book-a", chapterId: "chapter-a")
-        let incompleteUpdate = try PendingMutation.make(userId: "account-a", kind: .commitment, payload: updatePayload)
-        let updateOutcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: incompleteUpdate))
-        #expect(updateOutcome == .quarantined(.missingRequiredField))
+        let incompleteDelete = try PendingMutation.make(
+            userId: "account-a", kind: .notebookDelete,
+            payload: NotebookDeletePayload(serverEntryId: "")
+        )
+        let deleteOutcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: incompleteDelete))
+        #expect(deleteOutcome == .quarantined(.missingRequiredField))
         #expect(await client.callCount == 0)
     }
 
@@ -129,27 +135,20 @@ struct ExplicitDispatchOutcomeTests {
     func localDuplicateAmbiguityIsQuarantined() async throws {
         let container = explicitOutcomeContainer
         let context = try freshExplicitOutcomeContext()
-        let payload = QuizSubmitPayload(
-            bookId: "book-a",
-            chapterNumber: 2,
-            sessionId: "shared-session",
-            answers: ["question-a": "choice-a"]
-        )
-        let first = try PendingMutation.make(
+        context.insert(PendingMutation(
+            mutationId: "quiz-first",
             userId: "account-a",
-            kind: .quizSubmit,
-            payload: payload,
+            kindRaw: "quizSubmit",
+            payloadJSON: #"{"bookId":"book-a","chapterNumber":2,"sessionId":"shared-session","answers":{"question-a":"choice-a"}}"#,
             createdAt: Date(timeIntervalSince1970: 1_000)
-        )
-        first.mutationId = "quiz-first"
-        context.insert(first)
+        ))
         try context.save()
         let client = OutcomeRecordingClient()
         let engine = SyncEngine(apiClient: client, container: container)
         await engine.drainAndWait(userId: "account-a")
         let retained = try #require(fetchMutation("quiz-first", from: context))
         #expect(retained.status == .quarantined)
-        #expect(retained.lastError == MutationQuarantineReason.unsupportedPayloadVersion.safeCode)
+        #expect(retained.lastError == MutationQuarantineReason.unknownKind.safeCode)
         #expect(await client.callCount == 0)
     }
 
@@ -162,7 +161,7 @@ struct ExplicitDispatchOutcomeTests {
         context.insert(PendingMutation(
             mutationId: "retryable",
             userId: "account-a",
-            kindRaw: MutationKind.quizSubmit.rawValue,
+            kindRaw: "quizSubmit",
             payloadJSON: originalPayload
         ))
         try context.save()
@@ -173,7 +172,7 @@ struct ExplicitDispatchOutcomeTests {
 
         let mutation = try #require(fetchMutation("retryable", from: context))
         #expect(mutation.status == .quarantined)
-        #expect(mutation.lastError == MutationQuarantineReason.unsupportedPayloadVersion.safeCode)
+        #expect(mutation.lastError == MutationQuarantineReason.unknownKind.safeCode)
         #expect(mutation.payloadJSON == originalPayload)
         #expect(mutation.attemptCount == 0)
         #expect(await client.callCount == 0)
@@ -305,8 +304,10 @@ struct ExplicitDispatchOutcomeTests {
         #expect(mutation.status == .quarantined)
         #expect(mutation.payloadJSON == originalPayload)
         #expect(mutation.attemptCount == 0)
-        #expect(engine.status.phase == .error)
-        #expect(engine.status.pendingCount == 1)
+        // CL-076: a held row is not a sync failure and is not pending.
+        #expect(engine.status.phase == .idle)
+        #expect(engine.status.pendingCount == 0)
+        #expect(engine.status.quarantinedCount == 1)
         #expect(await client.callCount == 0)
     }
 
@@ -355,7 +356,7 @@ struct ExplicitDispatchOutcomeTests {
         #expect(await client.callCount == 1)
     }
 
-    @Test("supported transport mutations apply while legacy quiz rows quarantine", arguments: MutationKind.allCases)
+    @Test("every supported kind reaches transport", arguments: MutationKind.allCases)
     @MainActor
     func everySupportedKindDispatches(kind: MutationKind) async throws {
         let container = explicitOutcomeContainer
@@ -371,10 +372,7 @@ struct ExplicitDispatchOutcomeTests {
 
         let outcome = try await engine.dispatchMutation(snapshot)
 
-        if kind == .quizSubmit {
-            #expect(outcome == .quarantined(.unsupportedPayloadVersion))
-            #expect(await client.callCount == 0)
-        } else if kind == .notebookWrite {
+        if kind == .notebookWrite {
             // W3-NOTEBOOK: a note create reaches transport on the W1-BE-NOTEBOOK
             // contract (BACKEND=e37a8b2, `parseNoteCreateInput`) once it carries
             // its chapter. The shared snapshot above is a reader note with no
@@ -563,14 +561,6 @@ private func makeSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot
             kind: kind,
             payload: ProgressCursorPayload(bookId: "book-a", chapterId: "chapter-a")
         )
-    case .quizSubmit:
-        return try makeSnapshot(
-            kind: kind,
-            payload: QuizSubmitPayload(
-                bookId: "book-a", chapterNumber: 1, sessionId: "session-a",
-                answers: ["question-a": "choice-a"]
-            )
-        )
     case .notebookWrite:
         return try makeSnapshot(
             kind: kind,
@@ -602,14 +592,6 @@ private func makeSnapshot(for kind: MutationKind) throws -> SyncMutationSnapshot
     case .reviewGrade:
         return try makeSnapshot(
             kind: kind, payload: ReviewGradePayload(cardId: "card-a", rating: 3)
-        )
-    case .commitment:
-        return try makeSnapshot(
-            kind: kind,
-            payload: CommitmentPayload(
-                bookId: "book-a", chapterId: "chapter-a",
-                ifStatement: "if", thenStatement: "then", followUpDays: 7
-            )
         )
     case .savedToggle:
         return try makeSnapshot(

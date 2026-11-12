@@ -160,10 +160,17 @@ public protocol SocialRepository: Sendable {
         text: String
     ) async throws -> ReflectionSaveOutcome
 
+    /// The account's reflection AI-feedback client, which reads the feedback
+    /// route's event stream (V2-14), or `nil` when this repository has none
+    /// (fakes, previews): then no feedback control is drawn.
+    nonisolated var reflectionFeedback: (any ReflectionFeedbackRepository)? { get }
+
     /// Requests AI feedback on a reflection's text.
     ///
-    /// Maps to `POST /book/me/reflections/{bookId}/{n}/feedback`. No UI calls
-    /// it until the OD-09 consent exists (Q2, invariant 20).
+    /// Maps to `POST /book/me/reflections/{bookId}/{n}/feedback`. Superseded by
+    /// ``reflectionFeedback`` and called by nothing in production: it reads a
+    /// JSON body, and the deployed route answers an event stream (V2-14). Kept
+    /// for the tests that reference it; W6's dead-API pass owns its removal.
     func requestFeedback(
         bookId: String,
         chapterN: Int,
@@ -302,6 +309,13 @@ public protocol SocialRepository: Sendable {
     ///   banner will be back and the caller must not imply it was dismissed.
     @discardableResult
     func retireLatestReport(reportKey: String) async -> Bool
+}
+
+// MARK: - Reflection feedback (default)
+
+extension SocialRepository {
+    /// No feedback client unless a conformer vends one (``LiveSocialRepository`` does).
+    public var reflectionFeedback: (any ReflectionFeedbackRepository)? { nil }
 }
 
 // MARK: - Pair detail (derived)

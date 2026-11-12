@@ -11,8 +11,6 @@ import SwiftData
 public enum MutationKind: String, Sendable, CaseIterable {
     /// Update the user's current-chapter cursor (`PATCH /book/me/progress/{bookId}`).
     case progressCursor
-    /// Submit a quiz to the server for grading (`POST .../quiz/submit`).
-    case quizSubmit
     /// Create or update a notebook entry (`POST/PATCH /book/me/notebook`).
     case notebookWrite
     /// Create or update a reader highlight (`POST/PATCH /book/me/notebook`).
@@ -21,8 +19,6 @@ public enum MutationKind: String, Sendable, CaseIterable {
     case notebookDelete
     /// Submit an FSRS review grade (`POST /book/me/reviews/{cardId}`).
     case reviewGrade
-    /// Create or update a commitment (`POST/PATCH /book/me/commitments`).
-    case commitment
     /// Toggle saved/unsaved state for a book (`PATCH /book/me/books/{bookId}/saved`).
     case savedToggle
     /// Log a completed reading session (`POST /book/me/sessions`).
@@ -91,9 +87,11 @@ public enum MutationStatus: String, Sendable, CaseIterable {
 /// and execute the corresponding API call. Payloads must round-trip losslessly —
 /// they are replayed verbatim; the SyncEngine never re-derives them from local state.
 ///
-/// **Quiz submissions** are stored here as `quizSubmit` entries. The corresponding
-/// ``CachedQuizState`` remains in `.pendingGrading` status until the server response
-/// arrives — grading never happens client-side.
+/// **Quiz submissions never come through here.** A quiz taken offline is kept
+/// durable in ``CachedQuizState``, is never replayed automatically, and is
+/// resubmitted explicitly by the reader once online; grading never happens
+/// client-side. A row an earlier build wrote with a kind that no longer exists
+/// reads as `kind == nil` and is held as `unknown_kind`, never deleted.
 @Model
 public final class PendingMutation {
     @Attribute(.unique) public var mutationId: String

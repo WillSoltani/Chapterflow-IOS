@@ -8,22 +8,18 @@ public enum SyncPhase: String, Sendable, Equatable {
     case idle
     /// The engine is actively uploading queued mutations.
     case syncing
-    /// One or more mutations have reached terminal failure.
+    /// The latest pass left drainable rows because of a failure: a retryable
+    /// failure, a pause on the sign-in, or a journal that could not be read.
+    /// Held (quarantined) rows alone never produce this phase.
     case error
 }
 
 // MARK: - SyncStatus
 
-/// Observable sync status for the subtle sync-status UI indicator.
+/// Observable sync status, shown by the Settings sync section.
 ///
 /// Updated on `@MainActor` by ``SyncEngine`` whenever the drain loop changes
 /// state. Views bind directly; no extra adapters are needed.
-///
-/// ```swift
-/// @Environment(\.syncStatus) private var syncStatus
-/// // or
-/// SyncStatusIndicatorView(status: engine.status)
-/// ```
 ///
 /// All writes happen on `@MainActor` (via `MainActor.run` inside `SyncEngine`);
 /// all reads happen on `@MainActor` (SwiftUI observation). The `@unchecked Sendable`
@@ -33,15 +29,22 @@ public final class SyncStatus: @unchecked Sendable {
     /// Current operational phase of the engine.
     public var phase: SyncPhase = .idle
 
-    /// Number of mutations still waiting in the outbox (including in-flight ones).
+    /// Number of drainable mutations: pending, in flight or failed. Rows held in
+    /// quarantine are counted in ``quarantinedCount``, never here.
     public var pendingCount: Int = 0
 
-    /// Number of mutations held in quarantine — terminal rows that will not be
-    /// retried and need operator recovery. Surfaced so the UI/API can show that
-    /// writes are held (not silently lost) rather than vanishing.
+    /// Number of mutations held in quarantine: rows the engine will not retry on
+    /// its own. Surfaced so the UI can show that writes are held, not lost.
     public var quarantinedCount: Int = 0
 
-    /// Human-readable description of the most recent terminal failure, if any.
+    /// How many of ``quarantinedCount`` a retry could land: the rows held at the
+    /// retry ceiling (``SyncEngine/retryHeldWrites(userId:)``). The rest are held
+    /// for a structural reason and cannot be sent.
+    public var retryableQuarantinedCount: Int = 0
+
+    /// The closed code (``SyncFailureVocabulary``) of the failure behind a
+    /// ``SyncPhase/error`` phase; `nil` in every other phase. A code, never copy:
+    /// a surface shows the sentence for it, not the code.
     public var lastError: String?
 
     /// The last time the outbox was fully drained to empty. `nil` before the first successful sync.

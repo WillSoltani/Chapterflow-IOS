@@ -29,10 +29,19 @@ public protocol AppPersistenceLoading: Sendable {
     func load() async throws -> AppPersistenceResources
 }
 
+/// The consented reset of the app-level store (CL-063). The bootstrap offers it
+/// only on a store open or migration failure, never on a locked device.
+public protocol AppStoreResetting: Sendable {
+    /// What a reset could keep, read from a copy. Nothing on disk changes.
+    func measureStoreSalvage() async throws -> StoreSalvage
+    /// Removes the store's files, rebuilds it and writes `salvage` back.
+    func resetStore(keeping salvage: StoreSalvage) async throws -> StoreResetOutcome
+}
+
 /// Opens the production SwiftData container and download directory away from
 /// the caller's actor. Errors are deliberately propagated to the bootstrap
 /// state machine so the UI can offer an honest retry surface.
-public struct DefaultAppPersistenceLoader: AppPersistenceLoading {
+public struct DefaultAppPersistenceLoader: AppPersistenceLoading, AppStoreResetting {
     private let storage: StorageMode
     private let downloadRoot: URL?
     private let persistenceFactory: @Sendable (StorageMode) throws -> PersistenceController
@@ -105,10 +114,41 @@ public struct DefaultAppPersistenceLoader: AppPersistenceLoading {
     }
 
     private static func makeFileStore(downloadRoot: URL?) throws -> FileStore {
+        let store: FileStore
         if let downloadRoot {
-            return try FileStore(root: downloadRoot)
+            store = try FileStore(root: downloadRoot)
+        } else {
+            store = try FileStore.applicationSupport(subdirectory: "Downloads")
         }
-        return try FileStore.applicationSupport(subdirectory: "Downloads")
+        StoreProtection.protectDirectory(at: store.root)
+        return store
+    }
+
+    // MARK: - Consented reset (CL-063)
+
+    // swiftlint:disable:next async_without_await
+    @concurrent
+    public func measureStoreSalvage() async throws -> StoreSalvage {
+        StoreRecoveryManager.measureSalvage(storeURL: try resettableStoreURL())
+    }
+
+    // Resets only this loader's own store: the App Group `ChapterFlow.store`
+    // in production. It cannot reach `accounts/**` or `AppGroupSnapshot.store`.
+    // swiftlint:disable:next async_without_await
+    @concurrent
+    public func resetStore(keeping salvage: StoreSalvage) async throws -> StoreResetOutcome {
+        try StoreRecoveryManager.reset(storeURL: try resettableStoreURL(), keeping: salvage)
+    }
+
+    private func resettableStoreURL() throws -> URL {
+        switch storage {
+        case .appGroup:
+            return try StoreRecoveryManager.appGroupStoreURL()
+        case .privateStore(let url):
+            return url
+        case .inMemory:
+            throw StoreResetFailure.notResettable
+        }
     }
 }
 
@@ -122,6 +162,26 @@ public extension DefaultAppPersistenceLoader {
             path: "cf-hermetic-bootstrap-\(UUID().uuidString)"
         )
         return Self(storage: .inMemory, downloadRoot: root)
+    }
+
+    /// A loader over an explicit on-disk store and download root, for package
+    /// tests outside Persistence. Debug only.
+    static func privateStoreForTesting(storeURL: URL, downloadRoot: URL) -> Self {
+        Self(storage: .privateStore(storeURL), downloadRoot: downloadRoot)
+    }
+
+    /// A real on-disk store that will not open until it is reset: its file holds
+    /// bytes that are not a SQLite database. The XCUI store-reset journey uses
+    /// it so the production salvage and reset run end to end. Debug only.
+    static func hermeticDamagedStoreTestStorage() -> Self {
+        let root = FileManager.default.temporaryDirectory.appending(
+            path: "cf-hermetic-damaged-store-\(UUID().uuidString)",
+            directoryHint: .isDirectory
+        )
+        let storeURL = root.appending(path: "ChapterFlow.store")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try? Data("not a SQLite database".utf8).write(to: storeURL)
+        return Self(storage: .privateStore(storeURL), downloadRoot: root.appending(path: "Downloads"))
     }
 }
 #endif

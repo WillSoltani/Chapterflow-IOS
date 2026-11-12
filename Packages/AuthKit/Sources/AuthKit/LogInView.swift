@@ -46,6 +46,12 @@ public struct LogInView: View {
                     model.navigate(to: .forgotPassword)
                 }
                 .disabled(model.isLoading)
+
+                FederatedSignInButtons(
+                    providers: model.federatedProviders,
+                    isLoading: model.isLoading,
+                    signIn: model.performFederatedSignIn
+                )
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 40)
@@ -58,6 +64,11 @@ public struct LogInView: View {
 #Preview("Log In") {
     NavigationStack {
         LogInView(model: previewAuthFlowModel())
+    }
+}
+#Preview("Log In, Apple and Google configured") {
+    NavigationStack {
+        LogInView(model: previewAuthFlowModel(federated: true))
     }
 }
 #endif // os(iOS)

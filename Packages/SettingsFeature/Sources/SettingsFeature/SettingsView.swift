@@ -104,6 +104,13 @@ public struct SettingsView: View {
     /// appears showing idle/syncing/error phase, pending count, and last-synced time.
     let syncStatus: SyncStatus?
 
+    /// Re-sends the writes held at the retry ceiling (the held row's Try Again).
+    /// Optional, and the control is offered only when it is wired.
+    let onRetryHeldWrites: (() async -> Void)?
+
+    /// Offline, a retry could only spend attempts, so Try Again waits for a link.
+    let heldWritesRetryIsOffline: Bool
+
     /// The user's email displayed in the Account section.
     let userEmail: String?
 
@@ -132,6 +139,8 @@ public struct SettingsView: View {
         notificationSettingsModel: NotificationSettingsModel? = nil,
         settingsModel: SettingsModel? = nil,
         syncStatus: SyncStatus? = nil,
+        onRetryHeldWrites: (() async -> Void)? = nil,
+        heldWritesRetryIsOffline: Bool = false,
         userEmail: String? = nil,
         onSignOut: (() async -> Void)? = nil
     ) {
@@ -151,6 +160,8 @@ public struct SettingsView: View {
         self.notificationSettingsModel = notificationSettingsModel
         self.settingsModel = settingsModel
         self.syncStatus = syncStatus
+        self.onRetryHeldWrites = onRetryHeldWrites
+        self.heldWritesRetryIsOffline = heldWritesRetryIsOffline
         self.userEmail = userEmail
         self.onSignOut = onSignOut
     }

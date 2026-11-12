@@ -28,11 +28,11 @@ public struct Endpoint: Sendable, Equatable {
     public let httpBody: Data?
     /// Whether the request must carry `Authorization: Bearer <id_token>`.
     public let requiresAuth: Bool
-    /// An explicit reliability override. Existing endpoint factories leave this
-    /// unset so the conservative HTTP-method default remains authoritative.
+    /// An explicit reliability override; factories leave it unset, so the HTTP-method default rules.
     var reliabilityPolicyOverride: EndpointReliabilityPolicy? = nil
-    /// Stable client mutation identity → `Idempotency-Key` header; stamped by
-    /// ``APIClientProtocol/send(_:idempotencyKey:)`` for retryable durable writes.
+    /// Streams only: a 2xx `application/json` reply is one ``ServerSentEvent/jsonReplyType`` event.
+    var streamAcceptsJSONReply = false
+    /// Client mutation identity → `Idempotency-Key`, stamped by ``APIClientProtocol/send(_:idempotencyKey:)``.
     public internal(set) var idempotencyKey: String? = nil
 
     /// Creates an endpoint with an already-encoded (or absent) body.
@@ -166,14 +166,14 @@ public enum Endpoints {
 
     // MARK: - Engagement
 
-    /// `GET /book/me/dashboard` → `{ dashboard: { ... } }`.
-    public static func getDashboard() -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/dashboard", requiresAuth: true)
+    /// `GET /book/me/dashboard`, carrying the device's IANA zone (``ReadingDayZone``, H6).
+    public static func getDashboard(timezone: String? = ReadingDayZone.current()) -> Endpoint {
+        Endpoint(method: .get, path: "/book/me/dashboard", query: ReadingDayZone.queryItems(timezone))
     }
 
-    /// `GET /book/me/streak` → `{ streak: { ... } }`.
-    public static func getStreak() -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/streak", requiresAuth: true)
+    /// `GET /book/me/streak` → `{ streak: { ... } }`, with the zone as above.
+    public static func getStreak(timezone: String? = ReadingDayZone.current()) -> Endpoint {
+        Endpoint(method: .get, path: "/book/me/streak", query: ReadingDayZone.queryItems(timezone))
     }
 
     /// `GET /book/me/flow-points` → `{ summary: {balance…}, rewards, recentTransactions, … }`.
@@ -384,14 +384,14 @@ public enum Endpoints {
     ///   increment is absent, non-finite, or rounds below one millisecond.
     public static func postAudioSessionEvent(
         event: String, bookId: String, chapterNumber: Int,
-        sessionId: String?, listeningSeconds: Double?, occurredAt: Date? = nil
+        sessionId: String?, listeningSeconds: Double?, occurredAt: Date? = nil, timezone: String? = nil
     ) throws -> Endpoint {
         try Endpoint(
             method: .post,
             path: "/book/me/reading-sessions",
             body: try AudioSessionEventBody(
-                event: event, bookId: bookId, chapterNumber: chapterNumber,
-                sessionId: sessionId, listeningSeconds: listeningSeconds, occurredAt: occurredAt
+                event: event, bookId: bookId, chapterNumber: chapterNumber, sessionId: sessionId,
+                listeningSeconds: listeningSeconds, occurredAt: occurredAt, timezone: timezone
             )
         )
     }

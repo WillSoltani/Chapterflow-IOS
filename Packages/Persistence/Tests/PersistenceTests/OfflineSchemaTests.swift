@@ -445,7 +445,7 @@ struct OfflineSchemaTests {
                 var answers: [String: String]
             }
             let original = Payload(sessionId: "s-1", answers: ["q-1": "c-1a", "q-2": "c-2b"])
-            let mutation = try PendingMutation.make(userId: "u", kind: .quizSubmit, payload: original)
+            let mutation = try PendingMutation.make(userId: "u", kind: .reviewGrade, payload: original)
             let decoded = try mutation.decodePayload(as: Payload.self)
             #expect(decoded == original)
         }
@@ -797,15 +797,15 @@ struct OfflineSchemaTests {
 
     @Suite("MigrationPlan")
     struct MigrationPlanTests {
-        @Test("plan contains 8 schemas and 7 migration stages")
+        @Test("plan contains 2 frozen schemas and 1 migration stage")
         func schemaAndStageCounts() {
-            #expect(PersistenceMigrationPlan.schemas.count == 8)
-            #expect(PersistenceMigrationPlan.stages.count == 7)
+            #expect(PersistenceMigrationPlan.schemas.count == 2)
+            #expect(PersistenceMigrationPlan.stages.count == 1)
         }
 
-        @Test("final schema version identifier is 8.0.0")
+        @Test("final schema version identifier is 9.0.0")
         func finalVersionId() {
-            #expect(PersistenceSchemaV8.versionIdentifier == Schema.Version(8, 0, 0))
+            #expect(FrozenSchemaV9.versionIdentifier == Schema.Version(9, 0, 0))
         }
     }
 }

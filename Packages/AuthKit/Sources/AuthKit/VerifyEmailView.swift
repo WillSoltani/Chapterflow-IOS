@@ -17,7 +17,9 @@ public struct VerifyEmailView: View {
                         .font(.title2.weight(.bold))
                         .accessibilityAddTraits(.isHeader)
 
-                    Text("We sent a 6-digit code to\n**\(model.pendingUsername)**")
+                    // True on every way here: Cognito emailed a code at sign-up,
+                    // and a failed log-in or a relaunch sends none of its own.
+                    Text("Enter the 6-digit code we emailed to\n**\(model.pendingUsername)**")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -50,10 +52,8 @@ public struct VerifyEmailView: View {
 }
 
 #Preview("Verify Email") {
-    let m = previewAuthFlowModel()
     NavigationStack {
-        VerifyEmailView(model: m)
-            .onAppear { m.pendingUsername = "you@example.com" }
+        VerifyEmailView(model: previewAuthFlowModel(pendingUsername: "you@example.com"))
     }
 }
 #endif // os(iOS)

@@ -183,7 +183,7 @@ extension BackgroundStore {
         bookId: String,
         chapterNumber: Int,
         userId: String,
-        fileSize: Int64
+        fileSize: Int64?
     ) throws {
         let existingDesc = FetchDescriptor<CachedDownloadedSegment>(
             predicate: #Predicate { $0.segmentId == segmentId }

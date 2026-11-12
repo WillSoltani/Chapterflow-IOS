@@ -62,6 +62,11 @@ public struct AccountStoragePurge {
     /// `false` means the debt is still owed and must be kept: settling on "the
     /// calls ran" is exactly the mistake that let an unfinished purge be
     /// forgotten in the first place.
+    ///
+    /// The answer covers the stores the account owns. The staged captures the
+    /// App Group purge keeps by policy are not among them, so they cannot keep
+    /// a debt owed forever; they are read separately, through
+    /// ``unattributedCaptureResidue()``, for what the notice may say.
     /// - Parameters:
     ///   - storageNamespace: the account's private namespace directory and key
     ///     prefix.
@@ -93,9 +98,17 @@ public struct AccountStoragePurge {
             suites: defaultsSuites
         )
         let appGroupCleared = await appGroup.purge(
-            accountFingerprint: AccountFingerprint.of(accountSubject: accountID)
+            accountFingerprint: AccountFingerprint.of(accountSubject: accountID),
+            storageNamespace: storageNamespace
         ).isComplete
         return directoryCleared && defaultsCleared && appGroupCleared
+    }
+
+    /// The staged captures the App Group still holds that might have been the
+    /// erased account's (CAPTURE-RESIDUE, CL-029): `nil` when unread, never a
+    /// guessed zero. Read after ``purge(storageNamespace:accountID:)``.
+    public func unattributedCaptureResidue() -> Int? {
+        appGroup.unattributedCaptureResidue()
     }
 }
 

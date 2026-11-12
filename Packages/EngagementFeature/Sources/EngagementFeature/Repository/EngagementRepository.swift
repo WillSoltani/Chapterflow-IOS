@@ -432,8 +432,10 @@ public actor EngagementRepository {
     /// named in `unknownFields` (W0-ENGAGE02, invariant 5):
     /// - streak ← `/me/streak`;
     /// - goal ← this account's ``dailyGoalStore``;
-    /// - today's minutes ← `readingDays` for the server day ``ReadingDayClock``
-    ///   calls today, or unknown;
+    /// - today's minutes ← the Daily Goal's own answer
+    ///   (`DailyGoalModel.todayMinutes(in:clock:)`): a zone-bucketed body's
+    ///   `todayReadingMinutes` on its `readingDayToday` (H6), else `readingDays`
+    ///   for the server day ``ReadingDayClock`` calls today, or unknown;
     /// - due reviews ← the `mode=stats` TOTAL, or unknown;
     /// - continue-reading ← unknown: the deployed aggregate carries no
     ///   continue book, and its `progress` rows name no title or cover, so no
@@ -449,16 +451,68 @@ public actor EngagementRepository {
         // here, and again by the writer when it actually writes.
         guard let ticket = try? workPermit.begin() else { return }
         let atRisk = computeStreakAtRisk(streak: snapshot.streak)
-        let todayMinutes = readingDayClock.today().minutes(in: snapshot.dashboard)
-        var unknown: Set<SharedAppStateUnknownField> = [.continueReading]
+        let todayMinutes = DailyGoalModel.todayMinutes(in: snapshot.dashboard, clock: readingDayClock)
+        var unknown: Set<SharedAppStateUnknownField> = []
         if todayMinutes == nil { unknown.insert(.goalProgressMinutes) }
         if snapshot.dueReviewTotal == nil { unknown.insert(.dueReviewCount) }
+
+        // V4-04 (OD-17, M18): the continue-reading card. The book is the one
+        // the server says this account opened last (`lastReadAt` on
+        // GET /book/me/progress, the order Home's Continue Reading rail draws),
+        // described by the catalog cached in THIS account's store
+        // (`library.catalog.v1`, written by LiveLibraryRepository through the
+        // same container). No progress row at all is a measured "no book". An
+        // order nobody measured (a row with no readable time, or a tie), or a
+        // book no cached row describes, is unknown: never a guess.
+        func lastOpened(_ rows: [ProgressOverviewItem]) -> ProgressOverviewItem? {
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let whole = ISO8601DateFormatter()
+            var stamped: [(row: ProgressOverviewItem, at: Date)] = []
+            for row in rows {
+                guard let raw = row.lastReadAt,
+                      let at = fractional.date(from: raw) ?? whole.date(from: raw) else { return nil }
+                stamped.append((row, at))
+            }
+            guard let latest = stamped.map(\.at).max() else { return nil }
+            let newest = stamped.filter { $0.at == latest }
+            return newest.count == 1 ? newest[0].row : nil
+        }
+        func cachedCatalogBook(_ bookId: String) -> BookCatalogItem? {
+            guard let modelContainer else { return nil }
+            let key = "library.catalog.v1"
+            let rows = try? ModelContext(modelContainer).fetch(
+                FetchDescriptor<CachedKeyValue>(predicate: #Predicate { $0.key == key })
+            )
+            guard let row = rows?.first,
+                  let catalog = try? JSONCoding.decoder.decode(CatalogResponse.self, from: Data(row.value.utf8))
+            else { return nil }
+            let matches = catalog.books.filter { $0.bookId == bookId }
+            guard matches.count == 1, let book = matches.first, !book.title.isEmpty else { return nil }
+            return book
+        }
+        var continueRow: ProgressOverviewItem?
+        var continueBook: BookCatalogItem?
+        if !snapshot.progress.isEmpty {
+            if let row = lastOpened(snapshot.progress), let book = cachedCatalogBook(row.bookId) {
+                continueRow = row
+                continueBook = book
+            } else {
+                unknown.insert(.continueReading)
+            }
+        }
 
         let appState = SharedAppStateSnapshot(
             streakDays: snapshot.streak.currentStreak,
             longestStreak: snapshot.streak.longestStreak,
             streakShieldsHeld: snapshot.streak.streakShieldsHeld,
             streakAtRisk: atRisk,
+            continueBookId: continueBook?.bookId,
+            continueBookTitle: continueBook?.title,
+            continueBookCoverEmoji: continueBook?.cover?.emoji,
+            continueBookCoverColor: continueBook?.cover?.color,
+            continueChapterNumber: continueRow?.currentChapterNumber,
+            continueProgress: continueRow?.knownCompletionFraction(totalChapterHint: continueBook?.chapterCount),
             dueReviewCount: snapshot.dueReviewTotal ?? 0,
             dailyGoalMinutes: dailyGoalStore.dailyGoalMinutes,
             goalProgressMinutes: todayMinutes ?? 0,

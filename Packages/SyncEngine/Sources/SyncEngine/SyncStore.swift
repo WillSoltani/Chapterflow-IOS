@@ -16,6 +16,8 @@ struct SyncMutationSnapshot: Sendable {
     let kindRaw: String
     let payloadJSON: String
     let attemptCount: Int
+    /// Half of the drain order (``SyncDrainCursor``).
+    let createdAt: Date
 
     init(from mutation: PendingMutation) {
         mutationId = mutation.mutationId
@@ -23,6 +25,7 @@ struct SyncMutationSnapshot: Sendable {
         kindRaw = mutation.kindRaw
         payloadJSON = mutation.payloadJSON
         attemptCount = mutation.attemptCount
+        createdAt = mutation.createdAt
     }
 
     var kind: MutationKind? { MutationKind(rawValue: kindRaw) }
@@ -55,48 +58,7 @@ private enum AnnotationReconciliationFailure: Error, Sendable {
 @ModelActor
 actor SyncStore {
 
-    // MARK: - Fetch
-
-    /// Returns all pending mutations for a user, ordered by creation time (FIFO).
-    ///
-    /// Mutations in `inflight` state (left over from a previous interrupted drain)
-    /// are reset to `pending` so the engine replays them, and held annotation
-    /// creates whose chapter now resolves are re-armed first
-    /// (``rearmResolvableHeldAnnotations(userId:)``), so every drain — session
-    /// start, reconnect, foreground — picks up a chapter cached since the last one.
-    func fetchPendingMutations(userId: String) throws -> [SyncMutationSnapshot] {
-        try rearmResolvableHeldAnnotations(userId: userId)
-        // Reset any stuck inflight mutations from a previous crashed drain.
-        let inflightDesc = FetchDescriptor<PendingMutation>(
-            predicate: #Predicate { $0.userId == userId && $0.statusRaw == "inflight" }
-        )
-        let inflight = try modelContext.fetch(inflightDesc)
-        for mutation in inflight {
-            mutation.statusRaw = MutationStatus.pending.rawValue
-        }
-        if !inflight.isEmpty {
-            try modelContext.save()
-        }
-
-        let quarantinedStatus = MutationStatus.quarantined.rawValue
-        var descriptor = FetchDescriptor<PendingMutation>(
-            predicate: #Predicate {
-                $0.userId == userId && $0.statusRaw != quarantinedStatus
-            },
-            sortBy: [SortDescriptor(\.createdAt)]
-        )
-        descriptor.fetchLimit = 200
-        let results = try modelContext.fetch(descriptor)
-        return results.map { SyncMutationSnapshot(from: $0) }
-    }
-
-    /// Counts all retained mutations for a user (including failed and quarantined entries).
-    func countPendingMutations(userId: String) throws -> Int {
-        let descriptor = FetchDescriptor<PendingMutation>(
-            predicate: #Predicate { $0.userId == userId }
-        )
-        return try modelContext.fetchCount(descriptor)
-    }
+    // MARK: - Counts
 
     /// Counts the quarantined mutations for a user — the terminal, held rows that
     /// require operator recovery. Exposed so the UI/API can surface a non-zero
@@ -502,24 +464,6 @@ actor SyncStore {
         try saveOrRollback()
     }
 
-    /// After a successful quiz submit, clears the `pendingGrading` flag so the
-    /// QuizFeature repository knows the result is now available from the server.
-    ///
-    /// The CachedQuizState is reset to `.ready` rather than deleted so the UI
-    /// can immediately offer the quiz again (the repo will pull fresh progress).
-    func clearQuizPendingGrading(bookId: String, chapterNumber: Int, userId: String) throws {
-        let rowId = CachedQuizState.makeRowId(
-            userId: userId, bookId: bookId, chapterNumber: chapterNumber
-        )
-        let descriptor = FetchDescriptor<CachedQuizState>(
-            predicate: #Predicate { $0.rowId == rowId }
-        )
-        guard let state = try modelContext.fetch(descriptor).first else { return }
-        guard state.statusRaw == QuizCacheStatus.pendingGrading.rawValue else { return }
-        state.statusRaw = QuizCacheStatus.ready.rawValue
-        try modelContext.save()
-    }
-
     // MARK: - Create receipts
 
     /// The durable key under which a confirmed notebook create is recorded.
@@ -564,7 +508,7 @@ actor SyncStore {
 
     // MARK: - Private
 
-    private func fetchMutation(mutationId: String) throws -> PendingMutation? {
+    func fetchMutation(mutationId: String) throws -> PendingMutation? {
         let descriptor = FetchDescriptor<PendingMutation>(
             predicate: #Predicate { $0.mutationId == mutationId }
         )
@@ -578,7 +522,7 @@ actor SyncStore {
         return try modelContext.fetch(descriptor).first
     }
 
-    private func saveOrRollback() throws {
+    func saveOrRollback() throws {
         do {
             try modelContext.save()
         } catch {

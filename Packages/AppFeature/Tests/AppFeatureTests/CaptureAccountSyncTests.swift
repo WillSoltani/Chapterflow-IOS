@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import AuthKit
 import CoreKit
 import Foundation
@@ -156,6 +157,52 @@ struct CaptureAccountSyncTests {
         #expect(harness.sync.state(of: item.id) == .inAccount)
         #expect(CaptureAccountState(captureID: item.id, inAccountIDs: harness.sync.inAccountIDs) == .inAccount)
         #expect(try await harness.engine.notebookUnsavedWriteCount(userId: harness.accountID) == 0)
+    }
+
+    // MARK: - V3-08: an unreadable ledger is unknown, never "not held"
+
+    @Test("a removal made while the ledger cannot be read is kept owed and its DELETE sent once it can")
+    func removalWithAnUnreadableLedgerIsKeptOwed() async throws {
+        let ledger = LedgerSwitch()
+        let harness = try await makeHarness(answer: .created, ledger: ledger)
+        let item = capture(id: "3f2504e0-0000-4000-8000-0000000000a1")
+        #expect(harness.destination.inbox.insert(item) == .imported)
+        await harness.sync.upload(from: harness.destination)
+        #expect(harness.sync.state(of: item.id) == .inAccount)
+
+        ledger.failing = true
+        #expect(harness.destination.inbox.remove(id: item.id) == .removed)
+        // Read as "not held", the base answered .nothingOnServer and dropped the DELETE.
+        #expect(harness.sync.journalRemoval(captureId: item.id) == .notJournaled)
+        #expect(harness.sync.owedRemovals == [item.id])
+        #expect(try harness.rows(kind: .notebookDelete).isEmpty)
+        // An unreadable ledger keeps the last measurement; it never publishes "none held".
+        harness.sync.refreshInAccount()
+        #expect(harness.sync.state(of: item.id) == .inAccount)
+
+        ledger.failing = false
+        await harness.sync.handOffAndRefresh()
+        let sent = try #require(await harness.server.requests.last)
+        #expect(sent.method == .delete)
+        #expect(sent.query == [URLQueryItem(name: "id", value: "capture:\(item.id)")])
+        #expect(harness.sync.owedRemovals.isEmpty)
+        #expect(try harness.rows(kind: .notebookDelete).isEmpty)
+    }
+
+    @Test("a drain the upload did not start still refreshes the in-account state")
+    func inAccountStateRefreshesAfterAnyDrain() async throws {
+        let harness = try await makeHarness(answer: .created, observesDrains: true)
+        let item = capture(id: "3f2504e0-0000-4000-8000-0000000000a2")
+        #expect(harness.destination.inbox.insert(item) == .imported)
+        #expect(harness.sync.journalCreates(for: [item]) == 1)
+        #expect(harness.sync.state(of: item.id) == .onThisDevice)
+
+        // A foreground drain, not this type's pass, confirms the create.
+        await harness.engine.drainAndWait(userId: harness.accountID)
+        for _ in 0..<200 where harness.sync.state(of: item.id) != .inAccount {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(harness.sync.state(of: item.id) == .inAccount)
     }
 
     // MARK: - Removal
@@ -367,8 +414,20 @@ private struct Harness {
     }
 }
 
+/// Makes the ledger read fail on demand (V3-08): a SwiftData fetch on an
+/// in-memory store cannot be made to fail otherwise.
+private final class LedgerSwitch: @unchecked Sendable {
+    struct Unreadable: Error {}
+    var failing = false
+}
+
 @MainActor
-private func makeHarness(answer: ServerAnswer, closesScopeAfterDrain: Bool = false) async throws -> Harness {
+private func makeHarness(
+    answer: ServerAnswer,
+    closesScopeAfterDrain: Bool = false,
+    ledger: LedgerSwitch? = nil,
+    observesDrains: Bool = false
+) async throws -> Harness {
     let accountID = "capture-sync-\(UUID().uuidString.lowercased())"
     let resources = try await InMemoryAccountPersistenceLoader(
         root: FileManager.default.temporaryDirectory.appending(path: "cf-capture-sync-\(UUID().uuidString)")
@@ -380,6 +439,11 @@ private func makeHarness(answer: ServerAnswer, closesScopeAfterDrain: Bool = fal
         accountID: accountID,
         container: resources.controller.container,
         permit: permit,
+        readHeld: { account, context in
+            if ledger?.failing == true { throw LedgerSwitch.Unreadable() }
+            return try CaptureAccountSync.heldIDs(accountID: account, in: context)
+        },
+        drainStatus: observesDrains ? engine.status : nil,
         handOff: { [engine] in
             await engine.drainPendingWork(userId: accountID)
             if closesScopeAfterDrain { permit.quiesce() }

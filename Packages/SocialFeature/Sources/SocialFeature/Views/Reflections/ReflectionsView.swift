@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreKit
 import DesignSystem
 import Models
 
@@ -11,27 +12,63 @@ import Models
 /// A history that cannot be read says so, with a retry, and is never drawn as
 /// an empty list. Built by AppFeature's session composition from the session
 /// scope's repository; it lays out without fixed widths (iPad).
+///
+/// A saved reflection offers AI feedback only with the account's OD-09
+/// AI-processing consent (``ReflectionFeedbackModel``); without it no feedback
+/// control is in the hierarchy at all (V2-14).
 public struct ReflectionsView: View {
 
     @State private var model: ReflectionsModel
+    /// `nil` when no feedback client was given: no feedback control is drawn.
+    @State private var feedback: ReflectionFeedbackModel?
     @FocusState private var composeFocused: Bool
 
     public init(model: ReflectionsModel) {
-        _model = State(initialValue: model)
+        self.init(model: model, feedback: nil)
     }
 
+    init(model: ReflectionsModel, feedback: ReflectionFeedbackModel?) {
+        _model = State(initialValue: model)
+        _feedback = State(initialValue: feedback)
+    }
+
+    /// - Parameter feedbackRepository: the reflection AI-feedback client. `nil`
+    ///   (production) takes the one `repository` vends, the session scope's.
     public init(
         repository: any SocialRepository,
         bookId: String,
         chapterN: Int,
-        examples: [ResolvedExample]
+        examples: [ResolvedExample],
+        feedbackRepository: (any ReflectionFeedbackRepository)? = nil
     ) {
-        self.init(model: ReflectionsModel(
-            repository: repository,
-            bookId: bookId,
-            chapterN: chapterN,
-            examples: examples
-        ))
+        self.init(
+            model: ReflectionsModel(
+                repository: repository,
+                bookId: bookId,
+                chapterN: chapterN,
+                examples: examples
+            ),
+            feedback: Self.feedbackModel(
+                repository: repository,
+                feedbackRepository: feedbackRepository,
+                bookId: bookId,
+                chapterN: chapterN
+            )
+        )
+    }
+
+    /// The feedback model the public init builds: over `feedbackRepository`
+    /// when given, else the one `repository` vends; `nil` when neither has one.
+    static func feedbackModel(
+        repository: any SocialRepository,
+        feedbackRepository: (any ReflectionFeedbackRepository)?,
+        bookId: String,
+        chapterN: Int,
+        consent: AIProcessingConsent = AIProcessingConsent()
+    ) -> ReflectionFeedbackModel? {
+        (feedbackRepository ?? repository.reflectionFeedback).map {
+            ReflectionFeedbackModel(repository: $0, bookId: bookId, chapterN: chapterN, consent: consent)
+        }
     }
 
     public var body: some View {
@@ -122,7 +159,14 @@ public struct ReflectionsView: View {
                     .lineLimit(4)
             }
             ForEach(model.rows(for: example.id)) { row in
-                ReflectionRowView(row: row)
+                VStack(alignment: .leading, spacing: .cfSpacing8) {
+                    ReflectionRowView(row: row)
+                    // Outside the row's combined accessibility element, so it
+                    // stays its own control; absent without consent.
+                    if let feedback, let target = feedback.target(for: row) {
+                        ReflectionFeedbackSection(model: feedback, target: target)
+                    }
+                }
             }
             if model.composingExampleId == example.id {
                 composer
@@ -205,6 +249,126 @@ public struct ReflectionsView: View {
     }
 }
 
+// MARK: - AI feedback
+
+/// One saved reflection's AI feedback: the control, the arriving text, the
+/// complete feedback, or what arrived marked incomplete with a reviewed reason.
+///
+/// Drawn only for a target ``ReflectionFeedbackModel/target(for:)`` named, so
+/// never without consent. Every button is `.borderless`, so inside a List row
+/// only the tapped one fires. Nothing here says the feedback was saved.
+struct ReflectionFeedbackSection: View {
+
+    let model: ReflectionFeedbackModel
+    let target: ReflectionFeedbackTarget
+
+    var body: some View {
+        switch model.phase(for: target) {
+        case .idle:
+            requestButton
+        case .streaming(let partial):
+            arriving(partial)
+        case .complete(let text):
+            complete(text)
+        case .incomplete(let partial, let error):
+            incomplete(partial: partial, error: error)
+        }
+    }
+
+    private var requestButton: some View {
+        Button {
+            model.request(target)
+        } label: {
+            Label(ReflectionFeedbackCopy.request, systemImage: "sparkles")
+        }
+        .buttonStyle(.borderless)
+        .font(.cf(.subhead))
+        .frame(minHeight: .cfIconLarge)
+        .accessibilityLabel(ReflectionFeedbackCopy.requestAccessibility)
+        .accessibilityHint(ReflectionFeedbackCopy.requestHint)
+        .accessibilityIdentifier("reflection.feedback.request")
+    }
+
+    private func arriving(_ partial: String) -> some View {
+        VStack(alignment: .leading, spacing: .cfSpacing4) {
+            HStack(spacing: .cfSpacing8) {
+                ProgressView()
+                Text(ReflectionFeedbackCopy.arriving)
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            }
+            if !partial.isEmpty {
+                Text(partial)
+                    .font(.cf(.callout))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ReflectionFeedbackCopy.arrivingAccessibility(partial))
+        .accessibilityIdentifier("reflection.feedback.arriving")
+    }
+
+    private func complete(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: .cfSpacing4) {
+            Label(ReflectionFeedbackCopy.heading, systemImage: "sparkles")
+                .font(.cf(.caption))
+                .foregroundStyle(Color.cfAccent)
+            Text(text)
+                .font(.cf(.callout))
+                .foregroundStyle(Color.cfLabel)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.cfSpacing12)
+        .background(Color.cfBackground, in: RoundedRectangle(cornerRadius: CFCornerRadius.cover))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ReflectionFeedbackCopy.completeAccessibility(text))
+        .accessibilityIdentifier("reflection.feedback.complete")
+    }
+
+    private func incomplete(partial: String, error: UserFacingError) -> some View {
+        VStack(alignment: .leading, spacing: .cfSpacing8) {
+            VStack(alignment: .leading, spacing: .cfSpacing4) {
+                Label(
+                    partial.isEmpty ? error.title : ReflectionFeedbackCopy.incomplete,
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.cf(.caption))
+                .foregroundStyle(Color.cfStateWarning)
+                if !partial.isEmpty {
+                    Text(ReflectionFeedbackCopy.partialNote)
+                        .font(.cf(.caption))
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                    Text(partial)
+                        .font(.cf(.callout))
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(partial.isEmpty ? error.message : "\(error.title). \(error.message)")
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(ReflectionFeedbackCopy.incompleteAccessibility(partial: partial, error: error))
+            .accessibilityIdentifier("reflection.feedback.incomplete")
+            if model.canRequest(target) {
+                Button(ReflectionFeedbackCopy.retry) {
+                    model.request(target)
+                }
+                .buttonStyle(.borderless)
+                .font(.cf(.subhead))
+                .frame(minHeight: .cfIconLarge)
+                .accessibilityLabel(ReflectionFeedbackCopy.retryAccessibility)
+                .accessibilityIdentifier("reflection.feedback.retry")
+            }
+        }
+    }
+}
+
 // MARK: - Previews
 
 #if DEBUG
@@ -244,5 +408,68 @@ public struct ReflectionsView: View {
         )
         .padding()
     }
+}
+
+/// The loaded preview part with AI feedback consented and `ex-cue-2`'s saved
+/// reflection in `phase` (`nil`: the control, which plays a short stream).
+@MainActor
+private func feedbackPreview(_ phase: ReflectionFeedbackModel.Phase?) -> some View {
+    let namespace = "preview-reflection-feedback"
+    let consent = AIProcessingConsent(suiteName: "com.chapterflow.preview.reflection-feedback")
+    consent.grant(forAccount: namespace)
+    let feedback = ReflectionFeedbackModel(
+        repository: FakeReflectionFeedbackRepository(consentNamespace: namespace, answers: [
+            .init([
+                .token("Pairing reading with coffee "),
+                .complete("Pairing reading with coffee gives the new habit a cue you already trust."),
+            ]),
+        ]),
+        bookId: "atomic-habits",
+        chapterN: 3,
+        consent: consent
+    )
+    if let phase {
+        feedback.previewPhase(phase, for: ReflectionFeedbackTarget(
+            exampleId: "ex-cue-2",
+            text: "I want to try habit stacking: link my new reading habit to my morning coffee."
+        ))
+    }
+    return ScrollView {
+        ReflectionsView(
+            model: ReflectionsModel(
+                repository: FakeSocialRepository.reflectionsPreview,
+                bookId: "atomic-habits",
+                chapterN: 3,
+                examples: ResolvedExample.reflectionPreviews
+            ),
+            feedback: feedback
+        )
+        .padding()
+    }
+}
+
+#Preview("AI feedback: control (consented)") {
+    feedbackPreview(nil)
+}
+
+#Preview("AI feedback: arriving") {
+    feedbackPreview(.streaming(partial: "Pairing reading with coffee gives the new habit"))
+}
+
+#Preview("AI feedback: complete, dark, XXL type") {
+    feedbackPreview(.complete(text: "Pairing reading with coffee gives the new habit a cue you already trust."))
+        .preferredColorScheme(.dark)
+        .dynamicTypeSize(.accessibility3)
+}
+
+#Preview("AI feedback: incomplete, retry") {
+    feedbackPreview(.incomplete(
+        partial: "Pairing reading with coffee gives the new habit",
+        error: UserFacingError(category: .serviceUnavailable)
+    ))
+}
+
+#Preview("AI feedback: daily limit, no retry") {
+    feedbackPreview(.incomplete(partial: "", error: UserFacingError(category: .dailyLimitReached, recovery: .none)))
 }
 #endif

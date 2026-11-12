@@ -39,16 +39,13 @@ struct NotebookOutboxIntegrityTests {
         await server.release()
         await drain.value
 
-        // The drain's own row settled; the edit made during it is still owed.
-        #expect(await repo.queuedEditContent(forEntryId: Support.noteId) == "typed during the drain")
-        let rows = try Support.rows(in: container)
-        #expect(rows.count == 1)
-        #expect(try rows.first?.decodePayload(as: NotebookWritePayload.self).entryId == Support.noteId)
-
-        // And the next pass sends it.
-        await engine.drainAndWait(userId: Support.account)
+        // The drain's own row settled, and the edit made during it was not lost.
+        // W5-SYNC-RESILIENCE (CL-076, invariant 1): a pass sweeps again for rows
+        // written behind its cursor, so the same pass sends the edit, with the
+        // text the reader typed. At the base it waited for the next pass.
         #expect(await server.mutations().last?.body?["content"] as? String == "typed during the drain")
         #expect(try Support.rows(in: container).isEmpty)
+        #expect(await repo.queuedEditContent(forEntryId: Support.noteId) == nil)
     }
 
     @Test("an undecodable legacy blob is kept byte-for-byte and reported")
@@ -77,5 +74,72 @@ struct NotebookOutboxIntegrityTests {
         let next = NotebookRepository(apiClient: server, accountId: Support.account, modelContainer: container)
         #expect(next.legacyQueueState == .unreadable)
         #expect(try Support.legacyBlob(in: container) == blob)
+    }
+}
+
+// MARK: - A journal read failure is unknown, never an empty journal (V3-08)
+//
+// At the base `journalRows` answered `[]` when the read threw, so every queued
+// delete reappeared in the list and every unconfirmed edit lost its "pending"
+// marker: unsent work drawn as saved. The read is replaced through
+// `overrideJournalReadForTesting`, because an in-memory SwiftData fetch cannot be
+// made to fail on demand.
+
+@Suite("Notebook journal unreadable (V3-08)", .serialized)
+struct NotebookJournalUnreadableTests {
+    private struct Unreadable: Error {}
+    private struct EntriesPage: Encodable { let entries: [NotebookEntry] }
+
+    private static var deleted: NotebookEntry { NotebookEntry.previewEntries[0] }
+    private static var edited: NotebookEntry { NotebookEntry.previewEntries[1] }
+
+    private static let rows = [
+        NotebookJournalRow(
+            mutationId: "delete-1", kind: .notebookDelete, status: .pending, lastError: nil,
+            createdAt: Date(timeIntervalSince1970: 1), editEntryId: nil, editContent: nil,
+            deleteEntryId: NotebookEntry.previewEntries[0].entryId
+        ),
+        NotebookJournalRow(
+            mutationId: "edit-1", kind: .notebookWrite, status: .failed, lastError: "sync.failure.offline",
+            createdAt: Date(timeIntervalSince1970: 2), editEntryId: NotebookEntry.previewEntries[1].entryId,
+            editContent: "what the reader wrote", deleteEntryId: nil
+        ),
+    ]
+
+    private func makeRepository() async throws -> NotebookRepository {
+        let schema = Schema(PersistenceSchema.liveModels)
+        let container = try ModelStoreOpener.open(
+            for: schema, configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        )
+        let client = MockAPIClient()
+        try await client.setStub(EntriesPage(entries: NotebookEntry.previewEntries), for: "/book/me/notebook")
+        return NotebookRepository(apiClient: client, accountId: "account-a", modelContainer: container, isConnected: { false })
+    }
+
+    @Test("after a read, a failing journal keeps the queued delete hidden and the edit pending")
+    func failingJournalKeepsWhatItLastRead() async throws {
+        let repository = try await makeRepository()
+        let rows = Self.rows
+        await repository.overrideJournalReadForTesting { rows }
+        #expect(await repository.unsyncedEntryIds.contains(Self.edited.entryId))
+
+        await repository.overrideJournalReadForTesting { throw Unreadable() }
+
+        #expect(await repository.pendingMutationCount == 2, "unknown is not 0")
+        #expect(await repository.unsyncedEntryIds.contains(Self.edited.entryId), "an unconfirmed edit drawn as saved")
+        #expect(await repository.hiddenEntryIds.contains(Self.deleted.entryId))
+        #expect(await repository.queuedEditContent(forEntryId: Self.edited.entryId) == "what the reader wrote")
+        let listed = try await repository.fetchEntries(forceRefresh: true)
+        #expect(!listed.contains { $0.entryId == Self.deleted.entryId }, "a queued delete reappeared in the list")
+    }
+
+    @Test("a journal never readable makes the list fail as unknown, never draws it without its pending state")
+    func neverReadableJournalIsUnknown() async throws {
+        let repository = try await makeRepository()
+        await repository.overrideJournalReadForTesting { throw Unreadable() }
+
+        #expect(await repository.pendingMutationCount == nil, "unknown, never 0")
+        await #expect(throws: AppError.self) { try await repository.fetchEntries(forceRefresh: true) }
+        #expect(await repository.cachedEntries() == nil)
     }
 }

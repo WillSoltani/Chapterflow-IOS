@@ -59,6 +59,22 @@ enum VerifiedInventoryRead: Sendable, Equatable {
     case unavailable
 }
 
+/// A download holds bytes whose size cannot be measured (V1-08).
+struct DownloadInventoryUnmeasured: Error {}
+
+/// Every size the download layer records or totals is read here: the file
+/// system's answer, or `nil` when it will not say. `nil` is unknown and is never
+/// stored or summed as 0 (V1-08).
+enum DownloadFileSize {
+    /// Replaces the file-system read for the current task (tests only).
+    @TaskLocal static var readerOverride: (@Sendable (URL) -> Int64?)?
+
+    static func read(at url: URL) -> Int64? {
+        if let readerOverride { return readerOverride(url) }
+        return (try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? Int64
+    }
+}
+
 /// One download record after it has been checked against the file store.
 ///
 /// Every number here is re-derived from stored content, so `totalBytes` is
@@ -75,6 +91,9 @@ struct VerifiedDownload: Sendable, Equatable {
     var chapterTarget = 0
     /// How many audio segments its plans named; 0 means no narration stored.
     var audioSegmentCount = 0
+    /// `false` when a stored file's size could not be read now and none was
+    /// recorded when it landed (V1-08): `totalBytes` is then not a measurement.
+    var bytesMeasured = true
 
     var info: DownloadedBookInfo {
         DownloadedBookInfo(
@@ -137,6 +156,10 @@ extension BackgroundStore {
         guard !records.isEmpty else { return [] }
         let verified = records.map { reconcile(record: $0, fileStore: fileStore) }
         try modelContext.save()
+        // A download holding bytes whose size is unknown makes the inventory's
+        // totals unknown: storage screens show "unavailable" and the cap reports
+        // `.unmeasured` and evicts nothing, rather than counting those bytes as 0.
+        guard verified.allSatisfy(\.bytesMeasured) else { throw DownloadInventoryUnmeasured() }
         return verified
     }
 
@@ -238,6 +261,7 @@ extension BackgroundStore {
         )) ?? []
 
         var segmentBytes: Int64 = 0
+        var bytesMeasured = true
         var presentSegments = 0
         for segment in segments {
             let key = CachedDownloadedSegment.fileStoreKey(segmentId: segment.segmentId)
@@ -248,7 +272,11 @@ extension BackgroundStore {
                 continue
             }
             presentSegments += 1
-            segmentBytes += Self.fileSize(at: fileStore.url(for: key)) ?? segment.fileSize
+            if let size = Self.fileSize(at: fileStore.url(for: key)) ?? segment.fileSize {
+                segmentBytes += size
+            } else {
+                bytesMeasured = false
+            }
         }
 
         let chapters = (try? modelContext.fetch(
@@ -260,13 +288,19 @@ extension BackgroundStore {
 
         record.downloadedChapterCount = chapters.count
         record.downloadedAudioSegmentCount = presentSegments
-        record.totalBytes = segmentBytes + chapterBytes
-            + reclaimableSidecarBytes(bookId: bid, userId: uid)
-            // The offline-playback plan records (WP-AUDIO-OFFLINE-01) are bytes
-            // on the device that `deleteBookDownload` reclaims, so the storage
-            // figure has to include them — read from the DIRECTORY, which is
-            // what makes an interrupted run's leftovers countable too.
-            + DownloadedAudioPlanFile.totalBytes(bookId: bid, in: fileStore)
+        // The offline-playback plan records (WP-AUDIO-OFFLINE-01) are bytes
+        // on the device that `deleteBookDownload` reclaims, so the storage
+        // figure has to include them — read from the DIRECTORY, which is
+        // what makes an interrupted run's leftovers countable too.
+        let planBytes = DownloadedAudioPlanFile.totalBytes(bookId: bid, in: fileStore)
+        if let planBytes, bytesMeasured {
+            record.totalBytes = segmentBytes + chapterBytes
+                + reclaimableSidecarBytes(bookId: bid, userId: uid) + planBytes
+        } else {
+            // Not overwritten with a partial sum: the stored figure is never
+            // presented while `bytesMeasured` is false.
+            bytesMeasured = false
+        }
 
         if record.status == .downloaded, !Self.isComplete(record) {
             record.status = .failed
@@ -285,6 +319,7 @@ extension BackgroundStore {
         )
         verified.chapterTarget = record.chapterCount
         verified.audioSegmentCount = record.audioSegmentCount
+        verified.bytesMeasured = bytesMeasured
         return verified
     }
 
@@ -323,7 +358,7 @@ extension BackgroundStore {
     }
 
     private static func fileSize(at url: URL) -> Int64? {
-        (try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? Int64
+        DownloadFileSize.read(at: url)
     }
 }
 
@@ -367,9 +402,8 @@ extension BackgroundStore {
             }
             if fileStore.exists(marker.fileKey) {
                 if try hasDownloadRecord(bookId: marker.bookId, userId: userId) {
-                    let size = (try? FileManager.default.attributesOfItem(
-                        atPath: fileStore.url(for: marker.fileKey).path
-                    )[.size] as? Int64) ?? 0
+                    // Unknown stays unknown (nil), never a measured 0 (V1-08).
+                    let size = DownloadFileSize.read(at: fileStore.url(for: marker.fileKey))
                     try insertDownloadedSegment(
                         segmentId: marker.storageId,
                         bookId: marker.bookId,

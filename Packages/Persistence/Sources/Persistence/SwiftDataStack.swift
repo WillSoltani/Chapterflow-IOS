@@ -23,102 +23,14 @@ public final class CachedKeyValue {
     }
 }
 
-// MARK: - Schema & migration scaffold
+// MARK: - Live models and the migration plan
 
-/// V1: initial schema — key/value cache only.
-public enum PersistenceSchemaV1: VersionedSchema {
-    public static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
-
-    public static var models: [any PersistentModel.Type] {
-        [CachedKeyValue.self]
-    }
-}
-
-/// V2: adds reader annotations (highlights, notes, bookmarks) and the offline upload outbox.
-public enum PersistenceSchemaV2: VersionedSchema {
-    public static var versionIdentifier: Schema.Version { Schema.Version(2, 0, 0) }
-
-    public static var models: [any PersistentModel.Type] {
-        [CachedKeyValue.self, LocalAnnotation.self, PendingAnnotationUpload.self]
-    }
-}
-
-/// V3: adds the offline outbox for FSRS review grades (P5.9).
-public enum PersistenceSchemaV3: VersionedSchema {
-    public static var versionIdentifier: Schema.Version { Schema.Version(3, 0, 0) }
-
-    public static var models: [any PersistentModel.Type] {
-        [CachedKeyValue.self, LocalAnnotation.self, PendingAnnotationUpload.self, PendingReviewGrade.self]
-    }
-}
-
-/// V4: adds offline outbox for commitment creates/updates (P5.10).
-public enum PersistenceSchemaV4: VersionedSchema {
-    public static var versionIdentifier: Schema.Version { Schema.Version(4, 0, 0) }
-
-    public static var models: [any PersistentModel.Type] {
-        [CachedKeyValue.self, LocalAnnotation.self, PendingAnnotationUpload.self,
-         PendingReviewGrade.self, PendingCommitmentUpload.self]
-    }
-}
-
-/// V5: adds offline outbox for scenario submissions (P5.11).
-public enum PersistenceSchemaV5: VersionedSchema {
-    public static var versionIdentifier: Schema.Version { Schema.Version(5, 0, 0) }
-
-    public static var models: [any PersistentModel.Type] {
-        [CachedKeyValue.self, LocalAnnotation.self, PendingAnnotationUpload.self,
-         PendingReviewGrade.self, PendingCommitmentUpload.self, PendingScenarioUpload.self]
-    }
-}
-
-/// V6: adds the offline content-cache schema and the unified PendingMutation outbox (P3.1).
-///
-/// New models: CachedBook, CachedChapter, CachedManifest, CachedProgress,
-/// CachedBookState, CachedQuizState, CachedNotebookEntry, CachedHighlight,
-/// CachedReviewCard, PendingMutation.
-public enum PersistenceSchemaV6: VersionedSchema {
-    public static var versionIdentifier: Schema.Version { Schema.Version(6, 0, 0) }
-
-    public static var models: [any PersistentModel.Type] {
-        [
-            CachedKeyValue.self, LocalAnnotation.self, PendingAnnotationUpload.self,
-            PendingReviewGrade.self, PendingCommitmentUpload.self, PendingScenarioUpload.self,
-            CachedBook.self, CachedChapter.self, CachedManifest.self,
-            CachedProgress.self, CachedBookState.self, CachedQuizState.self,
-            CachedNotebookEntry.self, CachedHighlight.self, CachedReviewCard.self,
-            PendingMutation.self,
-        ]
-    }
-}
-
-/// V7: adds download-tracking models (P3.2).
-///
-/// New models: CachedBookDownload, CachedDownloadedSegment.
-public enum PersistenceSchemaV7: VersionedSchema {
-    public static var versionIdentifier: Schema.Version { Schema.Version(7, 0, 0) }
-
-    public static var models: [any PersistentModel.Type] {
-        [
-            CachedKeyValue.self, LocalAnnotation.self, PendingAnnotationUpload.self,
-            PendingReviewGrade.self, PendingCommitmentUpload.self, PendingScenarioUpload.self,
-            CachedBook.self, CachedChapter.self, CachedManifest.self,
-            CachedProgress.self, CachedBookState.self, CachedQuizState.self,
-            CachedNotebookEntry.self, CachedHighlight.self, CachedReviewCard.self,
-            PendingMutation.self,
-            CachedBookDownload.self, CachedDownloadedSegment.self,
-        ]
-    }
-}
-
-/// V8: adds the "Ask the book" Q&A thread cache (P6.7).
-///
-/// New model: CachedAskThread — one row per (userId, bookId) pair; stores
-/// all Q&A exchanges as a JSON blob so past answers are browsable offline.
-public enum PersistenceSchemaV8: VersionedSchema {
-    public static var versionIdentifier: Schema.Version { Schema.Version(8, 0, 0) }
-
-    public static var models: [any PersistentModel.Type] {
+/// The live `@Model` classes, in the shipping version's (``FrozenSchemaV9``)
+/// shape. Every store the app opens uses this list together with
+/// ``PersistenceMigrationPlan``; `SchemaFreezeTests` pins it to the shipping
+/// version's frozen copies, so a change here without a new frozen version fails.
+public enum PersistenceSchema {
+    public static var liveModels: [any PersistentModel.Type] {
         [
             CachedKeyValue.self, LocalAnnotation.self, PendingAnnotationUpload.self,
             PendingReviewGrade.self, PendingCommitmentUpload.self, PendingScenarioUpload.self,
@@ -132,48 +44,54 @@ public enum PersistenceSchemaV8: VersionedSchema {
     }
 }
 
-/// Migration plan. Lightweight migrations require no field renames or transformations.
+// MARK: Retired version names (model lists, not schema versions)
+
+// `PersistenceSchemaV6`, `V7` and `V8` used to be `VersionedSchema`s listing the
+// live classes. They are no longer schema versions and no migration plan uses
+// them; the frozen versions are ``FrozenSchemaV8`` and ``FrozenSchemaV9``. The
+// names survive only as live-model lists, because test fixtures in packages and
+// files outside W5-SYNC-RESILIENCE's write roots (SocialFeature, ReaderFeature,
+// AIFeature, LibraryFeature, EngagementFeature, AccountErasureTests,
+// ModelStoreOpenerTests) build in-memory stores from them. A later owner of those
+// files moves them to ``PersistenceSchema/liveModels`` and deletes these names.
+
+/// The live models (see ``PersistenceSchema/liveModels``). Not a schema version.
+public enum PersistenceSchemaV8 {
+    public static var models: [any PersistentModel.Type] { PersistenceSchema.liveModels }
+}
+
+/// The live models V7 named: all but `CachedAskThread`. Not a schema version.
+public enum PersistenceSchemaV7 {
+    public static var models: [any PersistentModel.Type] {
+        PersistenceSchema.liveModels.filter { ObjectIdentifier($0) != ObjectIdentifier(CachedAskThread.self) }
+    }
+}
+
+/// The live models V6 named: V7's without the download models. Not a schema version.
+public enum PersistenceSchemaV6 {
+    public static var models: [any PersistentModel.Type] {
+        PersistenceSchemaV7.models.filter {
+            ObjectIdentifier($0) != ObjectIdentifier(CachedBookDownload.self)
+                && ObjectIdentifier($0) != ObjectIdentifier(CachedDownloadedSegment.self)
+        }
+    }
+}
+
+/// Migration plan: one frozen version per distinct shape, in order.
 ///
-/// ## Adding a lightweight stage (additive model changes only)
-/// ```swift
-/// .lightweight(fromVersion: PersistenceSchemaVN.self, toVersion: PersistenceSchemaVN1.self)
-/// ```
-///
-/// ## Adding a custom stage (field renames, data transformations)
-/// ```swift
-/// .custom(
-///     fromVersion: PersistenceSchemaVN.self,
-///     toVersion: PersistenceSchemaVN1.self,
-///     willMigrate: { context in
-///         // Run before migration: read old data, set flags, etc.
-///     },
-///     didMigrate: { context in
-///         // Run after migration: transform values, back-fill new fields, etc.
-///     }
-/// )
-/// ```
+/// Add a version with the procedure at the top of `PersistenceSchemaFrozen.swift`.
+/// Lightweight stages cover additive changes; use `.custom(fromVersion:toVersion:
+/// willMigrate:didMigrate:)` for renames and transforms.
 public enum PersistenceMigrationPlan: SchemaMigrationPlan {
-    /// The schema version the app is currently shipping. Update this whenever a
-    /// new `VersionedSchema` is added so diagnostics and tests can reference it.
-    public static let currentVersion: Schema.Version = PersistenceSchemaV8.versionIdentifier
+    /// The schema version the app is currently shipping.
+    public static let currentVersion: Schema.Version = FrozenSchemaV9.versionIdentifier
 
     public static var schemas: [any VersionedSchema.Type] {
-        [PersistenceSchemaV1.self, PersistenceSchemaV2.self,
-         PersistenceSchemaV3.self, PersistenceSchemaV4.self,
-         PersistenceSchemaV5.self, PersistenceSchemaV6.self,
-         PersistenceSchemaV7.self, PersistenceSchemaV8.self]
+        [FrozenSchemaV8.self, FrozenSchemaV9.self]
     }
 
     public static var stages: [MigrationStage] {
-        [
-            .lightweight(fromVersion: PersistenceSchemaV1.self, toVersion: PersistenceSchemaV2.self),
-            .lightweight(fromVersion: PersistenceSchemaV2.self, toVersion: PersistenceSchemaV3.self),
-            .lightweight(fromVersion: PersistenceSchemaV3.self, toVersion: PersistenceSchemaV4.self),
-            .lightweight(fromVersion: PersistenceSchemaV4.self, toVersion: PersistenceSchemaV5.self),
-            .lightweight(fromVersion: PersistenceSchemaV5.self, toVersion: PersistenceSchemaV6.self),
-            .lightweight(fromVersion: PersistenceSchemaV6.self, toVersion: PersistenceSchemaV7.self),
-            .lightweight(fromVersion: PersistenceSchemaV7.self, toVersion: PersistenceSchemaV8.self),
-        ]
+        [.lightweight(fromVersion: FrozenSchemaV8.self, toVersion: FrozenSchemaV9.self)]
     }
 }
 
@@ -272,7 +190,7 @@ public enum StorageMode: Sendable, Equatable {
 /// Owns the app's `ModelContainer` and vends main + background contexts.
 ///
 /// The schema is configurable: pass the `@Model` types the app needs (defaults to
-/// the current V7 schema). The store lives in the App Group container so widgets
+/// the live models, ``PersistenceSchema/liveModels``). The store lives in the App Group container so widgets
 /// share it. `ModelContainer` is `Sendable`, so this controller is safe to pass across
 /// isolation domains; `ModelContext` is not, so background work uses ``BackgroundStore``.
 ///
@@ -296,7 +214,7 @@ public struct PersistenceController: Sendable {
     ///   - migrationPlan: Optional migration plan; pass `PersistenceMigrationPlan.self`
     ///     when the model set matches the versioned schema.
     public init(
-        models: [any PersistentModel.Type] = PersistenceSchemaV8.models,
+        models: [any PersistentModel.Type] = PersistenceSchema.liveModels,
         storage: StorageMode = .appGroup,
         migrationPlan: (any SchemaMigrationPlan.Type)? = nil
     ) throws {
@@ -312,19 +230,19 @@ public struct PersistenceController: Sendable {
         )
         let schema = Schema(models)
         let configuration: ModelConfiguration
+        let storeURL: URL?
 
         switch storage {
         case .inMemory:
             configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+            storeURL = nil
         case .privateStore(let url):
             configuration = ModelConfiguration(schema: schema, url: url)
+            storeURL = url
         case .appGroup:
-            guard let directory = FileManager.default
-                .containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier) else {
-                throw PersistenceError.appGroupUnavailable
-            }
-            let url = directory.appending(path: "ChapterFlow.store")
+            let url = try Self.appGroupStoreURL()
             configuration = ModelConfiguration(schema: schema, url: url)
+            storeURL = url
         }
 
         container = try ModelStoreOpener.open(
@@ -332,6 +250,16 @@ public struct PersistenceController: Sendable {
             migrationPlan: migrationPlan,
             configurations: configuration
         )
+        if let storeURL { StoreProtection.protectStore(at: storeURL) }
+    }
+
+    /// The App Group store (the guest cache): `<App Group>/ChapterFlow.store`.
+    static func appGroupStoreURL() throws -> URL {
+        guard let directory = FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier) else {
+            throw PersistenceError.appGroupUnavailable
+        }
+        return directory.appending(path: "ChapterFlow.store")
     }
 
     /// Wraps an existing container (e.g. one built elsewhere or for previews).
@@ -339,10 +267,10 @@ public struct PersistenceController: Sendable {
         self.container = container
     }
 
-    /// Convenience: the default core schema (V8) with its migration plan.
+    /// The production open: the live models with the frozen migration plan.
     public static func makeDefault(storage: StorageMode = .appGroup) throws -> PersistenceController {
         try PersistenceController(
-            models: PersistenceSchemaV8.models,
+            models: PersistenceSchema.liveModels,
             storage: storage,
             migrationPlan: PersistenceMigrationPlan.self
         )

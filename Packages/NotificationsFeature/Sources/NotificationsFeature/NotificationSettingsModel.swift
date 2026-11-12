@@ -9,172 +9,456 @@ import UIKit
 
 /// Drives the Notification Settings screen.
 ///
-/// - Loads server preferences via `NotificationPreferencesRepository`.
-/// - Reflects live OS permission status (refreshed on appear + foreground).
-/// - Writes changes optimistically: UI updates instantly, server call fires in
-///   the background; failures are surfaced via `saveError`.
+/// Preferences are a server-confirmed value (CR1-contract-decode-exhaustive-05):
+/// - ``preferences`` is `nil` until `GET /book/me/settings` answers. A load that
+///   fails (transport, 4xx/5xx, decode) leaves it `nil` with ``loadState``
+///   `.failed`; the screen then renders no editable control and offers Retry, and
+///   nothing is sent. No client default ever reaches the screen or the wire.
+/// - A change is laid over the confirmed value at once and retained, durably, in
+///   this account's namespaced store as a ``NotificationPreferencesPatch`` of the
+///   changed server keys only. It is confirmed only when the PATCH response's
+///   `settings.notifications` carries every sent value; the response then becomes
+///   the confirmed value. Until then ``syncState`` says the change is saved on
+///   this device and not yet synced.
+/// - A transient failure (offline, timeout, 5xx, 409 `settings_write_conflict`,
+///   401) never blocks later saves (CL-042): the retained change is re-sent on
+///   ``retry()``, on the next load (including a later launch of the same
+///   account) and on ``onForeground()``. A permanent rejection (400
+///   `invalid_notification_prefs` / `invalid_settings_key`, 413
+///   `payload_too_large`) stops automatic re-sends and is reported as rejected,
+///   with ``retry()`` and ``discardPendingChanges()``.
+/// - ``NotificationPreferences/reviewReminderEnabled`` has no server key; it is
+///   stored on this device in the same account-namespaced store.
 @Observable
 @MainActor
 public final class NotificationSettingsModel {
 
+    // MARK: - State types
+
+    /// Why a load or a save did not succeed, in the terms the screen needs.
+    public struct Failure: Equatable, Sendable {
+        /// The server's error code, or an ``AppError/code`` for a client-side failure.
+        public let code: String
+        /// A user-facing explanation.
+        public let message: String
+
+        public init(code: String, message: String) {
+            self.code = code
+            self.message = message
+        }
+    }
+
+    public enum LoadState: Equatable, Sendable {
+        /// Nothing requested yet (or reset at session end).
+        case notLoaded
+        /// `GET /book/me/settings` in flight.
+        case loading
+        /// The server answered; ``NotificationSettingsModel/preferences`` holds its value.
+        case loaded
+        /// The load failed: preferences are unknown.
+        case failed(Failure)
+    }
+
+    public enum SyncState: Equatable, Sendable {
+        /// Nothing is waiting for the server: what the screen shows is what the server confirmed.
+        case synced
+        /// A change is saved on this device and a PATCH carrying it is in flight.
+        case sending
+        /// A change is saved on this device and not yet synced. `failure` is the
+        /// last attempt's transient failure, or `nil` before the first attempt.
+        /// It is re-sent on Retry, on the next load and on foreground.
+        case pendingRetry(Failure?)
+        /// The server permanently rejected the retained change. It is no longer
+        /// re-sent automatically; Retry sends it again, Discard drops it and
+        /// reloads the server's values.
+        case rejected(Failure)
+        /// The change could not even be stored on this device; it was not applied.
+        case notStored(Failure)
+    }
+
     // MARK: - Observable state
 
-    /// Current notification preferences, `nil` while the initial load is in-flight.
+    /// What the screen shows: the server-confirmed preferences with this device's
+    /// retained changes laid over them. `nil` unless ``loadState`` is `.loaded`.
     public private(set) var preferences: NotificationPreferences?
 
-    /// Whether the initial load is running.
-    public private(set) var isLoading: Bool = false
+    /// The server-confirmed preferences (the last GET, or the last confirmed
+    /// PATCH response). `nil` until the server has answered.
+    public private(set) var confirmedPreferences: NotificationPreferences?
 
-    /// Non-nil when the last save failed. Cleared on the next successful save.
-    public private(set) var saveError: Error?
+    public private(set) var loadState: LoadState = .notLoaded
+
+    public private(set) var syncState: SyncState = .synced
 
     /// The current OS authorization status (updated on appear and foreground resume).
     public private(set) var permissionStatus: NotificationPermissionStatus = .notDetermined
+
+    /// Whether the load is running.
+    public var isLoading: Bool { loadState == .loading }
+
+    /// The last save failure, when one is outstanding (transient or rejected).
+    public var saveError: Error? {
+        switch syncState {
+        case .pendingRetry(let failure?): return PreferencesSyncError(failure: failure)
+        case .rejected(let failure), .notStored(let failure): return PreferencesSyncError(failure: failure)
+        case .synced, .sending, .pendingRetry(nil): return nil
+        }
+    }
+
+    /// Whether this device holds a change the server has not confirmed.
+    public var hasUnsyncedChanges: Bool { pendingChange() != nil }
+
+    /// What the quiet-hours footer may state (invariant 18), or `nil` when the
+    /// shown quiet hours are not in force.
+    public struct QuietHoursNotice: Equatable, Sendable {
+        public let start: String
+        public let end: String
+        /// The server holds this same window in force (its confirmed value), so
+        /// it does not send a push inside it (W1-BE-INFRA-IAP invariant 7). A
+        /// window this device has not synced, or the server rejected, claims
+        /// nothing about server pushes.
+        public let serverSuppressesPushes: Bool
+
+        /// The footer, sentence by sentence, as the screen draws it: what this
+        /// device does with the window, then, only for a window the server
+        /// confirmed, what the server does. The screen adds no copy of its own.
+        public var footer: [String] {
+            var lines = [String(localized: "Reminders this device schedules between \(start) and \(end) are moved to \(end).")]
+            if serverSuppressesPushes {
+                lines.append(String(localized: "ChapterFlow's server doesn't send pushes between \(start) and \(end)."))
+            }
+            return lines
+        }
+    }
+
+    /// The device moves its own reminders out of the SHOWN window (a retained
+    /// change counts: reminders are this device's behaviour); the server
+    /// suppresses pushes only in the window it CONFIRMED.
+    public var quietHoursNotice: QuietHoursNotice? {
+        guard let prefs = preferences, prefs.quietHoursInForce,
+              let start = prefs.quietHoursStart, let end = prefs.quietHoursEnd else { return nil }
+        let server = confirmedPreferences
+        let serverHoldsIt = server?.quietHoursInForce == true
+            && server?.quietHoursStart == start && server?.quietHoursEnd == end
+        return QuietHoursNotice(start: start, end: end, serverSuppressesPushes: serverHoldsIt)
+    }
 
     // MARK: - Dependencies
 
     private let repository: any NotificationPreferencesRepository
     private let authorizer: any NotificationAuthorizerProtocol
     private let pendingStore: KeyValueStore
+    private let deviceTimeZone: @Sendable () -> String
     private let log = AppLog(category: .notifications)
     private var lifecycleGeneration = 0
     private var saveTask: Task<Void, Never>?
-    private var requiresRecovery = false
+    private var loadTask: Task<Void, Never>?
 
-    static let pendingPreferencesKey = "notifications.pending-preferences"
+    /// The retained, not-yet-confirmed change (``PendingPreferenceChange``), in the
+    /// account-namespaced store.
+    static let pendingChangeKey = "notifications.pending-preference-change"
+    /// The device-local review-reminder choice, in the account-namespaced store.
+    static let reviewReminderKey = "notifications.review-reminder-enabled"
 
     // MARK: - Init
 
+    /// - Parameters:
+    ///   - pendingStore: the signed-in account's namespaced store. Only this
+    ///     account's scope ever reads, re-sends or clears what it retains.
+    ///   - deviceTimeZone: the device's IANA zone, sent as `reminderTimezone`
+    ///     with a reminder-time or quiet-hours change.
     public init(
         repository: any NotificationPreferencesRepository,
         authorizer: any NotificationAuthorizerProtocol,
-        pendingStore: KeyValueStore
+        pendingStore: KeyValueStore,
+        deviceTimeZone: @escaping @Sendable () -> String = { TimeZone.current.identifier }
     ) {
         self.repository = repository
         self.authorizer = authorizer
         self.pendingStore = pendingStore
+        self.deviceTimeZone = deviceTimeZone
     }
 
     // MARK: - Lifecycle
 
-    /// Call from `.task` in the settings view.
+    /// Call from `.task` in the settings view. Loads once; after a failed load it
+    /// tries again.
     public func onAppear() async {
         let generation = lifecycleGeneration
         await refreshPermissionStatus(generation: generation)
         guard lifecycleGeneration == generation, !Task.isCancelled else { return }
-        await loadIfNeeded(generation: generation)
+        await load(generation: generation)
     }
 
-    /// Call when the app returns to the foreground (permissions may have changed in Settings).
+    /// Call when the app returns to the foreground: refreshes the OS permission
+    /// and re-sends a retained change that is not rejected.
     public func onForeground() async {
-        await refreshPermissionStatus(generation: lifecycleGeneration)
+        let generation = lifecycleGeneration
+        await refreshPermissionStatus(generation: generation)
+        guard lifecycleGeneration == generation, !Task.isCancelled else { return }
+        resendRetainedChangeIfAllowed(generation: generation)
+    }
+
+    /// The screen's Retry: reloads after a failed load, otherwise sends the
+    /// retained change again (also after a rejection).
+    public func retry() async {
+        let generation = lifecycleGeneration
+        switch loadState {
+        case .notLoaded, .failed:
+            await load(generation: generation)
+        case .loading:
+            await loadTask?.value
+        case .loaded:
+            guard var change = pendingChange() else { return }
+            if change.rejection != nil {
+                change.rejection = nil
+                guard store(change) else { return }
+            }
+            startSaveWorkerIfNeeded(generation: generation)
+            await saveTask?.value
+        }
+    }
+
+    /// Drops the retained change (after a rejection, or at the user's request)
+    /// and reloads the server's values. Nothing is dropped without this call.
+    public func discardPendingChanges() async {
+        lifecycleGeneration &+= 1
+        let generation = lifecycleGeneration
+        let task = saveTask
+        task?.cancel()
+        await task?.value
+        saveTask = nil
+        pendingStore.removeValue(forKey: Self.pendingChangeKey)
+        preferences = nil
+        confirmedPreferences = nil
+        loadState = .notLoaded
+        syncState = .synced
+        await load(generation: generation)
     }
 
     // MARK: - Load
 
-    private func loadIfNeeded(generation: Int) async {
-        guard lifecycleGeneration == generation,
-              !Task.isCancelled,
-              preferences == nil,
-              !isLoading else { return }
-        isLoading = true
-        defer {
-            if lifecycleGeneration == generation {
-                isLoading = false
-            }
-        }
-
-        if let pending = pendingPreferences() {
-            preferences = pending
-            requiresRecovery = true
-            saveError = PendingPreferencesRecoveryError()
+    private func load(generation: Int) async {
+        if let loadTask {
+            await loadTask.value
             return
         }
+        guard lifecycleGeneration == generation, !Task.isCancelled, preferences == nil else { return }
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.performLoad(generation: generation)
+        }
+        loadTask = task
+        await task.value
+        if lifecycleGeneration == generation { loadTask = nil }
+    }
 
+    private func performLoad(generation: Int) async {
+        loadState = .loading
         do {
             let fetched = try await repository.fetchPreferences()
             guard lifecycleGeneration == generation, !Task.isCancelled else { return }
-            preferences = fetched
+            confirmedPreferences = fetched
+            loadState = .loaded
+            let change = pendingChange()
+            preferences = presented(confirmed: fetched, patch: change?.patch)
+            if let change {
+                if let rejection = change.rejection {
+                    syncState = .rejected(rejection)
+                } else {
+                    syncState = .pendingRetry(nil)
+                    // Re-send on the next load: this covers a change retained by an
+                    // earlier launch of the same account.
+                    startSaveWorkerIfNeeded(generation: generation)
+                }
+            } else {
+                syncState = .synced
+            }
         } catch {
-            guard lifecycleGeneration == generation, !Task.isCancelled else { return }
+            guard lifecycleGeneration == generation, !Task.isCancelled, !(error is CancellationError) else {
+                if lifecycleGeneration == generation { loadState = .notLoaded }
+                return
+            }
             log.error("Failed to load notification preferences")
-            preferences = .default
+            preferences = nil
+            confirmedPreferences = nil
+            loadState = .failed(Self.failure(from: error))
         }
     }
 
-    // MARK: - Save (optimistic)
+    // MARK: - Change
 
-    /// Applies a mutation to `preferences` immediately and persists it in the background.
+    /// Applies a change to the shown preferences, retains the changed server keys
+    /// durably and sends them. A no-op until the server's values have loaded.
     public func update(_ mutation: (inout NotificationPreferences) -> Void) {
-        guard var current = preferences else { return }
-        mutation(&current)
-        do {
-            try pendingStore.set(current, forKey: Self.pendingPreferencesKey)
-        } catch {
-            log.error("Failed to retain pending notification preferences")
-            saveError = error
+        guard loadState == .loaded, let current = preferences else { return }
+        var next = current
+        mutation(&next)
+        Self.completeQuietHours(&next, from: current)
+
+        if next.reviewReminderEnabled != current.reviewReminderEnabled {
+            do {
+                try pendingStore.set(next.reviewReminderEnabled, forKey: Self.reviewReminderKey)
+            } catch {
+                log.error("Failed to store the device-local review reminder choice")
+                next.reviewReminderEnabled = current.reviewReminderEnabled
+            }
+        }
+
+        let delta = NotificationPreferencesPatch.changes(
+            from: current, to: next, deviceTimeZone: deviceTimeZone()
+        )
+        guard !delta.isEmpty else {
+            preferences = next
             return
         }
-        preferences = current
-        guard !requiresRecovery else {
-            saveError = PendingPreferencesRecoveryError()
+        // A user's edit is an explicit attempt, so it clears an earlier rejection.
+        let merged = PendingPreferenceChange(
+            patch: (pendingChange()?.patch ?? NotificationPreferencesPatch()).merging(delta),
+            rejection: nil
+        )
+        guard store(merged) else {
+            syncState = .notStored(Failure(
+                code: "local_store_unavailable",
+                message: String(localized: "This change couldn't be saved on this device.")
+            ))
             return
         }
+        preferences = delta.applied(to: next)
+        if saveTask == nil { syncState = .pendingRetry(nil) }
         startSaveWorkerIfNeeded(generation: lifecycleGeneration)
+    }
+
+    /// The onboarding reminder answer (`OnboardingReminderBridge`), a claimed unit
+    /// of user work. With the server's values loaded it is an ordinary
+    /// ``update(_:)``. While they are unknown (the load failed) it is not dropped:
+    /// its keys are retained in this account's store as a change made on this
+    /// screen is, and the next successful load lays them over the server's values
+    /// and sends them. Nothing is sent before a load succeeds.
+    public func applyReadingReminderAnswer(reminderTimeLocal: String, enabled: Bool) {
+        if loadState == .loaded, preferences != nil {
+            update { prefs in
+                prefs.reminderTimeLocal = reminderTimeLocal
+                prefs.readingReminderEnabled = enabled
+            }
+            return
+        }
+        let answer = NotificationPreferencesPatch(
+            readingReminderEnabled: enabled, reminderTimeLocal: reminderTimeLocal, reminderTimezone: deviceTimeZone()
+        )
+        let merged = PendingPreferenceChange(
+            patch: (pendingChange()?.patch ?? NotificationPreferencesPatch()).merging(answer), rejection: nil
+        )
+        guard store(merged) else {
+            log.error("Failed to retain the onboarding reminder answer")
+            syncState = .notStored(Failure(
+                code: "local_store_unavailable",
+                message: String(localized: "This change couldn't be saved on this device.")
+            ))
+            return
+        }
+    }
+
+    /// Turning quiet hours on with no stored times proposes 22:00-08:00, and
+    /// those times are sent with the flag: the server enforces quiet hours only
+    /// with both times well-formed (`push-fanout-core.ts:102-105`).
+    private static func completeQuietHours(_ next: inout NotificationPreferences, from current: NotificationPreferences) {
+        guard next.quietHoursEnabled, !current.quietHoursEnabled else { return }
+        if next.quietHoursStart.map(NotificationPreferences.isWellFormedTime) != true {
+            next.quietHoursStart = "22:00"
+        }
+        if next.quietHoursEnd.map(NotificationPreferences.isWellFormedTime) != true {
+            next.quietHoursEnd = "08:00"
+        }
+    }
+
+    // MARK: - Save
+
+    private func resendRetainedChangeIfAllowed(generation: Int) {
+        guard loadState == .loaded, let change = pendingChange(), change.rejection == nil else { return }
+        startSaveWorkerIfNeeded(generation: generation)
     }
 
     private func startSaveWorkerIfNeeded(generation: Int) {
         guard saveTask == nil else { return }
         saveTask = Task { [weak self] in
-            await self?.drainPendingPreferences(generation: generation)
+            guard let self else { return }
+            await self.drainPendingChange(generation: generation)
         }
     }
 
-    /// Delivers one snapshot at a time. If an update arrives while a request is
-    /// in flight, the worker waits for that request to finish and then sends the
-    /// newest durable snapshot. This prevents an older server write from racing
-    /// and overwriting a newer acknowledged value.
-    private func drainPendingPreferences(generation: Int) async {
+    /// Sends one retained change at a time. A change made while a request is in
+    /// flight is merged into the retained change and sent after it, so an older
+    /// write never overwrites a newer one.
+    private func drainPendingChange(generation: Int) async {
         defer {
-            if lifecycleGeneration == generation {
-                saveTask = nil
-            }
+            if lifecycleGeneration == generation { saveTask = nil }
         }
-
-        while lifecycleGeneration == generation,
-              !Task.isCancelled,
-              let pending = pendingPreferences() {
+        while lifecycleGeneration == generation, !Task.isCancelled,
+              let change = pendingChange(), change.rejection == nil {
+            let sent = change.patch
+            syncState = .sending
+            let server: NotificationPreferences
             do {
-                try await repository.savePreferences(pending)
+                server = try await repository.savePreferences(sent)
             } catch {
-                guard lifecycleGeneration == generation, !Task.isCancelled else { return }
-                log.error("Failed to save notification preferences")
-                requiresRecovery = true
-                saveError = error
+                guard lifecycleGeneration == generation, !Task.isCancelled, !(error is CancellationError) else { return }
+                let failure = Self.failure(from: error)
+                if Self.isPermanentRejection(error) {
+                    log.error("Notification preference change rejected by the server")
+                    if var current = pendingChange() {
+                        current.rejection = failure
+                        _ = store(current)
+                    }
+                    syncState = .rejected(failure)
+                } else {
+                    log.error("Failed to save notification preferences")
+                    syncState = .pendingRetry(failure)
+                }
                 return
             }
-
             guard lifecycleGeneration == generation, !Task.isCancelled else { return }
-            clearPendingPreferences(ifMatching: pending)
-            saveError = nil
+
+            guard sent.isConfirmed(by: server) else {
+                // A 200 that does not carry the sent values confirms nothing.
+                log.error("Notification preference save not confirmed by the response")
+                syncState = .pendingRetry(Failure(
+                    code: "not_confirmed",
+                    message: String(localized: "The server didn't confirm this change.")
+                ))
+                return
+            }
+            confirmedPreferences = server
+            let remaining = (pendingChange()?.patch ?? NotificationPreferencesPatch()).removingConfirmed(sent)
+            if remaining.isEmpty {
+                pendingStore.removeValue(forKey: Self.pendingChangeKey)
+                preferences = presented(confirmed: server, patch: nil)
+                syncState = .synced
+            } else {
+                _ = store(PendingPreferenceChange(patch: remaining, rejection: nil))
+                preferences = presented(confirmed: server, patch: remaining)
+            }
         }
     }
 
     /// Cancels local transport and clears account-private presentation state.
-    /// Because cancellation cannot prove an accepted server write stopped, the
-    /// latest account-owned pending value remains quarantined in this account's
-    /// store instead of being automatically replayed by a later scope.
+    /// The retained change stays in this account's store: the same account's
+    /// next scope re-sends it; no other account's scope can read it.
     public func cancelAndReset() async {
         lifecycleGeneration &+= 1
-        let task = saveTask
-        task?.cancel()
+        let saving = saveTask
+        let loading = loadTask
+        saving?.cancel()
+        loading?.cancel()
         preferences = nil
-        isLoading = false
-        saveError = nil
+        confirmedPreferences = nil
+        loadState = .notLoaded
+        syncState = .synced
         permissionStatus = .notDetermined
-        await task?.value
+        await saving?.value
+        await loading?.value
         saveTask = nil
-        requiresRecovery = false
+        loadTask = nil
     }
 
     func waitForPendingSave() async {
@@ -182,13 +466,64 @@ public final class NotificationSettingsModel {
         await task?.value
     }
 
-    private func pendingPreferences() -> NotificationPreferences? {
-        pendingStore.value(NotificationPreferences.self, forKey: Self.pendingPreferencesKey)
+    // MARK: - Storage
+
+    private func pendingChange() -> PendingPreferenceChange? {
+        guard let change = pendingStore.value(PendingPreferenceChange.self, forKey: Self.pendingChangeKey),
+              !change.patch.isEmpty else { return nil }
+        return change
     }
 
-    private func clearPendingPreferences(ifMatching saved: NotificationPreferences) {
-        guard pendingPreferences() == saved else { return }
-        pendingStore.removeValue(forKey: Self.pendingPreferencesKey)
+    private func store(_ change: PendingPreferenceChange) -> Bool {
+        do {
+            try pendingStore.set(change, forKey: Self.pendingChangeKey)
+            return true
+        } catch {
+            log.error("Failed to retain pending notification preferences")
+            return false
+        }
+    }
+
+    private func presented(
+        confirmed: NotificationPreferences,
+        patch: NotificationPreferencesPatch?
+    ) -> NotificationPreferences {
+        var shown = patch?.applied(to: confirmed) ?? confirmed
+        shown.reviewReminderEnabled = pendingStore.value(Bool.self, forKey: Self.reviewReminderKey)
+            ?? NotificationPreferences.DeviceLocalDefault.reviewReminderEnabled
+        return shown
+    }
+
+    // MARK: - Error classification
+
+    /// 400 `invalid_notification_prefs` / `invalid_settings_key` (and any other
+    /// 400 `invalid_*`, which Networking maps to ``AppError/invalidInput(_:envelope:)``),
+    /// 413 `payload_too_large`, and any other server refusal: the server would
+    /// answer the same body the same way (`settings-patch-core.ts:98-99,167-172`,
+    /// `http-guards-core.ts:185-248`). Everything else (offline, timeout, 5xx,
+    /// 409 `settings_write_conflict`, 401, rate limit) is transient.
+    static func isPermanentRejection(_ error: any Error) -> Bool {
+        guard let appError = error as? AppError else { return false }
+        switch appError {
+        case .invalidInput:
+            return true
+        case .server(let code, _, _, let refusal):
+            return code == "payload_too_large" || refusal != nil
+        case .unauthenticated, .reauthRequired, .verifierUnavailable, .rateLimited,
+             .forbidden, .offline, .notFound, .decoding:
+            return false
+        }
+    }
+
+    static func failure(from error: any Error) -> Failure {
+        if let appError = error as? AppError {
+            let code = appError.serverEnvelope?.code ?? appError.code
+            return Failure(code: code, message: appError.errorDescription ?? appError.code)
+        }
+        return Failure(
+            code: "transport",
+            message: String(localized: "ChapterFlow couldn't reach the server.")
+        )
     }
 
     // MARK: - Permission status
@@ -212,8 +547,19 @@ public final class NotificationSettingsModel {
     }
 }
 
-private struct PendingPreferencesRecoveryError: LocalizedError {
-    var errorDescription: String? {
-        "Notification preference changes are retained locally and require recovery before syncing."
-    }
+// MARK: - Retained change record
+
+/// The durable record of a change the server has not confirmed: the changed
+/// server keys, and the server's permanent rejection of them when there was one
+/// (which stops automatic re-sends across launches).
+struct PendingPreferenceChange: Codable, Equatable {
+    var patch: NotificationPreferencesPatch
+    var rejection: NotificationSettingsModel.Failure?
+}
+
+extension NotificationSettingsModel.Failure: Codable {}
+
+private struct PreferencesSyncError: LocalizedError {
+    let failure: NotificationSettingsModel.Failure
+    var errorDescription: String? { failure.message }
 }

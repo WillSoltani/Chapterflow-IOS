@@ -14,10 +14,15 @@ import Foundation
 /// - `"bookId"` / `"book_id"` — book identifier for chapter deep links
 /// - `"chapterNumber"` / `"chapter_number"` — chapter number (Int or String)
 /// - `"deepLink"` / `"deep_link"` — pre-formed `chapterflow://` URL
+/// - `"data"` → `"badgeId"`, `"achievementId"` — the nested block the deployed
+///   server sends (`buildApnsPayload`, `push-payload-core.ts:321-339`; a
+///   `badge_earned` push's `data` is `{achievementId?, badgeId?, ip?}`, `:128-135`)
 public enum PushPayloadParser {
 
     public static func parse(_ userInfo: [AnyHashable: Any]) -> PushPayload {
         let typeRaw = string(userInfo, keys: "type") ?? ""
+        // RF2: an absent or non-dictionary `data` reads as empty, never a crash.
+        let data = userInfo["data"] as? [AnyHashable: Any] ?? [:]
 
         let imageURL: URL? = {
             guard let raw = string(userInfo, keys: "imageURL", "image_url"),
@@ -40,7 +45,9 @@ public enum PushPayloadParser {
             badgeName: string(userInfo, keys: "badgeName", "badge_name"),
             bookId: string(userInfo, keys: "bookId", "book_id"),
             chapterNumber: int(userInfo, keys: "chapterNumber", "chapter_number"),
-            deepLink: deepLink
+            deepLink: deepLink,
+            badgeId: string(data, keys: "badgeId"),
+            achievementId: string(data, keys: "achievementId")
         )
     }
 

@@ -487,7 +487,7 @@ private actor CancelledInFlightRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        increment: ReadingSessionIncrement
+        increment: KeyedListeningIncrement
     ) async throws {
         committedSeconds.append(Double(increment.deltaMs) / 1000)
         // The server has now applied the increment. The client is cancelled
@@ -569,7 +569,7 @@ private actor SlowLoadingRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        increment: ReadingSessionIncrement
+        increment: KeyedListeningIncrement
     ) async throws {
         try await base.postAudioSessionEvent(
             event: event,

@@ -1,7 +1,9 @@
 import Testing
 import Foundation
 @testable import NotificationsFeature
+import CoreKit
 import Models
+import Networking
 
 @Suite("NotificationInboxCache — account isolation", .serialized)
 struct NotificationInboxCacheIsolationTests {
@@ -297,5 +299,122 @@ struct NotificationInboxRoutingTests {
         let url = NotificationInboxModel.routingURL(for: notif)
         // Falls through to type fallback, not the https URL
         #expect(url?.scheme == "chapterflow")
+    }
+}
+
+// MARK: - Cache origin and failure class (CL-165)
+
+@Suite("NotificationInboxRepository — cached fallback", .serialized)
+struct NotificationInboxRepositoryFallbackTests {
+    private static let inboxPath = "/book/me/notifications"
+
+    private func makeDefaults(_ suiteName: String) throws -> UserDefaults {
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        return defaults
+    }
+
+    private func rows(_ ids: [String]) -> [AppNotification] {
+        ids.map {
+            AppNotification(
+                notificationId: $0,
+                type: .badgeEarned,
+                title: "T",
+                body: "B",
+                isRead: true,
+                createdAt: "2026-09-20T10:00:00Z"
+            )
+        }
+    }
+
+    @Test("a failed fetch returns cached rows marked as cached with the failure")
+    func failedFetchIsMarkedCached() async throws {
+        let suiteName = "test-inbox-fallback-origin"
+        let defaults = try makeDefaults(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let client = MockAPIClient()
+        try await client.setStub(
+            NotificationsResponse(notifications: rows(["n2", "n1"]), unreadCount: 0, nextCursor: "c2", hasMore: true),
+            for: Self.inboxPath
+        )
+        let repository = LiveNotificationInboxRepository(
+            apiClient: client,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+
+        let fresh = try await repository.fetchNotifications(cursor: nil)
+        #expect(fresh.origin == .server)
+
+        let failures: [(AppError, NotificationInboxFailure)] = [
+            (.server(code: "server_error", message: "boom", requestId: "r1"), .couldNotRefresh),
+            (.decoding(CocoaError(.coderReadCorrupt)), .couldNotRefresh),
+            (.rateLimited(retryAfter: 5), .couldNotRefresh),
+            (.offline, .offline),
+        ]
+        for (error, expected) in failures {
+            await client.setStub(.failure(error), for: Self.inboxPath)
+            let fallback = try await repository.fetchNotifications(cursor: nil)
+            #expect(fallback.origin == .cache(failure: expected))
+            #expect(fallback.response.notifications.map(\.notificationId) == ["n2", "n1"])
+        }
+    }
+
+    @Test("a failed fetch with nothing stored throws its error")
+    func failedFetchWithoutCacheThrows() async throws {
+        let suiteName = "test-inbox-fallback-empty"
+        let defaults = try makeDefaults(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let client = MockAPIClient()
+        await client.setStub(.failure(.offline), for: Self.inboxPath)
+        let repository = LiveNotificationInboxRepository(
+            apiClient: client,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+
+        await #expect(throws: AppError.self) {
+            _ = try await repository.fetchNotifications(cursor: nil)
+        }
+    }
+
+    @Test("a next page is sent with its cursor, never falls back, and never replaces the stored first page")
+    func nextPageNeverFallsBack() async throws {
+        let suiteName = "test-inbox-fallback-next-page"
+        let defaults = try makeDefaults(suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let client = MockAPIClient()
+        try await client.setStub(
+            NotificationsResponse(notifications: rows(["n2"]), unreadCount: 0, nextCursor: "c2", hasMore: true),
+            for: Self.inboxPath
+        )
+        let repository = LiveNotificationInboxRepository(
+            apiClient: client,
+            storageNamespace: "acct-a",
+            defaults: defaults
+        )
+        _ = try await repository.fetchNotifications(cursor: nil)
+
+        try await client.setStub(
+            NotificationsResponse(notifications: rows(["n1"]), unreadCount: 0, nextCursor: nil, hasMore: false),
+            for: Self.inboxPath
+        )
+        let second = try await repository.fetchNotifications(cursor: "c2")
+        #expect(second.origin == .server)
+        #expect(second.response.notifications.map(\.notificationId) == ["n1"])
+        let sent = await client.recordedEndpoints.last
+        #expect(sent?.query == [URLQueryItem(name: "cursor", value: "c2")])
+
+        // A later page that fails is a failure of that page: the stored first
+        // page is not a substitute for it.
+        await client.setStub(.failure(.offline), for: Self.inboxPath)
+        await #expect(throws: AppError.self) {
+            _ = try await repository.fetchNotifications(cursor: "c2")
+        }
+
+        // And the stored first page is still the first page.
+        let fallback = try await repository.fetchNotifications(cursor: nil)
+        #expect(fallback.origin == .cache(failure: .offline))
+        #expect(fallback.response.notifications.map(\.notificationId) == ["n2"])
     }
 }

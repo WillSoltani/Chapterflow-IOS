@@ -36,6 +36,22 @@ public final class AppModel {
             && environment["CF_HERMETIC_TEST_CONFIGURATION"] == "1"
             && environment["CF_UITEST_BYPASS_AUTH"] != "1"
     }
+
+    private static let pendingVerificationUITestKey = "CF_UITEST_PENDING_VERIFICATION"
+
+    /// Leaves the pending verification a person who signed up and relaunched
+    /// would hold, so a hermetic journey can reach Welcome's Verify entry. Cognito
+    /// is never contacted there, so no real sign-up can get it to that state.
+    static func seedPendingVerificationForUITest(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        store: any PendingVerificationStoring = UserDefaultsPendingVerificationStore()
+    ) {
+        guard let username = environment[pendingVerificationUITestKey], !username.isEmpty,
+              environment["CF_STUB_SERVER"] == "1",
+              environment["CF_HERMETIC_TEST_CONFIGURATION"] == "1",
+              environment["CF_UITEST_BYPASS_AUTH"] != "1" else { return }
+        store.save(username: username)
+    }
     #endif
 
     // MARK: - Stable collaborators
@@ -117,7 +133,9 @@ public final class AppModel {
         sessionFeatureModelsBuilder injectedSessionFeatureModelsBuilder:
             (@MainActor (SessionScope, AppModel) -> SessionFeatureModels)? = nil,
         owedPurge: any AccountPurgeDebtSettling = LiveAccountPurgeDebtSettlement(),
-        captureIdentity: SharedCaptureIdentityStore = SharedCaptureIdentityStore()
+        captureIdentity: SharedCaptureIdentityStore = SharedCaptureIdentityStore(),
+        lifecycleNotices: any AccountLifecycleNoticeStoring = UserDefaultsAccountLifecycleNoticeStore(),
+        spotlightRemoval: (@MainActor () async -> Void)? = nil
     ) {
         self.owedPurge = owedPurge
         let environment = AppEnvironment(
@@ -139,18 +157,25 @@ public final class AppModel {
                 scopeID: scope.context.instanceID,
                 graph: graph,
                 onSignOut: { [weak model] in await model?.signOut() },
-                onAccountDeleted: { [weak model] in await model?.signOutAfterAccountDeletion() }
+                onAccountDeleted: { [weak model] in await model?.signOutAfterAccountDeletion() },
+                // STEPUP (OD-13): the delete sheet confirms this account in place.
+                accountStepUp: AccountStepUp(session: session, accountID: scope.context.accountID),
+                onAccountDeactivated: { [weak model] in await model?.signOutAfterAccountDeactivation() }
             )
         }
         sessionCoordinator = SessionCoordinator(
             environment: environment,
             router: router,
             sessionFeatureModelsBuilder: injectedSessionFeatureModelsBuilder ?? defaultBuilder,
-            captureIdentity: captureIdentity
+            captureIdentity: captureIdentity,
+            owedPurge: owedPurge,
+            lifecycleNotices: lifecycleNotices,
+            spotlightRemoval: spotlightRemoval
         )
 
         #if DEBUG
         applyLaunchArguments()
+        Self.seedPendingVerificationForUITest()
         #endif
         sessionCoordinator.bind(appModel: self)
     }
@@ -193,7 +218,11 @@ public final class AppModel {
             await SharedStateWriter.shared.configure(artworkStore: .production())
             // Before any session is reconciled: a purge owed by a deletion that
             // was interrupted belongs to an account that is already gone, and
-            // nothing may hold its store while the directory is removed.
+            // nothing may hold its store while the directory is removed. If the
+            // session restored that same account, the reconcile below ends it
+            // signed out instead of opening its scope (LAUNCH-PURGE, CL-027);
+            // the coordinator holds the same gate for a restore that lands
+            // first, through the auth observer.
             await self?.owedPurge.settleOwedPurge()
             await self?.sessionCoordinator.reconcileCurrentSession()
         }
@@ -266,7 +295,21 @@ public final class AppModel {
     public func signOutAfterAccountDeletion() async {
         await sessionCoordinator.signOutAfterAccountDeletion()
     }
+    /// Ends the session for an account the server confirmed deactivated. See
+    /// ``SessionCoordinator/signOutAfterAccountDeactivation()``.
+    public func signOutAfterAccountDeactivation() async {
+        await sessionCoordinator.signOutAfterAccountDeactivation()
+    }
     public func dismissSignOutFailure() { sessionCoordinator.dismissSignOutFailure() }
+    var presentsReauthSurface: Bool { sessionCoordinator.presentsReauthSurface }
+    func signOutFromReauthSurface() async { await sessionCoordinator.signOutFromReauthSurface() }
+    func dismissReauthSurface() { sessionCoordinator.dismissReauthSurface() }
+    /// DEGRADE (CL-031): a corrupt or unreadable token mirror blocks the
+    /// signed-in shell with one action, `resetDegradedLocalAuth()`.
+    var presentsLocalAuthDegradedState: Bool {
+        environment.session.localAuthDegrade != nil && environment.session.currentIdentity != nil
+    }
+    func resetDegradedLocalAuth() async { await environment.session.resetDegradedLocalAuth() }
     func reconcileCurrentSession() async { await sessionCoordinator.reconcileCurrentSession() }
 
     var activeSessionScope: SessionScope? { sessionCoordinator.activeSessionScope }

@@ -63,6 +63,17 @@ struct AccountBoundSessionTokenProvider: TokenProviding {
         _ = try? await authorizeCompletion(ticket)
     }
 
+    /// Forwarded, not defaulted (REMOTE-DELETE, CL-026): the protocol default
+    /// is a no-op, which left a web- or admin-deleted account signed in. Bound
+    /// to this scope's account, and delivered only while the permit is open and
+    /// the account is current: once a teardown closes the permit, the 403s its
+    /// own requests draw are not delivered, and `SessionManager` ignores a
+    /// signal for any account but the current one.
+    func accountDeletedByServer() async {
+        guard (try? await authorizeStart()) != nil else { return }
+        await session.accountDeletedByServer(forAccountID: context.accountID)
+    }
+
     private func authorizeStart() async throws -> UInt64 {
         try Task.checkCancellation()
         let ticket = try permit.begin()

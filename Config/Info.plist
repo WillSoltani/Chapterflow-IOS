@@ -43,6 +43,17 @@
 	<string>$(SK_ANNUAL_PRODUCT_ID)</string>
 	<key>SKAnnualUpfrontProductID</key>
 	<string>$(SK_ANNUAL_UPFRONT_PRODUCT_ID)</string>
+	<!--
+	  Export compliance (OD-23, CL-146): exempt. The app uses only standard
+	  HTTPS/TLS and the platform's own crypto (Keychain, CryptoKit), so each
+	  upload answers App Store Connect's encryption question here instead of
+	  waiting on "Missing Compliance". Owner confirmation of the
+	  determination is pending (docs/ios/SIGNING-AND-RELEASE.md). The
+	  release verifier fails a build whose Info.plist lacks this key or
+	  carries anything but false.
+	-->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>BGTaskSchedulerPermittedIdentifiers</key>
 	<array>
 		<string>com.chapterflow.ios.tokenRefresh</string>
@@ -58,7 +69,6 @@
 		<string>audio</string>
 		<string>fetch</string>
 		<string>processing</string>
-		<string>remote-notification</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>

@@ -4,9 +4,10 @@ import Persistence
 
 /// Full-screen notification preferences editor.
 ///
-/// Reads server prefs on appear; writes back optimistically on every toggle.
-/// Also shows the current OS permission status and a deep link to system
-/// Settings when the user has denied permission.
+/// Shows only what the server confirmed (plus this device's retained, not yet
+/// synced changes, which it labels as such). Until the server's values load it
+/// renders no editable control; a failed load offers Retry. Each row's copy says
+/// what the server, or this device, does with that key.
 public struct NotificationSettingsView: View {
 
     @State private var model: NotificationSettingsModel
@@ -18,15 +19,17 @@ public struct NotificationSettingsView: View {
     public var body: some View {
         Form {
             permissionSection
-            if model.preferences != nil {
-                channelSection
-                remindersSection
-                quietHoursSection
-                alertsSection
-                digestSection
+            if case .failed(let failure) = model.loadState {
+                loadFailedSection(failure)
             }
-            if let error = model.saveError {
-                saveErrorSection(error)
+            if let prefs = model.preferences {
+                syncStatusSection
+                channelSection(prefs)
+                remindersSection(prefs)
+                quietHoursSection(prefs)
+                alertsSection(prefs)
+                digestSection(prefs)
+                announcementsSection(prefs)
             }
         }
         .navigationTitle("Notification Settings")
@@ -58,7 +61,7 @@ public struct NotificationSettingsView: View {
                     .foregroundStyle(Color.cfLabel)
                 Spacer()
                 Text(permissionLabel)
-                    .font(.cfSubheadline)
+                    .font(.cf(.subhead))
                     .foregroundStyle(permissionColor)
             }
             .accessibilityElement(children: .combine)
@@ -79,80 +82,203 @@ public struct NotificationSettingsView: View {
         } footer: {
             if model.permissionStatus == .denied {
                 Text("ChapterFlow can't send notifications until you enable permission in iOS Settings.")
-                    .font(.cfCaption)
+                    .font(.cf(.caption))
                     .foregroundStyle(Color.cfSecondaryLabel)
             } else if model.permissionStatus == .provisional {
                 Text("Notifications are delivered quietly until you allow them from a banner.")
-                    .font(.cfCaption)
+                    .font(.cf(.caption))
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
         }
     }
 
-    // MARK: - Channel section
+    // MARK: - Load failure (preferences unknown: no editable control)
+
+    private func loadFailedSection(_ failure: NotificationSettingsModel.Failure) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: .cfSpacing8) {
+                Label("Couldn't load your notification settings", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Color.cfLabel)
+                Text(failure.message)
+                    .font(.cf(.footnote))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            }
+            .accessibilityElement(children: .combine)
+
+            retryButton("Retry loading notification settings")
+        }
+    }
+
+    // MARK: - Sync status
 
     @ViewBuilder
-    private var channelSection: some View {
-        if let prefs = model.preferences {
-            Section("Delivery Channels") {
-                Toggle(isOn: Binding(
-                    get: { prefs.channels.push },
-                    set: { val in model.update { $0.channels.push = val } }
-                )) {
-                    Label("Push Notifications", systemImage: "bell.fill")
+    private var syncStatusSection: some View {
+        switch model.syncState {
+        case .synced:
+            EmptyView()
+        case .sending:
+            Section {
+                HStack(spacing: .cfSpacing8) {
+                    ProgressView()
+                        .accessibilityHidden(true)
+                    Text("Saved on this device, not yet synced.")
+                        .font(.cf(.footnote))
+                        .foregroundStyle(Color.cfSecondaryLabel)
                 }
-                .accessibilityLabel("Push notifications \(prefs.channels.push ? "on" : "off")")
-
-                Toggle(isOn: Binding(
-                    get: { prefs.channels.email },
-                    set: { val in model.update { $0.channels.email = val } }
-                )) {
-                    Label("Email Digests", systemImage: "envelope.fill")
-                }
-                .accessibilityLabel("Email digests \(prefs.channels.email ? "on" : "off")")
+                .accessibilityElement(children: .combine)
             }
+        case .pendingRetry(let failure):
+            Section {
+                statusLine(
+                    systemImage: "icloud.slash",
+                    text: "Saved on this device, not yet synced.",
+                    detail: failure?.message
+                )
+                retryButton("Retry syncing notification settings")
+            }
+        case .rejected(let failure):
+            Section {
+                statusLine(
+                    systemImage: "exclamationmark.triangle",
+                    text: "ChapterFlow's server rejected this change.",
+                    detail: failure.message
+                )
+                retryButton("Send the rejected notification change again")
+                Button(role: .destructive) {
+                    Task { await model.discardPendingChanges() }
+                } label: {
+                    Label("Discard Change", systemImage: "arrow.uturn.backward")
+                }
+                .accessibilityLabel("Discard the rejected change and reload your saved settings")
+            }
+        case .notStored(let failure):
+            Section {
+                statusLine(
+                    systemImage: "exclamationmark.triangle",
+                    text: "This change wasn't saved.",
+                    detail: failure.message
+                )
+            }
+        }
+    }
+
+    /// Every Retry on this screen: the model's one retry (reload after a failed
+    /// load, otherwise re-send the retained change).
+    private func retryButton(_ accessibilityLabel: LocalizedStringKey) -> some View {
+        Button {
+            Task { await model.retry() }
+        } label: {
+            Label("Retry", systemImage: "arrow.clockwise")
+                .foregroundStyle(Color.cfAccent)
+        }
+        .accessibilityLabel(Text(accessibilityLabel))
+    }
+
+    private func statusLine(systemImage: String, text: LocalizedStringKey, detail: String?) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: .cfSpacing8) {
+            Image(systemName: systemImage)
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: .cfSpacing4) {
+                Text(text)
+                    .font(.cf(.footnote))
+                    .foregroundStyle(Color.cfLabel)
+                if let detail {
+                    Text(detail)
+                        .font(.cf(.caption))
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: - Channel section
+
+    private func channelSection(_ prefs: NotificationPreferences) -> some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { prefs.channels.push },
+                set: { val in model.update { $0.channels.push = val } }
+            )) {
+                Label("Push Notifications", systemImage: "bell.fill")
+            }
+            .accessibilityLabel("Push notifications \(prefs.channels.push ? "on" : "off")")
+
+            Toggle(isOn: Binding(
+                get: { prefs.channels.email },
+                set: { val in model.update { $0.channels.email = val } }
+            )) {
+                Label("Email Notifications", systemImage: "envelope.fill")
+            }
+            .accessibilityLabel("Email notifications \(prefs.channels.email ? "on" : "off")")
+        } header: {
+            Text("Delivery Channels")
+        } footer: {
+            Text("Push covers every push ChapterFlow's server sends to your devices. Email covers every reminder, streak, digest and celebration email.")
+                .font(.cf(.caption))
+                .foregroundStyle(Color.cfSecondaryLabel)
         }
     }
 
     // MARK: - Reminders section
 
-    @ViewBuilder
-    private var remindersSection: some View {
-        if let prefs = model.preferences {
-            Section("Reminders") {
-                Toggle(isOn: Binding(
-                    get: { prefs.readingReminderEnabled },
-                    set: { val in model.update { $0.readingReminderEnabled = val } }
-                )) {
-                    Label("Daily Reading Reminder", systemImage: "book.fill")
-                }
-                .accessibilityLabel("Daily reading reminder \(prefs.readingReminderEnabled ? "on" : "off")")
+    private func remindersSection(_ prefs: NotificationPreferences) -> some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { prefs.readingReminderEnabled },
+                set: { val in model.update { $0.readingReminderEnabled = val } }
+            )) {
+                Label("Daily Reading Reminder", systemImage: "book.fill")
+            }
+            .accessibilityLabel("Daily reading reminder \(prefs.readingReminderEnabled ? "on" : "off")")
 
-                if prefs.readingReminderEnabled {
-                    reminderTimePicker(timeString: prefs.readingReminderTime)
-                }
+            if prefs.readingReminderEnabled {
+                reminderTimePicker(timeString: prefs.reminderTimeLocal)
+            }
 
-                Toggle(isOn: Binding(
-                    get: { prefs.streakReminderEnabled },
-                    set: { val in model.update { $0.streakReminderEnabled = val } }
-                )) {
-                    Label("Streak At-Risk Reminder", systemImage: "flame.fill")
+            Toggle(isOn: Binding(
+                get: { prefs.streakReminderEnabled },
+                set: { val in model.update { $0.streakReminderEnabled = val } }
+            )) {
+                Label("Streak At-Risk Reminder", systemImage: "flame.fill")
+            }
+            .accessibilityLabel("Streak reminder \(prefs.streakReminderEnabled ? "on" : "off")")
+
+            Toggle(isOn: Binding(
+                get: { prefs.reviewReminderEnabled },
+                set: { val in model.update { $0.reviewReminderEnabled = val } }
+            )) {
+                VStack(alignment: .leading, spacing: .cfSpacing2) {
+                    Label("Review Reminders", systemImage: "rectangle.stack.fill")
+                    Text("On this device only")
+                        .font(.cf(.caption))
+                        .foregroundStyle(Color.cfSecondaryLabel)
                 }
-                .accessibilityLabel("Streak reminder \(prefs.streakReminderEnabled ? "on" : "off")")
+            }
+            .accessibilityLabel("Review reminders on this device \(prefs.reviewReminderEnabled ? "on" : "off")")
+        } header: {
+            Text("Reminders")
+        } footer: {
+            // The local scheduler adds a request only with authorized or
+            // provisional permission (`SystemNotificationSchedulingCenter.isAuthorized`).
+            if model.permissionStatus != .authorized, model.permissionStatus != .provisional {
+                Text("Reminders need notification permission. None are scheduled on this device until you allow notifications.")
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfSecondaryLabel)
             }
         }
     }
 
-    @ViewBuilder
     private func reminderTimePicker(timeString currentTime: String) -> some View {
         let binding = Binding<Date>(
             get: { date(from: currentTime) },
             set: { newDate in
                 let str = formatTime(from: newDate)
-                model.update { $0.readingReminderTime = str }
+                model.update { $0.reminderTimeLocal = str }
             }
         )
-        DatePicker(
+        return DatePicker(
             "Reminder Time",
             selection: binding,
             displayedComponents: .hourAndMinute
@@ -162,99 +288,101 @@ public struct NotificationSettingsView: View {
 
     // MARK: - Quiet hours section
 
-    @ViewBuilder
-    private var quietHoursSection: some View {
-        if let prefs = model.preferences {
-            Section {
-                Toggle(isOn: Binding(
-                    get: { prefs.quietHoursEnabled },
-                    set: { val in model.update { $0.quietHoursEnabled = val } }
-                )) {
-                    Label("Quiet Hours", systemImage: "moon.fill")
-                }
-                .accessibilityLabel("Quiet hours \(prefs.quietHoursEnabled ? "on" : "off")")
+    private func quietHoursSection(_ prefs: NotificationPreferences) -> some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { prefs.quietHoursEnabled },
+                set: { val in model.update { $0.quietHoursEnabled = val } }
+            )) {
+                Label("Quiet Hours", systemImage: "moon.fill")
+            }
+            .accessibilityLabel("Quiet hours \(prefs.quietHoursEnabled ? "on" : "off")")
 
-                if prefs.quietHoursEnabled {
-                    DatePicker(
-                        "Start",
-                        selection: Binding(
-                            get: { date(from: prefs.quietHoursStart) },
-                            set: { newDate in model.update { prefs in prefs.quietHoursStart = formatTime(from: newDate) } }
-                        ),
-                        displayedComponents: .hourAndMinute
-                    )
-                    .accessibilityLabel("Quiet hours start time")
+            if prefs.quietHoursEnabled {
+                DatePicker(
+                    "Start",
+                    selection: Binding(
+                        get: { date(from: prefs.quietHoursStart ?? "") },
+                        set: { newDate in model.update { prefs in prefs.quietHoursStart = formatTime(from: newDate) } }
+                    ),
+                    displayedComponents: .hourAndMinute
+                )
+                .accessibilityLabel("Quiet hours start time")
 
-                    DatePicker(
-                        "End",
-                        selection: Binding(
-                            get: { date(from: prefs.quietHoursEnd) },
-                            set: { newDate in model.update { prefs in prefs.quietHoursEnd = formatTime(from: newDate) } }
-                        ),
-                        displayedComponents: .hourAndMinute
-                    )
-                    .accessibilityLabel("Quiet hours end time")
+                DatePicker(
+                    "End",
+                    selection: Binding(
+                        get: { date(from: prefs.quietHoursEnd ?? "") },
+                        set: { newDate in model.update { prefs in prefs.quietHoursEnd = formatTime(from: newDate) } }
+                    ),
+                    displayedComponents: .hourAndMinute
+                )
+                .accessibilityLabel("Quiet hours end time")
+            }
+        } header: {
+            Text("Quiet Hours")
+        } footer: {
+            if let notice = model.quietHoursNotice {
+                VStack(alignment: .leading, spacing: .cfSpacing4) {
+                    ForEach(notice.footer, id: \.self) { Text($0) }
                 }
-            } header: {
-                Text("Quiet Hours")
-            } footer: {
-                if prefs.quietHoursEnabled {
-                    Text("No notifications will be scheduled to fire between \(prefs.quietHoursStart) and \(prefs.quietHoursEnd). Reminders that fall in this window are moved to just after it ends.")
-                        .font(.cfCaption)
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                }
+                .font(.cf(.caption))
+                .foregroundStyle(Color.cfSecondaryLabel)
             }
         }
     }
 
-    // MARK: - Alerts section
+    // MARK: - Celebration emails (badgeCelebrationEnabled + achievementAlertsEnabled)
 
-    @ViewBuilder
-    private var alertsSection: some View {
-        if let prefs = model.preferences {
-            Section("Achievements & Social") {
-                Toggle(isOn: Binding(
-                    get: { prefs.badgeAlertsEnabled },
-                    set: { val in model.update { $0.badgeAlertsEnabled = val } }
-                )) {
-                    Label("Badges & Tier Unlocks", systemImage: "star.fill")
-                }
-                .accessibilityLabel("Badge and tier alerts \(prefs.badgeAlertsEnabled ? "on" : "off")")
+    private func alertsSection(_ prefs: NotificationPreferences) -> some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { prefs.celebrationEmailsEnabled },
+                set: { val in model.update { $0.celebrationEmailsEnabled = val } }
+            )) {
+                Label("Celebration Emails", systemImage: "star.fill")
             }
+            .accessibilityLabel("Celebration emails \(prefs.celebrationEmailsEnabled ? "on" : "off")")
+        } header: {
+            Text("Achievements")
+        } footer: {
+            Text("Covers badge and commitment check-in emails. It doesn't change push notifications.")
+                .font(.cf(.caption))
+                .foregroundStyle(Color.cfSecondaryLabel)
         }
     }
 
     // MARK: - Digest section
 
-    @ViewBuilder
-    private var digestSection: some View {
-        if let prefs = model.preferences {
-            Section("Weekly Summary") {
-                Toggle(isOn: Binding(
-                    get: { prefs.weeklyDigestEnabled },
-                    set: { val in model.update { $0.weeklyDigestEnabled = val } }
-                )) {
-                    Label("Weekly Reading Digest", systemImage: "chart.bar.fill")
-                }
-                .accessibilityLabel("Weekly digest \(prefs.weeklyDigestEnabled ? "on" : "off")")
+    private func digestSection(_ prefs: NotificationPreferences) -> some View {
+        Section("Weekly Summary") {
+            Toggle(isOn: Binding(
+                get: { prefs.weeklyDigestEnabled },
+                set: { val in model.update { $0.weeklyDigestEnabled = val } }
+            )) {
+                Label("Weekly Reading Digest", systemImage: "chart.bar.fill")
             }
+            .accessibilityLabel("Weekly digest \(prefs.weeklyDigestEnabled ? "on" : "off")")
         }
     }
 
-    // MARK: - Save error section
+    // MARK: - Announcements (marketingPush, OD-14)
 
-    private func saveErrorSection(_ error: Error) -> some View {
+    private func announcementsSection(_ prefs: NotificationPreferences) -> some View {
         Section {
-            HStack(spacing: .cfSpacing8) {
-                Image(systemName: "exclamationmark.triangle.fill")
-                    .foregroundStyle(Color.orange)
-                    .accessibilityHidden(true)
-                Text("Changes are saved on this device but need recovery before they can sync.")
-                    .font(.cfFootnote)
-                    .foregroundStyle(Color.cfSecondaryLabel)
+            Toggle(isOn: Binding(
+                get: { prefs.marketingPush },
+                set: { val in model.update { $0.marketingPush = val } }
+            )) {
+                Label("Announcement Pushes", systemImage: "megaphone.fill")
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Save error: \(error.localizedDescription)")
+            .accessibilityLabel("Announcement pushes \(prefs.marketingPush ? "on" : "off")")
+        } header: {
+            Text("Announcements")
+        } footer: {
+            Text("Covers announcement pushes only, such as news about ChapterFlow. Off unless you turn it on.")
+                .font(.cf(.caption))
+                .foregroundStyle(Color.cfSecondaryLabel)
         }
     }
 
@@ -323,10 +451,11 @@ public struct NotificationSettingsView: View {
 #Preview("Notification Settings — dark, permission denied") {
     let repo = FakeNotificationPreferencesRepository(
         preferences: NotificationPreferences(
+            channels: .init(push: true, email: true),
             readingReminderEnabled: true,
-            readingReminderTime: "20:00",
+            reminderTimeLocal: "20:00",
             streakReminderEnabled: false,
-            badgeAlertsEnabled: true,
+            badgeCelebrationEnabled: true,
             weeklyDigestEnabled: false
         )
     )
@@ -341,6 +470,20 @@ public struct NotificationSettingsView: View {
         )
     }
     .preferredColorScheme(.dark)
+}
+
+#Preview("Notification Settings — load failed") {
+    let repo = FakeNotificationPreferencesRepository()
+    repo.fetchError = .offline
+    return NavigationStack {
+        NotificationSettingsView(
+            model: NotificationSettingsModel(
+                repository: repo,
+                authorizer: PreviewNotificationAuthorizer(),
+                pendingStore: KeyValueStore()
+            )
+        )
+    }
 }
 
 #Preview("Notification Settings — XXL text") {

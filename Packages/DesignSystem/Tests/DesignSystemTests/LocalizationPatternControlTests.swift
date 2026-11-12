@@ -214,6 +214,70 @@ struct LocalizationPatternControlTests {
         #expect(quiet.isEmpty, "R2 flagged a ternary with no string branch: \(quiet.map(\.text))")
     }
 
+    /// CL-135: the local review reminder shipped its plural as a ternary
+    /// wrapped over three lines, and R2 — a line-at-a-time match — never saw it.
+    @Test("R2 counts a manual-plural ternary wrapped across lines")
+    func manualPluralRuleSeesAWrappedTernary() throws {
+        let found = try LocalizationScan.count(
+            rule: LocalizationScan.manualPluralRule,
+            inContents: #"""
+            content.body  = dueCount == 1
+                ? "1 card is due for review."
+                : "\(dueCount) cards are due for review."
+            """#
+        )
+        #expect(found.count == 1, "R2 must count the wrapped ternary exactly once: \(found.map(\.text))")
+        #expect(found.first?.line == 1, "a wrapped site is reported at the line its statement starts on")
+    }
+
+    /// R10 has a register as its control while a row remains; this is the
+    /// control that survives the register emptying out.
+    @Test("the content-literal rule counts content.body = \"…\"")
+    func notificationContentLiteralRuleIsSensitive() throws {
+        let rule = LocalizationScan.notificationContentLiteralRule
+        let plain = try LocalizationScan.count(
+            rule: rule,
+            inContents: #"""
+            let content = UNMutableNotificationContent()
+            content.title = "Hardcoded copy"
+            content.subtitle = "Hardcoded copy"
+            content.body = "Hardcoded \(count) copy"
+            """#
+        )
+        #expect(plain.count == 3, "R10 missed a literal title, subtitle or body: \(plain.map(\.text))")
+
+        let wrapped = try LocalizationScan.count(
+            rule: rule,
+            inContents: #"""
+            let content = UNMutableNotificationContent()
+            content.body = count == 1
+                ? "Hardcoded copy"
+                : "Hardcoded copies"
+            """#
+        )
+        #expect(wrapped.count == 1, "R10 missed a wrapped literal ternary: \(wrapped.map(\.text))")
+
+        let localized = try LocalizationScan.count(
+            rule: rule,
+            inContents: #"""
+            let content = UNMutableNotificationContent()
+            content.title = String(localized: "Hardcoded copy")
+            content.body = String(AttributedString(localized: "^[\(count) card](inflect: true) due").characters)
+            content.subtitle = summary
+            """#
+        )
+        #expect(localized.isEmpty, "R10 flagged localized or non-literal content: \(localized.map(\.text))")
+
+        let elsewhere = try LocalizationScan.count(
+            rule: rule,
+            inContents: #"""
+            struct Row { var title = "" }
+            row.title = "Not notification content"
+            """#
+        )
+        #expect(elsewhere.isEmpty, "R10 is scoped to files that build notification content")
+    }
+
     @Test("R5 sees a unit letter welded to a specifier, and not a hex format")
     func formatUnitRuleIsSensitive() throws {
         for source in [

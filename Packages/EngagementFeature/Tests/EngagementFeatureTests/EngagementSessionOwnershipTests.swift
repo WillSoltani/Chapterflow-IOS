@@ -1,3 +1,4 @@
+// swiftlint:disable file_length
 import Testing
 import Foundation
 @testable import EngagementFeature
@@ -5,6 +6,7 @@ import CoreKit
 import Models
 import Networking
 import Persistence
+import SwiftData
 
 // MARK: - Test doubles
 
@@ -346,7 +348,10 @@ struct EngagementSessionOwnershipTests {
             let snapshot = try #require(await recorder.published.last)
             #expect(snapshot.confirmedGoalProgressMinutes == expected)
             #expect(snapshot.unknownFields.contains(.goalProgressMinutes) == (expected == nil))
-            #expect(snapshot.unknownFields.contains(.continueReading))
+            // V4-04: the deployed client's `{"progress":[]}` is a measured
+            // "no book in progress", so the card is known empty, not unknown
+            // (ContinueReadingCardTests below pins every case).
+            #expect(!snapshot.unknownFields.contains(.continueReading) && snapshot.continueBookId == nil)
         }
     }
 
@@ -585,4 +590,165 @@ private func settle(
         if await condition() { return }
         try? await Task.sleep(for: .milliseconds(10))
     }
+}
+
+// MARK: - Continue-reading card (V4-04)
+
+/// V4-04 (OD-17, M18): the App Group publish carries the continue-reading card
+/// from what this account's store and the server vouch for, and the card the
+/// widget reader checks is the one committed.
+@Suite("Continue-reading card from the account store (V4-04)")
+@MainActor
+struct ContinueReadingCardTests {
+
+    @Test("the most recently opened book is published, described by the account's cached catalog")
+    func publishesTheLastOpenedBookFromTheAccountStore() async throws {
+        let published = try await publish(progress: Self.twoBooks, catalog: Self.catalog)
+        #expect(!published.unknownFields.contains(.continueReading))
+        #expect(published.continueBookId == "book-a")
+        #expect(published.continueBookTitle == "Deep Work")
+        #expect(published.continueBookCoverEmoji == "📘")
+        #expect(published.continueBookCoverColor == "#112233")
+        #expect(published.continueChapterNumber == 4)
+        // 3 of the catalog's 10 chapters: the row carries no total.
+        #expect(published.continueProgress == 0.3)
+    }
+
+    @Test("the committed card is the one the widget's reader draws")
+    func widgetReaderDrawsThePublishedCard() async throws {
+        let published = try await publish(progress: Self.twoBooks, catalog: Self.catalog)
+        let suite = "cf-continue-card-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // The repository's publishNow path, through the real writer.
+        await SharedStateWriter(suiteName: suite).publishImmediately(published)
+
+        // `readStagedCard` rule 1: the committed digest agrees with the fields
+        // read back, so the card is drawn (no cover was staged: nil fingerprint).
+        let read = SharedStateReader(suiteName: suite).load()
+        #expect(read.continueBookId == "book-a" && read.continueBookTitle == "Deep Work")
+        #expect(read.continueChapterNumber == 4 && read.continueProgress == 0.3)
+        let committed = defaults.string(forKey: SharedStateKeys.continueIdentityStamp)
+        #expect(committed != nil && committed == read.continueIdentityStamp)
+        let unknown = defaults.stringArray(forKey: SharedStateKeys.unknownFields) ?? []
+        #expect(!unknown.contains(SharedAppStateUnknownField.continueReading.rawValue))
+    }
+
+    @Test("a book no cached catalog row describes stays unknown")
+    func noRowCanVouchStaysUnknown() async throws {
+        // The catalog does not list the last-opened book.
+        let missing = try await publish(progress: Self.twoBooks, catalog: #"{"books":[{"bookId":"book-b","title":"Other"}]}"#)
+        #expect(missing.unknownFields.contains(.continueReading) && missing.continueBookId == nil)
+        // No catalog cached at all.
+        let none = try await publish(progress: Self.twoBooks, catalog: nil)
+        #expect(none.unknownFields.contains(.continueReading) && none.continueBookId == nil)
+        // A row without a title cannot be drawn as a card.
+        let untitled = try await publish(progress: Self.twoBooks, catalog: #"{"books":[{"bookId":"book-a"}]}"#)
+        #expect(untitled.unknownFields.contains(.continueReading) && untitled.continueBookId == nil)
+    }
+
+    @Test("an order nobody measured stays unknown")
+    func unmeasuredOrderStaysUnknown() async throws {
+        let untimed = #"""
+        {"books":[{"bookId":"book-a","currentChapterNumber":4,"completedChapters":[1,2,3],"lastOpenedAt":"2026-09-26T13:00:00.000Z"},
+                  {"bookId":"book-b","currentChapterNumber":2,"completedChapters":[1]}]}
+        """#
+        let published = try await publish(progress: untimed, catalog: Self.catalog)
+        #expect(published.unknownFields.contains(.continueReading) && published.continueBookId == nil)
+
+        let tied = #"""
+        {"books":[{"bookId":"book-a","currentChapterNumber":4,"lastOpenedAt":"2026-09-26T13:00:00Z"},
+                  {"bookId":"book-b","currentChapterNumber":2,"lastOpenedAt":"2026-09-26T13:00:00.000Z"}]}
+        """#
+        let tie = try await publish(progress: tied, catalog: Self.catalog)
+        #expect(tie.unknownFields.contains(.continueReading) && tie.continueBookId == nil)
+    }
+
+    @Test("no book in progress at all is a measured empty card, not unknown")
+    func noProgressIsKnownEmpty() async throws {
+        let published = try await publish(progress: #"{"books":[]}"#, catalog: Self.catalog)
+        #expect(!published.unknownFields.contains(.continueReading))
+        #expect(published.continueBookId == nil && !published.hasContinueReading)
+    }
+
+    // MARK: - Fixtures
+
+    /// `GET /book/me/progress`, deployed shape (`me/progress/route.ts:40-53`):
+    /// `book-a` opened after `book-b`, no `totalChapters` on the rows.
+    static let twoBooks = #"""
+    {"summary":{},"books":[
+     {"bookId":"book-b","currentChapterNumber":2,"completedChapters":[1],"lastOpenedAt":"2026-09-20T10:00:00Z"},
+     {"bookId":"book-a","currentChapterNumber":4,"completedChapters":[1,2,3],"lastOpenedAt":"2026-09-26T13:00:00.000Z"}]}
+    """#
+
+    /// The catalog `LiveLibraryRepository` caches under `library.catalog.v1`.
+    static let catalog = #"""
+    {"books":[
+     {"bookId":"book-a","title":"Deep Work","cover":{"emoji":"📘","color":"#112233"},"chapterCount":10},
+     {"bookId":"book-b","title":"Atomic Habits","chapterCount":8}]}
+    """#
+
+    // MARK: - Helpers
+
+    private func publish(progress: String, catalog: String?) async throws -> SharedAppStateSnapshot {
+        let schema = Schema([CachedKeyValue.self])
+        let container = try ModelStoreOpener.open(
+            for: schema,
+            configurations: ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        )
+        if let catalog {
+            let context = ModelContext(container)
+            context.insert(CachedKeyValue(key: "library.catalog.v1", value: catalog))
+            try context.save()
+        }
+        let store = DailyGoalStore(
+            defaults: UserDefaults(suiteName: "cf-continue-goal-\(UUID().uuidString)"),
+            keyPrefix: "account.continue."
+        )
+        let recorder = ContinueCardRecorder()
+        let client = ContinueCardClient { endpoint in
+            if endpoint.isReviewStats { return DeployedEngagementBody.reviewStats(dueCards: 2) }
+            switch endpoint.path {
+            case "/book/me/dashboard": return DeployedEngagementBody.dashboard()
+            case "/book/me/streak": return DeployedEngagementBody.streak
+            case "/book/me/progress": return Data(progress.utf8)
+            default: throw AppError.notFound
+            }
+        }
+        _ = try await EngagementRepository(
+            apiClient: client, modelContainer: container, dailyGoalStore: store,
+            sharedState: recorder, readingDayClock: .fixed("2026-09-26T14:00:00Z", zone: "UTC")
+        ).fetchDashboardSnapshot()
+        return try #require(await recorder.published.last)
+    }
+
+    @Test("the catalog key matches the one LiveLibraryRepository writes")
+    func catalogKeyMatchesTheLibraryWriter() throws {
+        let library = try String(
+            contentsOf: URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .deletingLastPathComponent()
+                .appendingPathComponent("LibraryFeature/Sources/LibraryFeature/Repository/LiveLibraryRepository.swift"),
+            encoding: .utf8
+        )
+        #expect(library.contains(#"static let catalogCacheKey = "library.catalog.v1""#))
+    }
+}
+
+private final class ContinueCardClient: APIClientProtocol, Sendable {
+    typealias Handler = @Sendable (Endpoint) async throws -> Data
+    private let handler: Handler
+    init(handler: @escaping Handler) { self.handler = handler }
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        try JSONCoding.decoder.decode(T.self, from: try await handler(endpoint))
+    }
+}
+
+private actor ContinueCardRecorder: SharedAppStatePublishing {
+    private(set) var published: [SharedAppStateSnapshot] = []
+    func publish(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async { published.append(snapshot) }
+    func publishNow(_ snapshot: SharedAppStateSnapshot, seal: (any SharedStateWriteSeal)?) async { published.append(snapshot) }
+    func updateGoalState(goalMinutes: Int, progressMinutes: Int?, seal: (any SharedStateWriteSeal)?) async {}
 }

@@ -182,16 +182,6 @@
         }
       }
     },
-    "%@ – %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%1$@ – %2$@"
-          }
-        }
-      }
-    },
     "%@ — %@" : {
       "localizations" : {
         "en" : {
@@ -1039,6 +1029,76 @@
         }
       }
     },
+    "AI feedback" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback"
+          }
+        }
+      }
+    },
+    "AI feedback incomplete" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback incomplete"
+          }
+        }
+      }
+    },
+    "AI feedback incomplete. %@ %@. %@. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback incomplete. %1$@ %2$@. %3$@. %4$@"
+          }
+        }
+      }
+    },
+    "AI feedback is arriving…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback is arriving…"
+          }
+        }
+      }
+    },
+    "AI feedback unavailable. %@. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback unavailable. %1$@. %2$@"
+          }
+        }
+      }
+    },
+    "AI feedback, still arriving: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback, still arriving: %@"
+          }
+        }
+      }
+    },
+    "AI feedback: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AI feedback: %@"
+          }
+        }
+      }
+    },
     "AI processing consent withdrawn. Ask the Book will ask again before your next question." : {
       "localizations" : {
         "en" : {
@@ -1236,16 +1296,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Achievements"
-          }
-        }
-      }
-    },
-    "Achievements & Social" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Achievements & Social"
           }
         }
       }
@@ -1452,6 +1502,16 @@
         }
       }
     },
+    "An account with this email already exists." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "An account with this email already exists."
+          }
+        }
+      }
+    },
     "An if-then plan for this chapter, with a check-in after 3 or 7 days." : {
       "localizations" : {
         "en" : {
@@ -1468,6 +1528,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "An invite is created only after you agree to the pairing terms."
+          }
+        }
+      }
+    },
+    "Announcement Pushes" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Announcement Pushes"
+          }
+        }
+      }
+    },
+    "Announcement pushes %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Announcement pushes %@"
+          }
+        }
+      }
+    },
+    "Announcements" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Announcements"
           }
         }
       }
@@ -1738,6 +1828,16 @@
         }
       }
     },
+    "Ask for AI feedback again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask for AI feedback again"
+          }
+        }
+      }
+    },
     "Ask the Book" : {
       "localizations" : {
         "en" : {
@@ -1942,32 +2042,12 @@
         }
       }
     },
-    "Badge and tier alerts %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Badge and tier alerts %@"
-          }
-        }
-      }
-    },
     "Badges" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Badges"
-          }
-        }
-      }
-    },
-    "Badges & Tier Unlocks" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Badges & Tier Unlocks"
           }
         }
       }
@@ -2437,6 +2517,26 @@
         }
       }
     },
+    "Celebration Emails" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Celebration Emails"
+          }
+        }
+      }
+    },
+    "Celebration emails %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Celebration emails %@"
+          }
+        }
+      }
+    },
     "Ch. %lld" : {
       "localizations" : {
         "en" : {
@@ -2483,16 +2583,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Change or disable notifications any time in Settings."
-          }
-        }
-      }
-    },
-    "Changes are saved on this device but need recovery before they can sync." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Changes are saved on this device but need recovery before they can sync."
           }
         }
       }
@@ -2640,6 +2730,16 @@
         }
       }
     },
+    "ChapterFlow can't read every unsent change in the damaged library. It keeps the ones it can read; any others will be lost." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow can't read every unsent change in the damaged library. It keeps the ones it can read; any others will be lost."
+          }
+        }
+      }
+    },
     "ChapterFlow can't read the captures already saved to this account on this device, so it won't write over them. These are still here, exactly as they were, and nothing was deleted." : {
       "localizations" : {
         "en" : {
@@ -2676,6 +2776,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow couldn't open the shared area the Share sheet saves into, so it doesn't know whether anything is waiting there. Nothing was changed or removed."
+          }
+        }
+      }
+    },
+    "ChapterFlow couldn't reach the server." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't reach the server."
           }
         }
       }
@@ -2731,16 +2841,6 @@
         }
       }
     },
-    "ChapterFlow is Locked" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ChapterFlow is Locked"
-          }
-        }
-      }
-    },
     "ChapterFlow is waiting for iOS to make your protected local data available. Startup will continue automatically." : {
       "localizations" : {
         "en" : {
@@ -2767,6 +2867,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "ChapterFlow support"
+          }
+        }
+      }
+    },
+    "ChapterFlow's server doesn't send pushes between %@ and %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow's server doesn't send pushes between %1$@ and %2$@."
+          }
+        }
+      }
+    },
+    "ChapterFlow's server rejected this change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow's server rejected this change."
           }
         }
       }
@@ -2851,12 +2971,32 @@
         }
       }
     },
+    "Check your sign-in details and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check your sign-in details and try again."
+          }
+        }
+      }
+    },
     "Checking offline copy…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Checking offline copy…"
+          }
+        }
+      }
+    },
+    "Checking the library" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking the library"
           }
         }
       }
@@ -2887,6 +3027,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Clear"
+          }
+        }
+      }
+    },
+    "Clears the saved sign-in on this device and opens sign-in" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Clears the saved sign-in on this device and opens sign-in"
           }
         }
       }
@@ -2981,12 +3131,32 @@
         }
       }
     },
+    "Closes this without confirming. Nothing is changed." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Closes this without confirming. Nothing is changed."
+          }
+        }
+      }
+    },
     "Code of Conduct" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Code of Conduct"
+          }
+        }
+      }
+    },
+    "Code resent to %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Code resent to %@."
           }
         }
       }
@@ -3008,16 +3178,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Commitment"
-          }
-        }
-      }
-    },
-    "Commitment Follow-ups" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Commitment Follow-ups"
           }
         }
       }
@@ -3132,6 +3292,26 @@
         }
       }
     },
+    "Confirm it's you" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirm it's you"
+          }
+        }
+      }
+    },
+    "Confirm it's you with %@ to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirm it's you with %@ to continue."
+          }
+        }
+      }
+    },
     "Confirmation phrase" : {
       "localizations" : {
         "en" : {
@@ -3148,6 +3328,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Confirming your purchase"
+          }
+        }
+      }
+    },
+    "Confirming…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Confirming…"
           }
         }
       }
@@ -3279,6 +3469,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Continue to the next chapter"
+          }
+        }
+      }
+    },
+    "Continue with %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue with %@"
+          }
+        }
+      }
+    },
+    "Continue with Apple" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue with Apple"
+          }
+        }
+      }
+    },
+    "Continue with Google" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue with Google"
           }
         }
       }
@@ -3504,6 +3724,26 @@
         }
       }
     },
+    "Couldn't load more notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load more notifications."
+          }
+        }
+      }
+    },
+    "Couldn't load more. You're offline." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load more. You're offline."
+          }
+        }
+      }
+    },
     "Couldn't load notifications" : {
       "localizations" : {
         "en" : {
@@ -3540,6 +3780,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Couldn't load your highlights"
+          }
+        }
+      }
+    },
+    "Couldn't load your notification settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't load your notification settings"
           }
         }
       }
@@ -3595,6 +3845,16 @@
         }
       }
     },
+    "Couldn't refresh. Showing notifications saved earlier." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't refresh. Showing notifications saved earlier."
+          }
+        }
+      }
+    },
     "Couldn't remove it" : {
       "localizations" : {
         "en" : {
@@ -3631,6 +3891,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Cover art"
+          }
+        }
+      }
+    },
+    "Covers announcement pushes only, such as news about ChapterFlow. Off unless you turn it on." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Covers announcement pushes only, such as news about ChapterFlow. Off unless you turn it on."
+          }
+        }
+      }
+    },
+    "Covers badge and commitment check-in emails. It doesn't change push notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Covers badge and commitment check-in emails. It doesn't change push notifications."
           }
         }
       }
@@ -4217,12 +4497,33 @@
         }
       }
     },
+    "Discard Change" : {
+      "comment" : "Button on Notification Settings that drops a preference change the server rejected and reloads the saved settings. 'Change' is a noun.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard Change"
+          }
+        }
+      }
+    },
     "Discard Note" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Discard Note"
+          }
+        }
+      }
+    },
+    "Discard the rejected change and reload your saved settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discard the rejected change and reload your saved settings"
           }
         }
       }
@@ -4277,16 +4578,6 @@
         }
       }
     },
-    "Dismiss notification prompt" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Dismiss notification prompt"
-          }
-        }
-      }
-    },
     "Dismiss subscription management" : {
       "localizations" : {
         "en" : {
@@ -4303,6 +4594,36 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dismiss the confirmation"
+          }
+        }
+      }
+    },
+    "Dismiss the email verification reminder" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss the email verification reminder"
+          }
+        }
+      }
+    },
+    "Dismiss the reload notice" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss the reload notice"
+          }
+        }
+      }
+    },
+    "Dismiss the unsynced changes notice" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dismiss the unsynced changes notice"
           }
         }
       }
@@ -4679,32 +5000,22 @@
         }
       }
     },
-    "Email Digests" : {
+    "Email Notifications" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Email Digests"
+            "value" : "Email Notifications"
           }
         }
       }
     },
-    "Email digests %@" : {
+    "Email notifications %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Email digests %@"
-          }
-        }
-      }
-    },
-    "Enable Notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable Notifications"
+            "value" : "Email notifications %@"
           }
         }
       }
@@ -4725,26 +5036,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enable in iOS Settings"
-          }
-        }
-      }
-    },
-    "Enable notifications in Settings to receive reading reminders and streak alerts." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable notifications in Settings to receive reading reminders and streak alerts."
-          }
-        }
-      }
-    },
-    "Enable push notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Enable push notifications"
           }
         }
       }
@@ -4789,16 +5080,6 @@
         }
       }
     },
-    "Ends this session and opens the secure sign-in flow" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ends this session and opens the secure sign-in flow"
-          }
-        }
-      }
-    },
     "Enter Invite Code" : {
       "localizations" : {
         "en" : {
@@ -4839,12 +5120,32 @@
         }
       }
     },
+    "Enter the 6-digit code we emailed to\n**%@**" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the 6-digit code we emailed to\n**%@**"
+          }
+        }
+      }
+    },
     "Enter the invite code your reading partner shared with you." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Enter the invite code your reading partner shared with you."
+          }
+        }
+      }
+    },
+    "Enter the password for %@ to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter the password for %@ to continue."
           }
         }
       }
@@ -4967,6 +5268,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Every chapter ends in a quiz, and what you get wrong comes back for review."
+          }
+        }
+      }
+    },
+    "Everything else this library stores on this device is deleted. What's saved to your account downloads again when the library reopens; anything else kept only on this device is lost. Downloaded books need to be downloaded again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Everything else this library stores on this device is deleted. What's saved to your account downloads again when the library reopens; anything else kept only on this device is lost. Downloaded books need to be downloaded again."
           }
         }
       }
@@ -5312,6 +5623,26 @@
         }
       }
     },
+    "Get AI feedback" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get AI feedback"
+          }
+        }
+      }
+    },
+    "Get AI feedback on this reflection" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Get AI feedback on this reflection"
+          }
+        }
+      }
+    },
     "Get Started" : {
       "localizations" : {
         "en" : {
@@ -5328,16 +5659,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Get Started — begin onboarding"
-          }
-        }
-      }
-    },
-    "Get reminders for your reading streak, upcoming reviews, and chapters you've committed to finishing." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Get reminders for your reading streak, upcoming reviews, and chapters you've committed to finishing."
           }
         }
       }
@@ -5679,6 +6000,16 @@
         }
       }
     },
+    "If %@ — how did it go?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If %@ — how did it go?"
+          }
+        }
+      }
+    },
     "If %@, then %@" : {
       "localizations" : {
         "en" : {
@@ -5689,12 +6020,32 @@
         }
       }
     },
+    "If it can't be confirmed, you'll be signed out and can sign in again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If it can't be confirmed, you'll be signed out and can sign in again."
+          }
+        }
+      }
+    },
     "If this happens…" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "If this happens…"
+          }
+        }
+      }
+    },
+    "If trying again doesn't help, you can reset the library on this device. You'll see what it keeps before anything is deleted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "If trying again doesn't help, you can reset the library on this device. You'll see what it keeps before anything is deleted."
           }
         }
       }
@@ -6286,6 +6637,27 @@
         }
       }
     },
+    "Load More" : {
+      "comment" : "Button at the end of the notification inbox that loads the next, older page of notifications.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load More"
+          }
+        }
+      }
+    },
+    "Load more notifications" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load more notifications"
+          }
+        }
+      }
+    },
     "Loading" : {
       "localizations" : {
         "en" : {
@@ -6322,6 +6694,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Loading dashboard…"
+          }
+        }
+      }
+    },
+    "Loading more notifications" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Loading more notifications"
           }
         }
       }
@@ -6383,16 +6765,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Loading your reflections…"
-          }
-        }
-      }
-    },
-    "Local Notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Local Notifications"
           }
         }
       }
@@ -6892,16 +7264,6 @@
         }
       }
     },
-    "No notifications will be scheduled to fire between %@ and %@. Reminders that fall in this window are moved to just after it ends." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "No notifications will be scheduled to fire between %1$@ and %2$@. Reminders that fall in this window are moved to just after it ends."
-          }
-        }
-      }
-    },
     "No notifications yet" : {
       "localizations" : {
         "en" : {
@@ -7210,6 +7572,16 @@
         }
       }
     },
+    "Not yet synced: ^[%lld change](inflect: true) from your last session, kept on this device for that account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not yet synced: ^[%lld change](inflect: true) from your last session, kept on this device for that account."
+          }
+        }
+      }
+    },
     "Note" : {
       "comment" : "Noun — a saved notebook note, not the verb 'to note'.",
       "localizations" : {
@@ -7281,12 +7653,12 @@
         }
       }
     },
-    "Nothing is removed from this device until the server confirms the deletion." : {
+    "Nothing is removed from this device until the server confirms the deletion. If you last signed in more than 10 minutes ago, you'll be asked to confirm it's you first." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nothing is removed from this device until the server confirms the deletion."
+            "value" : "Nothing is removed from this device until the server confirms the deletion. If you last signed in more than 10 minutes ago, you'll be asked to confirm it's you first."
           }
         }
       }
@@ -7347,16 +7719,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Notifications are delivered quietly until you allow them from a banner."
-          }
-        }
-      }
-    },
-    "Notifications are turned off" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Notifications are turned off"
           }
         }
       }
@@ -7443,12 +7805,42 @@
         }
       }
     },
+    "On this device only" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On this device only"
+          }
+        }
+      }
+    },
+    "Only part of the feedback arrived." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Only part of the feedback arrived."
+          }
+        }
+      }
+    },
     "Open Book" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open Book"
+          }
+        }
+      }
+    },
+    "Open ChapterFlow and read a chapter." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open ChapterFlow and read a chapter."
           }
         }
       }
@@ -7503,26 +7895,6 @@
         }
       }
     },
-    "Open Settings" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Settings"
-          }
-        }
-      }
-    },
-    "Open Settings to enable push notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open Settings to enable push notifications"
-          }
-        }
-      }
-    },
     "Open Source Chapter" : {
       "localizations" : {
         "en" : {
@@ -7549,16 +7921,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Open a chapter to start your reading habit for today."
-          }
-        }
-      }
-    },
-    "Open iOS Settings to enable notifications" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Open iOS Settings to enable notifications"
           }
         }
       }
@@ -8191,6 +8553,16 @@
         }
       }
     },
+    "Please verify your email before signing in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Please verify your email before signing in."
+          }
+        }
+      }
+    },
     "Popular" : {
       "localizations" : {
         "en" : {
@@ -8434,6 +8806,16 @@
         }
       }
     },
+    "Push covers every push ChapterFlow's server sends to your devices. Email covers every reminder, streak, digest and celebration email." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Push covers every push ChapterFlow's server sends to your devices. Email covers every reminder, streak, digest and celebration email."
+          }
+        }
+      }
+    },
     "Push notifications %@" : {
       "localizations" : {
         "en" : {
@@ -8536,16 +8918,6 @@
         }
       }
     },
-    "Quiet hours active" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quiet hours active"
-          }
-        }
-      }
-    },
     "Quiet hours end time" : {
       "localizations" : {
         "en" : {
@@ -8612,6 +8984,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Read something today to keep your %lld-day streak."
+          }
+        }
+      }
+    },
+    "Read something today to keep your streak alive." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read something today to keep your streak alive."
           }
         }
       }
@@ -8753,16 +9135,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reading Preferences"
-          }
-        }
-      }
-    },
-    "Reading Reminders" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reading Reminders"
           }
         }
       }
@@ -9161,6 +9533,26 @@
         }
       }
     },
+    "Reminders need notification permission. None are scheduled on this device until you allow notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reminders need notification permission. None are scheduled on this device until you allow notifications."
+          }
+        }
+      }
+    },
+    "Reminders this device schedules between %@ and %@ are moved to %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reminders this device schedules between %1$@ and %2$@ are moved to %3$@."
+          }
+        }
+      }
+    },
     "Remove %@ from recent searches" : {
       "localizations" : {
         "en" : {
@@ -9311,6 +9703,36 @@
         }
       }
     },
+    "Reset" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset"
+          }
+        }
+      }
+    },
+    "Reset Library on This Device?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Library on This Device?"
+          }
+        }
+      }
+    },
+    "Reset Library…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reset Library…"
+          }
+        }
+      }
+    },
     "Reset Password" : {
       "localizations" : {
         "en" : {
@@ -9337,6 +9759,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reset to Global Defaults"
+          }
+        }
+      }
+    },
+    "Resetting the library" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resetting the library"
           }
         }
       }
@@ -9451,12 +9883,32 @@
         }
       }
     },
+    "Retry loading notification settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry loading notification settings"
+          }
+        }
+      }
+    },
     "Retry loading notifications" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Retry loading notifications"
+          }
+        }
+      }
+    },
+    "Retry syncing notification settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Retry syncing notification settings"
           }
         }
       }
@@ -9521,6 +9973,16 @@
         }
       }
     },
+    "Review Reminders" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review Reminders"
+          }
+        }
+      }
+    },
     "Review not saved" : {
       "localizations" : {
         "en" : {
@@ -9547,6 +10009,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Review progress: %1$lld of %2$lld cards reviewed"
+          }
+        }
+      }
+    },
+    "Review reminders on this device %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review reminders on this device %@"
+          }
+        }
+      }
+    },
+    "Review time" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review time"
           }
         }
       }
@@ -9598,6 +10080,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reviews due: not available"
+          }
+        }
+      }
+    },
+    "Reviews waiting" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviews waiting"
           }
         }
       }
@@ -9673,16 +10165,6 @@
         }
       }
     },
-    "Save error: %@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Save error: %@"
-          }
-        }
-      }
-    },
     "Save for later" : {
       "localizations" : {
         "en" : {
@@ -9750,6 +10232,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Saved on this device · waiting to sync"
+          }
+        }
+      }
+    },
+    "Saved on this device, not yet synced." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved on this device, not yet synced."
           }
         }
       }
@@ -10057,12 +10549,32 @@
         }
       }
     },
+    "Send the rejected notification change again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send the rejected notification change again"
+          }
+        }
+      }
+    },
     "Send this again for %@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Send this again for %@"
+          }
+        }
+      }
+    },
+    "Sends this reflection to ChapterFlow's AI processor." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sends this reflection to ChapterFlow's AI processor."
           }
         }
       }
@@ -10278,16 +10790,6 @@
         }
       }
     },
-    "Showing cached notifications — you're offline." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Showing cached notifications — you're offline."
-          }
-        }
-      }
-    },
     "Showing cached results." : {
       "localizations" : {
         "en" : {
@@ -10328,6 +10830,16 @@
         }
       }
     },
+    "Shows what a reset keeps and deletes before anything is deleted" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows what a reset keeps and deletes before anything is deleted"
+          }
+        }
+      }
+    },
     "Sign In Again" : {
       "localizations" : {
         "en" : {
@@ -10354,6 +10866,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sign Up"
+          }
+        }
+      }
+    },
+    "Sign in again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in again"
           }
         }
       }
@@ -10394,6 +10916,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Sign up or sign in to start reading"
+          }
+        }
+      }
+    },
+    "Sign-in is temporarily unavailable." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign-in is temporarily unavailable."
+          }
+        }
+      }
+    },
+    "Signs out of this account on this device" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Signs out of this account on this device"
           }
         }
       }
@@ -10499,6 +11041,17 @@
         }
       }
     },
+    "Snooze" : {
+      "comment" : "Notification action button (lock screen / banner). Re-delivers this reminder once, later; it states no time because the time depends on the hour and the user's quiet hours.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Snooze"
+          }
+        }
+      }
+    },
     "Social features are hidden while your Focus is on." : {
       "localizations" : {
         "en" : {
@@ -10509,12 +11062,32 @@
         }
       }
     },
+    "Some Ask conversations, saved quiz answers or imported captures can't be read and may be lost." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some Ask conversations, saved quiz answers or imported captures can't be read and may be lost."
+          }
+        }
+      }
+    },
     "Some of your profile couldn't be loaded. Pull down to try again." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Some of your profile couldn't be loaded. Pull down to try again."
+          }
+        }
+      }
+    },
+    "Some older queued changes may be lost." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some older queued changes may be lost."
           }
         }
       }
@@ -10719,16 +11292,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Stay in current chapter"
-          }
-        }
-      }
-    },
-    "Stay on track with ChapterFlow" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Stay on track with ChapterFlow"
           }
         }
       }
@@ -11434,6 +11997,16 @@
         }
       }
     },
+    "That password doesn't meet the rules. Try a longer one with a mix of letters, numbers and symbols." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That password doesn't meet the rules. Try a longer one with a mix of letters, numbers and symbols."
+          }
+        }
+      }
+    },
     "The App Store completed your purchase, but ChapterFlow hasn't confirmed Pro for your account yet." : {
       "localizations" : {
         "en" : {
@@ -11495,6 +12068,16 @@
         }
       }
     },
+    "The email or password is incorrect." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The email or password is incorrect."
+          }
+        }
+      }
+    },
     "The highlight couldn't be saved on this device. Try again." : {
       "localizations" : {
         "en" : {
@@ -11521,6 +12104,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The journeys list could not be loaded. Go back and try again."
+          }
+        }
+      }
+    },
+    "The library couldn't be reset. Nothing more was deleted. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The library couldn't be reset. Nothing more was deleted. Try again."
+          }
+        }
+      }
+    },
+    "The list changed, so it was reloaded from the newest notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The list changed, so it was reloaded from the newest notifications."
           }
         }
       }
@@ -11566,6 +12169,16 @@
         }
       }
     },
+    "The server didn't confirm this change." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server didn't confirm this change."
+          }
+        }
+      }
+    },
     "The server had a problem with a change." : {
       "localizations" : {
         "en" : {
@@ -11582,6 +12195,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The server has already recorded a passing attempt for this chapter."
+          }
+        }
+      }
+    },
+    "The server is still working on a change. It is still on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The server is still working on a change. It is still on this device."
           }
         }
       }
@@ -11646,6 +12269,26 @@
         }
       }
     },
+    "The verification code has expired. Please request a new one." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The verification code has expired. Please request a new one."
+          }
+        }
+      }
+    },
+    "The verification code is incorrect. Please try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The verification code is incorrect. Please try again."
+          }
+        }
+      }
+    },
     "Theme" : {
       "localizations" : {
         "en" : {
@@ -11672,6 +12315,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Then I will…"
+          }
+        }
+      }
+    },
+    "There are no unsent changes to keep." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "There are no unsent changes to keep."
           }
         }
       }
@@ -11807,6 +12460,26 @@
         }
       }
     },
+    "This account can't be confirmed here. Sign out, then sign in again to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This account can't be confirmed here. Sign out, then sign in again to continue."
+          }
+        }
+      }
+    },
+    "This account was deleted, so you've been signed out. Its data on this device hasn't been removed yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This account was deleted, so you've been signed out. Its data on this device hasn't been removed yet."
+          }
+        }
+      }
+    },
     "This achievement is a secret." : {
       "localizations" : {
         "en" : {
@@ -11838,12 +12511,32 @@
         }
       }
     },
+    "This change couldn't be saved on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This change couldn't be saved on this device."
+          }
+        }
+      }
+    },
     "This change took too long to send. It is still on this device." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "This change took too long to send. It is still on this device."
+          }
+        }
+      }
+    },
+    "This change wasn't saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This change wasn't saved."
           }
         }
       }
@@ -11855,6 +12548,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This chapter has no examples to reflect on."
+          }
+        }
+      }
+    },
+    "This code can't be used. Your email may already be verified. Try logging in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This code can't be used. Your email may already be verified. Try logging in."
+          }
+        }
+      }
+    },
+    "This device couldn't read your saved sign-in. Sign in again to keep going. Your books and anything waiting to sync stay on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This device couldn't read your saved sign-in. Sign in again to keep going. Your books and anything waiting to sync stay on this device."
           }
         }
       }
@@ -11945,6 +12658,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This journey isn't offered any more."
+          }
+        }
+      }
+    },
+    "This needs a recent sign-in. Confirm who you are to finish what you started." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This needs a recent sign-in. Confirm who you are to finish what you started."
           }
         }
       }
@@ -12056,6 +12779,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Time remaining: %@"
+          }
+        }
+      }
+    },
+    "Time to read" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time to read"
           }
         }
       }
@@ -12285,6 +13018,26 @@
         }
       }
     },
+    "Try refreshing notifications again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try refreshing notifications again"
+          }
+        }
+      }
+    },
+    "Try sending ^[%lld item](inflect: true) again" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try sending ^[%lld item](inflect: true) again"
+          }
+        }
+      }
+    },
     "Try setting up notifications for this device again" : {
       "localizations" : {
         "en" : {
@@ -12382,26 +13135,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Unlimited"
-          }
-        }
-      }
-    },
-    "Unlock" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unlock"
-          }
-        }
-      }
-    },
-    "Unlock app with Face ID or Touch ID" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Unlock app with Face ID or Touch ID"
           }
         }
       }
@@ -12576,6 +13309,16 @@
         }
       }
     },
+    "Verify your email" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verify your email"
+          }
+        }
+      }
+    },
     "Version" : {
       "localizations" : {
         "en" : {
@@ -12602,6 +13345,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "View"
+          }
+        }
+      }
+    },
+    "View Progress" : {
+      "comment" : "Notification action button on a tier, streak or Insight Points notification. Opens the Progress screen.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Progress"
+          }
+        }
+      }
+    },
+    "View Submission" : {
+      "comment" : "Notification action button on a scenario-review notification. Opens the user's submitted scenario.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Submission"
           }
         }
       }
@@ -12750,6 +13515,26 @@
         }
       }
     },
+    "We couldn't complete sign-in. Please try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't complete sign-in. Please try again."
+          }
+        }
+      }
+    },
+    "We couldn't confirm it's you, so nothing changed. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't confirm it's you, so nothing changed. Try again."
+          }
+        }
+      }
+    },
     "We couldn't confirm the purchase. Check your balance once you're back online before trying again." : {
       "localizations" : {
         "en" : {
@@ -12791,6 +13576,16 @@
         }
       }
     },
+    "We couldn't find an account with this email." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't find an account with this email."
+          }
+        }
+      }
+    },
     "We couldn't load more cards. Try again in a moment." : {
       "localizations" : {
         "en" : {
@@ -12822,22 +13617,42 @@
         }
       }
     },
+    "We couldn't open the sign-in page. Please try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't open the sign-in page. Please try again."
+          }
+        }
+      }
+    },
+    "We couldn't reach ChapterFlow, so nothing changed. Check your connection and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't reach ChapterFlow, so nothing changed. Check your connection and try again."
+          }
+        }
+      }
+    },
+    "We couldn't send the code. Check the email address and try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't send the code. Check the email address and try again."
+          }
+        }
+      }
+    },
     "We found a previous purchase, but ChapterFlow couldn't confirm it yet." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "We found a previous purchase, but ChapterFlow couldn't confirm it yet."
-          }
-        }
-      }
-    },
-    "We sent a 6-digit code to\n**%@**" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "We sent a 6-digit code to\n**%@**"
           }
         }
       }
@@ -13261,6 +14076,16 @@
         }
       }
     },
+    "You have ^[%lld card](inflect: true) due for review." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You have ^[%lld card](inflect: true) due for review."
+          }
+        }
+      }
+    },
     "You haven't blocked anyone" : {
       "localizations" : {
         "en" : {
@@ -13362,12 +14187,12 @@
         }
       }
     },
-    "You're offline. Showing cached notifications." : {
+    "You're offline. Showing notifications saved earlier." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You're offline. Showing cached notifications."
+            "value" : "You're offline. Showing notifications saved earlier."
           }
         }
       }
@@ -13502,6 +14327,26 @@
         }
       }
     },
+    "Your account data is still protected. Try again, sign out, or reset this library on this device. You'll see what a reset keeps before anything is deleted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your account data is still protected. Try again, sign out, or reset this library on this device. You'll see what a reset keeps before anything is deleted."
+          }
+        }
+      }
+    },
+    "Your account has not been deleted yet. Once you confirm, the deletion continues." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your account has not been deleted yet. Once you confirm, the deletion continues."
+          }
+        }
+      }
+    },
     "Your account is paused and you are signed out. Sign in again to reactivate it. Nothing is deleted. A subscription bought on the web stops renewing at the end of the current period; an App Store subscription is managed in the App Store." : {
       "localizations" : {
         "en" : {
@@ -13548,6 +14393,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your data export couldn't be prepared. Try again later."
+          }
+        }
+      }
+    },
+    "Your email is verified. Log in to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your email is verified. Log in to continue."
           }
         }
       }
@@ -13610,6 +14465,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your other due cards will be ready once your grades sync. Try again in a moment."
+          }
+        }
+      }
+    },
+    "Your password" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your password"
+          }
+        }
+      }
+    },
+    "Your password must be reset before signing in." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your password must be reset before signing in."
           }
         }
       }
@@ -13791,6 +14666,26 @@
         }
       }
     },
+    "Your saved sign-in on this device can't be used. Sign in again to keep going." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your saved sign-in on this device can't be used. Sign in again to keep going."
+          }
+        }
+      }
+    },
+    "Your saved sign-in on this device is damaged and can't be used. Sign in again to keep going. Your books and anything waiting to sync stay on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your saved sign-in on this device is damaged and can't be used. Sign in again to keep going. Your books and anything waiting to sync stay on this device."
+          }
+        }
+      }
+    },
     "Your selection: %@" : {
       "comment" : "Ask the Book banner quoting the passage the reader selected. %@ is the selected text.",
       "localizations" : {
@@ -13802,12 +14697,32 @@
         }
       }
     },
-    "Your session needs fresh verification. Sign in again to continue securely." : {
+    "Your session expired. Sign in again to continue." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your session needs fresh verification. Sign in again to continue securely."
+            "value" : "Your session expired. Sign in again to continue."
+          }
+        }
+      }
+    },
+    "Your sign-in isn't confirmed yet." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your sign-in isn't confirmed yet."
+          }
+        }
+      }
+    },
+    "Your streak is at risk" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your streak is at risk"
           }
         }
       }
@@ -13886,6 +14801,16 @@
         }
       }
     },
+    "^[%lld Ask conversation](inflect: true) will be kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld Ask conversation](inflect: true) will be kept."
+          }
+        }
+      }
+    },
     "^[%lld book](inflect: true) couldn't be deleted. Try again." : {
       "localizations" : {
         "en" : {
@@ -13922,6 +14847,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%lld capture](inflect: true) waiting"
+          }
+        }
+      }
+    },
+    "^[%lld card](inflect: true) due for review." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld card](inflect: true) due for review."
           }
         }
       }
@@ -13976,6 +14911,16 @@
         }
       }
     },
+    "^[%lld held change](inflect: true) will be kept, still held in Settings." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld held change](inflect: true) will be kept, still held in Settings."
+          }
+        }
+      }
+    },
     "^[%lld highlight](inflect: true) in %@ · %@" : {
       "localizations" : {
         "en" : {
@@ -13996,12 +14941,32 @@
         }
       }
     },
-    "^[%lld item](inflect: true) failed to sync" : {
+    "^[%lld imported capture](inflect: true) will be kept." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "^[%lld item](inflect: true) failed to sync"
+            "value" : "^[%lld imported capture](inflect: true) will be kept."
+          }
+        }
+      }
+    },
+    "^[%lld item](inflect: true) can't be sent and will stay on this device." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld item](inflect: true) can't be sent and will stay on this device."
+          }
+        }
+      }
+    },
+    "^[%lld item](inflect: true) could not be sent" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld item](inflect: true) could not be sent"
           }
         }
       }
@@ -14012,6 +14977,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%1$lld minute](inflect: true) to your %2$lld-minute goal."
+          }
+        }
+      }
+    },
+    "^[%lld older queued change](inflect: true) can't be kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld older queued change](inflect: true) can't be kept."
           }
         }
       }
@@ -14042,6 +15017,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "^[%lld streak shield](inflect: true) held"
+          }
+        }
+      }
+    },
+    "^[%lld unsent change](inflect: true) will be kept and sent when the library reopens." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld unsent change](inflect: true) will be kept and sent when the library reopens."
+          }
+        }
+      }
+    },
+    "^[%lld unsubmitted quiz](inflect: true) will be kept, with saved answers." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld unsubmitted quiz](inflect: true) will be kept, with saved answers."
           }
         }
       }

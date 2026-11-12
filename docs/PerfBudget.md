@@ -58,7 +58,7 @@ absolute numbers each was derived from are recorded here.
 | P-5 | Reader open — main-actor pre-render work | ≤ 1× the chapter's JSON decode | 0.046× |
 | P-6 | Chapter turn / depth switch | ≤ 3× the open path's resolve+build | 1.011× |
 | P-7 | Decoded cover cache — release under memory pressure and on backgrounding | a memory warning **and** a move to the background each empty the decoded store; the pixel buffers are actually freed, not merely uncounted, on both purge and eviction; the next request still returns a correctly sized image with **no** new network request | empties to 0 bytes on both signals; buffers observed released; 1 request total per URL |
-| P-8 | Chapter-open annotation fetch (`LiveAnnotationRepository.loadAnnotations`, main actor) | cost with 10,000 `LocalAnnotation` rows of other books ≤ 4.0× the same fetch with none, measured in the same process | **1.63–1.86×** at the W3-NOTEBOOK head (0.674–0.716 ms vs 1.098–1.196 ms); 1.55–1.90× at the wave-3 base |
+| P-8 | Chapter-open annotation fetch (`LiveAnnotationRepository.loadAnnotations`, main actor) | cost with 10,000 `LocalAnnotation` rows of other books ≤ 1.25× the same fetch with none, measured in the same process | **0.94–1.00×** with the schema-V9 (`bookId`, `chapterId`) index (W5-SYNC-RESILIENCE); 1.63–1.86× without it at the W3-NOTEBOOK head |
 
 ### Measurement environment
 
@@ -316,9 +316,10 @@ built once.
 
 ### P-8 — Chapter-open annotation fetch scans every annotation on the device (CL-139)
 
-`loadAnnotations` and `toggleBookmark` filter `LocalAnnotation` on `bookId` + `chapterId`, columns with no
-index (`LocalAnnotation` declares only `@Attribute(.unique) annotationId`), so SQLite scans every annotation
-row to find one chapter's handful. Suite: `Packages/ReaderFeature` `AnnotationLoadBudgetTests` (20 chapter rows;
+`loadAnnotations` and `toggleBookmark` filter `LocalAnnotation` on `bookId` + `chapterId`. Until schema V9
+those columns had no index (`LocalAnnotation` declared only `@Attribute(.unique) annotationId`), so SQLite
+scanned every annotation row to find one chapter's handful. V9 (W5-SYNC-RESILIENCE, V3-08) adds the
+`#Index` on (`bookId`, `chapterId`); `SchemaFreezeTests` reads the index back from a migrated store. Suite: `Packages/ReaderFeature` `AnnotationLoadBudgetTests` (20 chapter rows;
 median of 15 fetches after 3 warm-ups; in-memory store; Apple Silicon Mac, `swift test`).
 `scripts/perf-budget.sh` runs it (`Packages/ReaderFeature:AnnotationLoadBudgetTests`).
 
@@ -326,12 +327,12 @@ median of 15 fetches after 3 warm-ups; in-memory store; Apple Silicon Mac, `swif
 |---|---|---|---|
 | wave-3 base `89faf85` (3 runs) | 0.62–0.70 ms | 1.09–1.21 ms | 1.55–1.90× |
 | W3-NOTEBOOK head `e674cf8` | 0.674–0.716 ms | 1.098–1.196 ms | 1.63–1.86× |
+| W5-SYNC-RESILIENCE, V9 index (3 runs) | 0.674–0.711 ms | 0.647–0.671 ms | 0.94–1.00× |
 
-No fetch code changed: this is a measurement and a regression guard. The 4.0× ceiling is about 2× the measured
-ratio. A fetch that materialises every row measured far above it and failed. It does not cover a saturated
-machine: one run inside a full `swift test --parallel` at load average ~36 measured 6.52× and passed on rerun;
-rerun such a failure, never raise the ceiling. Target for W5-SYNC-RESILIENCE: ≤ 1.25× with an index on
-(`bookId`, `chapterId`), a SwiftData schema change, after which the ceiling is lowered.
+No fetch code changed; the index made the fetch independent of other books' rows. The ceiling is lowered from
+4.0× to the W5 target, 1.25×: a fetch that scans again measured 1.55× or more and fails. It does not cover a
+saturated machine: one run inside a full `swift test --parallel` at load average ~36 measured 6.52× (before the
+index) and passed on rerun; rerun such a failure, never raise the ceiling.
 
 ### Not evaluated
 

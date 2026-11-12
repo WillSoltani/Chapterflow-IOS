@@ -6,8 +6,9 @@ import DesignSystem
 /// States what the app knows about the reflection in words (never by colour
 /// alone): saved, sent but not yet confirmed, not saved yet, or not saved with
 /// the reason. Cached AI feedback is shown only when the history item carries
-/// it (invariant 4). There is no control to ask for feedback: that sends the
-/// text to an AI processor, which needs the OD-09 consent first (Q2).
+/// it (invariant 4). The control to ask for feedback is not part of the row:
+/// ``ReflectionsView`` draws it beside a saved row, and only with the OD-09
+/// consent, because it sends the text to an AI processor (V2-14).
 struct ReflectionRowView: View {
 
     let row: ReflectionRow

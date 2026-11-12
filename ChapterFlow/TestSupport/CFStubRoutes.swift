@@ -124,6 +124,9 @@ nonisolated enum CFStubRoutes {
         if body == nil, environment[CFStubJourneyFixtures.socialSurfacesKey] == "1" {
             body = socialSurfacesBody(for: path, method: method)
         }
+        if body == nil, environment[CFStubJourneyFixtures.socialSurfacesKey] == "1", let stream = CFStubJourneyFixtures.reflectionFeedbackStream(for: path, method: method) {
+            return Response(statusCode: 200, body: Data(stream.utf8), contentType: "text/event-stream", cachePolicy: .notAllowed)
+        }
         guard let body else { return nil }
         return Response(statusCode: 200, body: Data(body.utf8), contentType: "application/json", cachePolicy: .notAllowed)
     }
@@ -157,8 +160,13 @@ nonisolated enum CFStubRoutes {
     /// table cannot see.
     ///
     /// `GET /book/me/reviews?mode=stats` is the due-review TOTAL; without this
-    /// it would receive the due deck, which has no `stats` key at all.
+    /// it would receive the due deck, which has no `stats` key at all. The inbox
+    /// pages on `?cursor=`, and a scripted settings write answers per attempt
+    /// (`CFStubNotificationFixtures.scripted(path:method:query:)`).
     private nonisolated static func queryRoute(for path: String, method: String, query: String?) -> Response? {
+        if let (status, body) = CFStubNotificationFixtures.scripted(path: path, method: method, query: query) {
+            return Response(statusCode: status, body: Data(body.utf8), contentType: "application/json", cachePolicy: .notAllowed)
+        }
         guard method == "GET", path == "/book/me/reviews",
               let query,
               let items = URLComponents(string: "?" + query)?.queryItems,
@@ -232,7 +240,7 @@ nonisolated enum CFStubRoutes {
         // Longest-prefix wins, so the grade POST for a specific card beats the
         // deck route above without depending on table order.
         (Route(path: "/book/me/reviews/", method: "POST"), { CFStubJourneyFixtures.reviewGradeAccepted }),
-        (Route(path: "/book/me/notifications", method: nil), { emptyNotifications }),
+        (Route(path: "/book/me/notifications", method: nil), { CFStubNotificationFixtures.inbox(query: nil) }),
 
         // ── Engagement surfaces (W2-SURFACES) ─────────────────────────────────
         // Deployed shapes (`ef6f6a7ee`), bodies below. Longest prefix wins, and
@@ -269,7 +277,7 @@ nonisolated enum CFStubRoutes {
         (Route(path: "/book/me/devices", method: nil), { emptyOK }),
 
         // ── Settings ─────────────────────────────────────────────────────────
-        (Route(path: "/book/me/settings", method: nil), { settings }),
+        (Route(path: "/book/me/settings", method: nil), { CFStubNotificationFixtures.settings }),
     ]
 
     // MARK: - Response bodies
@@ -568,10 +576,6 @@ nonisolated enum CFStubRoutes {
             : CFStubJourneyFixtures.reviewsDeckDue
     }
 
-    private static let emptyNotifications = """
-    {"notifications":[]}
-    """
-
     // The W2-SURFACES engagement bodies (`engagementShop` … `engagementReportReceived`)
     // live in `CFStubJourneyFixtures.swift`, unchanged, so this file stays under
     // swiftlint's 600-line limit.
@@ -582,10 +586,6 @@ nonisolated enum CFStubRoutes {
 
     private static let entitlementPro = """
     {"entitlement":{"plan":"PRO","proStatus":"active","proSource":"apple","freeBookSlots":999,"unlockedBookIds":[],"unlockedBooksCount":0,"remainingFreeStarts":999,"currentPeriodEnd":"2027-01-01T00:00:00Z","cancelAtPeriodEnd":false,"licenseKey":null,"licenseExpiresAt":null},"paywall":null}
-    """
-
-    private static let settings = """
-    {"tone":"direct","depthVariant":"medium","notificationsEnabled":true,"reminderTime":"09:00","timezone":"America/Toronto"}
     """
 
     private static let emptyOK = """

@@ -50,8 +50,10 @@ public enum AccountLocalStore: String, Sendable, CaseIterable, Comparable {
     /// Center audio command and its playing state, the pending control action).
     case appGroupExtensionStaging
     /// The one file tree in the App Group container an account can own outside
-    /// the widget snapshot: the shared download directory
-    /// ``FileStore/appGroup(subdirectory:)`` roots at.
+    /// the widget snapshot: this account's own subtree of the shared download
+    /// directory, `Downloads/<storageNamespace>`, which
+    /// ``FileStore/appGroup(storageNamespace:subdirectory:)`` roots at. Another
+    /// account's subtree is that account's and is never removed (SHARED-DL).
     ///
     /// The app-level `ChapterFlow.store` sits in the same container and is NOT
     /// here. It is not an account's store — account rows live under
@@ -64,7 +66,7 @@ public enum AccountLocalStore: String, Sendable, CaseIterable, Comparable {
     /// the sign-out on this same path writes through moments later.
     ///
     /// No shipping caller writes the shared download tree today —
-    /// `FileStore.appGroup(subdirectory:)` has none — so what this removes is
+    /// `FileStore.appGroup(storageNamespace:subdirectory:)` has none — so what this removes is
     /// an empty tree until one lands. `AppGroupSurfaceGuardTests` is what
     /// notices when one does.
     case appGroupSharedDownloads
@@ -129,8 +131,8 @@ public enum AccountErasureExclusion: String, Sendable, CaseIterable {
     case guestState
     /// Device-level settings that describe the device rather than the account,
     /// including the App Group's `focusFilter.isReadingFocusActive` — the state
-    /// of a system Focus this device is in, written by `ReadingFocusFilterIntent`
-    /// and cleared by the system when the Focus ends.
+    /// of a system Focus this device is in. `ReadingFocusFilterIntent` names the
+    /// key and `AppModel` only reads it; no shipped code writes it today.
     case deviceLevelSettings
     /// The widget timelines WidgetKit has already rendered. The App Group
     /// content behind them IS erased (``AccountLocalStore/appGroupWidgetSnapshot``)
@@ -140,6 +142,17 @@ public enum AccountErasureExclusion: String, Sendable, CaseIterable {
     /// this app performs. What a re-render reads is empty, and the widget's own
     /// fail-closed state is what it then shows.
     case renderedWidgetTimelines
+    /// The app's Core Spotlight index: the catalog and chapters a session
+    /// indexed for system search (CL-161).
+    ///
+    /// Not removed by this erasure, because this package cannot reach it: the
+    /// indexer is a LibraryFeature actor above Persistence. It is removed by
+    /// AppFeature instead, on every path out of a session
+    /// (`SessionCoordinator`'s teardowns call `spotlightIndexer.removeAll()`)
+    /// and whenever a launch finds an owed purge debt
+    /// (`SessionCoordinator.removeSpotlightIndexForLaunchPurge()`). Named here so the
+    /// enumeration's claim to be exhaustive is true.
+    case spotlightIndex
 }
 
 // MARK: - Receipt
@@ -152,20 +165,41 @@ public struct AccountErasureReceipt: Sendable, Equatable {
     public let erased: [AccountLocalStore]
     public let failed: [AccountLocalStore]
     public let excluded: [AccountErasureExclusion]
+    /// Staged captures the erasure kept that might have been this account's:
+    /// rows staged as unattributed and elements no build could decode
+    /// (``AppGroupPurgeOutcome/unattributedCaptureResidue``). `nil` is unknown,
+    /// never zero (CAPTURE-RESIDUE, CL-029).
+    ///
+    /// Defaults to `0` for a receipt built by something that stages nothing
+    /// (a test double, a store-only erasure). ``LiveAccountErasure`` always
+    /// passes what it measured, and a flow with no erasure wired passes `nil`.
+    public let unattributedCaptureResidue: Int?
 
     public init(
         erased: [AccountLocalStore],
         failed: [AccountLocalStore],
-        excluded: [AccountErasureExclusion] = AccountErasureExclusion.allCases
+        excluded: [AccountErasureExclusion] = AccountErasureExclusion.allCases,
+        unattributedCaptureResidue: Int? = 0
     ) {
         self.erased = erased
         self.failed = failed
         self.excluded = excluded
+        self.unattributedCaptureResidue = unattributedCaptureResidue
     }
 
-    /// True only when every account-owned store was removed.
-    public var isComplete: Bool {
+    /// True when every account-owned store was measured removed. This, and
+    /// nothing about residue, is what settles an owed purge debt: the residue is
+    /// kept by policy, so folding it in would keep a debt owed on every launch
+    /// for rows the purge will never take.
+    public var ownedStoresErased: Bool {
         failed.isEmpty && Set(erased) == Set(AccountLocalStore.allCases)
+    }
+
+    /// True only when every account-owned store was removed AND a re-read found
+    /// no staged capture left that might have been this account's. A receipt
+    /// with residue, or with an unread residue, never says the device is clear.
+    public var isComplete: Bool {
+        ownedStoresErased && unattributedCaptureResidue == 0
     }
 }
 
@@ -293,12 +327,17 @@ public final class LiveAccountErasure: AccountErasing {
         // without taking another signed-in account's, or the ones no account
         // could be named for.
         let appGroupOutcome = await appGroup.purge(
-            accountFingerprint: AccountFingerprint.of(accountSubject: accountID)
+            accountFingerprint: AccountFingerprint.of(accountSubject: accountID),
+            storageNamespace: resources.storageNamespace
         )
         erased.append(contentsOf: appGroupOutcome.erased)
         failed.append(contentsOf: appGroupOutcome.failed)
 
-        return AccountErasureReceipt(erased: erased.sorted(), failed: failed.sorted())
+        return AccountErasureReceipt(
+            erased: erased.sorted(),
+            failed: failed.sorted(),
+            unattributedCaptureResidue: appGroupOutcome.unattributedCaptureResidue
+        )
     }
 
     /// Removes this account's downloads and returns whether the device is
@@ -314,10 +353,13 @@ public final class LiveAccountErasure: AccountErasing {
     /// still there. This is the largest store the erasure owns, so it gets the
     /// same treatment ``purgeAccountDefaults()`` gets: re-read, then claim.
     ///
-    /// Both re-read questions are asked because they answer different halves:
-    /// ``DownloadInfoProviding/storedDownloads(userId:)`` lists the records that
-    /// own bytes, ``DownloadInfoProviding/totalUsedBytes(userId:)`` sums EVERY
-    /// record, and a residue visible to either one is residue.
+    /// The re-read is ``DownloadInfoProviding/readStoredDownloads(userId:)``,
+    /// the one inventory read that can say "unavailable" (V1-06). The legacy
+    /// reads turn an unreadable inventory into `[]` and `0`, which is exactly
+    /// what a cleared device reads as, so a manager that could not be asked was
+    /// verified erased. ``DownloadInfoProviding/totalUsedBytes(userId:)`` still
+    /// sums EVERY record and is asked too, but only after the measured read: a
+    /// residue visible to either one is residue, and unknown is never clear.
     private func eraseDownloads(
         _ downloads: any DownloadInfoProviding,
         accountID: String
@@ -330,7 +372,9 @@ public final class LiveAccountErasure: AccountErasing {
             // refused, and an unanswerable store is never a cleared one.
             return false
         }
-        let remaining = await downloads.storedDownloads(userId: accountID)
+        guard case .measured(let remaining) = await downloads.readStoredDownloads(userId: accountID) else {
+            return false
+        }
         let remainingBytes = await downloads.totalUsedBytes(userId: accountID)
         return remaining.isEmpty && remainingBytes == 0
     }

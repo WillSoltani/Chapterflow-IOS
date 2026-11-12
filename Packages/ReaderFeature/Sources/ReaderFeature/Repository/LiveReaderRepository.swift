@@ -406,8 +406,8 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
     ///
     /// Field-for-field the JSON shape of `SyncEngine.ReadingSessionPayload`,
     /// reconstructed here because the reader must not depend on the sync
-    /// package (the cursor path does the same). Both sides use a plain
-    /// `JSONEncoder`/`JSONDecoder`, so `occurredAt` round-trips exactly.
+    /// package (the cursor path does the same). Both sides use a plain coder, so
+    /// `occurredAt` and the measured zone (H6) round-trip exactly.
     private struct ReadingSessionOutboxPayload: Codable {
         let event: String
         let bookId: String
@@ -415,6 +415,7 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         let sessionId: String?
         let deltaMs: Int
         let occurredAt: Date?
+        let timezone: String?
     }
 
     public func enqueueUnpostedReadingSession(
@@ -447,7 +448,8 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
                     chapterId: chapterId,
                     sessionId: sessionId,
                     deltaMs: post.deltaMs,
-                    occurredAt: post.occurredAt
+                    occurredAt: post.occurredAt,
+                    timezone: post.timezone
                 )
             )
             ctx.insert(mutation)

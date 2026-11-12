@@ -260,8 +260,7 @@ implementation was one `UserDefaults` boolean, `appLockEnabled`. Nothing the
 app runs ever read it: there was no lock coordinator, no privacy cover and no
 `LocalAuthentication` call anywhere the app composes what it runs, so the app
 opened straight into the library after background, relaunch and the app switcher
-whether the switch was on or off. (One class reads that key —
-`AuthKit.AppLockManager` — and it is never instantiated; see the routed residue.)
+whether the switch was on or off.
 
 The control announced a protection that did not exist — the exact defect
 `CF-028` recorded, and the defect class this campaign removes.
@@ -287,10 +286,8 @@ Deleted rather than left because:
 1. the boolean records a consent the app never honoured. The user agreed to a
    protection that was never performed, so the record is evidence of nothing and
    must not be inherited by a future feature as if it were a decision; and
-2. `Packages/AuthKit/Sources/AuthKit/AppLockManager.swift` still reads that exact
-   key (see the routed residue). A stale `true` plus any future wiring of that
-   class is a lock the user cannot turn off, because the control that set it is
-   gone.
+2. a stale `true` inherited by any future App Lock would be a lock the user
+   cannot turn off, because the control that set it is gone.
 
 `Packages/SettingsFeature/Tests/SettingsFeatureTests/AppLockRemovalGuardTests.swift`
 holds both halves: in Settings source the legacy key may only ever be *removed*,
@@ -299,25 +296,25 @@ when the app composes something that performs the lock. The second assertion
 goes quiet on its own once a real coordinator is wired, so it defers the feature
 rather than banning it.
 
-### Routed residue — outside WP-LOCK-01's write root
+### Routed residue — settled by W5-SIGNIN-ACCOUNT
 
-`Packages/AuthKit/Sources/AuthKit/AppLockManager.swift` and `AppLockView.swift`
-exist and are **never instantiated in production**: the only construction in the
-repository is `AppLockView.swift:41`, inside its own `#Preview`. They are a model
-API nothing calls (AGENTS §3). WP-LOCK-01's write root is
-`Packages/SettingsFeature` and it did not edit them; they are routed here for
-deletion — or adoption — by the package below. Two facts the next owner needs:
+`AuthKit.AppLockManager` and `AuthKit.AppLockView` were never instantiated in
+production; the only construction in the repository was the view's own
+`#Preview`. They were a model API nothing called (AGENTS §3). WP-LOCK-01's write
+root was `Packages/SettingsFeature`, so they were routed onward, and
+W5-SIGNIN-ACCOUNT deleted both files (`CL-175`). No biometric lock source
+remains in the app. Two facts the next owner needs:
 
-- `AppLockManager.requiresBiometrics` reads the legacy `appLockEnabled` key. A
-  real App Lock must require a **fresh, informed enable** under a new key and
-  must never inherit the old boolean.
+- The deleted `AppLockManager.requiresBiometrics` read the legacy
+  `appLockEnabled` key. A real App Lock must require a **fresh, informed
+  enable** under a new key and must never inherit the old boolean.
 - `Config/Info.plist` declares **no** `NSFaceIDUsageDescription`, so a Face ID
   evaluation would be denied by the platform today. The purpose string is part
   of the package below, not a leftover.
 
-Their catalog strings (`ChapterFlow is Locked`, `Unlock`, `Unlock app with Face
-ID or Touch ID`) stay in `ChapterFlow/Localizable.xcstrings` because the source
-that produces them still compiles into the app. The three strings the removed
+The catalog strings those files produced (`ChapterFlow is Locked`, `Unlock`,
+`Unlock app with Face ID or Touch ID`) left `ChapterFlow/Localizable.xcstrings`
+with them, through `scripts/l10n-extract.sh`. The three strings the removed
 Settings control produced (`Security`, `Face ID / Touch ID Lock`, `Require Face
 ID or Touch ID when opening the app`) were deleted with it.
 

@@ -145,5 +145,10 @@
   "Write a new reflection": "Button that starts a new reflection.",
   "Write a reflection": "Button or heading that starts writing a reflection on this chapter.",
   "Write at least 20 characters so your reflection can be saved.": "Reflection validation: the text is shorter than the minimum.",
-  "Your reflection": "Label of the reflection text editor."
+  "Your reflection": "Label of the reflection text editor.",
+  "Discard Change": "Button on Notification Settings that drops a preference change the server rejected and reloads the saved settings. 'Change' is a noun.",
+  "Snooze": "Notification action button (lock screen / banner). Re-delivers this reminder once, later; it states no time because the time depends on the hour and the user's quiet hours.",
+  "View Progress": "Notification action button on a tier, streak or Insight Points notification. Opens the Progress screen.",
+  "View Submission": "Notification action button on a scenario-review notification. Opens the user's submitted scenario.",
+  "Load More": "Button at the end of the notification inbox that loads the next, older page of notifications."
 }

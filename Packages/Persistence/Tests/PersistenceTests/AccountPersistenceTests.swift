@@ -123,12 +123,12 @@ struct AccountPersistenceTests {
         }
     }
 
-    @Test("account loader leaves the shipping schema at V8")
+    @Test("account loader opens the shipping frozen schema, V9")
     func currentSchemaIsUnchanged() {
-        #expect(PersistenceMigrationPlan.currentVersion == PersistenceSchemaV8.versionIdentifier)
-        #expect(PersistenceMigrationPlan.currentVersion == Schema.Version(8, 0, 0))
-        #expect(PersistenceMigrationPlan.schemas.count == 8)
-        #expect(PersistenceMigrationPlan.stages.count == 7)
+        #expect(PersistenceMigrationPlan.currentVersion == FrozenSchemaV9.versionIdentifier)
+        #expect(PersistenceMigrationPlan.currentVersion == Schema.Version(9, 0, 0))
+        #expect(PersistenceMigrationPlan.schemas.count == 2)
+        #expect(PersistenceMigrationPlan.stages.count == 1)
     }
 
     private func makeRoot() -> URL {

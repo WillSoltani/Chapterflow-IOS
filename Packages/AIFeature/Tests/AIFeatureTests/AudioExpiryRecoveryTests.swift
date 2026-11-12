@@ -415,9 +415,12 @@ struct FakeAudioRepositoryTests {
             bookId: "b-test",
             chapterNumber: 1,
             sessionId: "s-1",
-            increment: ReadingSessionIncrement(
-                deltaMs: 1_000,
-                occurredAt: Date(timeIntervalSince1970: 1_700_000_000)
+            increment: KeyedListeningIncrement(
+                ReadingSessionIncrement(
+                    deltaMs: 1_000,
+                    occurredAt: Date(timeIntervalSince1970: 1_700_000_000)
+                ),
+                idempotencyKey: "key-1"
             )
         )
         let count = await repo.sessionEventCount

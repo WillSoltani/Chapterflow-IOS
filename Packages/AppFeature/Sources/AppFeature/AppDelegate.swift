@@ -98,25 +98,35 @@ public final class AppDelegate: NSObject, UIApplicationDelegate, @unchecked Send
 extension AppDelegate: @preconcurrency UNUserNotificationCenterDelegate {
 
     /// Called when a notification arrives while the app is in the foreground.
-    /// We always show the alert+badge+sound so the user sees the message.
+    /// It is shown (banner, badge, sound) unless the active session's owner says
+    /// its claim no longer holds (`NotificationPresentationGate`): a streak
+    /// warning after the server confirmed a reading today is not shown.
     public func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
-        completionHandler([.banner, .badge, .sound])
+        let identifier = notification.request.identifier
+        Task { @MainActor in
+            let show = await NotificationPresentationGate.shared.shouldPresent(identifier)
+            completionHandler(show ? [.banner, .badge, .sound] : [])
+        }
     }
 
     /// Called when the user taps a notification banner or an inline action button.
-    /// Routes the response to `PushRoutingBridge` which calls the `AppModel`.
+    /// `PushRoutingBridge` routes a tap to the `AppModel` at once; for Snooze it
+    /// waits (bounded by `PushResponseDispatch.snoozeBound`) for the session
+    /// owner's add to settle. The completion handler is called only after that,
+    /// so iOS never suspends a background Snooze before its request is added.
     public func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        // didReceiveResponse is nonisolated — safe to call directly from the delegate.
-        PushRoutingBridge.shared.didReceiveResponse(response)
-        completionHandler()
+        Task { @MainActor in
+            await PushRoutingBridge.shared.respond(to: response)
+            completionHandler()
+        }
     }
 }
 #endif

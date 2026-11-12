@@ -57,7 +57,9 @@ struct AppGroupAccountErasureTests {
         ) {
             try Data("rows".utf8).write(to: group.url(name))
         }
-        let downloads = group.url(AppGroupContainerPaths.sharedDownloadsDirectory)
+        // SHARED-DL (CL-162): the account's files live in its own namespace's
+        // subtree of the shared tree, where `FileStore.appGroup` now roots them.
+        let downloads = group.url(AppGroupContainerPaths.sharedDownloadsSubtree(storageNamespace: "appgroup-erasure-a"))
         try FileManager.default.createDirectory(at: downloads, withIntermediateDirectories: true)
         try Data("audio".utf8).write(to: downloads.appending(path: "chapter-7.m4a"))
     }
@@ -130,7 +132,7 @@ struct AppGroupAccountErasureTests {
         #expect(!group.exists(AppGroupContainerPaths.widgetSnapshotStore))
         #expect(!group.exists("\(AppGroupContainerPaths.widgetSnapshotStore)-wal"))
         #expect(!group.exists("\(AppGroupContainerPaths.widgetSnapshotStore)-shm"))
-        #expect(!group.exists(AppGroupContainerPaths.sharedDownloadsDirectory))
+        #expect(!group.exists(AppGroupContainerPaths.sharedDownloadsSubtree(storageNamespace: "appgroup-erasure-a")))
 
         // And the one file in this container the purge must NOT remove: the
         // app's own store, which this process has open. Removing it took the

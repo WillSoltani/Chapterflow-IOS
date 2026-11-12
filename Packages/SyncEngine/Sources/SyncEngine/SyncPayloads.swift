@@ -16,31 +16,6 @@ public struct ProgressCursorPayload: Codable, Sendable {
     }
 }
 
-// MARK: - QuizSubmitPayload
-
-/// Payload for ``MutationKind/quizSubmit``.
-///
-/// The `sessionId` is the server-issued ID from `QuizClientSession.sessionId`.
-/// It identifies a quiz attempt, but the current backend contract does not
-/// establish that a repeated value is an idempotency proof. Local duplicates
-/// must remain durable until server application is authoritative.
-///
-/// **No answer keys are stored here.** Grading is always server-side.
-public struct QuizSubmitPayload: Codable, Sendable {
-    public let bookId: String
-    public let chapterNumber: Int
-    public let sessionId: String
-    /// Maps `questionId` → `selectedChoiceId`. Never contains correct answers.
-    public let answers: [String: String]
-
-    public init(bookId: String, chapterNumber: Int, sessionId: String, answers: [String: String]) {
-        self.bookId = bookId
-        self.chapterNumber = chapterNumber
-        self.sessionId = sessionId
-        self.answers = answers
-    }
-}
-
 // MARK: - ReviewGradePayload
 
 /// Payload for ``MutationKind/reviewGrade``.
@@ -52,46 +27,6 @@ public struct ReviewGradePayload: Codable, Sendable {
     public init(cardId: String, rating: Int) {
         self.cardId = cardId
         self.rating = rating
-    }
-}
-
-// MARK: - CommitmentPayload
-
-/// Payload for ``MutationKind/commitment``.
-///
-/// Either creates a new commitment (`commitmentId == nil`) or submits the
-/// follow-up reflection/outcome for an existing one (`commitmentId != nil`).
-public struct CommitmentPayload: Codable, Sendable {
-    /// Non-nil → update path (reflection + outcome); nil → create path.
-    public let commitmentId: String?
-    public let bookId: String
-    public let chapterId: String
-    public let ifStatement: String?
-    public let thenStatement: String?
-    public let followUpDays: Int?
-    /// Follow-up reflection text (update path only).
-    public let reflection: String?
-    /// Outcome raw value (update path only): `"helped"`, `"partly"`, or `"didnt"`.
-    public let outcome: String?
-
-    public init(
-        commitmentId: String? = nil,
-        bookId: String,
-        chapterId: String,
-        ifStatement: String? = nil,
-        thenStatement: String? = nil,
-        followUpDays: Int? = nil,
-        reflection: String? = nil,
-        outcome: String? = nil
-    ) {
-        self.commitmentId = commitmentId
-        self.bookId = bookId
-        self.chapterId = chapterId
-        self.ifStatement = ifStatement
-        self.thenStatement = thenStatement
-        self.followUpDays = followUpDays
-        self.reflection = reflection
-        self.outcome = outcome
     }
 }
 
@@ -132,6 +67,9 @@ public struct ReadingSessionPayload: Codable, Sendable {
     public let deltaMs: Int?
     /// When the measured interval ended.
     public let occurredAt: Date?
+    /// The IANA zone the interval was measured in, replayed verbatim (H6). `nil`
+    /// in rows written before it was stored: the server then uses its stored zone.
+    public let timezone: String?
 
     public init(
         event: String,
@@ -139,7 +77,8 @@ public struct ReadingSessionPayload: Codable, Sendable {
         chapterId: String,
         sessionId: String?,
         deltaMs: Int?,
-        occurredAt: Date? = nil
+        occurredAt: Date? = nil,
+        timezone: String? = nil
     ) {
         self.event = event
         self.bookId = bookId
@@ -147,6 +86,7 @@ public struct ReadingSessionPayload: Codable, Sendable {
         self.sessionId = sessionId
         self.deltaMs = deltaMs
         self.occurredAt = occurredAt
+        self.timezone = timezone
     }
 }
 
@@ -187,6 +127,9 @@ public struct ListeningSessionPayload: Codable, Sendable {
     public let deltaMs: Int?
     /// When the measured interval ended.
     public let occurredAt: Date?
+    /// The IANA zone the interval was measured in, replayed verbatim (H6). `nil`
+    /// in rows written before it was stored: the server then uses its stored zone.
+    public let timezone: String?
 
     public init(
         event: String,
@@ -194,7 +137,8 @@ public struct ListeningSessionPayload: Codable, Sendable {
         chapterNumber: Int,
         sessionId: String?,
         deltaMs: Int?,
-        occurredAt: Date? = nil
+        occurredAt: Date? = nil,
+        timezone: String? = nil
     ) {
         self.event = event
         self.bookId = bookId
@@ -202,6 +146,7 @@ public struct ListeningSessionPayload: Codable, Sendable {
         self.sessionId = sessionId
         self.deltaMs = deltaMs
         self.occurredAt = occurredAt
+        self.timezone = timezone
     }
 }
 
