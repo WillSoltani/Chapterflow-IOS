@@ -1004,9 +1004,12 @@ final class SessionCoordinator {
         await task.value
     }
 
+    /// Removes through `removeSpotlightIndex`, whose production value is
+    /// `environment.spotlightIndexer.removeAll()`, so a host test that records
+    /// it never waits on Core Spotlight's reply to end a closed account.
     private func cancelSpotlightIndexingAndRemoveAll() async {
         await cancelSpotlightIndexing()
-        await environment.spotlightIndexer.removeAll()
+        await removeSpotlightIndex()
     }
 
     // MARK: - Pending intent / navigation replay

@@ -64,6 +64,7 @@ struct AccountDeletedSingleFlightTests {
         let notices = RecordedNotices()
         let resumes = Tally()
         let invalidations = Tally()
+        let spotlightRemovals = Tally()
         let validated = makeTestValidatedConfig()
         let model = AppModel(
             config: validated,
@@ -82,7 +83,7 @@ struct AccountDeletedSingleFlightTests {
             owedPurge: LiveAccountPurgeDebtSettlement(debts: debts),
             captureIdentity: SharedCaptureIdentityStore(suiteName: "cf-singleflight-capture-\(UUID().uuidString)"),
             lifecycleNotices: notices,
-            spotlightRemoval: {}
+            spotlightRemoval: { spotlightRemovals.bump() }
         )
         await model.reconcileCurrentSession()
         try #require(model.activeSessionScope != nil)
@@ -103,5 +104,9 @@ struct AccountDeletedSingleFlightTests {
         #expect(invalidations.value == 1)
         #expect(resumes.value == 0)
         #expect(try tokens.load() == nil)
+        // The closed account's Spotlight index is removed once, through the
+        // coordinator's removal seam: the teardown never waits on the
+        // system's Core Spotlight reply in a host test.
+        #expect(spotlightRemovals.value == 1)
     }
 }
