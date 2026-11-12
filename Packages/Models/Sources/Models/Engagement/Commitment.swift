@@ -197,7 +197,10 @@ public struct Commitment: Codable, Sendable, Identifiable, Hashable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: WireKeys.self)
         id = try c.decodeRequiredFirst(String.self, keys: [.id, .commitmentId])
-        bookId = c.decodeFirst(String.self, keys: [.bookId]) ?? ""
+        // Always sent: the route returns the stored items whole
+        // (`me/commitments/route.ts:129-130`, `_lib/types.ts:831` @ f6c776d). A
+        // commitment without its book is not one on book "", it fails the item (V5-01).
+        bookId = try c.decodeRequiredFirst(String.self, keys: [.bookId])
         chapterNumber = c.decodeFirst(Int.self, keys: [.chapterNumber])
         if let explicit = c.decodeFirst(String.self, keys: [.chapterId]) {
             chapterId = explicit

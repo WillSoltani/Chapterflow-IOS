@@ -46,7 +46,9 @@ public struct FlowLedgerEntry: Codable, Sendable, Identifiable {
         id = try c.decodeRequiredFirst(String.self, keys: [.id, .transactionId])
         type = c.decodeFirst(FlowLedgerEntryType.self, keys: [.type, .sourceType])
             ?? .unknown("")
-        let rawAmount = c.decodeFirst(Int.self, keys: [.amount]) ?? 0
+        // Always sent (`me/flow-points/route.ts:109` @ f6c776d): a transaction
+        // without an amount is not a 0-point one, it fails the entry (V5-01).
+        let rawAmount = try c.decodeRequiredFirst(Int.self, keys: [.amount])
         if let direction = c.decodeFirst(String.self, keys: [.direction]),
            direction.lowercased() == "spend" {
             amount = -abs(rawAmount)

@@ -67,8 +67,9 @@ public struct QuizAttemptResult: Codable, Sendable {
         if root.contains(.quiz),
            let quiz = try? root.nestedContainer(keyedBy: SessionK.self, forKey: .quiz) {
             let result = try? quiz.nestedContainer(keyedBy: ResultK.self, forKey: .result)
-            let questions =
-                (try? quiz.decodeLossy(SessionQuestionGrade.self, forKey: .questions)) ?? []
+            // Always sent (`_lib/quiz-session.ts:453` @ f6c776d): a session with no
+            // question list is not an attempt with no graded questions (V5-01).
+            let questions = try quiz.decodeLossy(SessionQuestionGrade.self, forKey: .questions)
             let gradedResults = questions.compactMap(\.asQuestionResult)
             let status = quiz.decodeFirst(String.self, keys: [.status])
 
@@ -112,8 +113,9 @@ public struct QuizAttemptResult: Codable, Sendable {
         cooldownSeconds = try root.decodeRequiredFirst(Int.self, keys: [.cooldownSeconds])
         nextEligibleAttemptAt = root.decodeFirst(String.self, keys: [.nextEligibleAttemptAt])
         unlockedNextChapter = try root.decodeRequiredFirst(Bool.self, keys: [.unlockedNextChapter])
-        questionResults =
-            (try? root.decodeLossy(QuizQuestionResult.self, forKey: .questionResults)) ?? []
+        // The client's encoder always writes the list (no deployed route sends the
+        // flat shape): missing or mistyped fails, never "no graded questions" (V5-01).
+        questionResults = try root.decodeLossy(QuizQuestionResult.self, forKey: .questionResults)
     }
 
     /// Always encodes the canonical flat shape.
@@ -177,6 +179,10 @@ public struct QuizQuestionResult: Codable, Sendable {
         questionId = try c.decodeRequiredFirst(String.self, keys: [.questionId])
         selectedChoiceId = c.decodeFirst(String.self, keys: [.selectedChoiceId])
         correctChoiceId = c.decodeFirst(String.self, keys: [.correctChoiceId]) ?? ""
-        isCorrect = c.decodeFirst(Bool.self, keys: [.isCorrect]) ?? false
+        // Only the flat shape decodes this type, and the client's encoder always
+        // writes the grade; the deployed envelope's withheld grades go through
+        // `SessionQuestionGrade`, which omits an ungraded question. A missing grade
+        // is not "wrong" (V5-01).
+        isCorrect = try c.decodeRequiredFirst(Bool.self, keys: [.isCorrect])
     }
 }

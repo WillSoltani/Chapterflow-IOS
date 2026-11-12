@@ -59,7 +59,15 @@ public struct SearchIndexBook: Codable, Sendable, Identifiable {
     public let categories: [String]
     public let tags: [String]
     public let cover: Cover?
-    public let chapters: [SearchIndexChapter]
+    /// The chapter list the entry carried, or `nil` when it carried none (V5-01).
+    /// Only the client's own canonical cache shape carries a list here (the
+    /// deployed route sends documents), and a cached entry without one decodes
+    /// (cache compatibility), so absent is unknown and stays absent: it is never
+    /// re-encoded as a measured `[]`.
+    private let reportedChapters: [SearchIndexChapter]?
+    /// The chapters to search: the reported list, or none when it is unknown.
+    /// Searching nothing claims nothing; no count is drawn from it.
+    public var chapters: [SearchIndexChapter] { reportedChapters ?? [] }
 
     public var id: String { bookId }
 
@@ -78,7 +86,7 @@ public struct SearchIndexBook: Codable, Sendable, Identifiable {
         self.categories = categories
         self.tags = tags
         self.cover = cover
-        self.chapters = chapters
+        self.reportedChapters = chapters
     }
 
     public init(from decoder: any Decoder) throws {
@@ -91,7 +99,10 @@ public struct SearchIndexBook: Codable, Sendable, Identifiable {
         categories = (try? container.decode([String].self, forKey: .categories)) ?? []
         tags = (try? container.decode([String].self, forKey: .tags)) ?? []
         cover = try? container.decodeIfPresent(Cover.self, forKey: .cover) ?? nil
-        chapters = (try? container.decodeLossy(SearchIndexChapter.self, forKey: .chapters)) ?? []
+        // The canonical `{"books": […]}` shape is the client's own (caches,
+        // fixtures; the deployed route sends documents). A cached entry without a
+        // list still decodes, so a missing or mistyped list is unknown (V5-01).
+        reportedChapters = try? container.decodeLossy(SearchIndexChapter.self, forKey: .chapters)
     }
 
     public func encode(to encoder: any Encoder) throws {
@@ -102,7 +113,7 @@ public struct SearchIndexBook: Codable, Sendable, Identifiable {
         try container.encode(categories, forKey: .categories)
         try container.encode(tags, forKey: .tags)
         try container.encodeIfPresent(cover, forKey: .cover)
-        try container.encode(chapters, forKey: .chapters)
+        try container.encodeIfPresent(reportedChapters, forKey: .chapters)
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -157,7 +168,8 @@ struct SearchIndexDocument: Decodable {
     init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let kind: Kind
-        if c.contains(.type) {
+        let typed = c.contains(.type)
+        if typed {
             switch c.decodeFirst(String.self, keys: [.type]) {
             case "book": kind = .book
             case "chapter": kind = .chapter
@@ -191,8 +203,15 @@ struct SearchIndexDocument: Decodable {
             // carries the book: a per-book id would collide across books.
             let chapterId = c.decodeFirst(String.self, keys: [.chapterId]) ?? "chapter:\(bookId):\(number)"
             chapters = [SearchIndexChapter(chapterId: chapterId, number: number, title: chapterTitle)]
+        case .book where typed:
+            // A deployed `type:"book"` document never carries chapters
+            // (`publish/search-index-builder.ts:60-69` @ f6c776d): its chapters
+            // arrive as `type:"chapter"` documents, so it contributes none by contract.
+            chapters = []
         case .book:
-            chapters = (try? c.decodeLossy(SearchIndexChapter.self, forKey: .chapters)) ?? []
+            // A legacy untyped per-book entry carried its whole list inline: a
+            // missing or mistyped list fails the entry, never "no chapters" (V5-01).
+            chapters = try c.decodeLossy(SearchIndexChapter.self, forKey: .chapters)
         case .other:
             chapters = []
         }
