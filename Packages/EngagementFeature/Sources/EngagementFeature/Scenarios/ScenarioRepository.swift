@@ -153,7 +153,7 @@ public actor ScenarioRepository {
             guard let bodyData = ticket.requestJSON.data(using: .utf8) else { continue }
             let endpoint = Endpoint(
                 method: .post,
-                path: "/book/me/books/\(ticket.bookId)/chapters/\(ticket.chapterNumber)/scenarios",
+                path: "/book/me/books/\(ticket.bookId.pathSegment)/chapters/\(ticket.chapterNumber)/scenarios",
                 httpBody: bodyData
             )
             do {

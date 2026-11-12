@@ -526,6 +526,7 @@ public actor APIClient: APIClientProtocol {
     // MARK: - Request building
 
     func makeRequest(for endpoint: Endpoint, cachePolicy: URLRequest.CachePolicy) async throws -> URLRequest {
+        try PathSegment.refuseUnsafeSegments(in: endpoint.path) // CL-061: no empty, `.`, `..`, `?` or `#` segment
         // Join base + path via string so a multi-segment path with a leading
         // slash is preserved exactly (`appendingPathComponent` percent-encodes
         // interior slashes).

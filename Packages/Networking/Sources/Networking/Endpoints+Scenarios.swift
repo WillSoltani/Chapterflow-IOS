@@ -12,7 +12,7 @@ public extension Endpoints {
     static func getScenarios(bookId: String, chapterNumber: Int) -> Endpoint {
         Endpoint(
             method: .get,
-            path: "/book/me/books/\(bookId)/chapters/\(chapterNumber)/scenarios",
+            path: "/book/me/books/\(bookId.pathSegment)/chapters/\(chapterNumber)/scenarios",
             requiresAuth: true
         )
     }
@@ -29,7 +29,7 @@ public extension Endpoints {
     static func postScenario(bookId: String, chapterNumber: Int, body: ScenarioPostBody) throws -> Endpoint {
         try Endpoint(
             method: .post,
-            path: "/book/me/books/\(bookId)/chapters/\(chapterNumber)/scenarios",
+            path: "/book/me/books/\(bookId.pathSegment)/chapters/\(chapterNumber)/scenarios",
             body: body
         )
     }

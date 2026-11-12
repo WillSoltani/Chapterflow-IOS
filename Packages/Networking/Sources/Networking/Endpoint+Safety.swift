@@ -60,7 +60,7 @@ extension Endpoints {
     /// No request body.
     /// Response (200): `{ "success": true }`
     public static func unblockUser(userId: String) -> Endpoint {
-        Endpoint(method: .delete, path: "/book/me/blocks/\(userId)")
+        Endpoint(method: .delete, path: "/book/me/blocks/\(userId.pathSegment)")
     }
 
     /// `GET /book/me/blocks` — fetch the current user's blocked-user list.
