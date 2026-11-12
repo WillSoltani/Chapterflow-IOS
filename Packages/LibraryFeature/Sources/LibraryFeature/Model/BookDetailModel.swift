@@ -93,8 +93,12 @@ public final class BookDetailModel {
     /// Called when the user taps Start/Continue and the book can be opened.
     /// Arguments: (bookId, chapterNumber, variantFamily).
     public var onOpenReader: ((String, Int, VariantFamily) -> Void)?
-    /// Called when the user taps Start but has no access — show the paywall.
+    /// Called when the user taps Start but has no access and no book-titled
+    /// route is set — show the paywall.
     public var onShowPaywall: (() -> Void)?
+    /// The book-titled paywall (CL-169), from the shell's environment; when set
+    /// it is the gate, raised with this book's manifest title.
+    @ObservationIgnored public var bookPaywall: BookPaywallAction?
 
     /// Async closure that fetches a depth recommendation for `bookId`.
     ///
@@ -471,8 +475,7 @@ public final class BookDetailModel {
             }
 
         case .showPaywall:
-            guard let onShowPaywall else { return routeUnavailable() }
-            performIfSessionActive { onShowPaywall() }
+            raisePaywall()
 
         case .continueReading, .reread:
             if hasAuthoritativeStartedState {
@@ -569,6 +572,17 @@ public final class BookDetailModel {
     private func routeUnavailable() {
         isPrimaryActionRouteUnavailable = true
         startError = UserFacingError(category: .serviceUnavailable, recovery: .none)
+    }
+
+    /// The gate a locked book raises: the shell's book-titled paywall with the
+    /// manifest title (CL-169) — never a title-less gate when no title is loaded.
+    private func raisePaywall() {
+        if let bookPaywall {
+            guard let title = manifest?.title, !title.isEmpty else { return routeUnavailable() }
+            return performIfSessionActive { bookPaywall(bookTitle: title) }
+        }
+        guard let onShowPaywall else { return routeUnavailable() }
+        performIfSessionActive { onShowPaywall() }
     }
 
     func performIfSessionActive(_ operation: () -> Void) {

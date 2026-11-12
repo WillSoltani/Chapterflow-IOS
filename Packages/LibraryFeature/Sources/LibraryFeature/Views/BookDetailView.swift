@@ -41,6 +41,8 @@ public struct BookDetailView: View {
     @Environment(\.dismiss) var dismiss
     /// The served kill switches (OD-19): Ask's toolbar entry reads `ai_tutor`.
     @Environment(\.featureFlags) private var featureFlags
+    /// The book-titled paywall the shell set once (CL-169); handed to the model.
+    @Environment(\.bookPaywall) private var bookPaywall
 
     private let aiRepository: (any AIRepository)?
     private let preferences: AppPreferences
@@ -118,6 +120,7 @@ public struct BookDetailView: View {
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
             #endif
+            .toolbar { shareToolbarButton }
             .toolbar { saveToolbarButton }
             .toolbar { askToolbarButton }
             .cfHaptic(.primaryConfirm, trigger: startTick)
@@ -139,6 +142,7 @@ public struct BookDetailView: View {
                     .presentationDragIndicator(.visible)
                 }
             }
+            .onAppear { model.bookPaywall = bookPaywall }
             .task {
                 guard automaticallyFetch else { return }
                 await model.fetch()
