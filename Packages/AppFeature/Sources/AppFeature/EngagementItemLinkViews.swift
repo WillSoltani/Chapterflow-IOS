@@ -214,7 +214,7 @@ struct EngagementItemFailureView: View {
         CFErrorState(
             title: title,
             message: (UserFacingError.mapping(error) ?? UserFacingError(category: .serviceUnavailable)).message,
-            retryLabel: "Try Again",
+            retryLabel: String(localized: "Try Again"),
             retry: retry
         )
         .padding(.cfSpacing24)
