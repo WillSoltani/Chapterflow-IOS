@@ -114,7 +114,7 @@ struct AppModelTests {
         model.selectedTab = .library
         model.handle(url: URL(string: "chapterflow://event/ev-nov")!)
         #expect(model.selectedTab == .profile)
-        #expect(model.profileRouter.path == NavigationPath([ProfileRoute.seasonalEvent]))
+        #expect(model.profileRouter.path == NavigationPath([ProfileRoute.event(id: "ev-nov")]))
     }
 
     @Test("unrecognised chapterflow path leaves state unchanged")
