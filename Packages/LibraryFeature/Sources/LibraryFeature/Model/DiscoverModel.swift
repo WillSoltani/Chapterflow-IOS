@@ -136,15 +136,19 @@ public final class DiscoverModel {
         Array(books.prefix(12))
     }
 
-    /// "For You" — books whose categories overlap with the user's interests.
-    /// Falls back to `popularBooks` when interests are empty.
+    /// "For You" — books whose categories overlap with the account's stored
+    /// interests (`AppPreferences.interestIds`), capped at 12.
+    ///
+    /// Empty when there are no interests or no book matches them, so the shelf
+    /// titled "For You" is not drawn: Popular relabelled as personal would be a
+    /// claim about the reader nothing measured (CL-112). Popular has its own shelf.
     public var forYouBooks: [BookCatalogItem] {
-        guard !userInterests.isEmpty else { return popularBooks }
         let interestSet = Set(userInterests.map { $0.lowercased() })
+        guard !interestSet.isEmpty else { return [] }
         let matched = books.filter { book in
             book.categories.contains { interestSet.contains($0.lowercased()) }
         }
-        return matched.isEmpty ? popularBooks : Array(matched.prefix(12))
+        return Array(matched.prefix(12))
     }
 
     /// All books grouped by their primary category, sorted alphabetically.
@@ -304,4 +308,34 @@ public final class DiscoverModel {
 
     /// Clears the save-failure notice.
     public func dismissSaveFailure() { saveFailure = nil }
+}
+
+// MARK: - Banner inputs
+
+/// What Discover's banners open (CL-112), from the session scope's engagement
+/// surfaces — the app shell builds it at Home's call site. `nil` for a guest or
+/// without a session: then neither banner is drawn, never an inert one.
+public struct DiscoverBanners {
+    let onShowJourneys: @MainActor () -> Void
+    let activeEvent: @MainActor () -> SeasonalEvent?
+    let loadActiveEvent: @MainActor () -> Void
+    let onShowEvent: @MainActor (SeasonalEvent) -> Void
+
+    /// - Parameters:
+    ///   - onShowJourneys: opens the mounted Journeys list.
+    ///   - activeEvent: the event `GET /book/events/active` said is running,
+    ///     or `nil` while that is unread, failed or none.
+    ///   - loadActiveEvent: asks the server whether an event is running.
+    ///   - onShowEvent: opens that event.
+    public init(
+        onShowJourneys: @escaping @MainActor () -> Void,
+        activeEvent: @escaping @MainActor () -> SeasonalEvent?,
+        loadActiveEvent: @escaping @MainActor () -> Void,
+        onShowEvent: @escaping @MainActor (SeasonalEvent) -> Void
+    ) {
+        self.onShowJourneys = onShowJourneys
+        self.activeEvent = activeEvent
+        self.loadActiveEvent = loadActiveEvent
+        self.onShowEvent = onShowEvent
+    }
 }

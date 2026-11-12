@@ -64,6 +64,9 @@ extension LibraryView {
             categoryDetailView(for: category)
         case .notebook:
             notebookDestination()
+        case .discover:
+            // Discover is Home's; nothing on this stack pushes it.
+            DiscoverRouteNotOfferedHere()
         }
     }
 
