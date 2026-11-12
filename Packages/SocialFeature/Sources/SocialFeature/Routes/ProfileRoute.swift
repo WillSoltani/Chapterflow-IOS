@@ -27,17 +27,28 @@ public enum ProfileRoute: Routed {
     case journey(id: String)
     /// The active seasonal event.
     case seasonalEvent
+    /// One seasonal event, by id — what an `events/<id>` or `event/<id>` link
+    /// names. It opens only while that event is the running one (V2-08).
+    case event(id: String)
     /// The reader's commitments.
     case commitments
+    /// One commitment's check-in, by id — what a `commitments/<id>` link names.
+    case commitment(id: String)
     /// Reading partners — what a `partner` link names. Its entry is the
     /// Reading Partners row this screen always draws, not an engagement row.
     case partners
 
     /// The route whose listing makes this one reachable: a journey's detail is
-    /// reachable exactly when the journeys list is.
+    /// reachable exactly when the journeys list is, an event by id exactly when
+    /// the seasonal-event screen is, a commitment by id exactly when the list is.
     public var listing: ProfileRoute {
-        if case .journey = self { return .journeys }
-        return self
+        switch self {
+        case .journey: return .journeys
+        case .event: return .seasonalEvent
+        case .commitment: return .commitments
+        case .streak, .dailyGoal, .badges, .tier, .insightPoints, .journeys, .seasonalEvent, .commitments, .partners:
+            return self
+        }
     }
 }
 
@@ -176,7 +187,7 @@ struct ProfileEngagementEntries: View {
         case .commitments:
             entry(route, icon: "checkmark.seal", title: "Commitments",
                   hint: "Opens the commitments you made at the end of chapters", id: "commitments")
-        case .journey, .partners:
+        case .journey, .event, .commitment, .partners:
             // Reached from a list or a link, never from a row of their own.
             EmptyView()
         }

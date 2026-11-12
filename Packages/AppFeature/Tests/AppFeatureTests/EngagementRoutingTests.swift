@@ -50,14 +50,14 @@ let engagementLinkCases: [EngagementLinkCase] = [
     .profile("chapterflow://progress/tier", .tier),
     .profile("chapterflow://progress/achievements", .badges),
     .profile("chapterflow://journeys/j-habits", .journey(id: "j-habits")),
-    .profile("chapterflow://events/autumn", .seasonalEvent),
+    .profile("chapterflow://events/autumn", .event(id: "autumn")),
     .profile("chapterflow://events", .seasonalEvent),
     .profile("chapterflow://commitments", .commitments),
-    .profile("chapterflow://commitments/c-1", .commitments),
+    .profile("chapterflow://commitments/c-1", .commitment(id: "c-1")),
     .profile("chapterflow://partner", .partners),
     // Legacy spellings name the same screens.
     .profile("chapterflow://journey/j-habits", .journey(id: "j-habits")),
-    .profile("chapterflow://event/autumn", .seasonalEvent),
+    .profile("chapterflow://event/autumn", .event(id: "autumn")),
     .profile("chapterflow://engagement", nil),
     .profile("chapterflow://profile", nil),
     // Scenarios are listed per chapter only: the inbox is the documented fallback.
@@ -405,4 +405,114 @@ final class EventOutageURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     override func stopLoading() {}
+}
+
+// MARK: - Id links open the named item (V2-08, W6-WIRE-SAFETY)
+//
+// RED PROOF at `46ba9f7`: `AppRouter.engagementRequest` mapped `.event(id)` to
+// `.profile(.seasonalEvent)` (the running event, whatever the id) and
+// `.commitment(id)` to `.profile(.commitments)` (the list). The three rows
+// above for events/autumn, event/autumn and commitments/c-1 changed from the
+// hub to the id-carrying routes (Invariant 8); every other row is unchanged.
+
+@Suite("Engagement id links (V2-08)")
+@MainActor
+struct EngagementIdLinkTests {
+
+    static func event(_ id: String) -> SeasonalEvent {
+        SeasonalEvent(
+            eventId: id, title: "Autumn Reading", description: nil, startsAt: nil, endsAt: nil,
+            targetChapters: nil, dailyTarget: nil, badge: nil, bonusIp: nil
+        )
+    }
+
+    static func commitment(_ id: String) -> Commitment {
+        Commitment(
+            id: id, bookId: "atomic-habits", chapterId: "atomic-habits-ch01", ifStatement: "If I sit down, then I read",
+            thenStatement: "", followUpDate: Date(timeIntervalSinceNow: 86_400), status: .active, outcome: nil,
+            reflection: nil, createdAt: Date(), chapterNumber: 1
+        )
+    }
+
+    /// A comparable name for a resolution (`AppError` is not `Equatable` here).
+    static func name(_ resolution: EngagementItemLink.EventResolution) -> String {
+        switch resolution {
+        case .loading: "loading"
+        case .running: "running"
+        case .notRunning: "notRunning"
+        case .failed(let error): if case .offline = error { "failed(offline)" } else { "failed(\(error))" }
+        }
+    }
+
+    static func name(_ resolution: EngagementItemLink.CommitmentResolution) -> String {
+        switch resolution {
+        case .loading: "loading"
+        case .found(let commitment): "found(\(commitment.id))"
+        case .notFound: "notFound"
+        case .failed(let error): if case .offline = error { "failed(offline)" } else { "failed(\(error))" }
+        }
+    }
+
+    @Test("events/<other id> while event X runs shows the not-running state", arguments: [
+        "chapterflow://events/winter", "chapterflow://event/winter",
+    ])
+    func otherEventIdShowsNotRunning(_ url: String) async throws {
+        let (model, session) = makeSignedOutRouteModel()
+        try await activate(model: model, session: session, subject: "event-id-links")
+        model.handle(url: try #require(URL(string: url)))
+
+        // The link names its event, never the hub that shows whichever one runs.
+        #expect(model.profileRouter.path == NavigationPath([ProfileRoute.event(id: "winter")]), "\(url)")
+        let autumnRunning = SeasonalEventModel.LoadState.loaded(event: Self.event("autumn"), progress: nil)
+        #expect(Self.name(EngagementItemLink.event(id: "winter", in: autumnRunning)) == "notRunning")
+        #expect(Self.name(EngagementItemLink.event(id: "autumn", in: autumnRunning)) == "running")
+    }
+
+    @Test("an event link resolves only from what the server answered")
+    func eventResolutionIsHonest() {
+        #expect(Self.name(EngagementItemLink.event(id: "autumn", in: .loading)) == "loading")
+        #expect(Self.name(EngagementItemLink.event(id: "autumn", in: .loaded(event: nil, progress: nil))) == "notRunning")
+        #expect(Self.name(EngagementItemLink.event(id: "autumn", in: .error(.offline))) == "failed(offline)")
+    }
+
+    @Test("commitments/<id> opens its check-in; an unknown id shows not-found")
+    func commitmentIdOpensItsCheckIn() async throws {
+        let (model, session) = makeSignedOutRouteModel()
+        try await activate(model: model, session: session, subject: "commitment-id-links")
+        model.handle(url: try #require(URL(string: "chapterflow://commitments/c-1")))
+
+        #expect(model.profileRouter.path == NavigationPath([ProfileRoute.commitment(id: "c-1")]))
+        let loaded = CommitmentsModel.LoadState.loaded([Self.commitment("c-0"), Self.commitment("c-1")])
+        #expect(Self.name(EngagementItemLink.commitment(id: "c-1", in: loaded)) == "found(c-1)")
+        #expect(Self.name(EngagementItemLink.commitment(id: "c-9", in: loaded)) == "notFound")
+    }
+
+    @Test("a commitment link resolves only from what the server answered")
+    func commitmentResolutionIsHonest() {
+        #expect(Self.name(EngagementItemLink.commitment(id: "c-1", in: .idle)) == "loading")
+        #expect(Self.name(EngagementItemLink.commitment(id: "c-1", in: .loading)) == "loading")
+        #expect(Self.name(EngagementItemLink.commitment(id: "c-1", in: .loaded([]))) == "notFound")
+        #expect(Self.name(EngagementItemLink.commitment(id: "c-1", in: .error(.offline))) == "failed(offline)")
+    }
+
+    @Test("the Profile stack builds a screen for an event or commitment by id from the scope's own surfaces")
+    func idRoutesHaveDestinations() async throws {
+        let graph = try await makeEngagementSeamGraph()
+        let owner = makeOwner(graph: graph)
+        let surfaces = try #require(owner.engagementSurfaces)
+        for route in [ProfileRoute.event(id: "autumn"), .commitment(id: "c-1"), .seasonalEvent, .commitments] {
+            #expect(EngagementItemLink.destination(route, surfaces: surfaces, returnToProfile: {}) != nil, "\(route)")
+        }
+        #expect(EngagementItemLink.destination(.streak, surfaces: surfaces, returnToProfile: {}) == nil)
+    }
+
+    @Test("the hubs keep their destinations")
+    func hubsKeepTheirDestinations() async throws {
+        let (model, session) = makeSignedOutRouteModel()
+        try await activate(model: model, session: session, subject: "hub-links")
+        model.handle(url: try #require(URL(string: "chapterflow://events")))
+        #expect(model.profileRouter.path == NavigationPath([ProfileRoute.seasonalEvent]))
+        model.handle(url: try #require(URL(string: "chapterflow://commitments")))
+        #expect(model.profileRouter.path == NavigationPath([ProfileRoute.commitments]))
+    }
 }

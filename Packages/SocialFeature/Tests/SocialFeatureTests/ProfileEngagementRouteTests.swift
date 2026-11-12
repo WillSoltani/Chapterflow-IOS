@@ -220,6 +220,42 @@ struct ProfileEngagementRouteTests {
     }
 }
 
+// V2-08 (W6-WIRE-SAFETY): an event or commitment named by id is reachable
+// exactly when its hub is. Additions only.
+@MainActor
+@Suite("Profile id routes (V2-08)")
+struct ProfileIdRouteListingTests {
+
+    @Test("an event or commitment by id reports its hub as its listing")
+    func idRoutesReportTheirHub() {
+        #expect(ProfileRoute.event(id: "autumn").listing == .seasonalEvent)
+        #expect(ProfileRoute.commitment(id: "c-1").listing == .commitments)
+        #expect(ProfileRoute.event(id: "a") != ProfileRoute.event(id: "b"))
+        #expect(ProfileRoute.commitment(id: "a") != ProfileRoute.commitment(id: "b"))
+        #expect(ProfileRoute.event(id: "a") != ProfileRoute.seasonalEvent)
+    }
+
+    @Test("an id route opens exactly when its hub is offered or a link route, and never draws a row")
+    func idRoutesOpenWithTheirHub() {
+        let withHubs = ProfileEngagementDestinations(
+            routes: [.streak, .dailyGoal, .commitments],
+            linkRoutes: [.seasonalEvent, .partners],
+            build: { _ in AnyView(Text("screen")) }
+        )
+        #expect(withHubs.destination(for: .event(id: "autumn")) != nil)
+        #expect(withHubs.destination(for: .commitment(id: "c-1")) != nil)
+        #expect(!withHubs.offers(.event(id: "autumn")))
+        #expect(!withHubs.offers(.commitment(id: "c-1")))
+
+        let withoutHubs = ProfileEngagementDestinations(
+            routes: [.streak, .dailyGoal],
+            build: { _ in AnyView(Text("screen")) }
+        )
+        #expect(withoutHubs.destination(for: .event(id: "autumn")) == nil)
+        #expect(withoutHubs.destination(for: .commitment(id: "c-1")) == nil)
+    }
+}
+
 /// Evaluating `body` is what proves the view composes; it does not prove
 /// anything about what a reader can reach, which is what the XCUI journeys are
 /// for (`ProfileEngagementJourneyTests`).
