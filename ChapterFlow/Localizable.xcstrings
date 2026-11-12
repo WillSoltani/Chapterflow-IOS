@@ -7468,6 +7468,16 @@
         }
       }
     },
+    "Not checked yet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not checked yet"
+          }
+        }
+      }
+    },
     "Not confirmed" : {
       "comment" : "Plan value shown when the server has not confirmed the reader's plan (Subscription screen and Settings). Means unknown, never Free.",
       "localizations" : {
@@ -11757,6 +11767,16 @@
         }
       }
     },
+    "Sync has not been checked yet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync has not been checked yet"
+          }
+        }
+      }
+    },
     "Sync is up to date" : {
       "localizations" : {
         "en" : {
@@ -11803,6 +11823,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Syncing ^[%1$lld item](inflect: true). Last synced %2$@."
+          }
+        }
+      }
+    },
+    "Syncing. Last synced %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Syncing. Last synced %@."
           }
         }
       }
