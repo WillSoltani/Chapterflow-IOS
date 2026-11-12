@@ -2042,6 +2042,16 @@
         }
       }
     },
+    "Back to Profile" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to Profile"
+          }
+        }
+      }
+    },
     "Badges" : {
       "localizations" : {
         "en" : {
@@ -3178,6 +3188,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Commitment"
+          }
+        }
+      }
+    },
+    "Commitment Not Found" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commitment Not Found"
           }
         }
       }
@@ -9953,6 +9973,16 @@
         }
       }
     },
+    "Returns to your profile" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Returns to your profile"
+          }
+        }
+      }
+    },
     "Review" : {
       "localizations" : {
         "en" : {
@@ -12078,6 +12108,16 @@
         }
       }
     },
+    "The event this link names isn't running now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The event this link names isn't running now."
+          }
+        }
+      }
+    },
     "The highlight couldn't be saved on this device. Try again." : {
       "localizations" : {
         "en" : {
@@ -12450,6 +12490,16 @@
         }
       }
     },
+    "This Event Isn't Running" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Event Isn't Running"
+          }
+        }
+      }
+    },
     "This Week" : {
       "localizations" : {
         "en" : {
@@ -12558,6 +12608,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This code can't be used. Your email may already be verified. Try logging in."
+          }
+        }
+      }
+    },
+    "This commitment isn't in your commitments any more." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This commitment isn't in your commitments any more."
           }
         }
       }
