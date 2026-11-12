@@ -55,9 +55,19 @@ struct ReaderWidthChangeAnchorTests {
         #expect(model.currentTopBlockIndex == 3)
         #expect(model.readPercent == before)
 
-        // The seek back has run: what crosses the line now is the reader.
+        // The first seek back has run, but the column may still be re-flowing.
+        model.clearPendingAnchor()
+        model.reportVisibleTopBlock(5)
+        #expect(model.currentTopBlockIndex == 3)
+        #expect(model.widthChangeAnchor == 3)
+
+        // Settled: one more seek to the held block, then the hold ends.
+        model.columnWidthDidSettle()
+        #expect(model.pendingScrollAnchor == 3)
         model.clearPendingAnchor()
         #expect(model.widthChangeAnchor == nil)
+
+        // What crosses the line now is the reader.
         model.reportVisibleTopBlock(4)
         #expect(model.currentTopBlockIndex == 4)
     }
@@ -80,6 +90,16 @@ struct ReaderWidthChangeAnchorTests {
         model.reportVisibleTopBlock(5)
         model.columnWidthDidChange(from: 534, to: 530)
         #expect(model.pendingScrollAnchor == 4)
+        #expect(model.currentTopBlockIndex == 4)
+    }
+
+    @Test("Settling without a width change does nothing")
+    func settleWithoutChange() throws {
+        let model = try makeModel("settle-idle")
+        model.reportVisibleTopBlock(2)
+        model.columnWidthDidSettle()
+        #expect(model.pendingScrollAnchor == nil)
+        model.reportVisibleTopBlock(4)
         #expect(model.currentTopBlockIndex == 4)
     }
 
@@ -111,6 +131,8 @@ struct ReaderWidthChangeAnchorTests {
             contentsOf: sources.appendingPathComponent("Controls/ReaderControlSurface.swift"), encoding: .utf8
         )
         #expect(reader.contains(".onChange(of: showPersistentSidebar) { _, _ in controlsModel.columnWidthWillChange() }"))
+        #expect(reader.contains("controlsModel.columnWidthDidSettle()"))
         #expect(surface.contains("model.columnWidthDidChange(from: oldWidth, to: width)"))
+        #expect(surface.contains("model.columnWidthDidSettle()"))
     }
 }

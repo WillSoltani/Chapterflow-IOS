@@ -156,6 +156,9 @@ public final class ReaderControlsModel {
     /// Set by ``columnWidthWillChange()`` / ``columnWidthDidChange(from:to:)``;
     /// released by ``clearPendingAnchor()``.
     public private(set) var widthChangeAnchor: Int?
+    /// `false` from a width change until ``columnWidthDidSettle()``: the column
+    /// may still be re-flowing (the sidebar animates in), so crossings are held.
+    @ObservationIgnored private var widthChangeSettled = true
 
     // MARK: - Scroll progress tracking
 
@@ -190,7 +193,7 @@ public final class ReaderControlsModel {
         // A column re-flowing under a width change is not the reader moving:
         // until the seek back to the held block has run, a block crossing the
         // line was put there by the re-flow, not by reading.
-        if widthChangeAnchor != nil, pendingScrollAnchor != nil { return }
+        if widthChangeAnchor != nil, pendingScrollAnchor != nil || !widthChangeSettled { return }
         let clamped = max(0, min(index, blocks.count - 1))
         guard clamped != currentTopBlockIndex else { return }
         currentTopBlockIndex = clamped
@@ -377,7 +380,7 @@ public final class ReaderControlsModel {
     /// Signals that the view has consumed `pendingScrollAnchor`.
     public func clearPendingAnchor() {
         pendingScrollAnchor = nil
-        widthChangeAnchor = nil
+        if widthChangeSettled { widthChangeAnchor = nil }
     }
 
     // MARK: - Column width changes
@@ -391,8 +394,18 @@ public final class ReaderControlsModel {
         guard !blocks.isEmpty else { return }
         let held = widthChangeAnchor ?? currentTopBlockIndex
         widthChangeAnchor = held
+        widthChangeSettled = false
         // A seek already in flight is where the reader asked to go; keep it.
         if pendingScrollAnchor == nil { pendingScrollAnchor = held }
+    }
+
+    /// The column has finished changing width (the view times the layout
+    /// animation): seek once more to the held block, which the re-flow may have
+    /// moved again after the first seek; the hold ends when that seek has run.
+    public func columnWidthDidSettle() {
+        guard let held = widthChangeAnchor else { return }
+        widthChangeSettled = true
+        pendingScrollAnchor = held
     }
 
     /// The reading column was measured at a new width (rotation, a resized

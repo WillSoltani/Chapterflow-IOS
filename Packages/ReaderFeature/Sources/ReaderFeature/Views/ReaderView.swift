@@ -111,6 +111,11 @@ public struct ReaderView: View {
         // the change to the controls BEFORE the layout that re-flows the
         // chapter, so the block it holds is the one measured before (Invariant 8).
         .onChange(of: showPersistentSidebar) { _, _ in controlsModel.columnWidthWillChange() }
+        // ...and once the sidebar's animation has laid the column out at its new width.
+        .task(id: showPersistentSidebar) {
+            try? await Task.sleep(for: ReaderWidthChangeTiming.settle)
+            controlsModel.columnWidthDidSettle()
+        }
         // Reading from cache with no connection is a state the reader can stay in
         // for a whole chapter. It floats over the page rather than pushing the
         // text down, because content the user is mid-sentence in must not move.

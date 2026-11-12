@@ -41,6 +41,8 @@ public struct ReaderControlSurface: View {
     /// move (`READER-CLOSE-WEDGE`, docs/PerfBudget.md). A width changes when the
     /// window does, which is exactly when a rebuild is correct anyway.
     @State private var columnWidth: CGFloat = 0
+    /// Bumped on every measured width change; restarts the settle timer.
+    @State private var widthSettleTick = 0
 
     /// When non-nil, highlights, notes, and bookmarks are enabled for this chapter.
     var annotationModel: AnnotationModel?
@@ -111,6 +113,12 @@ public struct ReaderControlSurface: View {
                     // the block measured before it (Invariant 8). The sidebar
                     // hands the change off earlier, from `ReaderView`.
                     model.columnWidthDidChange(from: oldWidth, to: width)
+                    widthSettleTick &+= 1
+                }
+                .task(id: widthSettleTick) {
+                    guard widthSettleTick > 0 else { return }
+                    try? await Task.sleep(for: ReaderWidthChangeTiming.settle)
+                    model.columnWidthDidSettle()
                 }
                 // Tap-centre is immersion; the side bands toggle the toolbar
                 // only — and while chrome is hidden every tap brings it back, so
@@ -420,4 +428,11 @@ enum ReaderColumnAccessibilityAction: CaseIterable {
         case .toolbar: model.toggleToolbar()
         }
     }
+}
+
+/// How long a width change is given to finish re-flowing the reading column
+/// before the reader is seeked back to its held block once more: longer than
+/// the contents sidebar's 0.3 s spring.
+enum ReaderWidthChangeTiming {
+    static let settle: Duration = .milliseconds(500)
 }
