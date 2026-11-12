@@ -175,6 +175,34 @@ struct AccountStoragePurgeTests {
         #expect(await purge.purge(storageNamespace: "account-v1-unreachable", accountID: erasedAccountSubject) == false)
     }
 
+    @Test("the launch purge erases the cover cache, and settles only after the eraser returns")
+    func launchPurgeErasesTheCoverCache() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let gate = CoverCacheEraserGate()
+        let purge = AccountStoragePurge(
+            accountsRoot: root, defaultsSuites: [group.suite], appGroup: group.purge,
+            eraseBookArtworkCache: { await gate.pass() }
+        )
+        let finished = CoverCacheFlag()
+        let running = Task { @MainActor in
+            let settled = await purge.purge(storageNamespace: "account-v1-covers", accountID: erasedAccountSubject)
+            finished.value = true
+            return settled
+        }
+
+        #expect(await gate.waitUntilEntered(), "the launch purge never ran the injected cover-cache eraser")
+        for _ in 0..<50 { await Task.yield() }
+        #expect(!finished.value, "the launch purge answered while the cover-cache eraser had not returned")
+        await gate.release()
+
+        #expect(await running.value)
+        #expect(await gate.entered == 1)
+    }
+
     @Test("a namespace with nothing left on disk is clear, not owed forever")
     func alreadyCleanNamespaceSettles() async throws {
         let root = makeRoot()

@@ -22,8 +22,10 @@ import Foundation
 /// extensions staged — is addressed by the group identifier, not by the
 /// namespace, so a directory removal cannot reach it and an interrupted
 /// deletion would leave the home-screen widget rendering the deleted account's
-/// book. ``AppGroupAccountPurge`` runs here too, and its result is ANDed in:
-/// between the two, every case of ``AccountLocalStore`` is covered.
+/// book. ``AppGroupAccountPurge`` runs here too, and its result is ANDed in;
+/// so does the injected book-cover cache eraser
+/// (``AccountLocalStore/bookArtworkCache``). Between them, every case of
+/// ``AccountLocalStore`` is covered.
 ///
 /// Nothing here decides that an account was deleted. It runs only against a
 /// debt recorded after the server confirmed one.
@@ -32,28 +34,39 @@ public struct AccountStoragePurge {
     private let accountsRoot: @Sendable () throws -> URL
     private let defaultsSuites: [UserDefaults]
     private let appGroup: AppGroupAccountPurge
+    private let eraseBookArtworkCache: @Sendable () async -> Void
 
     /// The production purge: the same accounts root the account loader opens,
     /// the same suites the in-session erasure sweeps, and the same App Group
     /// the in-session erasure clears.
-    public init() {
+    ///
+    /// - Parameter eraseBookArtworkCache: erases the process's book-cover
+    ///   cache (``AccountLocalStore/bookArtworkCache``); the composition root
+    ///   passes `BookArtworkCache.eraseAll()`, pinned by an AppFeature source
+    ///   scan. The default erases nothing, for the reason
+    ///   ``LiveAccountErasure/init(resources:downloads:appGroup:defaultsSuites:eraseBookArtworkCache:)``
+    ///   gives.
+    public init(eraseBookArtworkCache: @escaping @Sendable () async -> Void = {}) {
         self.accountsRoot = DefaultAccountPersistenceLoader.productionAccountsRoot
         self.defaultsSuites = AccountDefaultsPurge.productionSuites()
         self.appGroup = .production()
+        self.eraseBookArtworkCache = eraseBookArtworkCache
     }
 
     /// A purge rooted at an explicit directory, suite list and App Group, for
     /// tests. The App Group has no default for the reason
-    /// ``LiveAccountErasure/init(resources:downloads:appGroup:defaultsSuites:)``
+    /// ``LiveAccountErasure/init(resources:downloads:appGroup:defaultsSuites:eraseBookArtworkCache:)``
     /// gives.
     public init(
         accountsRoot: URL,
         defaultsSuites: [UserDefaults],
-        appGroup: AppGroupAccountPurge
+        appGroup: AppGroupAccountPurge,
+        eraseBookArtworkCache: @escaping @Sendable () async -> Void = {}
     ) {
         self.accountsRoot = { accountsRoot }
         self.defaultsSuites = defaultsSuites
         self.appGroup = appGroup
+        self.eraseBookArtworkCache = eraseBookArtworkCache
     }
 
     /// Removes everything the namespace owns and reports whether a RE-READ found
@@ -101,6 +114,9 @@ public struct AccountStoragePurge {
             accountFingerprint: AccountFingerprint.of(accountSubject: accountID),
             storageNamespace: storageNamespace
         ).isComplete
+        // The cover cache, process-wide (CL-176): this debt is settled only
+        // after the injected eraser has returned.
+        await eraseBookArtworkCache()
         return directoryCleared && defaultsCleared && appGroupCleared
     }
 

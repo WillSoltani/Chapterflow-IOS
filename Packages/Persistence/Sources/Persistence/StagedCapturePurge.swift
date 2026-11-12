@@ -3,7 +3,7 @@ import Foundation
 // MARK: - StagedCapturePurge
 
 /// The rule for WHICH staged rows survive an account erasure, in one piece of
-/// code with two callers.
+/// code with two callers (``ErasedAccount/claims(_:)``).
 ///
 /// The app reaches the outbox through ``ExtensionOutboxStorage``; the account
 /// erasure reaches it through the App Group `UserDefaults` suite it already
@@ -12,12 +12,39 @@ import Foundation
 /// whose capture is destroyed must not be written twice.
 enum StagedCapturePurge {
 
+    /// The erased account, as the purge rule needs it: the fingerprint its
+    /// rows are stamped with, its capture session windows, and the instant the
+    /// purge runs at, which is where a still-open window ends.
+    struct ErasedAccount {
+        let fingerprint: String
+        /// Every recorded window; those of another fingerprint never match.
+        let windows: [CaptureSessionWindow]
+        let purgeTime: Date
+
+        /// The one rule (CL-029, OWNER_DECISIONS §O O10 addendum): a row
+        /// stamped for this account, or an UNATTRIBUTED row whose `createdAt`
+        /// lies inside one of this account's windows. A row stamped for another
+        /// account is never this account's, whatever window it falls in, and an
+        /// unattributed row outside every one of this account's windows stays.
+        func claims(_ row: PendingExtensionItem) -> Bool {
+            switch row.attribution {
+            case .account(let stamped):
+                return stamped == fingerprint
+            case .unattributed:
+                return windows.contains { window in
+                    window.fingerprint == fingerprint
+                        && window.contains(row.createdAt, openWindowEnd: purgeTime)
+                }
+            }
+        }
+    }
+
     /// The payload to store next, and what a confirming re-read must find.
     struct Rewrite {
         /// The bytes to write, or `nil` when nothing is left and the key should
         /// be removed outright.
         let payload: Data?
-        /// Whether any row stamped for the account was actually dropped. `false`
+        /// Whether any row the account claims was actually dropped. `false`
         /// means the account had nothing staged, which is already the wanted
         /// end state.
         let removedAny: Bool
@@ -27,13 +54,13 @@ enum StagedCapturePurge {
         let keptIDs: [String]
     }
 
-    /// Drops the rows stamped for `fingerprint` and keeps every other element
+    /// Drops the rows `account` claims and keeps every other element
     /// verbatim, including the ones this build cannot decode.
     ///
     /// Returns `nil` when the bytes are not a JSON array this build can walk —
     /// which is a refusal, never an empty rewrite: overwriting them would
     /// destroy every capture in them.
-    static func removingRows(attributedTo fingerprint: String, from data: Data?) -> Rewrite? {
+    static func removingRows(claimedBy account: ErasedAccount, from data: Data?) -> Rewrite? {
         let elements: [Any]
         if let data {
             guard let array = try? JSONSerialization.jsonObject(with: data) as? [Any] else {
@@ -49,7 +76,7 @@ enum StagedCapturePurge {
         var removedAny = false
         for element in elements {
             let row = ExtensionOutbox.decodeRow(element)
-            if let row, row.attribution == .account(fingerprint: fingerprint) {
+            if let row, account.claims(row) {
                 removedAny = true
                 continue
             }
@@ -66,16 +93,16 @@ enum StagedCapturePurge {
         return Rewrite(payload: payload, removedAny: true, keptIDs: keptIDs)
     }
 
-    /// Whether a re-read shows the account's rows gone and every kept row still
-    /// there. Measured, never inferred from the write having returned.
+    /// Whether a re-read shows every row the account claims gone and every
+    /// kept row still there. Measured on `after`, a fresh read of the store,
+    /// never inferred from the write having returned.
     static func confirm(
         _ rewrite: Rewrite,
-        attributedTo fingerprint: String,
+        claimedBy account: ErasedAccount,
         in after: ExtensionOutbox.StagedCaptures
     ) -> Bool {
         guard !after.payloadIsUnreadable, !after.storageIsUnavailable else { return false }
-        guard !after.rows.contains(where: { $0.attribution == .account(fingerprint: fingerprint) })
-        else { return false }
+        guard !after.rows.contains(where: account.claims) else { return false }
         return rewrite.keptIDs.allSatisfy { keptID in after.rows.contains { $0.id == keptID } }
     }
 }

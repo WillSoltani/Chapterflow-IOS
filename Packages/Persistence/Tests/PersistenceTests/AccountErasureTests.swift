@@ -337,6 +337,44 @@ struct AccountErasureTests {
         #expect(!receipt.isComplete)
     }
 
+    // MARK: - The book-cover cache (V5-20, CL-176)
+
+    @Test("the cover cache is reported erased only after its injected eraser returns")
+    @MainActor
+    func bookArtworkCacheIsReportedOnlyAfterItsEraser() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let resources = try await DefaultAccountPersistenceLoader(accountsRoot: root)
+            .load(storageNamespace: "account-erasure-covers")
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let gate = CoverCacheEraserGate()
+        let erasure = LiveAccountErasure(
+            resources: resources,
+            downloads: StubDownloads(),
+            appGroup: group.purge,
+            defaultsSuites: [group.suite],
+            eraseBookArtworkCache: { await gate.pass() }
+        )
+        let finished = CoverCacheFlag()
+        let running = Task { @MainActor in
+            let receipt = await erasure.eraseAccountData(accountID: "account-a")
+            finished.value = true
+            return receipt
+        }
+
+        #expect(await gate.waitUntilEntered(), "the erasure never ran the injected cover-cache eraser")
+        for _ in 0..<50 { await Task.yield() }
+        #expect(!finished.value, "the erasure returned while the cover-cache eraser had not")
+        await gate.release()
+        let receipt = await running.value
+
+        #expect(receipt.erased.contains(.bookArtworkCache))
+        #expect(!receipt.failed.contains(.bookArtworkCache))
+        #expect(await gate.entered == 1)
+        #expect(AccountErasureRegistry.externallyBacked.contains(.bookArtworkCache))
+    }
+
     // MARK: - The imported-capture inbox (CL-099)
 
     /// The inbox lives in the account's own store as an ``AccountScopedCache``
@@ -431,4 +469,40 @@ private enum StubDownloadError: Error { case refused }
 /// from a measurement rather than from the sweep having run.
 private final class StubbornDefaults: UserDefaults {
     override func removeObject(forKey defaultName: String) {}
+}
+
+// MARK: - Cover-cache eraser seam
+
+/// An injected cover-cache eraser that holds until released, so a test can
+/// see what the erasure reports while the eraser has not returned.
+actor CoverCacheEraserGate {
+    private(set) var entered = 0
+    private var held = true
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func pass() async {
+        entered += 1
+        guard held else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        held = false
+        let pending = waiters
+        waiters = []
+        pending.forEach { $0.resume() }
+    }
+
+    /// Bounded: `false` when the eraser was never called within ten seconds.
+    func waitUntilEntered() async -> Bool {
+        for _ in 0..<1_000 where entered == 0 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return entered > 0
+    }
+}
+
+@MainActor
+final class CoverCacheFlag {
+    var value = false
 }

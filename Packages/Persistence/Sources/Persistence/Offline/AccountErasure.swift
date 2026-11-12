@@ -70,6 +70,20 @@ public enum AccountLocalStore: String, Sendable, CaseIterable, Comparable {
     /// an empty tree until one lands. `AppGroupSurfaceGuardTests` is what
     /// notices when one does.
     case appGroupSharedDownloads
+    /// The book-cover `URLCache` (CL-176): `Caches/com.chapterflow.book-artwork`,
+    /// up to 128 MB on disk, plus its in-memory decoded thumbnails.
+    ///
+    /// PROCESS-WIDE, not this account's alone: one cache serves every account
+    /// and the signed-out browse, so erasing it takes every cover this device
+    /// had fetched, not only the ones this account saw. Persistence cannot
+    /// reach it (it is LibraryFeature's), so the erasure runs an eraser the
+    /// composition root injects (`BookArtworkCache.eraseAll()`), and this store
+    /// is reported erased only after that eraser returns.
+    ///
+    /// What "erased" means here: `URLCache.removeAllCachedResponses()`, run
+    /// twice, so no cached response is kept. The cache's SQLite index files
+    /// remain in the directory; they hold no response.
+    case bookArtworkCache
 
     public static func < (lhs: AccountLocalStore, rhs: AccountLocalStore) -> Bool {
         lhs.rawValue < rhs.rawValue
@@ -147,9 +161,10 @@ public enum AccountErasureExclusion: String, Sendable, CaseIterable {
     ///
     /// Not removed by this erasure, because this package cannot reach it: the
     /// indexer is a LibraryFeature actor above Persistence. It is removed by
-    /// AppFeature instead, on every path out of a session
-    /// (`SessionCoordinator`'s teardowns call `spotlightIndexer.removeAll()`)
-    /// and whenever a launch finds an owed purge debt
+    /// AppFeature instead, on every path out of a session (each of
+    /// `SessionCoordinator`'s teardowns removes it through its
+    /// `removeSpotlightIndex` seam, whose production value is
+    /// `spotlightIndexer.removeAll()`) and whenever a launch finds an owed purge debt
     /// (`SessionCoordinator.removeSpotlightIndexForLaunchPurge()`). Named here so the
     /// enumeration's claim to be exhaustive is true.
     case spotlightIndex
@@ -243,6 +258,7 @@ public final class LiveAccountErasure: AccountErasing {
     private let downloads: (any DownloadInfoProviding)?
     private let defaultsSuites: [UserDefaults]
     private let appGroup: AppGroupAccountPurge
+    private let eraseBookArtworkCache: @Sendable () async -> Void
 
     /// Every `UserDefaults` suite this account's keys can actually be in.
     ///
@@ -262,16 +278,24 @@ public final class LiveAccountErasure: AccountErasing {
     ///   one for free would not notice it was erasing the real device's App
     ///   Group, and a test that got one for free would not notice it was
     ///   erasing nothing.
+    /// - Parameter eraseBookArtworkCache: erases the process's book-cover
+    ///   cache (``AccountLocalStore/bookArtworkCache``). Persistence cannot
+    ///   import the LibraryFeature cache, so the composition root passes
+    ///   `BookArtworkCache.eraseAll()`; an AppFeature source scan pins that
+    ///   production site. The default erases nothing and is for constructions
+    ///   with no cover cache of their own (tests, previews).
     public init(
         resources: AccountPersistenceResources,
         downloads: (any DownloadInfoProviding)?,
         appGroup: AppGroupAccountPurge,
-        defaultsSuites: [UserDefaults] = LiveAccountErasure.productionDefaultsSuites()
+        defaultsSuites: [UserDefaults] = LiveAccountErasure.productionDefaultsSuites(),
+        eraseBookArtworkCache: @escaping @Sendable () async -> Void = {}
     ) {
         self.resources = resources
         self.downloads = downloads
         self.appGroup = appGroup
         self.defaultsSuites = defaultsSuites
+        self.eraseBookArtworkCache = eraseBookArtworkCache
     }
 
     public func unsyncedWriteCount(accountID: String) -> Int? {
@@ -317,6 +341,11 @@ public final class LiveAccountErasure: AccountErasing {
         } else {
             failed.append(.accountDefaults)
         }
+
+        // The cover cache, process-wide (CL-176). Reported only once the
+        // injected eraser has returned: the claim follows the work.
+        await eraseBookArtworkCache()
+        erased.append(.bookArtworkCache)
 
         // Last, because it ends by asking WidgetKit to re-render: the widgets
         // must read the device this erasure finished with, not the one it was
@@ -491,8 +520,9 @@ public enum AccountErasureRegistry {
         .legacyUploadQueues,
     ]
 
-    /// Stores removed outside the SwiftData sweep.
-    public static let externallyBacked: [AccountLocalStore] = [.downloads, .accountDefaults]
+    /// Stores removed outside the SwiftData sweep. `.bookArtworkCache` is
+    /// removed through the eraser the composition root injects.
+    public static let externallyBacked: [AccountLocalStore] = [.downloads, .accountDefaults, .bookArtworkCache]
 
     /// Stores removed from the shared App Group by ``AppGroupAccountPurge``.
     ///

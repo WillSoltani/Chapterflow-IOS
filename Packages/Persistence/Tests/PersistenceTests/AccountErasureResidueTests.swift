@@ -53,6 +53,40 @@ struct AccountErasureResidueTests {
         #expect(Set(left) == ["no account published", "from before stamping", "theirs"])
     }
 
+    @Test("the in-session erasure purges captures staged inside the account's window and discloses the rest")
+    func inWindowCapturesArePurgedOutsideOnesStayResidue() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let resources = try await DefaultAccountPersistenceLoader(accountsRoot: root)
+            .load(storageNamespace: "residue-window")
+        // Staged before this account's session opened: outside its window.
+        group.outbox.write(PendingExtensionItem(
+            kind: .text, text: "before the session", createdAt: Date(timeIntervalSinceNow: -3_600),
+            attribution: .unattributed(.noPublishedIdentity)
+        ))
+        // The session opens; a scope failure clears the key, and a capture is
+        // staged unattributed inside the still-open window.
+        let identity = SharedCaptureIdentityStore(suiteName: group.suiteName)
+        #expect(identity.publish(accountSubject: erasedAccountSubject))
+        #expect(identity.clear())
+        group.outbox.write(capture("inside the session", .unattributed(.noPublishedIdentity)))
+
+        let receipt = await LiveAccountErasure(
+            resources: resources,
+            downloads: MeasuredDownloads(reading: .measured([])),
+            appGroup: group.purge,
+            defaultsSuites: [group.suite]
+        ).eraseAccountData(accountID: erasedAccountSubject)
+
+        #expect(group.outbox.readAll().map(\.text) == ["before the session"])
+        #expect(receipt.ownedStoresErased)
+        #expect(receipt.unattributedCaptureResidue == 1)
+        #expect(!receipt.isComplete)
+        #expect(identity.sessionWindows() == [])
+    }
+
     @Test("with no unattributed capture left, the receipt is complete")
     func noResidueIsAComplete() async throws {
         let group = try HermeticAppGroup()
