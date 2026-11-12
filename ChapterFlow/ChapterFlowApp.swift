@@ -53,5 +53,8 @@ struct ChapterFlowApp: App {
         WindowGroup {
             ConfiguredAppRootView(bootstrap: bootstrap)
         }
+        // ⌘1–⌘5 and ⌘F (OD-16, CL-173). Scene commands add nothing to the view
+        // tree; they act on the shell `AppRootView` publishes as focused.
+        .commands { AppCommands() }
     }
 }
