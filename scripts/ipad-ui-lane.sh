@@ -37,9 +37,11 @@
 # What bounds each guarantee is named next to it, because a bounded guarantee
 # reported as a complete one is the defect this lane exists to remove. In
 # particular: this lane covers ONE simulated device (`CF_IPAD_DEVICE`, default
-# iPad Pro 11-inch (M5)), in ONE geometry (full-screen portrait — it cannot
-# drive rotation, Split View, Slide Over or Stage Manager), and the tests it
-# requires are the ones named below and no others.
+# iPad Pro 11-inch (M5)), full-screen and starting portrait (its rotation
+# journeys turn the device through XCUIDevice; it cannot drive Split View, Slide
+# Over or Stage Manager), and the tests it requires are the ones named below and
+# no others. A default run is several passes over one build: the key-pressing
+# journeys each run in a fresh simulator boot (KEY_PRESSING_TESTS says why).
 #
 # Usage:
 #   scripts/ipad-ui-lane.sh                       # default device, all iPad journeys
@@ -411,6 +413,31 @@ REQUIRED_EXECUTED_TESTS=(
   testTheContentsSidebarCanBeClosedAgain
 )
 
+# --- The journeys that press a hardware key: one simulator boot each ----------
+#
+# Measured on iPad Pro 13-inch (M5), iOS 26.5 simulator (W6-IPAD-LIBRARY, probes
+# P1-P10 and C1-C3): in one simulator BOOT, only the first app launch that
+# presses a key receives key events. After that launch is terminated, backboardd
+# resolves `keyboardFocus` to SpringBoard for every later launch, so a later ⌘
+# press never reaches the app. A second `xcodebuild test` in the same boot does
+# not reset it (C3); a tap, a focused search field with the software keyboard up,
+# a rotation, Home and re-activate, and a relaunch from the Home Screen icon do
+# not either (C1, C2). A fresh boot does, every time.
+#
+# So a default run executes these journeys each as the FIRST key-pressing launch
+# of its own boot: the main pass skips them, then the simulator is shut down and
+# booted again (bounded) before each one runs alone. Nothing about the journey is
+# weakened — it still has to see the app act on the press — and every one is
+# still in REQUIRED_EXECUTED_TESTS, checked over all passes together.
+#
+# Bound, stated: this list names the journeys that press keys; it does not read
+# their bodies. A new journey that calls `pressCommand` belongs here, or it runs
+# in the main pass and fails the way the second one did before this split.
+KEY_PRESSING_TESTS=(
+  testCommandFOpensTheSearchItIsNamedFor
+  testCommandNumberShortcutsReachThePrimaryTabs
+)
+
 # --- Multiwindow: one claim, checked against the built artifact ---------------
 #
 # The app has exactly one process-wide navigation owner (`AppRouter`, reached
@@ -596,24 +623,62 @@ PY
 # per-test bound; `run_bounded` is the per-phase one, and they are not
 # substitutes — a simulator that never launches the runner starves the first.
 
+# Appends to ${LOG}: a default run has several passes and every check below
+# reads all of them.
 run_ipad_tests() {
   set -o pipefail
   xcodebuild test \
     -project ChapterFlow.xcodeproj \
     -scheme ChapterFlow \
     -destination "platform=iOS Simulator,id=${UDID}" \
-    "${TESTS[@]}" \
+    "$@" \
     -parallel-testing-enabled NO \
     -test-timeouts-enabled YES \
     CODE_SIGN_IDENTITY="" \
     CODE_SIGNING_REQUIRED=NO \
     CODE_SIGNING_ALLOWED=NO \
     -skipPackagePluginValidation \
-    -skipMacroValidation 2>&1 | tee "${LOG}"
+    -skipMacroValidation 2>&1 | tee -a "${LOG}"
 }
 
+# A fresh boot for the next key-pressing journey (see KEY_PRESSING_TESTS).
+shutdown_device() { xcrun simctl shutdown "${UDID}" 2>/dev/null || true; }
+reboot_for_key_journey() {
+  local name="$1" status=0
+  echo "Rebooting ${DEVICE} so ${name} is the first key-pressing launch of its boot"
+  run_bounded "${BOOT_TIMEOUT}" "simctl shutdown (${name})" shutdown_device || status=$?
+  [ "${status}" -eq 0 ] || return "${status}"
+  run_bounded "${BOOT_TIMEOUT}" "simctl boot (${name})" boot_device || status=$?
+  [ "${status}" -eq 0 ] || return "${status}"
+  run_bounded "${BOOT_TIMEOUT}" "simctl bootstatus (${name})" bootstatus_device || status=$?
+  return "${status}"
+}
+
+: > "${LOG}"
 LANE_STATUS=0
-run_bounded "${LANE_TIMEOUT}" "xcodebuild test" run_ipad_tests || LANE_STATUS=$?
+if [ "${DEFAULT_RUN}" -eq 1 ]; then
+  CLASS="ChapterFlowUITests/IPadContextJourneyTests"
+  MAIN_PASS=("${TESTS[@]}")
+  for NAME in "${KEY_PRESSING_TESTS[@]}"; do MAIN_PASS+=("-skip-testing:${CLASS}/${NAME}"); done
+  echo "Main pass: every journey except the ${#KEY_PRESSING_TESTS[@]} key-pressing ones"
+  run_bounded "${LANE_TIMEOUT}" "xcodebuild test (main pass)" run_ipad_tests "${MAIN_PASS[@]}" \
+    || LANE_STATUS=$?
+  for NAME in "${KEY_PRESSING_TESTS[@]}"; do
+    [ "${LANE_STATUS}" -eq 124 ] && break
+    PASS_STATUS=0
+    reboot_for_key_journey "${NAME}" || PASS_STATUS=$?
+    if [ "${PASS_STATUS}" -ne 0 ]; then
+      echo "FAIL: rebooting ${DEVICE} for ${NAME} did not finish (exit ${PASS_STATUS})." >&2
+      LANE_STATUS="${PASS_STATUS}"
+      break
+    fi
+    run_bounded "${LANE_TIMEOUT}" "xcodebuild test (${NAME})" \
+      run_ipad_tests "-only-testing:${CLASS}/${NAME}" || PASS_STATUS=$?
+    if [ "${PASS_STATUS}" -ne 0 ] && [ "${LANE_STATUS}" -ne 124 ]; then LANE_STATUS="${PASS_STATUS}"; fi
+  done
+else
+  run_bounded "${LANE_TIMEOUT}" "xcodebuild test" run_ipad_tests "${TESTS[@]}" || LANE_STATUS=$?
+fi
 if [ "${LANE_STATUS}" -eq 124 ]; then
   echo "iPad UI lane exceeded its ${LANE_TIMEOUT}s bound." >&2
 fi
