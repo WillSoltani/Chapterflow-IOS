@@ -89,6 +89,26 @@ extension JourneyRobot {
 
     // MARK: - Hardware keyboard
 
+    /// How long after a launch the simulator keeps hardware key events with
+    /// SpringBoard. Measured on iPad Pro 13-inch (M5) / iOS 26.5 at `f393794`
+    /// plus uncommitted probes (P1–P7, W6-IPAD-LIBRARY): no ⌘ press made
+    /// ≤ 3.94 s after the test started (≈ 1 s after the shell appeared) ran the
+    /// app's command — backboardd routed it to SpringBoard's `keyboardFocus`
+    /// (`KCMD: match in pid:<SpringBoard>`, logged in P6) — 12 of 12, with the commands forced enabled,
+    /// the menu rebuilt, the orientation set before launch, a tap first, or
+    /// `activate()` first; every press ≥ 4.16 s reached the app's command — 8 of 8.
+    static let keyboardFocusHandoff: TimeInterval = 3
+
+    /// Waits out the simulator's keyboard-focus handoff after a launch, so the
+    /// first ⌘ press reaches the app rather than SpringBoard. A fixed, bounded
+    /// precondition (no condition to poll exists: the focused application is
+    /// not exposed to XCUI) — it changes no assertion and no timeout; what a
+    /// press inside that window does on a physical iPad is a W9 device item.
+    func awaitKeyboardFocusHandoff(file: StaticString = #filePath, line: UInt = #line) {
+        guard checkBudget("waiting for the keyboard-focus handoff", file: file, line: line) else { return }
+        Thread.sleep(forTimeInterval: Self.keyboardFocusHandoff)
+    }
+
     /// Presses a Command-key shortcut on the hardware keyboard.
     ///
     /// `typeKey` delivers a real HID key event to the app, so a shortcut that is
