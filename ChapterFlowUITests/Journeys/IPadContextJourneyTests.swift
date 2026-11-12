@@ -307,11 +307,12 @@ final class IPadContextJourneyTests: JourneyTestCase {
         }
     }
 
-    /// ⌘F must open search.
+    /// ⌘F must open search, with the field focused (Invariant 4).
     ///
     /// The shortcut's own button is labelled "Search". Selecting the Library tab
     /// is not searching: the user pressed the standard Find shortcut and has to
-    /// land somewhere they can type a query.
+    /// land somewhere they can type a query — a field that holds keyboard focus,
+    /// so the next keystrokes are the query, not a field that merely exists.
     func testCommandFOpensTheSearchItIsNamedFor() throws {
         try requireIPad()
         robot.waitForShell()
@@ -325,6 +326,9 @@ final class IPadContextJourneyTests: JourneyTestCase {
         }
         robot.waitUntil("the search screen to offer a field to type in") {
             self.app.searchFields.firstMatch.exists
+        }
+        robot.waitUntil("the search field to hold keyboard focus, ready for the query") {
+            (self.app.searchFields.firstMatch.value(forKey: "hasKeyboardFocus") as? Bool) == true
         }
     }
 

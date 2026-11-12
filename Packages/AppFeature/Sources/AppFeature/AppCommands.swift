@@ -60,8 +60,14 @@ enum AppCommandShell: Equatable {
 @MainActor
 struct AppCommandContext {
     let shell: AppCommandShell
-    /// `false` while the reader or any modal covers the shell: the commands are
-    /// drawn disabled and never navigate the hidden shell underneath.
+    /// `false` while the reader or a modal the shell itself owns covers it
+    /// (``isShellCovered(_:shell:)``): the commands are drawn disabled.
+    ///
+    /// A sheet, alert or popover a screen presents on its own is not in it —
+    /// no shell state records one, and nothing tells this value when one
+    /// appears — so under such a modal the commands still LOOK enabled; they
+    /// are refused at the press by ``perform(_:)``, which re-checks the key
+    /// window, and never navigate the hidden shell underneath.
     let isEnabled: Bool
     private let model: AppModel
     private let isPresentingModal: @MainActor () -> Bool
@@ -189,8 +195,10 @@ extension FocusedValues {
 
 /// The scene's ⌘ commands, registered on `ChapterFlowApp`'s `WindowGroup`.
 ///
-/// They act on the focused scene's ``AppCommandContext`` and are disabled when
-/// there is none, or while the reader or a modal covers the shell.
+/// They act on the focused scene's ``AppCommandContext``. They are drawn
+/// disabled when there is none, or while the reader or a modal the shell owns
+/// covers it; under a modal a screen presented on its own they are drawn enabled
+/// and refused at the press (``AppCommandContext/isEnabled``).
 public struct AppCommands: Commands {
     @FocusedValue(\.appCommandContext) private var context
 
@@ -209,6 +217,12 @@ public struct AppCommands: Commands {
     private func button(for command: AppCommand) -> some View {
         Button(command.title) { _ = context?.perform(command) }
             .keyboardShortcut(command.key, modifiers: .command)
-            .disabled(context?.isEnabled != true)
+            .disabled(Self.isDrawnDisabled(context))
+    }
+
+    /// Whether the menu and the ⌘ overlay draw the commands disabled for this
+    /// context: with no shell, under the reader, or under a shell-owned modal.
+    static func isDrawnDisabled(_ context: AppCommandContext?) -> Bool {
+        context?.isEnabled != true
     }
 }

@@ -25,6 +25,7 @@ public struct GlobalSearchView: View {
 
     @State private var model: SearchModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isSearchFieldFocused: Bool
     private let onOpenBook: (String) -> Void
     /// Destination for a chapter hit. Pass this **only** when the caller can
     /// genuinely land on that chapter — the row's hint promises it. A caller
@@ -70,6 +71,11 @@ public struct GlobalSearchView: View {
                 placement: .navigationBarDrawer(displayMode: .always),
                 prompt: "Books, chapters, authors…"
             )
+            // Shown fresh, the field takes keyboard focus: ⌘F and the toolbar
+            // button land where the query is typed (W6-IPAD-LIBRARY Invariant 4).
+            // Coming back from a result with a query keeps the keyboard down.
+            .searchFocused($isSearchFieldFocused)
+            .onAppear { if model.rawQuery.isEmpty { isSearchFieldFocused = true } }
             #else
             .searchable(text: $model.rawQuery, prompt: "Books, chapters, authors…")
             #endif
