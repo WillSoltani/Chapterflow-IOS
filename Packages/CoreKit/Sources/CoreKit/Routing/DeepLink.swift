@@ -2,27 +2,43 @@ import Foundation
 
 /// A parsed representation of an incoming deep link or universal-link URL.
 ///
-/// Supports both the `chapterflow://` custom scheme **and** Universal Links
-/// from the two live domains (`chapterflow.ca` and `app.chapterflow.ca`):
+/// Parses the `chapterflow://` custom scheme **and** HTTPS URLs on the two live
+/// domains (`chapterflow.ca` and `app.chapterflow.ca`). Parsing an HTTPS form is
+/// not the same as iOS delivering it: a Universal Link reaches the app only for
+/// the paths the AASA file claims, and at backend `f6c776d` it claims exactly
+/// `/pair/accept/*` and `/review` (`app/_lib/apple-app-site-association.ts`).
+/// The "HTTPS form" column says which.
 ///
-/// | Custom scheme                          | Universal Link                                     |
-/// |----------------------------------------|----------------------------------------------------|
-/// | `chapterflow://book/{id}`              | `https://app.chapterflow.ca/book/{id}`             |
-/// | `chapterflow://book/{id}/chapter/{n}`  | `https://app.chapterflow.ca/book/{id}/chapter/{n}` |
-/// | `chapterflow://pair/accept/{code}`     | `https://app.chapterflow.ca/pair/accept/{code}`    |
-/// | `chapterflow://review`                 | `https://app.chapterflow.ca/review`                |
-/// | `chapterflow://paywall`                | `https://app.chapterflow.ca/paywall`               |
-/// | `chapterflow://journey/{id}`           | `https://app.chapterflow.ca/journey/{id}`          |
-/// | `chapterflow://event/{id}`             | `https://app.chapterflow.ca/event/{id}`            |
-/// | `chapterflow://library`                | `https://app.chapterflow.ca/library`               |
-/// | `chapterflow://profile[/*]`            | `https://app.chapterflow.ca/profile[/*]`           |
-/// | `chapterflow://engagement`             | `https://app.chapterflow.ca/engagement`            |
-/// | `chapterflow://notifications`          | `https://app.chapterflow.ca/notifications`         |
+/// | Custom scheme                                 | HTTPS form (same path)                 | Destination              |
+/// |-----------------------------------------------|----------------------------------------|--------------------------|
+/// | `chapterflow://pair/accept/{code}`            | Universal Link (claimed)               | ``pairAccept(code:)``    |
+/// | `chapterflow://review`                        | Universal Link (claimed)               | ``review``               |
+/// | `chapterflow://pair/{code}`                   | parsed, not yet claimed (web form)     | ``pairAccept(code:)``    |
+/// | `chapterflow://book/{id}`                     | parsed, not yet claimed                | ``book(id:)``            |
+/// | `chapterflow://book/{id}/chapter/{n}`         | parsed, not yet claimed                | ``chapter(bookId:chapter:)`` |
+/// | `chapterflow://book/library/{id}`             | parsed, not yet claimed (web form)     | ``book(id:)``            |
+/// | `chapterflow://book/library/{id}/chapter/{n}` | parsed, not yet claimed (web form)     | ``chapter(bookId:chapter:)`` |
+/// | `chapterflow://book/library`                  | parsed, not yet claimed (web form)     | ``library``              |
+/// | `chapterflow://paywall`                       | parsed, not yet claimed                | ``paywall``              |
+/// | `chapterflow://journey/{id}`                  | parsed, not yet claimed                | ``journey(id:)``         |
+/// | `chapterflow://event/{id}`                    | parsed, not yet claimed                | ``event(id:)``           |
+/// | `chapterflow://library`                       | parsed, not yet claimed                | ``library``              |
+/// | `chapterflow://profile[/*]`                   | parsed, not yet claimed                | ``profile``              |
+/// | `chapterflow://engagement`                    | parsed, not yet claimed                | ``engagement``           |
+/// | `chapterflow://notifications`                 | parsed, not yet claimed                | ``notifications``        |
+///
+/// `library`, `home` and `settings` are the web's own `/book/<page>` names and
+/// are never a book id (``RouteValue/reservedBookWords``): `/book/home` and
+/// `/book/settings` name nothing (``unknown(_:)``).
+///
+/// Every value a link carries (book id, pair code, journey, event, commitment
+/// and scenario id) must pass ``RouteValue`` on its percent-DECODED form, and a
+/// chapter number must be positive; a link whose value fails parses to
+/// ``unknown(_:)`` and opens nothing (CL-061).
 ///
 /// The server's push and inbox route vocabulary (`docs/ios/PUSH-CONTRACT.md`
 /// §5 and the id-less hubs `_lib/push-payload-core.ts` `routeSpecFor` emits)
-/// parses on the custom scheme only. These rows have no Universal Link: the
-/// AASA file claims `/pair/accept/*` and `/review` alone.
+/// parses on the custom scheme only (custom scheme only: no HTTPS form).
 ///
 /// | Custom scheme (server route)               | Destination                        |
 /// |--------------------------------------------|------------------------------------|
@@ -158,8 +174,8 @@ public enum DeepLink: Sendable, Equatable {
         case "paywall":       return parseExactFixed(segments, url: url, route: .paywall)
         // Journey/event destination precision belongs to WP-NAV-01B. Preserve
         // their existing safe tab fallback without widening this slice.
-        case "journey":       return parseLegacyCode(segments, url: url) { .journey(id: $0) }
-        case "event":         return parseLegacyCode(segments, url: url) { .event(id: $0) }
+        case "journey":       return parseLegacyCode(segments, url: url, kind: .journeyId) { .journey(id: $0) }
+        case "event":         return parseLegacyCode(segments, url: url, kind: .eventId) { .event(id: $0) }
         case "library":       return parseExactFixed(segments, url: url, route: .library)
         case "profile":       return .profile
         case "engagement":    return .engagement
@@ -175,10 +191,11 @@ public enum DeepLink: Sendable, Equatable {
         case "home":        return parseExactFixed(segments, url: url, route: .home)
         case "partner":     return parseExactFixed(segments, url: url, route: .partner)
         case "progress":    return parseProgress(segments: segments, url: url)
-        case "journeys":    return parseServerItem(segments, url: url, hub: nil) { .journey(id: $0) }
-        case "events":      return parseServerItem(segments, url: url, hub: .events) { .event(id: $0) }
-        case "commitments": return parseServerItem(segments, url: url, hub: .commitments) { .commitment(id: $0) }
-        case "scenarios":   return parseServerItem(segments, url: url, hub: .scenarios) { .scenario(id: $0) }
+        case "journeys":    return parseServerItem(segments, url: url, hub: nil, kind: .journeyId) { .journey(id: $0) }
+        case "events":      return parseServerItem(segments, url: url, hub: .events, kind: .eventId) { .event(id: $0) }
+        case "commitments":
+            return parseServerItem(segments, url: url, hub: .commitments, kind: .commitmentId) { .commitment(id: $0) }
+        case "scenarios":   return parseServerItem(segments, url: url, hub: .scenarios, kind: .scenarioId) { .scenario(id: $0) }
         default:            return nil
         }
     }
@@ -203,34 +220,50 @@ public enum DeepLink: Sendable, Equatable {
         _ segments: [String],
         url: URL,
         hub: DeepLink?,
+        kind: RouteValue.Kind,
         make: (String) -> DeepLink
     ) -> DeepLink {
         switch segments.count {
         case 1: return hub ?? .unknown(url)
-        case 2 where !segments[1].isEmpty: return make(segments[1])
+        case 2 where RouteValue.isValid(segments[1], as: kind): return make(segments[1])
         default: return .unknown(url)
         }
     }
 
+    /// `book/{id}[/chapter/{n}]`, and the web's `book/library[/{id}[/chapter/{n}]]` (V2-08).
     private static func parseBook(segments: [String], url: URL) -> DeepLink {
-        guard segments.count >= 2, !segments[1].isEmpty else { return .unknown(url) }
-        if segments.count == 2 {
-            return .book(id: segments[1])
+        guard segments.count >= 2 else { return .unknown(url) }
+        guard segments[1] == "library" else {
+            return parseBookItem(Array(segments.dropFirst()), url: url)
         }
-        guard segments.count == 4,
-              segments[2] == "chapter",
-              let chapter = Int(segments[3]),
-              chapter > 0 else {
-            return .unknown(url)
-        }
-        return .chapter(bookId: segments[1], chapter: chapter)
+        // `/book/library` is the web's library page, never a book named "library".
+        return segments.count == 2 ? .library : parseBookItem(Array(segments.dropFirst(2)), url: url)
     }
 
-    private static func parsePair(segments: [String], url: URL) -> DeepLink {
-        guard segments.count == 3, segments[1] == "accept", !segments[2].isEmpty else {
+    /// `{id}` or `{id}/chapter/{n}`, with the id validated and the chapter positive.
+    private static func parseBookItem(_ rest: [String], url: URL) -> DeepLink {
+        guard let id = rest.first, RouteValue.isValid(id, as: .bookId) else { return .unknown(url) }
+        if rest.count == 1 {
+            return .book(id: id)
+        }
+        guard rest.count == 3,
+              rest[1] == "chapter",
+              let chapter = Int(rest[2]),
+              RouteValue.isValidChapter(chapter) else {
             return .unknown(url)
         }
-        return .pairAccept(code: segments[2])
+        return .chapter(bookId: id, chapter: chapter)
+    }
+
+    /// `pair/accept/{code}`, and the web-minted `pair/{code}` (V2-08).
+    private static func parsePair(segments: [String], url: URL) -> DeepLink {
+        let code: String
+        switch segments.count {
+        case 3 where segments[1] == "accept": code = segments[2]
+        case 2 where segments[1] != "accept": code = segments[1]
+        default: return .unknown(url)
+        }
+        return RouteValue.isValid(code, as: .pairCode) ? .pairAccept(code: code) : .unknown(url)
     }
 
     private static func parseExactFixed(
@@ -244,9 +277,10 @@ public enum DeepLink: Sendable, Equatable {
     private static func parseLegacyCode(
         _ segments: [String],
         url: URL,
+        kind: RouteValue.Kind,
         make: (String) -> DeepLink
     ) -> DeepLink {
-        guard segments.count >= 2, !segments[1].isEmpty else { return .unknown(url) }
+        guard segments.count >= 2, RouteValue.isValid(segments[1], as: kind) else { return .unknown(url) }
         return make(segments[1])
     }
 }
