@@ -103,6 +103,7 @@ struct WrappedCancellationTests {
     // MARK: - StoreKitService+Status (the subscription-group status read)
 
     @Test("a cancelled group-status read rethrows cancellation, never a failed read", arguments: Shape.allCases)
+    @MainActor
     func groupStatusReadRethrowsWrappedCancellation(_ shape: Shape) async throws {
         let service = StoreKitService(
             apiClient: CancellingAPIClient(shape: shape),
@@ -117,15 +118,18 @@ struct WrappedCancellationTests {
             listenerOperation: {},
             automaticallyStarts: false
         )
+        let cancelled: @Sendable () async throws -> Void = { throw shape.error }
+        let timedOut: @Sendable () async throws -> Void = { throw URLError(.timedOut) }
+        let answered: @Sendable () async throws -> Void = {}
         do {
-            let failed = try await service.readSubscriptionGroupStatuses { throw shape.error }
+            let failed = try await service.readSubscriptionGroupStatuses(cancelled)
             Issue.record("a cancelled read must rethrow, not answer failed=\(failed)")
         } catch {
             #expect(error is CancellationError, "rethrown as CancellationError, got \(error)")
         }
         // Control: a real failure is a failed read, and a read that returns is not.
-        #expect(try await service.readSubscriptionGroupStatuses { throw URLError(.timedOut) })
-        #expect(try await service.readSubscriptionGroupStatuses {} == false)
+        #expect(try await service.readSubscriptionGroupStatuses(timedOut))
+        #expect(try await service.readSubscriptionGroupStatuses(answered) == false)
         await service.stop()
     }
 
