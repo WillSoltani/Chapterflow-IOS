@@ -211,8 +211,26 @@ struct SyncSectionMeasuredTests {
         let syncing = SyncStatus()
         syncing.phase = .syncing
         syncing.pendingCount = 3
+        #expect(view.measuredPendingCount(syncing) == nil, "an unmeasured count would be spoken")
         #expect(view.syncAccessibilityLabel(syncing) == Text("Syncing\u{2026}"))
         syncing.isPendingCountMeasured = true
-        #expect(view.syncAccessibilityLabel(syncing) == Text("Syncing ^[\(3) item](inflect: true)"))
+        // The spoken count is pinned by value: two `Text`s built from the same
+        // interpolated, inflected key compare unequal when this suite runs
+        // filtered (red-team r0 control, `ctl-SettingsFeature`), so equality on
+        // that `Text` is no evidence either way.
+        #expect(view.measuredPendingCount(syncing) == 3)
+        #expect(view.syncAccessibilityLabel(syncing) != Text("Syncing\u{2026}"), "a measured count was not spoken")
+    }
+
+    @Test("the badge draws only a measured, non-zero backlog")
+    func badgeDrawsOnlyAMeasuredBacklog() {
+        let status = SyncStatus()
+        status.phase = .syncing
+        status.pendingCount = 3
+        #expect(view.syncBadgeCount(status) == nil, "a count nobody measured was drawn")
+        status.isPendingCountMeasured = true
+        #expect(view.syncBadgeCount(status) == 3)
+        status.pendingCount = 0
+        #expect(view.syncBadgeCount(status) == nil, "an empty measured backlog drew a badge")
     }
 }

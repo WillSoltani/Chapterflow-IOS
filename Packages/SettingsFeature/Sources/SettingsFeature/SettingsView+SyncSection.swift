@@ -26,9 +26,8 @@ extension SettingsView {
                         }
                     }
                     Spacer()
-                    // Only a count the engine measured is drawn (V5-38, V5-39).
-                    if status.isPendingCountMeasured, status.pendingCount > 0 {
-                        Text("\(status.pendingCount)")
+                    if let pending = syncBadgeCount(status) {
+                        Text("\(pending)")
                             .font(.cfCaption2)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
@@ -60,6 +59,19 @@ extension SettingsView {
         case .error:
             return Image(systemName: "exclamationmark.icloud")
         }
+    }
+
+    /// The trailing badge's number: a non-zero backlog the engine measured, or
+    /// `nil` (no badge). A count nobody measured is never drawn (V5-38, V5-39).
+    func syncBadgeCount(_ status: SyncStatus) -> Int? {
+        guard let pending = measuredPendingCount(status), pending > 0 else { return nil }
+        return pending
+    }
+
+    /// The backlog the row may show or speak: the engine's measured count, or
+    /// `nil` when this status holds no measurement (V5-38, V5-39).
+    func measuredPendingCount(_ status: SyncStatus) -> Int? {
+        status.isPendingCountMeasured ? status.pendingCount : nil
     }
 
     /// The row's icon: an outbox nothing has measured yet is not drawn as synced
@@ -128,11 +140,10 @@ extension SettingsView {
             return Text("Sync is up to date. Last synced \(relative).")
         case .syncing:
             // A count this pass could not read is not spoken (V5-38).
-            guard status.isPendingCountMeasured else {
+            guard let pending = measuredPendingCount(status) else {
                 guard let relative else { return Text("Syncing\u{2026}") }
                 return Text("Syncing. Last synced \(relative).")
             }
-            let pending = status.pendingCount
             guard let relative else { return Text("Syncing ^[\(pending) item](inflect: true)") }
             return Text("Syncing ^[\(pending) item](inflect: true). Last synced \(relative).")
         case .error:
