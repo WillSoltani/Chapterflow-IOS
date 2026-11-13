@@ -159,10 +159,14 @@ struct CaptureSessionWindowPurgeTests {
         group.suite.set(Data("garbage".utf8), forKey: CaptureSessionWindows.key)
         group.outbox.write(row("unattributed", at: 50, unattributed))
         group.outbox.write(row("A's own", at: 50, .account(fingerprint: windowA)))
+        let staged = group.suite.data(forKey: ExtensionOutbox.outboxKey)
 
         let outcome = await purge(group, at: 100).purge(accountFingerprint: windowA, storageNamespace: "v5-02-unread")
 
         #expect(outcome.failed.contains(.appGroupExtensionStaging))
+        // Refused before any rewrite: the staging is exactly as it was.
+        #expect(group.suite.data(forKey: ExtensionOutbox.outboxKey) == staged, "an unscoped purge rewrote the staging")
+        #expect(texts(group).contains("A's own"))
         #expect(texts(group).contains("unattributed"))
         #expect(group.suite.data(forKey: CaptureSessionWindows.key) == Data("garbage".utf8))
     }

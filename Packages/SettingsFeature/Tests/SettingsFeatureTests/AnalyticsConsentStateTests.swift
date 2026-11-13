@@ -324,6 +324,8 @@ struct AnalyticsConsentStateTests {
         let pendingKey = AccountErasureRegistry.analyticsOptOutPendingKey(namespace: namespace)
         harness.store.setConsent(.granted, forAccount: namespace)
         let repo = FakeSettingsRepository()
+        // A second model of this account, built before the opt-out: no issue of its own.
+        let earlier = model(harness, repo)
 
         // The opt-out's PATCH fails: the device stops, the account still says on.
         repo.shouldFail = true
@@ -332,6 +334,12 @@ struct AnalyticsConsentStateTests {
         #expect(first.analyticsConsentIssue == .optOutNotSaved)
         #expect(!first.analyticsConsentEnabled)
         #expect(harness.defaults.object(forKey: pendingKey) != nil, "the pending opt-out is on disk, under the erased key")
+        // The persisted record alone keeps a server true from re-granting.
+        repo.shouldFail = false
+        repo.stubbedAnalyticsParticipation = .recorded(true)
+        await earlier.load()
+        #expect(!earlier.analyticsConsentEnabled, "a model without the issue re-granted over the pending opt-out")
+        #expect(earlier.analyticsConsentIssue == .optOutNotSaved)
 
         // Relaunch 1: the server reads true, and the retried PATCH is still not echoed.
         repo.shouldFail = false
@@ -397,5 +405,72 @@ struct AnalyticsConsentStateTests {
         await relaunched.setAnalyticsConsent(true)
         #expect(harness.defaults.object(forKey: pendingKey) == nil)
         #expect(relaunched.analyticsConsentEnabled)
+    }
+
+    @Test("a server answer makes the row known: a read that holds a value, and a confirmed change")
+    @MainActor
+    func aServerAnswerMakesTheRowKnown() async throws {
+        for (value, word) in [(false, String(localized: "Off")), (true, String(localized: "On"))] {
+            // A fresh device whose first read answers with a value.
+            let read = try ConsentHarness(accountID: "v4-08-read-\(value)")
+            defer { read.tearDown() }
+            let reading = FakeSettingsRepository()
+            reading.stubbedAnalyticsParticipation = .recorded(value)
+            let fresh = model(read, reading)
+            #expect(!fresh.analyticsParticipationKnown)
+            await fresh.load()
+            #expect(fresh.analyticsParticipationKnown, "a read that said \(value) left the row unknown")
+            #expect(rendered(fresh) == word)
+
+            // A device whose read failed, then a change the server echoed.
+            let changed = try ConsentHarness(accountID: "v4-08-patch-\(value)")
+            defer { changed.tearDown() }
+            let patching = FakeSettingsRepository()
+            patching.shouldFail = true
+            let unknown = model(changed, patching)
+            await unknown.load()
+            #expect(!unknown.analyticsParticipationKnown, "precondition: the read failed")
+            patching.shouldFail = false
+            await unknown.setAnalyticsConsent(value)
+            #expect(patching.patchedAnalyticsParticipation == [value])
+            #expect(unknown.analyticsParticipationKnown, "a confirmed change to \(value) left the row unknown")
+            #expect(rendered(unknown) == word)
+        }
+    }
+
+    @Test("the row draws the unknown-state menu, never the toggle, until a server value is known")
+    @MainActor
+    func theRowDrawsNoToggleWhileUnknown() async throws {
+        let harness = try ConsentHarness(accountID: "v4-08-drawn-row")
+        defer { harness.tearDown() }
+        let repo = FakeSettingsRepository()
+        repo.shouldFail = true
+        let settings = model(harness, repo)
+        await settings.load()
+        #expect(!settings.analyticsParticipationKnown, "precondition: the read failed")
+        #expect(!settings.analyticsParticipationConfirmed, "a toggle drawn now would show Off")
+        #expect(drawnControls(settings) == ["Menu"], "the row drew a toggle for a value nobody read")
+
+        repo.shouldFail = false
+        await settings.load()
+        #expect(settings.analyticsParticipationKnown)
+        #expect(drawnControls(settings) == ["Toggle"], "control: a known value draws the toggle")
+    }
+
+    /// The controls the row's view value holds for this model, read through
+    /// `Mirror`: the `Toggle` and the unknown-state `Menu` are the two branches
+    /// of `analyticsConsentRow`, and only the branch taken is stored.
+    @MainActor
+    private func drawnControls(_ model: SettingsModel) -> Set<String> {
+        var found: Set<String> = []
+        func walk(_ value: Any, depth: Int) {
+            guard depth < 64 else { return }
+            let name = String(describing: type(of: value))
+            if name.hasPrefix("Toggle<") { found.insert("Toggle") }
+            if name.hasPrefix("Menu<") { found.insert("Menu") }
+            for child in Mirror(reflecting: value).children { walk(child.value, depth: depth + 1) }
+        }
+        walk(SettingsView(planState: .unknown, onRetryPlan: nil, settingsModel: model).analyticsConsentRow, depth: 0)
+        return found
     }
 }
