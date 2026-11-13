@@ -384,3 +384,155 @@ extension EngagementIdLinkReadTests {
         #expect(EngagementIdLinkTests.name(link.resolution) == "failed(offline)")
     }
 }
+
+// MARK: - No answer time is no answer (red-team R8)
+
+extension EngagementIdLinkReadTests {
+
+    @Test("a loaded state with no server answer time is unknown, never 'not running' or 'not found'")
+    func noAnswerTimeIsNeverAVerdict() {
+        let returned = EngagementLinkRead.Phase.returned(startedAt: Date(timeIntervalSince1970: 1_000))
+        #expect(!EngagementLinkRead.answered(since: Date(timeIntervalSince1970: 1_000), nil))
+        #expect(!EngagementLinkRead.answered(since: .distantPast, nil), "no answer time counted as an answer")
+
+        let event = EngagementItemLink.event(
+            id: "autumn", in: .loaded(event: nil, progress: nil), read: returned, freshness: nil, refreshFailure: nil
+        )
+        #expect(EngagementIdLinkTests.name(event) == "failed(offline)", "an unconfirmed 'not running'")
+
+        let commitment = EngagementItemLink.commitment(
+            id: "c-1", in: .loaded([EngagementIdLinkTests.commitment("c-0")]), read: returned,
+            freshness: nil, refreshFailure: nil
+        )
+        #expect(EngagementIdLinkTests.name(commitment) == "failed(offline)", "an unconfirmed 'not found'")
+    }
+}
+
+// MARK: - The screens' own controls (red-team V1-V4)
+//
+// `EventLinkView` and `CommitmentLinkView` hosted in a window, so their own
+// `.task` runs, not the link model alone; Try Again is the closure the screen's
+// body hands its failure state (`EngagementItemFailureView.retry`, the action of
+// `CFErrorState`'s button). Each model already holds an earlier answer, so the
+// model's own `load()` is a no-op: only the link's forced read reaches the server.
+
+#if canImport(AppKit)
+import AppKit
+
+extension EngagementIdLinkReadTests {
+
+    @Test("the event link screen reads the server when it appears")
+    func eventScreenReadsWhenItAppears() async {
+        let client = LinkReadClient()
+        client.script(LinkReadClient.events, Self.running(nil), Self.running("autumn"))
+        let model = Self.eventModel(client)
+        await model.refresh() // Profile's earlier check: nothing running
+
+        let hosted = HostedLinkScreen(EventLinkView(model: model, eventId: "autumn", returnToProfile: {}))
+        defer { hosted.close() }
+        await hosted.pump { client.reads(LinkReadClient.events) >= 2 }
+        #expect(client.reads(LinkReadClient.events) == 2, "the screen appeared without this link's own read")
+    }
+
+    @Test("Try Again on the event link screen reads the server again")
+    func eventScreenTryAgainReadsAgain() async throws {
+        let client = LinkReadClient()
+        client.script(LinkReadClient.events, Self.running(nil), .failure(.offline), Self.running("autumn"))
+        let model = Self.eventModel(client)
+        await model.refresh()
+
+        let screen = EventLinkView(model: model, eventId: "autumn", returnToProfile: {})
+        let hosted = HostedLinkScreen(screen)
+        defer { hosted.close() }
+        await hosted.pump { client.reads(LinkReadClient.events) >= 2 && drawn(EngagementItemFailureView.self, in: screen.body) != nil }
+        #expect(client.reads(LinkReadClient.events) == 2)
+        let failure = try #require(drawn(EngagementItemFailureView.self, in: screen.body), "the failed read did not draw Try Again")
+        #expect(failure.title == "Couldn't Load This Event")
+        failure.retry()
+        await hosted.pump { client.reads(LinkReadClient.events) >= 3 }
+        #expect(client.reads(LinkReadClient.events) == 3, "Try Again did not read the server")
+    }
+
+    @Test("the commitment link screen reads the server when it appears")
+    func commitmentScreenReadsWhenItAppears() async {
+        let client = LinkReadClient()
+        client.script(LinkReadClient.commitments, Self.listing("c-0"), Self.listing("c-0"))
+        let model = Self.commitmentsModel(client)
+        await model.refresh() // the list as it was earlier in the session
+
+        let hosted = HostedLinkScreen(CommitmentLinkView(model: model, commitmentId: "c-1", returnToProfile: {}))
+        defer { hosted.close() }
+        await hosted.pump { client.reads(LinkReadClient.commitments) >= 2 }
+        #expect(client.reads(LinkReadClient.commitments) == 2, "the screen appeared without this link's own read")
+    }
+
+    @Test("Try Again on the commitment link screen reads the server again")
+    func commitmentScreenTryAgainReadsAgain() async throws {
+        let client = LinkReadClient()
+        client.script(LinkReadClient.commitments, Self.listing("c-0"), .failure(.offline), Self.listing("c-0"))
+        let model = Self.commitmentsModel(client)
+        await model.refresh()
+
+        let screen = CommitmentLinkView(model: model, commitmentId: "c-1", returnToProfile: {})
+        let hosted = HostedLinkScreen(screen)
+        defer { hosted.close() }
+        await hosted.pump {
+            client.reads(LinkReadClient.commitments) >= 2 && drawn(EngagementItemFailureView.self, in: screen.body) != nil
+        }
+        #expect(client.reads(LinkReadClient.commitments) == 2)
+        let failure = try #require(
+            drawn(EngagementItemFailureView.self, in: screen.body), "the failed read did not draw Try Again"
+        )
+        #expect(failure.title == "Couldn't Load This Commitment")
+        failure.retry()
+        await hosted.pump { client.reads(LinkReadClient.commitments) >= 3 }
+        #expect(client.reads(LinkReadClient.commitments) == 3, "Try Again did not read the server")
+    }
+}
+
+/// The first `V` in a view value's tree. A screen's `body` read outside the
+/// window reads the same link object as the window's copy (`@State` holds a
+/// reference made in `init`).
+@MainActor
+func drawn<V>(_ type: V.Type, in value: Any, depth: Int = 0) -> V? {
+    if let match = value as? V { return match }
+    let mirror = Mirror(reflecting: value)
+    // Models and other references are not part of what the body draws.
+    guard depth < 24, mirror.displayStyle != .class else { return nil }
+    for child in mirror.children {
+        if let match = drawn(type, in: child.value, depth: depth + 1) { return match }
+    }
+    return nil
+}
+
+/// A link screen in an on-screen window, so its `.task` runs.
+@MainActor
+final class HostedLinkScreen {
+    private let window: NSWindow
+    private let host: NSView
+
+    init(_ view: some View) {
+        _ = NSApplication.shared
+        host = NSHostingView(rootView: view.frame(width: 390, height: 844))
+        window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 390, height: 844), styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+    }
+
+    /// Lays out and yields until `condition` holds, for up to 5 s.
+    func pump(until condition: @MainActor () -> Bool) async {
+        for _ in 0..<500 where !condition() {
+            host.layoutSubtreeIfNeeded()
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
+
+    func close() {
+        window.orderOut(nil)
+        window.contentView = nil
+    }
+}
+#endif
