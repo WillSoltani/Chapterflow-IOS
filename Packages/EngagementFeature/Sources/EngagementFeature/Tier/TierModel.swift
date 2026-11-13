@@ -138,7 +138,7 @@ public final class TierModel {
             freshness = read.freshness
             refreshFailure = nil
             celebrateIfPromoted(read.value.currentTier)
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch {
             guard !Task.isCancelled else { return }

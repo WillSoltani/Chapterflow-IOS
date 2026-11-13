@@ -152,7 +152,7 @@ extension StoreKitService {
             case .skipped(let reason):
                 return StoreKitTransactionOutcome(productID: productID, result: .skippedPreviouslyRejected(reason))
             }
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             throw CancellationError()
         } catch StoreKitServiceError.inactive {
             throw StoreKitServiceError.inactive

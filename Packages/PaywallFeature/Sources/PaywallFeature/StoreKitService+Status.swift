@@ -1,3 +1,4 @@
+import CoreKit
 import Foundation
 import StoreKit
 
@@ -44,7 +45,7 @@ extension StoreKitService {
             }
         } catch StoreKitServiceError.inactive {
             throw StoreKitServiceError.inactive
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             throw CancellationError()
         } catch {
             statusReadFailed = true

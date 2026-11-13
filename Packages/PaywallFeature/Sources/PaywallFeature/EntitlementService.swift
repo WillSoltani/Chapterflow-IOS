@@ -336,7 +336,7 @@ public final class EntitlementService {
             recordAuthorityVerified()
             updateDerivedState()
             try? store.set(response.entitlement, forKey: Self.cacheKey)
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch {
             log.warning("EntitlementService: backend entitlement fetch failed")
@@ -349,7 +349,7 @@ public final class EntitlementService {
             guard acceptsWork(generation: generation) else { return }
             storeKitStatus = status
             updateDerivedState()
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch StoreKitServiceError.inactive {
             return
@@ -391,7 +391,7 @@ public final class EntitlementService {
             }
             // Re-fetch the backend entitlement to reflect the newly processed transaction.
             await fetchBackendEntitlement(generation: generation)
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch StoreKitServiceError.inactive {
             return

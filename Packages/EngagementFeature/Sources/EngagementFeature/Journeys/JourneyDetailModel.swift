@@ -174,7 +174,7 @@ public final class JourneyDetailModel {
             freshness = read.freshness
             refreshFailure = nil
             checkAndFireCompletion(read.value)
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch {
             guard !Task.isCancelled else { return }

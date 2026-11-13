@@ -363,7 +363,7 @@ public actor ReviewsRepository {
             let confirmed = try await submit(cardID: card.cardId, rating: grade.rawValue, mutationID: nil)
             try workPermit.commit(ticket) { replaceInCache(confirmed) }
             return ReviewGradeReceipt(card: confirmed, durability: .confirmed)
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             throw CancellationError()
         } catch {
             log.warning("A review grade could not be saved: no durable account-scoped store.")

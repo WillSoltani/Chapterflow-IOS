@@ -225,7 +225,7 @@ public final class ReviewsModel {
                 refreshFailure = nil
                 applyLoaded(deck)
             }
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             try? workPermit.commit(ticket) { isRefreshing = false }
             return
         } catch AppError.offline {
@@ -318,7 +318,7 @@ public final class ReviewsModel {
                     continueProblem = nil
                     sessionState = .front
                 }
-            } catch is CancellationError {
+            } catch where error.isCancellation {
                 return
             } catch AppError.offline {
                 recordLoadFailure(.offline, fallback: .offline, ticket: ticket)
@@ -370,7 +370,7 @@ public final class ReviewsModel {
                         lastGradeWasNotSaved = true
                     }
                 }
-            } catch is CancellationError {
+            } catch where error.isCancellation {
                 return
             } catch {
                 try? workPermit.commit(ticket) {
@@ -433,7 +433,7 @@ public final class ReviewsModel {
                     sessionDueCompleteness = deck.dueCompleteness
                     sessionState = .front
                 }
-            } catch is CancellationError {
+            } catch where error.isCancellation {
                 try? workPermit.commit(ticket) { isContinuing = false }
             } catch {
                 try? workPermit.commit(ticket) {

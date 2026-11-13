@@ -106,7 +106,7 @@ public final class BadgesModel {
                 initialLoadComplete = true
             }
             loadState = .loaded(badges)
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch {
             guard !Task.isCancelled else { return }

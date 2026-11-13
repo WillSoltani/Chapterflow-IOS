@@ -89,7 +89,7 @@ struct ReflectionSaveFlow: Sendable {
             response = try await client.send(
                 Endpoints.postReflection(bookId: bookId, chapterN: chapterN, exampleId: exampleId, text: text)
             )
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             throw CancellationError()
         } catch {
             switch ReflectionSaveFailure(error) {
@@ -130,7 +130,7 @@ struct ReflectionSaveFlow: Sendable {
                 response = try await client.send(
                     Endpoints.postReflection(bookId: bookId, chapterN: chapterN, exampleId: exampleId, text: item.text)
                 )
-            } catch is CancellationError {
+            } catch where error.isCancellation {
                 throw CancellationError()
             } catch {
                 if case .rejected(let rejection) = ReflectionSaveFailure(error) {
