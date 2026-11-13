@@ -354,6 +354,10 @@ public actor ReviewsRepository {
     /// Previews and tests run with no durable store. A grade made there can be
     /// sent but not retained, so a failure is reported as exactly that rather
     /// than dressed up as a queued write that will never drain.
+    ///
+    /// A cancelled send is not a failure: it is rethrown as it arrived
+    /// (`CancellationError`, `URLError(.cancelled)` or the bridged `NSError`),
+    /// and the one caller, `ReviewsModel.grade`, recognises every shape (V4-02).
     private func gradeWithoutDurableStore(
         _ card: FsrsCard,
         grade: FSRSGrade,
@@ -364,7 +368,7 @@ public actor ReviewsRepository {
             try workPermit.commit(ticket) { replaceInCache(confirmed) }
             return ReviewGradeReceipt(card: confirmed, durability: .confirmed)
         } catch where error.isCancellation {
-            throw CancellationError()
+            throw error
         } catch {
             log.warning("A review grade could not be saved: no durable account-scoped store.")
             return ReviewGradeReceipt(card: nil, durability: .notDurable)

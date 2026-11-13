@@ -17,10 +17,11 @@ import Testing
 /// CoreKit's `Error.isCancellation`; one case per site, each over the three
 /// shapes, in the style of `QuizCancellationTests`.
 ///
-/// ReviewsModel.swift:373 (`grade`) receives what ReviewsRepository.swift:366
-/// rethrows, which is always `CancellationError()`; its case drives both sites
-/// together, and a solo revert of :373 alone is caught by
-/// `scripts/tests/test_ci_cancellation_sites.py`, not by behaviour.
+/// ReviewsModel.swift `grade` receives what ReviewsRepository's
+/// `gradeWithoutDurableStore` rethrows: the cancellation in the shape it
+/// arrived in. The `reviewsGrade` case drives both sites together; a revert of
+/// either one alone sends a wrapped cancellation to a failure branch (the
+/// repository's "not saved" receipt, or the model's grade error).
 @Suite("Wrapped cancellation is silent in Engagement (V4-02)")
 @MainActor
 struct WrappedCancellationTests {

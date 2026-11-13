@@ -30,9 +30,11 @@ private typealias SubscriptionStatus = PaywallFeature.SubscriptionStatus
 ///   reads that process's log through `OSLogStore`, and checks — against a
 ///   positive control in the same process — that a cancellation wrote no
 ///   failure line.
-/// - StoreKitService+Status.swift:47 sits behind `Product.products(for:)`, which
-///   has no injectable seam (no production seam is added for a test); the source
-///   scan `scripts/tests/test_ci_cancellation_sites.py` pins that site.
+/// - StoreKitService+Status.swift: the group-status read sits behind
+///   `Product.products(for:)`, which has no injectable seam; its catch lives in
+///   `readSubscriptionGroupStatuses(_:)`, which `currentSubscriptionStatus()`
+///   calls, and a cancelled read there rethrows `CancellationError` instead of
+///   being reported as a failed read.
 @Suite("Wrapped cancellation is silent in Paywall (V4-02)")
 struct WrappedCancellationTests {
 
@@ -95,6 +97,35 @@ struct WrappedCancellationTests {
         }
         #expect(memory.rejections.isEmpty, "a cancellation is never remembered as a rejection")
         #expect(await finishes.calls == 0, "a cancelled verify finishes nothing")
+        await service.stop()
+    }
+
+    // MARK: - StoreKitService+Status (the subscription-group status read)
+
+    @Test("a cancelled group-status read rethrows cancellation, never a failed read", arguments: Shape.allCases)
+    func groupStatusReadRethrowsWrappedCancellation(_ shape: Shape) async throws {
+        let service = StoreKitService(
+            apiClient: CancellingAPIClient(shape: shape),
+            config: StoreKitConfig(monthlyProductID: "com.chapterflow.pro.monthly", annualProductID: "com.chapterflow.pro.annual"),
+            accountBinding: nil,
+            verificationOperation: nil,
+            currentEntitlementsOperation: { [] },
+            appStoreSyncOperation: {},
+            rejectionMemory: PermanentRejectionStore(
+                store: KeyValueStore(defaults: UserDefaults(suiteName: UUID().uuidString) ?? .standard)
+            ),
+            listenerOperation: {},
+            automaticallyStarts: false
+        )
+        do {
+            let failed = try await service.readSubscriptionGroupStatuses { throw shape.error }
+            Issue.record("a cancelled read must rethrow, not answer failed=\(failed)")
+        } catch {
+            #expect(error is CancellationError, "rethrown as CancellationError, got \(error)")
+        }
+        // Control: a real failure is a failed read, and a read that returns is not.
+        #expect(try await service.readSubscriptionGroupStatuses { throw URLError(.timedOut) })
+        #expect(try await service.readSubscriptionGroupStatuses {} == false)
         await service.stop()
     }
 

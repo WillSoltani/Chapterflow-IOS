@@ -33,8 +33,7 @@ extension StoreKitService {
         }
 
         var renewals: [StoreKitStatusResolver.RenewalEntry] = []
-        var statusReadFailed = false
-        do {
+        let statusReadFailed = try await readSubscriptionGroupStatuses {
             let products = try await Product.products(for: configured)
             try requireActive(generation: generation)
             let groupIDs = Set(products.compactMap { $0.subscription?.subscriptionGroupID })
@@ -43,13 +42,6 @@ extension StoreKitService {
                 try requireActive(generation: generation)
                 renewals.append(contentsOf: statuses.map(Self.renewalEntry(from:)))
             }
-        } catch StoreKitServiceError.inactive {
-            throw StoreKitServiceError.inactive
-        } catch where error.isCancellation {
-            throw CancellationError()
-        } catch {
-            statusReadFailed = true
-            log.warning("StoreKit subscription-group status could not be read")
         }
 
         return StoreKitStatusResolver.resolve(
@@ -58,6 +50,30 @@ extension StoreKitService {
             configuredProductIDs: configured,
             statusReadFailed: statusReadFailed
         )
+    }
+
+    /// Runs the subscription-group status read and says whether it failed.
+    ///
+    /// A failed read is not fatal: the status resolves from
+    /// `currentEntitlements` alone, marked as read without the group status. A
+    /// service made inactive rethrows as such, and a cancelled read, in any
+    /// shape (`CancellationError`, `URLError(.cancelled)` or the `NSError` it
+    /// bridges from), rethrows as `CancellationError`: it is never a failed
+    /// read (V4-02). The status read has no injectable seam of its own
+    /// (`Product.products(for:)`), so this is where its classification is
+    /// tested.
+    func readSubscriptionGroupStatuses(_ read: () async throws -> Void) async throws -> Bool {
+        do {
+            try await read()
+            return false
+        } catch StoreKitServiceError.inactive {
+            throw StoreKitServiceError.inactive
+        } catch where error.isCancellation {
+            throw CancellationError()
+        } catch {
+            log.warning("StoreKit subscription-group status could not be read")
+            return true
+        }
     }
 
     static func renewalEntry(from status: Product.SubscriptionInfo.Status) -> StoreKitStatusResolver.RenewalEntry {
