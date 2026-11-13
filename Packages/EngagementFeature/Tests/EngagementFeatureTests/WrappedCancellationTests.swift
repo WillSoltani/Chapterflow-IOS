@@ -157,6 +157,24 @@ struct WrappedCancellationTests {
         #expect(model.sessionState == .back, "the card stays where it was")
     }
 
+    /// The repository half of `reviewsGrade`, alone: what reaches
+    /// `ReviewsModel.grade` is the cancellation exactly as the transport threw
+    /// it, never one normalized to `CancellationError` (which would leave the
+    /// model's own site unexercised by the two wrapped shapes).
+    @Test("ReviewsRepository.gradeCard: a cancelled send is rethrown in the shape it arrived in", arguments: Shape.allCases)
+    func reviewsRepositoryRethrowsTheShape(_ shape: Shape) async throws {
+        let repository = ReviewsRepository(apiClient: ReviewsCancellingClient(shape: shape, deck: .due))
+        let card = try #require(try await repository.fetchDueCards().cards.first)
+        do {
+            let receipt = try await repository.gradeCard(card, grade: .good)
+            Issue.record("a cancelled send must throw, got \(receipt.durability)")
+        } catch {
+            let thrown = error as NSError, sent = shape.error as NSError
+            #expect(thrown.domain == sent.domain && thrown.code == sent.code, "rethrown as \(thrown.domain) \(thrown.code)")
+            #expect((error is CancellationError) == (shape == .cancellationError))
+        }
+    }
+
     @Test("ReviewsModel.continueSession: a cancelled re-read reports no problem", arguments: Shape.allCases)
     func reviewsContinueSession(_ shape: Shape) async throws {
         let client = ReviewsCancellingClient(shape: shape, deck: .dueWithMore)

@@ -157,6 +157,11 @@ class CancellationSitesTests(unittest.TestCase):
             social.write_text("if error is CancellationError || Task.isCancelled { return nil }\n", encoding="utf-8")
             self.assertTrue(any("ProfileModel.swift:1" in item for item in violations(root)))
 
+    def test_the_status_read_reaches_its_classifying_helper(self) -> None:
+        source = (ROOT / "Packages/PaywallFeature/Sources/PaywallFeature/StoreKitService+Status.swift").read_text()
+        self.assertIn("let statusReadFailed = try await readSubscriptionGroupStatuses {", source)
+        self.assertNotRegex(source, r"try\?\s*await\s+readSubscriptionGroupStatuses")
+
     def test_the_scan_refuses_zero_files(self) -> None:
         import tempfile
 
