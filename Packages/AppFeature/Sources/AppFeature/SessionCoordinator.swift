@@ -105,9 +105,12 @@ final class SessionCoordinator {
     @ObservationIgnored private var didRemoveSpotlightForLaunchPurge = false
     /// Counts the scopes this process has made active: the only way content
     /// reaches the Spotlight index is `startSpotlightIndexing()` over an active
-    /// scope. A removal records the count it ran at, so one teardown never
-    /// removes the index twice (V5-22): the launch purge's removal and the
-    /// sign-out that ends the restored deleted account are one teardown.
+    /// scope. A removal made with no scope active records the count it ran at,
+    /// so one teardown never removes the index twice (V5-22): the launch
+    /// purge's removal and the sign-out that ends the restored deleted account
+    /// are one teardown. A removal is only ever recorded with no scope active,
+    /// and a scope that resumes after a failed sign-out was active throughout,
+    /// so a resumed scope's teardown always finds the count unrecorded.
     @ObservationIgnored private var spotlightActivationEpoch: UInt64 = 0
     @ObservationIgnored private var spotlightRemovedAtEpoch: UInt64?
 
@@ -345,7 +348,6 @@ final class SessionCoordinator {
         } else if let scope {
             await scope.resume()
             activeSessionScope = scope
-            spotlightActivationEpoch &+= 1
             sessionScopePhase = .active
             showsSignOutFailure = true
             startSpotlightIndexing()
@@ -428,7 +430,11 @@ final class SessionCoordinator {
     private func removeSpotlightIndexForLaunchPurge() async {
         guard owedPurge.launchOutcome != nil, !didRemoveSpotlightForLaunchPurge else { return }
         didRemoveSpotlightForLaunchPurge = true
-        spotlightRemovedAtEpoch = spotlightActivationEpoch
+        // Under an active scope this is not that scope's teardown: its indexing
+        // goes on after this removal, so its own end still removes the index.
+        if activeSessionScope == nil {
+            spotlightRemovedAtEpoch = spotlightActivationEpoch
+        }
         await removeSpotlightIndex()
     }
 

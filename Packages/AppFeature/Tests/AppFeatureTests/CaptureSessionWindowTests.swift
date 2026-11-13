@@ -7,8 +7,10 @@ import Testing
 
 // W6-ACCOUNT-PRIVACY stage 1.
 // - V5-02 (invariant 4): the coordinator closes an account's capture session
-//   window only on an authoritative end of its session; a scope-failure clear
-//   under a still-valid session keeps it open.
+//   window only on an authoritative end of its session (sign-out, with or
+//   without a session left; deletion; a switch to another account; an
+//   authoritative signed-out state); a scope-failure clear under a still-valid
+//   session, and re-preparing the same account's scope, keep it open.
 // - The `AccountEndTeardownTests` extension below holds that suite's additions
 //   (targets F, L, M, N). `AccountEndTeardownTests.swift` is at the 600-line
 //   `file_length` ceiling, so they live here, as members of that suite, with
@@ -191,6 +193,72 @@ struct CaptureSessionWindowTests {
         #expect(session.authState == .signedOut)
         #expect(store.sessionWindows()?.first?.closedAt != nil, "\(path) left A's capture window open")
     }
+
+    @Test("a switch to another account closes the first account's window")
+    func accountSwitchClosesTheWindow() async throws {
+        let suite = captureSuiteName()
+        let store = SharedCaptureIdentityStore(suiteName: suite)
+        let session = try windowSession("window-a")
+        // B's scope is never built, so nothing published for B can close A's window.
+        let model = try windowModel(session: session, captureSuite: suite, scopeBuilder: { context in
+            guard context.accountID == "window-a" else { throw ScopeBuildRefused() }
+            return SessionScope(context: context)
+        })
+        await model.reconcileCurrentSession()
+        #expect(store.sessionWindows()?.first?.closedAt == nil, "precondition: A's window is open")
+
+        try session.establishHermeticSession(
+            identity: try windowIdentity("window-b"), tokens: makeStackTokens(subject: "window-b", marker: "b")
+        )
+        await model.reconcileCurrentSession()
+
+        #expect(model.activeSessionScope == nil)
+        let windows = try #require(store.sessionWindows())
+        #expect(windows.map(\.fingerprint) == [fingerprint("window-a")], "nothing was published for B")
+        #expect(windows.first?.closedAt != nil, "the switch to B left A's capture window open")
+    }
+
+    @Test("re-preparing the same account's scope keeps its one window open")
+    func sameAccountRepreparationKeepsTheWindow() async throws {
+        let suite = captureSuiteName()
+        let store = SharedCaptureIdentityStore(suiteName: suite)
+        let builds = Box(0)
+        let model = try windowModel(session: try windowSession("window-a"), captureSuite: suite, scopeBuilder: { context in
+            builds.value += 1
+            return SessionScope(context: context)
+        })
+        await model.reconcileCurrentSession()
+        let first = try #require(model.activeSessionScope)
+        let opened = try #require(store.sessionWindows()?.first)
+        #expect(opened.closedAt == nil)
+
+        // The scope stops being active under the same session; the next
+        // reconcile re-prepares a scope for the same account.
+        await first.quiesce()
+        await model.reconcileCurrentSession()
+
+        #expect(builds.value == 2, "precondition: the same account's scope was re-prepared")
+        #expect(model.activeSessionScope?.state == .active)
+        #expect(store.sessionWindows() == [opened], "re-preparing A's scope split its capture window")
+    }
+
+    @Test("a sign-out with no session left closes the window an earlier session left open")
+    func signOutWithNoSessionClosesALeftoverWindow() async throws {
+        let suite = captureSuiteName()
+        let store = SharedCaptureIdentityStore(suiteName: suite)
+        // A's session published before this launch, which starts signed out.
+        #expect(store.publish(accountSubject: "window-a"))
+        let session = try windowSession("window-a")
+        session.endSessionForDeletedAccount()
+        #expect(session.authState == .signedOut)
+        let model = try windowModel(session: session, captureSuite: suite)
+
+        await model.signOut()
+
+        let windows = try #require(store.sessionWindows())
+        #expect(windows.map(\.fingerprint) == [fingerprint("window-a")])
+        #expect(windows.first?.closedAt != nil, "the no-session sign-out left A's capture window open")
+    }
 }
 
 // MARK: - AccountEndTeardownTests additions (targets F, L, M, N)
@@ -357,6 +425,68 @@ extension AccountEndTeardownTests {
         #expect(seam.returned == 1)
         #expect(invalidations.value == 1)
         #expect(scope.state == .invalidated)
+    }
+
+    @Test("every session's teardown removes the Spotlight index, the second one included")
+    func aSecondSessionsTeardownRemovesSpotlightAgain() async throws {
+        let removals = HeldSeam(held: false)
+        let session = try windowSession("window-a")
+        let model = try windowModel(session: session, captureSuite: captureSuiteName(), spotlight: { await removals.pass() })
+        await model.reconcileCurrentSession()
+        await model.signOut()
+        #expect(removals.entered == 1)
+
+        try session.establishHermeticSession(
+            identity: try windowIdentity("window-a"), tokens: makeStackTokens(subject: "window-a", marker: "a2")
+        )
+        await model.reconcileCurrentSession()
+        #expect(model.activeSessionScope != nil, "precondition: a second scope is active")
+        await model.signOut()
+
+        #expect(session.authState == .signedOut)
+        #expect(removals.entered == 2, "the second session's sign-out skipped its Spotlight removal")
+    }
+
+    @Test("a launch purge's removal under an active scope leaves that scope's own removal")
+    func launchRemovalUnderAnActiveScopeIsNotItsTeardown() async throws {
+        let groupName = "test.appfeature.window.launchactive.\(UUID().uuidString)"
+        let suite = try #require(UserDefaults(suiteName: groupName))
+        let container = FileManager.default.temporaryDirectory
+            .appending(path: "cf-window-launchactive-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        defer {
+            suite.removePersistentDomain(forName: groupName)
+            try? FileManager.default.removeItem(at: container)
+        }
+        // The launch owes a purge for another account, X.
+        let debts = WindowDebts()
+        let other = AccountContext(identity: try windowIdentity("window-x"), config: makeTestValidatedConfig())
+        debts.record(AccountPurgeDebt(accountID: "window-x", storageNamespace: other.storageNamespace))
+        let settlement = LiveAccountPurgeDebtSettlement(debts: debts, purge: AccountStoragePurge(
+            accountsRoot: container.appending(path: "accounts"), defaultsSuites: [suite],
+            appGroup: AppGroupAccountPurge(
+                sharedState: SharedStateWriter(suiteName: groupName, debounceInterval: 0),
+                staging: suite, containerRoot: container, widgets: NoopWidgetSurfaceRefresh()
+            )
+        ))
+        let removals = HeldSeam(held: false)
+        let session = try windowSession("window-a")
+        let model = try windowModel(
+            session: session, captureSuite: captureSuiteName(), owedPurge: settlement, spotlight: { await removals.pass() }
+        )
+        await model.reconcileCurrentSession()
+        #expect(model.activeSessionScope != nil)
+
+        // X's settlement finishes while A's scope is active; the next reconcile
+        // removes the index for it, and A's indexing goes on.
+        await settlement.settleOwedPurge()
+        await model.reconcileCurrentSession()
+        #expect(removals.entered == 1, "precondition: the launch purge removed the index")
+        #expect(model.activeSessionScope != nil)
+
+        await model.signOut()
+        #expect(session.authState == .signedOut)
+        #expect(removals.entered == 2, "A's sign-out took the launch purge's removal for its own")
     }
 
     /// V5-45 moved the scope's invalidation ahead of the Spotlight wait, while
