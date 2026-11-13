@@ -60,6 +60,20 @@ private func containerWithPendingRows(_ count: Int, userId: String) throws -> Mo
     return container
 }
 
+/// Writes `count` more pending rows for `userId` into an existing container.
+private func insertPendingRows(_ count: Int, userId: String, into container: ModelContainer) throws {
+    let ctx = ModelContext(container)
+    for index in 0..<count {
+        ctx.insert(PendingMutation(
+            mutationId: "m-later-\(index)",
+            userId: userId,
+            kindRaw: MutationKind.progressCursor.rawValue,
+            payloadJSON: "{\"bookId\":\"b-later-\(index)\",\"chapterId\":\"ch-1\"}"
+        ))
+    }
+    try ctx.save()
+}
+
 @Suite("Sync count measurement (V5-38, V5-39)", .serialized)
 struct SyncCountMeasurementTests {
 
@@ -125,5 +139,45 @@ struct SyncCountMeasurementTests {
         #expect(end.0 == .idle)
         #expect(end.1 == 0)
         #expect(end.2)
+    }
+
+    /// An earlier pass's measurement does not stand for a pass whose own count
+    /// read failed: the mark goes with the count (red-team M, the catch branch).
+    @Test("a failed count read after a measured pass marks the status unmeasured for that pass")
+    func failedCountReadUnmarksAnEarlierMeasurement() async throws {
+        let container = try containerWithPendingRows(0, userId: "u-remeasure")
+        let probe = StatusProbe()
+        let engine = SyncEngine(apiClient: ProbingClient(probe: probe), container: container)
+        await probe.attach(engine.status)
+        await engine.drainAndWait(userId: "u-remeasure") // an empty outbox, measured
+        #expect(await MainActor.run { engine.status.isPendingCountMeasured })
+
+        try insertPendingRows(2, userId: "u-remeasure", into: container)
+        let failing: @Sendable (String) async throws -> Int = { _ in throw CountReadFailed() }
+        await SyncEngine.$drainableCountReadOverride.withValue(failing) {
+            await engine.drainAndWait(userId: "u-remeasure")
+        }
+
+        let samples = await probe.samples()
+        #expect(samples.count == 2, "the pass dispatched \(samples.count) of 2 rows")
+        for sample in samples {
+            #expect(!sample.measured, "the earlier pass's measurement stood for a pass whose count read failed")
+        }
+    }
+
+    /// The end of a pass whose journal counts could not be read is no
+    /// measurement either, whatever an earlier pass measured (red-team M, the
+    /// end-of-pass error).
+    @Test("an end of pass whose counts could not be read leaves the status unmeasured")
+    func unreadEndCountsAreUnmeasured() async throws {
+        let engine = SyncEngine(apiClient: MockAPIClient(), container: try containerWithPendingRows(0, userId: "u-end"))
+        await engine.drainAndWait(userId: "u-end")
+        #expect(await MainActor.run { engine.status.isPendingCountMeasured })
+
+        _ = await engine.publishPassEnd(counts: nil, failure: nil, paused: false, appliedCount: 0)
+
+        let end = await MainActor.run { (engine.status.phase, engine.status.isPendingCountMeasured) }
+        #expect(end.0 == .error)
+        #expect(!end.1, "an end of pass with no counts read was left marked measured")
     }
 }

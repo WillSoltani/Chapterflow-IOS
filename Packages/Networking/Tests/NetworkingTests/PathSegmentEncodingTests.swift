@@ -115,6 +115,29 @@ extension NetworkingTests {
         #expect(StubURLProtocol.recordedRequests.isEmpty)
     }
 
+    /// A path built without the encoder (a factory that forgot `pathSegment`)
+    /// must not smuggle a query or fragment into the request: the pre-send
+    /// check refuses a raw `?` or `#` in any segment (red-team B3).
+    @Test("a raw query or fragment delimiter in a path sends zero requests and throws .invalidInput", arguments: [
+        "/book/me/books/abc?x=1/state", "/book/me/books/abc#x/state", "/book/me/books/abc?x=1",
+    ])
+    func rawQueryOrFragmentDelimiterIsRefused(_ path: String) async throws {
+        StubURLProtocol.reset()
+        StubURLProtocol.responder = { _ in .init(statusCode: 200, body: Data("{}".utf8)) }
+        let (client, _) = TestFactory.client(maxRetries: 0)
+        var thrown: (any Error)?
+        do {
+            let _: AnyBody = try await client.send(Endpoint(method: .get, path: path, requiresAuth: true))
+        } catch {
+            thrown = error
+        }
+        #expect(StubURLProtocol.recordedRequests.isEmpty,
+                "sent \(StubURLProtocol.recordedRequests.map { $0.url?.absoluteString ?? "?" })")
+        var isInvalidInput = false
+        if case .invalidInput? = thrown as? AppError { isInvalidInput = true }
+        #expect(isInvalidInput, "threw \(String(describing: thrown))")
+    }
+
     @Test("a streamed request with a dot segment sends nothing and finishes with .invalidInput")
     func streamedDotSegmentIsRefused() async throws {
         StubURLProtocol.reset()
