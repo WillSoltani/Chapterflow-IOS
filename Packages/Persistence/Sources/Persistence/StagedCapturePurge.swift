@@ -17,25 +17,39 @@ enum StagedCapturePurge {
     /// purge runs at, which is where a still-open window ends.
     struct ErasedAccount {
         let fingerprint: String
-        /// Every recorded window; those of another fingerprint never match.
+        /// Every recorded window. Those of another fingerprint never claim a
+        /// row; they keep a row that also lies inside one of them.
         let windows: [CaptureSessionWindow]
         let purgeTime: Date
 
         /// The one rule (CL-029, OWNER_DECISIONS §O O10 addendum): a row
         /// stamped for this account, or an UNATTRIBUTED row whose `createdAt`
-        /// lies inside one of this account's windows. A row stamped for another
-        /// account is never this account's, whatever window it falls in, and an
-        /// unattributed row outside every one of this account's windows stays.
+        /// lies inside one of this account's windows and inside no window of
+        /// any other account. A row stamped for another account is never this
+        /// account's, whatever window it falls in, and an unattributed row
+        /// outside every one of this account's windows stays.
+        ///
+        /// Windows of different accounts can overlap: a publish closes the
+        /// previous account's window at the very instant it opens the next one
+        /// (both ends are inside), and the wall clock the windows are stamped
+        /// with can move backwards. A row inside two accounts' windows cannot be
+        /// told apart, so it is never claimed: it stays, and the purge counts it
+        /// as residue (over-purging another account's work is the worse error).
         func claims(_ row: PendingExtensionItem) -> Bool {
             switch row.attribution {
             case .account(let stamped):
                 return stamped == fingerprint
             case .unattributed:
-                return windows.contains { window in
-                    window.fingerprint == fingerprint
-                        && window.contains(row.createdAt, openWindowEnd: purgeTime)
-                }
+                return insideOwnWindow(row.createdAt) && !insideAnotherAccountsWindow(row.createdAt)
             }
+        }
+
+        private func insideOwnWindow(_ instant: Date) -> Bool {
+            windows.contains { $0.fingerprint == fingerprint && $0.contains(instant, openWindowEnd: purgeTime) }
+        }
+
+        private func insideAnotherAccountsWindow(_ instant: Date) -> Bool {
+            windows.contains { $0.fingerprint != fingerprint && $0.contains(instant, openWindowEnd: purgeTime) }
         }
     }
 

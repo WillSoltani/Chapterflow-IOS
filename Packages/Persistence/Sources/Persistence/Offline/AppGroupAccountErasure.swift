@@ -52,7 +52,8 @@ public enum AppGroupAccountKeys {
     /// O10 addendum, 2026-11-05: "yes, purge them"). The erasure removes the
     /// rows stamped for this account AND the unattributed rows whose
     /// `createdAt` lies inside one of this account's capture session windows
-    /// (``CaptureSessionWindow``; a window still open ends at the purge). A
+    /// (``CaptureSessionWindow``; a window still open ends at the purge) and
+    /// inside no other account's window. A
     /// window opens when a session scope publishes the account's fingerprint
     /// and closes only on an authoritative end of that session, so a capture
     /// staged unattributed while a scope failure had cleared the key under a
@@ -64,8 +65,10 @@ public enum AppGroupAccountKeys {
     /// - a row stamped for a DIFFERENT account, which is that account's work;
     /// - a row staged as unattributed OUTSIDE every one of this account's
     ///   windows (inside another account's, or while no account's session was
-    ///   open), which decodes, keeps its text and is offered to the next
-    ///   account that opens;
+    ///   open), or inside one of this account's windows AND another account's
+    ///   (windows overlap at a shared instant or when the clock moved back),
+    ///   which decodes, keeps its text and is offered to the next account
+    ///   that opens;
     /// - an element this build cannot decode, because nothing can read whose
     ///   capture it is.
     ///

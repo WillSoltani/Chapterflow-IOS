@@ -99,6 +99,38 @@ struct CaptureSessionWindowPurgeTests {
         #expect(texts(group) == ["inside B's window", "B's own, inside A's window"])
     }
 
+    @Test("a capture inside the erased account's window AND another account's survives and is counted as residue")
+    func rowInsideOverlappingWindowsSurvivesAsResidue() async throws {
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        // A's first session 0-1800. The clock is set back: B opens at 600 and
+        // stays open until A signs in again at 2000, which closes B there. A
+        // publish closes the previous window at the instant it opens the next,
+        // so 2000 is inside both A's second window and B's.
+        #expect(CaptureSessionWindows.open(for: windowA, at: at(0), in: group.suite))
+        #expect(CaptureSessionWindows.closeAll(at: at(1800), in: group.suite))
+        #expect(CaptureSessionWindows.open(for: windowB, at: at(600), in: group.suite))
+        #expect(CaptureSessionWindows.open(for: windowA, at: at(2000), in: group.suite))
+        group.outbox.write(row("inside A's window only", at: 300, unattributed))
+        group.outbox.write(row("inside A's and B's (clock moved back)", at: 1200, unattributed))
+        group.outbox.write(row("at the instant B closed and A opened", at: 2000, unattributed))
+        group.outbox.write(row("inside A's second window only", at: 2050, unattributed))
+        let windows = try #require(CaptureSessionWindows.read(in: group.suite))
+        let staged = try #require(group.suite.data(forKey: ExtensionOutbox.outboxKey))
+
+        let outcome = await purge(group, at: 2100).purge(accountFingerprint: windowA, storageNamespace: "v5-02-overlap")
+
+        let shared: Set = ["inside A's and B's (clock moved back)", "at the instant B closed and A opened"]
+        #expect(texts(group) == shared)
+        #expect(outcome.erased.contains(.appGroupExtensionStaging))
+        #expect(outcome.unattributedCaptureResidue == 2)
+
+        // The outbox's own seam answers the same: it takes the same two rows.
+        group.suite.set(staged, forKey: ExtensionOutbox.outboxKey)
+        #expect(group.outbox.purgeRows(attributedTo: windowA, sessionWindows: windows, at: at(2100)) == .purged)
+        #expect(texts(group) == shared)
+    }
+
     @Test("both ends of a window are inside, nothing beyond them is, and an open window ends at the purge")
     func windowBoundariesAreExactAndNeverWidened() async throws {
         let group = try HermeticAppGroup()

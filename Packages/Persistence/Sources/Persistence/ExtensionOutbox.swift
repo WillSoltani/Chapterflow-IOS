@@ -424,14 +424,14 @@ public struct ExtensionOutbox: @unchecked Sendable {
 
     /// Removes the rows the erased account claims: those stamped for
     /// `fingerprint`, and the unattributed rows staged inside one of its
-    /// capture session windows (CL-029; the rule is
+    /// capture session windows and inside no other account's (CL-029; the rule is
     /// ``StagedCapturePurge/ErasedAccount/claims(_:)``, shared with
     /// ``AppGroupAccountPurge``).
     ///
     /// - Parameters:
-    ///   - sessionWindows: the recorded windows (``CaptureSessionWindows/read(in:)``);
-    ///     only `fingerprint`'s are used. Empty names no window, so only the
-    ///     stamped rows go.
+    ///   - sessionWindows: the recorded windows (``CaptureSessionWindows/read(in:)``):
+    ///     `fingerprint`'s claim rows, every other account's keep the rows inside
+    ///     them. Empty names no window, so only the stamped rows go.
     ///   - purgeTime: where a window still open ends.
     ///
     /// The erasure of one account used to delete this whole key. Rows carry a
