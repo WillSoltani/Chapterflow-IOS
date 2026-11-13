@@ -96,12 +96,18 @@ final class SessionCoordinator {
     /// Held while a deleted account's session is being ended, so repeat signals
     /// and the 403s the teardown's own requests draw start nothing new.
     @ObservationIgnored private var isEndingDeletedAccount = false
-    /// Held while `endClosedAccountSession` runs. It closes the scope BEFORE it
-    /// waits on Core Spotlight (V5-45), and the session is still signed in
-    /// until its last step, so in that wait a reconcile starts nothing (no
-    /// launch-purge settlement, no transition) and a transition already in
-    /// flight publishes no scope for the deleted or deactivated account.
-    @ObservationIgnored private var isEndingClosedAccountSession = false
+    /// Held for the WHOLE end of a deleted or deactivated account's session:
+    /// its sign-out AND `endClosedAccountSession`. A failed local sign-out
+    /// hands the session back signed in, so between those two steps the auth
+    /// observer's reconcile would otherwise find a signed-in account with no
+    /// scope and prepare one (or settle the deletion's own purge debt). The end
+    /// also closes the scope BEFORE it waits on Core Spotlight (V5-45), and the
+    /// session stays signed in until its last step, so in that wait a reconcile
+    /// starts nothing either (no launch-purge settlement, no transition), and a
+    /// transition already in flight publishes no scope for the account.
+    /// Counted, so one end finishing never releases another still running.
+    @ObservationIgnored private var closedAccountEndsInFlight = 0
+    private var isEndingClosedAccountSession: Bool { closedAccountEndsInFlight > 0 }
     @ObservationIgnored private var didRemoveSpotlightForLaunchPurge = false
     /// Counts the scopes this process has made active: the only way content
     /// reaches the Spotlight index is `startSpotlightIndexing()` over an active
@@ -213,6 +219,8 @@ final class SessionCoordinator {
     /// device. The account is gone whether or not Cognito's local sign-out
     /// succeeded, so this ends the session either way.
     func signOutAfterAccountDeletion() async {
+        closedAccountEndsInFlight += 1
+        defer { closedAccountEndsInFlight -= 1 }
         await runSignOut(.accountDeleted)
         // Unconditional, and idempotent: after a clean sign-out there is
         // nothing left to end. It also covers the case where an ordinary
@@ -233,6 +241,8 @@ final class SessionCoordinator {
     /// session whatever the local sign-out returns. `SessionScope.invalidate()`
     /// sends no request (W5-NOTIFY-PUSH keeps it that way).
     func signOutAfterAccountDeactivation() async {
+        closedAccountEndsInFlight += 1
+        defer { closedAccountEndsInFlight -= 1 }
         await runSignOut(.accountDeactivated)
         await endClosedAccountSession(.accountDeactivated)
     }
@@ -269,8 +279,6 @@ final class SessionCoordinator {
             showsSignOutFailure = false
             return
         }
-        isEndingClosedAccountSession = true
-        defer { isEndingClosedAccountSession = false }
         if kind == .accountDeactivated {
             // First, while this scope's wiper is still bound: a deactivated
             // account comes back, so its unsynced writes are kept and only its

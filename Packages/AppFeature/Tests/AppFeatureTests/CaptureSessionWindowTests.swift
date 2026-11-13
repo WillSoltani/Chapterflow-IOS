@@ -565,6 +565,32 @@ extension AccountEndTeardownTests {
         #expect(activations.value == 1)
         #expect(session.authState == .signedOut)
     }
+
+    @Test("a reconcile between a closed account's failed sign-out (the session handed back) and its end starts nothing", arguments: [true, false])
+    func reconcileBetweenSignOutAndEndStartsNothing(deleted: Bool) async throws {
+        let name = "test.appfeature.window.gap.\(UUID().uuidString)", root = FileManager.default.temporaryDirectory.appending(path: name), suite = try #require(UserDefaults(suiteName: name))
+        defer { suite.removePersistentDomain(forName: name); try? FileManager.default.removeItem(at: root) }
+        let debts = WindowDebts(), notices = WindowNotices(), builds = Box(0), gap = Box<Task<Void, Never>?>(nil)
+        let settlement = LiveAccountPurgeDebtSettlement(debts: debts, purge: AccountStoragePurge(accountsRoot: root, defaultsSuites: [suite],
+            appGroup: AppGroupAccountPurge(sharedState: SharedStateWriter(suiteName: name, debounceInterval: 0), staging: suite, containerRoot: root, widgets: NoopWidgetSurfaceRefresh())))
+        let modelBox = Box<AppModel?>(nil), session = try windowSession("window-a") { // the local sign-out fails
+            gap.value = gap.value ?? Task { @MainActor in await modelBox.value?.reconcileCurrentSession() }
+            return false
+        }
+        let model = try windowModel(session: session, captureSuite: captureSuiteName(), scopeBuilder: { context in
+            builds.value += 1
+            return SessionScope(context: context)
+        }, owedPurge: settlement, notices: notices)
+        modelBox.value = model
+        await model.reconcileCurrentSession()
+        // A deletion whose own purge did not measure everything keeps its debt: settling it is the deletion's.
+        if deleted { settlement.recordDebt(AccountPurgeDebt(accountID: "window-a", storageNamespace: try #require(model.activeSessionScope).context.storageNamespace)) }
+        if deleted { await model.signOutAfterAccountDeletion() } else { await model.signOutAfterAccountDeactivation() }
+        await gap.value?.value
+        #expect(builds.value == 1, "a scope was prepared for the closed account between its sign-out and its end")
+        #expect((debts.pending() != nil) == deleted && notices.recorded.isEmpty, "the reconcile settled the deletion's debt")
+        #expect(model.activeSessionScope == nil && session.authState == .signedOut)
+    }
 }
 
 @MainActor
