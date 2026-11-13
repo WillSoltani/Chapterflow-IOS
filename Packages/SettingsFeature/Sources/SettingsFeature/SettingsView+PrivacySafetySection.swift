@@ -56,15 +56,27 @@ extension SettingsView {
     var analyticsConsentRow: some View {
         if let model = settingsModel {
             VStack(alignment: .leading, spacing: .cfSpacing8) {
-                analyticsConsentControl(model)
-                    .disabled(model.analyticsConsentPendingTarget != nil)
-                    .accessibilityIdentifier("settings-analytics-consent")
-                    .accessibilityValue(Self.analyticsConsentAccessibilityValue(
-                        confirmed: model.analyticsParticipationConfirmed,
-                        known: model.analyticsParticipationKnown,
-                        pending: model.analyticsConsentPendingTarget != nil
-                    ))
-                    .accessibilityHint("Applies to your ChapterFlow account, including the web app")
+                Group {
+                    if model.analyticsParticipationKnown {
+                        Toggle(isOn: Binding(
+                            get: { model.analyticsParticipationConfirmed },
+                            set: { wanted in Task { await model.setAnalyticsConsent(wanted) } }
+                        )) {
+                            Label("Share Usage Analytics", systemImage: "chart.bar")
+                                .foregroundStyle(Color.cfLabel)
+                        }
+                    } else {
+                        analyticsConsentUnknownMenu(model)
+                    }
+                }
+                .disabled(model.analyticsConsentPendingTarget != nil)
+                .accessibilityIdentifier("settings-analytics-consent")
+                .accessibilityValue(Self.analyticsConsentAccessibilityValue(
+                    confirmed: model.analyticsParticipationConfirmed,
+                    known: model.analyticsParticipationKnown,
+                    pending: model.analyticsConsentPendingTarget != nil
+                ))
+                .accessibilityHint("Applies to your ChapterFlow account, including the web app")
 
                 Text("Applies to your ChapterFlow account, including the web app. Off unless you turn it on.")
                     .font(.cf(.caption))
@@ -88,31 +100,20 @@ extension SettingsView {
         }
     }
 
-    /// The switch once a server value is known; until then a menu whose label
-    /// says the value is unknown, so the reader can still choose.
-    @ViewBuilder
-    private func analyticsConsentControl(_ model: SettingsModel) -> some View {
-        if model.analyticsParticipationKnown {
-            Toggle(isOn: Binding(
-                get: { model.analyticsParticipationConfirmed },
-                set: { wanted in Task { await model.setAnalyticsConsent(wanted) } }
-            )) {
+    /// Before a server value is known: a menu whose label says the value is
+    /// unknown, so the reader can still choose On or Off.
+    private func analyticsConsentUnknownMenu(_ model: SettingsModel) -> some View {
+        Menu {
+            // The toggle's own state words, already in the catalog.
+            Button(String(localized: "On")) { Task { await model.setAnalyticsConsent(true) } }
+            Button(String(localized: "Off")) { Task { await model.setAnalyticsConsent(false) } }
+        } label: {
+            LabeledContent {
+                Text(Self.analyticsConsentUnknownValue)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            } label: {
                 Label("Share Usage Analytics", systemImage: "chart.bar")
                     .foregroundStyle(Color.cfLabel)
-            }
-        } else {
-            Menu {
-                // The toggle's own state words, already in the catalog.
-                Button(String(localized: "On")) { Task { await model.setAnalyticsConsent(true) } }
-                Button(String(localized: "Off")) { Task { await model.setAnalyticsConsent(false) } }
-            } label: {
-                LabeledContent {
-                    Text(Self.analyticsConsentUnknownValue)
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                } label: {
-                    Label("Share Usage Analytics", systemImage: "chart.bar")
-                        .foregroundStyle(Color.cfLabel)
-                }
             }
         }
     }
