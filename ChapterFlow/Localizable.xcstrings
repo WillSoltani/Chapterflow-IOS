@@ -7490,6 +7490,17 @@
         }
       }
     },
+    "Not known yet" : {
+      "comment" : "Analytics opt-in value before the account's setting has been read. Neither On nor Off.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not known yet"
+          }
+        }
+      }
+    },
     "Not now" : {
       "comment" : "Button that declines or postpones a prompt (AI-processing disclosure, notification prompt). Nothing is sent or enabled.",
       "localizations" : {
