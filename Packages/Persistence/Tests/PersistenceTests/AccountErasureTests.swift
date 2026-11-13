@@ -427,6 +427,45 @@ struct AccountErasureTests {
             FetchDescriptor<CachedKeyValue>(predicate: #Predicate { $0.key == key })
         ) == 0)
     }
+
+    // MARK: - The pending analytics opt-out (V4-08)
+
+    /// An opt-out the server never confirmed is kept per account namespace
+    /// (`UserDefaultsAnalyticsConsentStore`, CoreKit) so a relaunch keeps
+    /// retrying it. It is the account's data: erasure removes it, by re-read,
+    /// and leaves another account's pending opt-out alone. The key's spelling is
+    /// pinned against the CoreKit writer by SettingsFeature's
+    /// `AnalyticsConsentStateTests.pendingOptOutSurvivesRelaunchAndRetries`.
+    @Test("account erasure removes the pending analytics opt-out, and only this account's")
+    @MainActor
+    func pendingAnalyticsOptOutKeyIsErased() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let namespace = "account-erasure-pending-opt-out"
+        let resources = try await DefaultAccountPersistenceLoader(accountsRoot: root)
+            .load(storageNamespace: namespace)
+        let suiteName = "test.erasure.pending.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let pendingKey = AccountErasureRegistry.analyticsOptOutPendingKey(namespace: namespace)
+        let otherKey = AccountErasureRegistry.analyticsOptOutPendingKey(namespace: "account-erasure-other")
+        #expect(pendingKey == "com.chapterflow.privacy.analyticsOptOutPending.\(namespace)")
+        defaults.set(true, forKey: pendingKey)
+        defaults.set(true, forKey: otherKey)
+
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let receipt = await LiveAccountErasure(
+            resources: resources,
+            downloads: StubDownloads(),
+            appGroup: group.purge,
+            defaultsSuites: [defaults]
+        ).eraseAccountData(accountID: "account-a")
+
+        #expect(receipt.erased.contains(.accountDefaults))
+        #expect(defaults.object(forKey: pendingKey) == nil, "the deleted account's pending opt-out must go")
+        #expect(defaults.object(forKey: otherKey) != nil, "another account's pending opt-out is not this account's")
+    }
 }
 
 // MARK: - Stub

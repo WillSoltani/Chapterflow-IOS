@@ -49,25 +49,22 @@ extension SettingsView {
     ///
     /// It shows the value the server last confirmed. While a change is in flight
     /// it shows a pending state over that value, never the value being aimed at;
-    /// a change the account did not confirm is said, with Try Again.
+    /// a change the account did not confirm is said, with Try Again. Before any
+    /// server value is known it shows neither Off nor On (V4-08): the row says
+    /// the opt-in is unknown and offers On and Off as a menu.
     @ViewBuilder
     var analyticsConsentRow: some View {
         if let model = settingsModel {
             VStack(alignment: .leading, spacing: .cfSpacing8) {
-                Toggle(isOn: Binding(
-                    get: { model.analyticsParticipationConfirmed },
-                    set: { wanted in Task { await model.setAnalyticsConsent(wanted) } }
-                )) {
-                    Label("Share Usage Analytics", systemImage: "chart.bar")
-                        .foregroundStyle(Color.cfLabel)
-                }
-                .disabled(model.analyticsConsentPendingTarget != nil)
-                .accessibilityIdentifier("settings-analytics-consent")
-                .accessibilityValue(Self.analyticsConsentAccessibilityValue(
-                    confirmed: model.analyticsParticipationConfirmed,
-                    pending: model.analyticsConsentPendingTarget != nil
-                ))
-                .accessibilityHint("Applies to your ChapterFlow account, including the web app")
+                analyticsConsentControl(model)
+                    .disabled(model.analyticsConsentPendingTarget != nil)
+                    .accessibilityIdentifier("settings-analytics-consent")
+                    .accessibilityValue(Self.analyticsConsentAccessibilityValue(
+                        confirmed: model.analyticsParticipationConfirmed,
+                        known: model.analyticsParticipationKnown,
+                        pending: model.analyticsConsentPendingTarget != nil
+                    ))
+                    .accessibilityHint("Applies to your ChapterFlow account, including the web app")
 
                 Text("Applies to your ChapterFlow account, including the web app. Off unless you turn it on.")
                     .font(.cf(.caption))
@@ -91,10 +88,48 @@ extension SettingsView {
         }
     }
 
-    /// The toggle's spoken value: the confirmed state, or "Saving" while a
-    /// change is in flight — never the target.
-    static func analyticsConsentAccessibilityValue(confirmed: Bool, pending: Bool) -> String {
+    /// The switch once a server value is known; until then a menu whose label
+    /// says the value is unknown, so the reader can still choose.
+    @ViewBuilder
+    private func analyticsConsentControl(_ model: SettingsModel) -> some View {
+        if model.analyticsParticipationKnown {
+            Toggle(isOn: Binding(
+                get: { model.analyticsParticipationConfirmed },
+                set: { wanted in Task { await model.setAnalyticsConsent(wanted) } }
+            )) {
+                Label("Share Usage Analytics", systemImage: "chart.bar")
+                    .foregroundStyle(Color.cfLabel)
+            }
+        } else {
+            Menu {
+                // The toggle's own state words, already in the catalog.
+                Button(String(localized: "On")) { Task { await model.setAnalyticsConsent(true) } }
+                Button(String(localized: "Off")) { Task { await model.setAnalyticsConsent(false) } }
+            } label: {
+                LabeledContent {
+                    Text(Self.analyticsConsentUnknownValue)
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                } label: {
+                    Label("Share Usage Analytics", systemImage: "chart.bar")
+                        .foregroundStyle(Color.cfLabel)
+                }
+            }
+        }
+    }
+
+    /// What the row says, and speaks, before any server value is known.
+    static var analyticsConsentUnknownValue: String {
+        String(
+            localized: "Not known yet",
+            comment: "Analytics opt-in value before the account's setting has been read. Neither On nor Off."
+        )
+    }
+
+    /// The toggle's spoken value: the confirmed state, "Saving" while a change
+    /// is in flight — never the target — and unknown before any server value.
+    static func analyticsConsentAccessibilityValue(confirmed: Bool, known: Bool = true, pending: Bool) -> String {
         if pending { return String(localized: "Saving") }
+        guard known else { return analyticsConsentUnknownValue }
         return confirmed ? String(localized: "On") : String(localized: "Off")
     }
 

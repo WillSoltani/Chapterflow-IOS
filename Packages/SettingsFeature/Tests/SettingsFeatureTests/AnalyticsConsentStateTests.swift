@@ -234,3 +234,168 @@ struct AIProcessingConsentSettingsRowTests {
         #expect(AIProcessingConsentWithdrawTests.aiConsentKey(namespace).hasPrefix("account.\(namespace)."))
     }
 }
+
+// MARK: - V4-08: unknown is not Off, and an unsaved opt-out survives a relaunch
+
+@Suite("Analytics consent — unknown state and pending opt-out (V4-08)")
+struct AnalyticsConsentStateTests {
+
+    @MainActor
+    private func model(_ harness: ConsentHarness, _ repo: FakeSettingsRepository) -> SettingsModel {
+        SettingsModel(
+            repository: repo,
+            preferences: AppPreferences(defaults: harness.defaults),
+            onSignOut: {},
+            accountContext: harness.context,
+            privacyService: harness.privacyService()
+        )
+    }
+
+    /// What the row says, the way the row computes it.
+    @MainActor
+    private func rendered(_ model: SettingsModel) -> String {
+        SettingsView.analyticsConsentAccessibilityValue(
+            confirmed: model.analyticsParticipationConfirmed,
+            known: model.analyticsParticipationKnown,
+            pending: model.analyticsConsentPendingTarget != nil
+        )
+    }
+
+    @Test("before a server value is known the row is neither Off nor On, and says it is unknown")
+    @MainActor
+    func unknownServerStateIsNotRenderedOff() async throws {
+        let off = String(localized: "Off")
+        let on = String(localized: "On")
+        let unknown = SettingsView.analyticsConsentUnknownValue
+        #expect(unknown != off && unknown != on)
+
+        // A new device for this account, whose server read failed.
+        let fresh = try ConsentHarness(accountID: "v4-08-new-device")
+        defer { fresh.tearDown() }
+        let failing = FakeSettingsRepository()
+        failing.shouldFail = true
+        let newDevice = model(fresh, failing)
+        #expect(!newDevice.analyticsParticipationKnown, "nothing has been read yet")
+        #expect(rendered(newDevice) == unknown)
+        await newDevice.load()
+        #expect(!newDevice.analyticsParticipationKnown)
+        #expect(rendered(newDevice) == unknown, "a failed read must not render Off")
+
+        // A device holding this account's earlier (server-confirmed) grant, whose
+        // read failed: the local decision is not a server value either.
+        let granted = try ConsentHarness(accountID: "v4-08-granted-device")
+        defer { granted.tearDown() }
+        granted.store.setConsent(.granted, forAccount: granted.context.storageNamespace)
+        let grantedDevice = model(granted, failing)
+        await grantedDevice.load()
+        #expect(rendered(grantedDevice) == unknown, "the local decision must not render On")
+        #expect(grantedDevice.analyticsConsentEnabled, "unknown changes nothing the device does")
+
+        // An unreadable server value stays unknown; a readable one is shown.
+        let unreadable = try ConsentHarness(accountID: "v4-08-unreadable")
+        defer { unreadable.tearDown() }
+        let client = MockAPIClient()
+        await client.setStub(
+            .success(Data(#"{"settings":{"privacy":{"analyticsParticipation":"yes"}},"updatedAt":null}"#.utf8)),
+            for: "/book/me/settings"
+        )
+        let unreadableModel = unreadable.model(client: client)
+        await unreadableModel.load()
+        #expect(rendered(unreadableModel) == unknown, "unreadable is unknown, not Off")
+
+        let readable = FakeSettingsRepository()
+        readable.stubbedAnalyticsParticipation = .absent
+        let readableModel = model(fresh, readable)
+        await readableModel.load()
+        #expect(readableModel.analyticsParticipationKnown)
+        #expect(rendered(readableModel) == off, "the server said not opted in")
+
+        readable.stubbedAnalyticsParticipation = .recorded(true)
+        await readableModel.load()
+        #expect(rendered(readableModel) == on)
+    }
+
+    @Test("an unconfirmed opt-out survives a relaunch, a server true does not re-grant, and load retries false until echoed")
+    @MainActor
+    func pendingOptOutSurvivesRelaunchAndRetries() async throws {
+        let harness = try ConsentHarness(accountID: "v4-08-pending-opt-out")
+        defer { harness.tearDown() }
+        let namespace = harness.context.storageNamespace
+        let pendingKey = AccountErasureRegistry.analyticsOptOutPendingKey(namespace: namespace)
+        harness.store.setConsent(.granted, forAccount: namespace)
+        let repo = FakeSettingsRepository()
+
+        // The opt-out's PATCH fails: the device stops, the account still says on.
+        repo.shouldFail = true
+        let first = model(harness, repo)
+        await first.setAnalyticsConsent(false)
+        #expect(first.analyticsConsentIssue == .optOutNotSaved)
+        #expect(!first.analyticsConsentEnabled)
+        #expect(harness.defaults.object(forKey: pendingKey) != nil, "the pending opt-out is on disk, under the erased key")
+
+        // Relaunch 1: the server reads true, and the retried PATCH is still not echoed.
+        repo.shouldFail = false
+        repo.stubbedAnalyticsParticipation = .recorded(true)
+        repo.analyticsPatchEcho = .absent
+        let relaunched = model(harness, repo)
+        #expect(relaunched.analyticsConsentIssue == .optOutNotSaved, "the issue is shown again after the relaunch")
+        #expect(!relaunched.analyticsConsentEnabled)
+        await relaunched.load()
+        #expect(!relaunched.analyticsConsentEnabled, "a server true must not re-grant after an unsaved opt-out")
+        #expect(!(await harness.facade.applied.contains(.granted)), "the facade was never granted")
+        #expect(repo.patchedAnalyticsParticipation == [false], "the next load re-sends false")
+        #expect(relaunched.analyticsConsentIssue == .optOutNotSaved)
+        #expect(relaunched.analyticsParticipationKnown)
+        #expect(relaunched.analyticsParticipationConfirmed, "the account still says on, and the row says so")
+        #expect(harness.defaults.object(forKey: pendingKey) != nil, "not echoed: still pending")
+
+        // Relaunch 2: the retry is echoed. The opt-out is saved and no longer pending.
+        repo.stubbedAnalyticsParticipation = .recorded(true)
+        repo.analyticsPatchEcho = nil
+        let echoed = model(harness, repo)
+        await echoed.load()
+        #expect(repo.patchedAnalyticsParticipation == [false, false])
+        #expect(echoed.analyticsConsentIssue == nil)
+        #expect(!echoed.analyticsParticipationConfirmed)
+        #expect(!echoed.analyticsConsentEnabled)
+        #expect(harness.defaults.object(forKey: pendingKey) == nil)
+
+        // Relaunch 3: nothing is pending, so nothing is re-sent.
+        let settled = model(harness, repo)
+        #expect(settled.analyticsConsentIssue == nil)
+        await settled.load()
+        #expect(repo.patchedAnalyticsParticipation == [false, false])
+    }
+
+    @Test("a pending opt-out is withdrawn by turning analytics back on, and cleared by a server false")
+    @MainActor
+    func pendingOptOutClearsOnlyOnTheAccountsAnswer() async throws {
+        let harness = try ConsentHarness(accountID: "v4-08-pending-clears")
+        defer { harness.tearDown() }
+        let pendingKey = AccountErasureRegistry.analyticsOptOutPendingKey(namespace: harness.context.storageNamespace)
+        harness.store.setConsent(.granted, forAccount: harness.context.storageNamespace)
+        let repo = FakeSettingsRepository()
+        repo.shouldFail = true
+        let first = model(harness, repo)
+        await first.setAnalyticsConsent(false)
+        #expect(harness.defaults.object(forKey: pendingKey) != nil)
+
+        // A read that already holds false settles it without a PATCH.
+        repo.shouldFail = false
+        repo.stubbedAnalyticsParticipation = .recorded(false)
+        let relaunched = model(harness, repo)
+        await relaunched.load()
+        #expect(repo.patchedAnalyticsParticipation.isEmpty)
+        #expect(relaunched.analyticsConsentIssue == nil)
+        #expect(harness.defaults.object(forKey: pendingKey) == nil)
+
+        // Opting out again (unconfirmed), then back in (confirmed): nothing pending.
+        repo.shouldFail = true
+        await relaunched.setAnalyticsConsent(false)
+        #expect(harness.defaults.object(forKey: pendingKey) != nil)
+        repo.shouldFail = false
+        await relaunched.setAnalyticsConsent(true)
+        #expect(harness.defaults.object(forKey: pendingKey) == nil)
+        #expect(relaunched.analyticsConsentEnabled)
+    }
+}

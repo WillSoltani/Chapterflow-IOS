@@ -472,8 +472,9 @@ public enum AccountDefaultsPurge {
     static func accountKeys(namespace: String, in suite: UserDefaults) -> [String] {
         let presentationPrefix = "account.\(namespace)."
         let consentKey = AccountErasureRegistry.analyticsConsentKey(namespace: namespace)
+        let pendingOptOutKey = AccountErasureRegistry.analyticsOptOutPendingKey(namespace: namespace)
         return suite.dictionaryRepresentation().keys.filter { key in
-            key.hasPrefix(presentationPrefix) || key == consentKey
+            key.hasPrefix(presentationPrefix) || key == consentKey || key == pendingOptOutKey
         }
     }
 }
@@ -544,5 +545,13 @@ public enum AccountErasureRegistry {
     /// the two cannot drift apart silently.
     public static func analyticsConsentKey(namespace: String) -> String {
         "com.chapterflow.privacy.analyticsConsent.\(namespace)"
+    }
+
+    /// The pending analytics opt-out `UserDefaultsAnalyticsConsentStore` writes
+    /// (V4-08): an opt-out the server has not confirmed yet. Spelled out for
+    /// the same reason as ``analyticsConsentKey(namespace:)``; SettingsFeature's
+    /// `AnalyticsConsentStateTests` pins the two spellings together.
+    public static func analyticsOptOutPendingKey(namespace: String) -> String {
+        "com.chapterflow.privacy.analyticsOptOutPending.\(namespace)"
     }
 }

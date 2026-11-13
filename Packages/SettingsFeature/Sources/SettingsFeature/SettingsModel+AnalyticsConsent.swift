@@ -26,6 +26,16 @@ public enum AnalyticsConsentIssue: Equatable, Sendable {
 ///   ``AnalyticsConsentIssue/optOutNotSaved``; it is never shown as success.
 /// - Load (invariant 5): a server boolean replaces the recorded decision; an
 ///   absent value is "not opted in"; a failed or unreadable read changes nothing.
+/// - Unknown (V4-08): until a read or an echo gives this model a server value,
+///   ``analyticsParticipationKnown`` is `false` and Settings shows the opt-in as
+///   unknown, never Off and never On.
+/// - Pending opt-out (V4-08): an opt-out is recorded as pending for this account
+///   (``PrivacySettingsService/analyticsOptOutPending``) before its PATCH leaves,
+///   and cleared only when a server answer holds `false` (an echo, or a read
+///   that says `false` or absent, which the beacon route reads as not opted
+///   in) or the reader turns analytics back on. A relaunch with it still pending keeps
+///   the device off, shows the issue, ignores a server `true`, and re-sends
+///   `false` on every load until the server echoes it.
 extension SettingsModel {
 
     /// Whether THIS device is collecting optional analytics now: the recorded
@@ -49,6 +59,9 @@ extension SettingsModel {
             try? workPermit.commit(ticket) { analyticsConsentPendingTarget = nil }
         }
 
+        // An opt-out is pending until the account confirms it, so it survives a
+        // relaunch; turning analytics back on withdraws it.
+        privacyService.setAnalyticsOptOutPending(!enabled)
         if !enabled {
             // Privacy first: the device stops collecting and drops what it queued
             // before anything is sent. `DefaultAnalyticsClient.setConsent(.denied)`
@@ -74,11 +87,25 @@ extension SettingsModel {
         }
         if enabled {
             await privacyService.setAnalyticsConsent(.granted)
+        } else {
+            privacyService.setAnalyticsOptOutPending(false)
         }
         try? workPermit.commit(ticket) {
             analyticsParticipationConfirmed = enabled
+            analyticsParticipationKnown = true
             analyticsConsentIssue = nil
         }
+    }
+
+    /// V4-08: re-sends an opt-out a relaunch found unsaved. A no-op once the
+    /// server has echoed `false` (the pending record is gone), while another
+    /// change is in flight, or for an opt-out that failed in this model's
+    /// lifetime (its Try Again is on screen).
+    func retryPendingAnalyticsOptOut() async {
+        guard retriesPendingOptOutOnLoad,
+              privacyService.analyticsOptOutPending,
+              analyticsConsentPendingTarget == nil else { return }
+        await setAnalyticsConsent(false)
     }
 
     /// The "Try Again" of an unconfirmed change: re-sends the value it aimed at.
@@ -134,24 +161,38 @@ extension SettingsModel {
             serverValue = value
         case .absent:
             guard privacyService.recordedConsent != nil else {
-                try? workPermit.commit(ticket) { analyticsParticipationConfirmed = false }
+                try? workPermit.commit(ticket) {
+                    analyticsParticipationConfirmed = false
+                    analyticsParticipationKnown = true
+                }
                 return
             }
             serverValue = false
         case .unreadable:
             return
         }
-        if serverValue, analyticsConsentIssue == .optOutNotSaved {
-            try? workPermit.commit(ticket) { analyticsParticipationConfirmed = true }
+        let optOutPending = privacyService.analyticsOptOutPending
+        if serverValue, optOutPending || analyticsConsentIssue == .optOutNotSaved {
+            // The account still says on; this device stays off and says so.
+            try? workPermit.commit(ticket) {
+                analyticsParticipationConfirmed = true
+                analyticsParticipationKnown = true
+                analyticsConsentIssue = .optOutNotSaved
+            }
             return
         }
         guard (try? workPermit.validate(ticket)) != nil else { return }
+        if !serverValue, optOutPending {
+            // The account already holds the opt-out.
+            privacyService.setAnalyticsOptOutPending(false)
+        }
         let target: AnalyticsConsent = serverValue ? .granted : .denied
         if privacyService.recordedConsent != target {
             await privacyService.setAnalyticsConsent(target)
         }
         try? workPermit.commit(ticket) {
             analyticsParticipationConfirmed = serverValue
+            analyticsParticipationKnown = true
             // An issue clears only when the account now holds what it aimed at;
             // an opt-in that still reads `false` keeps its Try Again.
             if analyticsConsentIssue == .optInNotConfirmed && serverValue
