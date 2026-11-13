@@ -125,14 +125,36 @@ struct SocialRenderGuardTests {
 // MARK: - Public profile (CL-115)
 
 /// The bitmap `view` renders at phone size, for comparing two renders.
+///
+/// It is drawn by CoreGraphics into a zero-filled sRGB buffer this helper owns,
+/// not read from `ImageRenderer.cgImage`. Measured in the full suite under load
+/// (W6-WIRE-SAFETY rem3): two `cgImage` renders of the same card, back to back,
+/// differed by one level in 20 to 95 anti-aliased bytes (the initials, the tier
+/// badge, the emoji and the material corners) in two of three runs, so a byte
+/// comparison of `cgImage` output reports renderer noise as a drawn cosmetic.
 @MainActor
 private func renderedBitmap(_ view: some View) -> Data? {
     let renderer = ImageRenderer(
         content: view.frame(width: RenderDevice.phone.width, height: RenderDevice.phone.height)
     )
-    renderer.scale = 1
-    guard let image = renderer.cgImage, let data = image.dataProvider?.data else { return nil }
-    return data as Data
+    var bitmap: Data?
+    renderer.render(rasterizationScale: 1) { size, draw in
+        let width = Int(size.width.rounded(.up))
+        let height = Int(size.height.rounded(.up))
+        guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB) else { return }
+        var bytes = Data(count: width * 4 * height)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(
+                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8,
+                bytesPerRow: width * 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            draw(context)
+            return true
+        }
+        if drawn { bitmap = bytes }
+    }
+    return bitmap
 }
 
 /// The W1 profile with every field the brief names as never drawn set to a
@@ -206,6 +228,26 @@ struct PublicProfileRenderGuardTests {
         let plainBitmap = try #require(renderedBitmap(PublicProfileCard(profile: plain, privacySettings: nil)))
         let decoratedBitmap = try #require(
             renderedBitmap(PublicProfileCard(profile: decorated, privacySettings: nil))
+        )
+        // The comparison is evidence only if the same card renders the same
+        // bytes twice and the comparison can see a drawn change at all.
+        let plainAgain = try #require(renderedBitmap(PublicProfileCard(profile: plain, privacySettings: nil)))
+        #expect(plainBitmap == plainAgain, "the same card rendered two different bitmaps: renderer noise, not evidence")
+        #expect(plainBitmap.contains { $0 != 0 }, "the card rendered an empty bitmap")
+        let renamed = PublicProfile(
+            userId: plain.userId, displayName: "Another Reader", avatarUrl: nil, tier: plain.tier,
+            currentStreak: plain.currentStreak, booksFinished: plain.booksFinished,
+            equippedFrame: nil, equippedTheme: nil, badgeCount: plain.badgeCount, joinedAt: plain.joinedAt
+        )
+        #expect(
+            renderedBitmap(PublicProfileCard(profile: renamed, privacySettings: nil)) != plainBitmap,
+            "the comparison cannot see a change to the drawn name"
+        )
+        let ring = CosmeticItem(itemId: "frame-gold", name: "Gold", itemType: .avatarFrame)
+        #expect(
+            renderedBitmap(AvatarView(avatarUrl: nil, initials: "SP", equippedFrame: ring, size: 84))
+                != renderedBitmap(AvatarView(avatarUrl: nil, initials: "SP", equippedFrame: nil, size: 84)),
+            "the comparison cannot see a drawn frame ring"
         )
         #expect(plainBitmap == decoratedBitmap, "a cosmetic or emoji the profile must not draw was drawn")
     }
