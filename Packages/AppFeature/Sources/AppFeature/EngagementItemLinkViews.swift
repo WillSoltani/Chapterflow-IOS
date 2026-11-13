@@ -9,8 +9,17 @@ import SwiftUI
 // `commitments/<id>` link open the item they NAME, or say it is unavailable.
 // They never fall back to the id-less hub. Both screens read the scope's own
 // models (`SessionEngagementSurfaces`); nothing account-owned is built here.
+//
+// The scope's models live for the whole session: Profile loads the running
+// event once, and a list loaded an hour ago may not hold a commitment made on
+// the web since. So a link never judges from whatever the model already holds:
+// it makes one forced read of its own when it opens (``EngagementLinkRead``),
+// shows progress until that read returns, and says "not running" or "not
+// found" only from an answer the server gave to it. A read that failed, or was
+// served from a cache, leaves the verdict unknown: the failure state, whose
+// Try Again reads the server again.
 
-/// What an id link resolves to, decided from the scope's loaded state alone.
+/// What an id link resolves to.
 enum EngagementItemLink {
 
     /// An event link's state.
@@ -59,6 +68,40 @@ enum EngagementItemLink {
         }
     }
 
+    /// The verdict a link shows: progress until this link's own read returned;
+    /// then the item when the model holds it, and "not running" only when the
+    /// model's answer came from the server during or after that read.
+    static func event(
+        id: String,
+        in state: SeasonalEventModel.LoadState,
+        read: EngagementLinkRead.Phase,
+        freshness: EngagementFreshness?,
+        refreshFailure: AppError?
+    ) -> EventResolution {
+        guard case .returned(let startedAt) = read else { return .loading }
+        let verdict = event(id: id, in: state)
+        guard case .notRunning = verdict else { return verdict }
+        guard EngagementLinkRead.answered(since: startedAt, freshness) else { return .failed(refreshFailure ?? .offline) }
+        return .notRunning
+    }
+
+    /// The same verdict for a commitment link: "not found" only from an answer
+    /// to this link's read (an offline read served from the cache is not one).
+    static func commitment(
+        id: String,
+        in state: CommitmentsModel.LoadState,
+        read: EngagementLinkRead.Phase,
+        freshness: EngagementFreshness?,
+        refreshFailure: AppError?
+    ) -> CommitmentResolution {
+        guard case .returned(let startedAt) = read else { return .loading }
+        let verdict = commitment(id: id, in: state)
+        guard case .notFound = verdict else { return verdict }
+        guard EngagementLinkRead.answered(since: startedAt, freshness) else { return .failed(refreshFailure ?? .offline) }
+        return .notFound
+    }
+
+    /// The verdict a loaded state gives once the server answered for this link.
     static func event(id: String, in state: SeasonalEventModel.LoadState) -> EventResolution {
         switch state {
         case .loading:
@@ -82,19 +125,100 @@ enum EngagementItemLink {
     }
 }
 
+// MARK: - This link's own read
+
+/// One id link's forced read of the server, made when the link opens and again
+/// by Try Again. ``EngagementItemLink`` shows progress until it returned.
+@MainActor
+@Observable
+final class EngagementLinkRead {
+    enum Phase: Equatable {
+        case notStarted
+        case reading
+        /// The read returned (answered, failed or was cancelled); it began at `startedAt`.
+        case returned(startedAt: Date)
+    }
+
+    private(set) var phase: Phase = .notStarted
+    private let reread: @MainActor () async -> Void
+
+    init(reread: @escaping @MainActor () async -> Void) {
+        self.reread = reread
+    }
+
+    /// The link's first read, when it opens. A screen that appears again (the
+    /// reader came back to it) keeps the verdict it has; Try Again reads anew.
+    func runOnce() async {
+        guard phase == .notStarted else { return }
+        await run()
+    }
+
+    /// One forced read; a call while one is in flight does nothing.
+    func run() async {
+        guard phase != .reading else { return }
+        let startedAt = Date()
+        phase = .reading
+        await reread()
+        phase = .returned(startedAt: startedAt)
+    }
+
+    /// Whether `freshness` is an answer the server gave during or after a read
+    /// that began at `startedAt` (a cache hit keeps its old answer time).
+    nonisolated static func answered(since startedAt: Date, _ freshness: EngagementFreshness?) -> Bool {
+        guard let freshness else { return false }
+        return freshness.fetchedAt >= startedAt
+    }
+}
+
 // MARK: - Event by id
 
+/// An event link's state: the scope's event model plus this link's own read.
+@MainActor
+@Observable
+final class EventLink {
+    let model: SeasonalEventModel
+    let eventId: String
+    let read: EngagementLinkRead
+
+    init(model: SeasonalEventModel, eventId: String) {
+        self.model = model
+        self.eventId = eventId
+        read = EngagementLinkRead { await model.refresh() }
+    }
+
+    var resolution: EngagementItemLink.EventResolution {
+        EngagementItemLink.event(
+            id: eventId, in: model.loadState, read: read.phase,
+            freshness: model.freshness, refreshFailure: model.refreshFailure
+        )
+    }
+
+    /// The link opened: one forced read, whatever the model already holds.
+    func open() async { await read.runOnce() }
+
+    /// Try Again on the failure state: reads the server again.
+    func retry() async { await read.run() }
+}
+
 /// The seasonal event a link names: the event screen while that event is the
-/// running one, otherwise (once the server answered) an explicit "not running"
-/// state with a way back to Profile.
+/// running one, otherwise (once the server answered this link) an explicit
+/// "not running" state with a way back to Profile.
 struct EventLinkView: View {
     let model: SeasonalEventModel
     let eventId: String
     let returnToProfile: @MainActor () -> Void
+    @State private var link: EventLink
+
+    init(model: SeasonalEventModel, eventId: String, returnToProfile: @escaping @MainActor () -> Void) {
+        self.model = model
+        self.eventId = eventId
+        self.returnToProfile = returnToProfile
+        _link = State(initialValue: EventLink(model: model, eventId: eventId))
+    }
 
     var body: some View {
         Group {
-            switch EngagementItemLink.event(id: eventId, in: model.loadState) {
+            switch link.resolution {
             case .loading:
                 EngagementItemLoadingView()
             case .running:
@@ -102,32 +226,83 @@ struct EventLinkView: View {
             case .notRunning:
                 EventNotRunningView(returnToProfile: returnToProfile)
             case .failed(let error):
-                EngagementItemFailureView(error: error, title: "Couldn't Load This Event") { model.load() }
-                    .navigationTitle("Event")
+                EngagementItemFailureView(error: error, title: "Couldn't Load This Event") {
+                    Task { await link.retry() }
+                }
+                .navigationTitle("Event")
             }
         }
-        .task { model.load() }
+        .task { await link.open() }
     }
 }
 
 // MARK: - Commitment by id
 
+/// A commitment link's state: the scope's commitments model, this link's own
+/// read, and the check-in sheet it presents once.
+@MainActor
+@Observable
+final class CommitmentLink {
+    let model: CommitmentsModel
+    let commitmentId: String
+    let read: EngagementLinkRead
+    /// The check-in sheet's commitment. Set once, the first time this link's
+    /// read finds the commitment; closing the sheet leaves the reader on their
+    /// commitments.
+    var checkIn: Commitment?
+    @ObservationIgnored private var presentedCheckIn = false
+
+    init(model: CommitmentsModel, commitmentId: String) {
+        self.model = model
+        self.commitmentId = commitmentId
+        read = EngagementLinkRead { await model.refresh() }
+    }
+
+    var resolution: EngagementItemLink.CommitmentResolution {
+        EngagementItemLink.commitment(
+            id: commitmentId, in: model.loadState, read: read.phase,
+            freshness: model.freshness, refreshFailure: model.refreshFailure
+        )
+    }
+
+    /// The link opened: one forced read, then the check-in when it is found.
+    func open() async {
+        await read.runOnce()
+        presentCheckInIfFound()
+    }
+
+    /// Try Again on the failure state: reads the server again.
+    func retry() async {
+        await read.run()
+        presentCheckInIfFound()
+    }
+
+    private func presentCheckInIfFound() {
+        guard !presentedCheckIn, case .found(let found) = resolution else { return }
+        presentedCheckIn = true
+        checkIn = found
+    }
+}
+
 /// The commitment a link names: its check-in (``CommitmentReflectionView``)
-/// over the reader's commitments when the loaded list holds it, otherwise
-/// (once the server answered) an explicit "not found" state.
+/// over the reader's commitments when the server's list holds it, otherwise
+/// (once the server answered this link) an explicit "not found" state.
 struct CommitmentLinkView: View {
     let model: CommitmentsModel
     let commitmentId: String
     let returnToProfile: @MainActor () -> Void
+    @State private var link: CommitmentLink
 
-    /// The check-in sheet. Presented once, when the list first holds the
-    /// commitment; closing it leaves the reader on their commitments.
-    @State private var checkIn: Commitment?
-    @State private var presentedCheckIn = false
+    init(model: CommitmentsModel, commitmentId: String, returnToProfile: @escaping @MainActor () -> Void) {
+        self.model = model
+        self.commitmentId = commitmentId
+        self.returnToProfile = returnToProfile
+        _link = State(initialValue: CommitmentLink(model: model, commitmentId: commitmentId))
+    }
 
     var body: some View {
         Group {
-            switch resolution {
+            switch link.resolution {
             case .loading:
                 EngagementItemLoadingView()
             case .found:
@@ -135,28 +310,16 @@ struct CommitmentLinkView: View {
             case .notFound:
                 CommitmentNotFoundView(returnToProfile: returnToProfile)
             case .failed(let error):
-                EngagementItemFailureView(error: error, title: "Couldn't Load This Commitment") { model.load() }
-                    .navigationTitle("Commitments")
+                EngagementItemFailureView(error: error, title: "Couldn't Load This Commitment") {
+                    Task { await link.retry() }
+                }
+                .navigationTitle("Commitments")
             }
         }
-        .onChange(of: foundCommitment, initial: true) { _, found in
-            guard let found, !presentedCheckIn else { return }
-            presentedCheckIn = true
-            checkIn = found
-        }
-        .sheet(item: $checkIn) { commitment in
+        .sheet(item: Binding(get: { link.checkIn }, set: { link.checkIn = $0 })) { commitment in
             CommitmentReflectionView(commitment: commitment, model: model)
         }
-        .task { model.load() }
-    }
-
-    private var resolution: EngagementItemLink.CommitmentResolution {
-        EngagementItemLink.commitment(id: commitmentId, in: model.loadState)
-    }
-
-    private var foundCommitment: Commitment? {
-        if case .found(let commitment) = resolution { return commitment }
-        return nil
+        .task { await link.open() }
     }
 }
 

@@ -258,7 +258,7 @@ final class AppRouter {
     ) {
         // `nil` names nothing this shell can open — an unknown route, or a
         // known one carrying a value `RouteValue` refuses — and navigates nowhere.
-        guard let request = navigationRequest(from: deepLink) else { return }
+        guard let request = Self.navigationRequest(from: deepLink) else { return }
         route(
             request,
             hasActiveScope: hasActiveScope,
@@ -301,7 +301,9 @@ final class AppRouter {
     }
 
     /// The single body every external request passes through, whatever named it.
-    private func route(
+    /// Its value check is its own: it refuses a bad value whatever produced the
+    /// request (`DeepLinkRouteValueTests` drives it directly).
+    func route(
         _ request: AppNavigationRequest,
         hasActiveScope: Bool,
         currentAccountID: String?,
@@ -445,7 +447,9 @@ final class AppRouter {
         }
     }
 
-    private func navigationRequest(from deepLink: DeepLink) -> AppNavigationRequest? {
+    /// The request a deep link names; `nil` for an unknown link or a value
+    /// ``RouteValue`` refuses, so a refused value never becomes a request.
+    static func navigationRequest(from deepLink: DeepLink) -> AppNavigationRequest? {
         switch deepLink {
         case .book(let id) where RouteValue.isValid(id, as: .bookId):
             .book(id: id)

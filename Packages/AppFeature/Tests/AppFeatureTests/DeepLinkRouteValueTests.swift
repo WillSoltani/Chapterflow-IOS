@@ -1,5 +1,9 @@
 import CoreKit
+import EngagementFeature
 import Foundation
+import Models
+import Networking
+import os
 import SocialFeature
 import SwiftUI
 import Testing
@@ -129,6 +133,62 @@ struct DeepLinkRouteValueTests {
         expectNothingChanged(model, "\(link)")
     }
 
+    /// The router's two checks are each pinned alone. `DeepLink` parsing already
+    /// refuses these values, so the links below are built in process, and each
+    /// check is driven directly: one removed, its own test goes red.
+    @Test("a refused value never becomes a navigation request", arguments: [
+        DeepLink.book(id: "a/b"), .chapter(bookId: "a#b", chapter: 2), .chapter(bookId: "atomic-habits", chapter: 0),
+        .pairAccept(code: "AB 2C"), .journey(id: "%2e%2e"), .event(id: "e/1"), .commitment(id: "c?1"),
+    ])
+    func refusedValueBecomesNoRequest(_ link: DeepLink) {
+        #expect(AppRouter.navigationRequest(from: link) == nil, "\(link) became a request")
+    }
+
+    @Test("the same links with good values do become requests (control)")
+    func goodValuesBecomeRequests() {
+        #expect(AppRouter.navigationRequest(from: .book(id: "atomic-habits")) == .book(id: "atomic-habits"))
+        #expect(AppRouter.navigationRequest(from: .chapter(bookId: "atomic-habits", chapter: 2))
+            == .chapter(bookId: "atomic-habits", chapter: 2))
+        #expect(AppRouter.navigationRequest(from: .pairAccept(code: "AB2CD3EF")) == .pairAccept(code: "AB2CD3EF"))
+        #expect(AppRouter.navigationRequest(from: .journey(id: "j-habits")) == .profile(.journey(id: "j-habits")))
+        #expect(AppRouter.navigationRequest(from: .event(id: "autumn")) == .profile(.event(id: "autumn")))
+        #expect(AppRouter.navigationRequest(from: .commitment(id: "c-1")) == .profile(.commitment(id: "c-1")))
+    }
+
+    @Test("route refuses a request carrying a bad value, whatever produced it", arguments: [
+        AppNavigationRequest.book(id: "a/b"), .chapter(bookId: "atomic-habits", chapter: 0), .pairAccept(code: ".."),
+        .profile(.journey(id: "a?b")), .profile(.event(id: "a#b")), .profile(.commitment(id: "")),
+    ])
+    func routeRefusesABadRequest(_ request: AppNavigationRequest) {
+        for signedIn in [true, false] {
+            let router = AppRouter()
+            router.selectedTab = .settings
+            router.route(
+                request,
+                hasActiveScope: signedIn,
+                currentAccountID: signedIn ? "acct-route" : nil,
+                authIsSignedOutOrUnknown: !signedIn
+            )
+            let label = "\(request) signedIn=\(signedIn)"
+            #expect(router.selectedTab == .settings, "\(label) switched to \(router.selectedTab)")
+            #expect(router.libraryRouter.isAtRoot, "\(label) pushed a library route")
+            #expect(router.profileRouter.isAtRoot, "\(label) pushed a profile route")
+            #expect(router.pendingNavigationRequest == nil, "\(label) queued a pending route")
+            #expect(router.pendingHandoffFlow == nil, "\(label) queued a reading flow")
+            #expect(router.pendingPairAcceptCode.isEmpty, "\(label) set a pair code")
+            #expect(!router.showAuthGate, "\(label) raised the auth gate")
+        }
+    }
+
+    @Test("route takes a request with good values (control)")
+    func routeTakesAGoodRequest() {
+        let router = AppRouter()
+        router.selectedTab = .settings
+        router.route(.book(id: "atomic-habits"), hasActiveScope: true, currentAccountID: "acct-route", authIsSignedOutOrUnknown: false)
+        #expect(router.selectedTab == .library)
+        #expect(!router.libraryRouter.isAtRoot)
+    }
+
     @Test("every request the router accepts carries validated values")
     func carriesValidRouteValuesCoversEveryValueKind() {
         #expect(!AppRouter.carriesValidRouteValues(.book(id: "a/b")))
@@ -174,5 +234,153 @@ struct DeepLinkRouteValueTests {
         model.handleHandoff(bookId: "atomic-habits", chapterNumber: 3, variantFamilyRaw: nil)
         #expect(model.pendingHandoffFlow?.bookId == "atomic-habits")
         #expect(model.pendingHandoffFlow?.chapterNumber == 3)
+    }
+}
+
+// MARK: - Id link reads (V2-08): support and more rows of `EngagementIdLinkReadTests`
+//
+// That suite lives in EngagementRoutingTests.swift; these are here because of
+// that file's 600-line budget (`swiftlint --strict` file_length).
+
+/// The view a builder wrapped in `AnyView`, when it is a `V`.
+@MainActor
+func builtView<V>(_ type: V.Type, from view: AnyView?) -> V? {
+    guard let view, let storage = Mirror(reflecting: view).children.first?.value else { return nil }
+    return Mirror(reflecting: storage).children.first { $0.value is V }?.value as? V
+}
+
+/// Answers `GET /book/events/active` and `GET /book/me/commitments` from
+/// scripted answers, in order, and counts the reads of each.
+final class LinkReadClient: APIClientProtocol, @unchecked Sendable {
+    // concurrency-invariant: `state` is only read and written through its lock.
+    enum Answer: @unchecked Sendable {
+        case value(any Sendable)
+        case failure(AppError)
+    }
+
+    private struct State {
+        var answers: [String: [Answer]] = [:]
+        var reads: [String: Int] = [:]
+    }
+
+    static let events = "/book/events/active"
+    static let commitments = "/book/me/commitments"
+
+    private let state = OSAllocatedUnfairLock(uncheckedState: State())
+
+    func script(_ path: String, _ answers: Answer...) {
+        state.withLockUnchecked { $0.answers[path, default: []].append(contentsOf: answers) }
+    }
+
+    func reads(_ path: String) -> Int { state.withLockUnchecked { $0.reads[path, default: 0] } }
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        let answer = state.withLockUnchecked { state -> Answer? in
+            state.reads[endpoint.path, default: 0] += 1
+            guard var queue = state.answers[endpoint.path], !queue.isEmpty else { return nil }
+            let next = queue.removeFirst()
+            state.answers[endpoint.path] = queue
+            return next
+        }
+        switch answer {
+        case .value(let value)?:
+            guard let typed = value as? T else {
+                throw AppError.server(code: "scripted_type", message: "\(type(of: value)) is not \(T.self)", requestId: nil)
+            }
+            return typed
+        case .failure(let error)?:
+            throw error
+        case nil:
+            throw AppError.server(code: "unscripted", message: "no answer scripted for \(endpoint.path)", requestId: nil)
+        }
+    }
+}
+
+extension EngagementIdLinkReadTests {
+
+    static func running(_ id: String?) -> LinkReadClient.Answer {
+        .value(ActiveEventResponse(event: id.map(EngagementIdLinkTests.event)))
+    }
+
+    static func listing(_ ids: String...) -> LinkReadClient.Answer {
+        .value(CommitmentsResponse(commitments: ids.map(EngagementIdLinkTests.commitment)))
+    }
+
+    static func eventModel(_ client: LinkReadClient) -> SeasonalEventModel {
+        SeasonalEventModel(repository: SeasonalEventRepository(apiClient: client), celebrationPresenter: CelebrationPresenter())
+    }
+
+    static func commitmentsModel(_ client: LinkReadClient) -> CommitmentsModel {
+        CommitmentsModel(repository: CommitmentRepository(apiClient: client))
+    }
+
+    // MARK: An event link judges from its own read
+
+    @Test("an event that started after the scope loaded is shown running, never 'not running'")
+    func eventStartedSinceTheScopeLoadedIsRunning() async {
+        let client = LinkReadClient()
+        client.script(LinkReadClient.events, Self.running(nil), Self.running("autumn"))
+        let model = Self.eventModel(client)
+        await model.refresh() // Profile's check, earlier in the session: nothing running
+        #expect(model.isKnownToHaveNoActiveEvent)
+
+        let link = EventLink(model: model, eventId: "autumn")
+        #expect(EngagementIdLinkTests.name(link.resolution) == "loading", "a verdict before this link's own read")
+        await link.open()
+        #expect(client.reads(LinkReadClient.events) == 2, "the link did not read the server")
+        #expect(EngagementIdLinkTests.name(link.resolution) == "running")
+    }
+
+    @Test("an event link says 'not running' only from the server's answer to its own read")
+    func notRunningComesFromThisLinksRead() async {
+        let client = LinkReadClient()
+        client.script(LinkReadClient.events, Self.running("autumn"), Self.running("autumn"))
+        let model = Self.eventModel(client)
+        await model.refresh()
+
+        let link = EventLink(model: model, eventId: "winter")
+        await link.open()
+        #expect(EngagementIdLinkTests.name(link.resolution) == "notRunning")
+    }
+
+    @Test("a failed read leaves an event link unknown, never 'not running'; Try Again reads again")
+    func failedEventReadIsUnknownAndRetryReadsAgain() async {
+        let client = LinkReadClient()
+        client.script(LinkReadClient.events, Self.running(nil), .failure(.offline), Self.running("autumn"))
+        let model = Self.eventModel(client)
+        await model.refresh()
+
+        let link = EventLink(model: model, eventId: "autumn")
+        await link.open()
+        #expect(EngagementIdLinkTests.name(link.resolution) == "failed(offline)")
+        await link.retry()
+        #expect(client.reads(LinkReadClient.events) == 3)
+        #expect(EngagementIdLinkTests.name(link.resolution) == "running")
+    }
+
+    @Test("a commitment link says 'not found' only from the server's answer to its own read")
+    func notFoundComesFromThisLinksRead() async {
+        let client = LinkReadClient()
+        client.script(LinkReadClient.commitments, Self.listing("c-0"), Self.listing("c-0"))
+        let model = Self.commitmentsModel(client)
+        await model.refresh()
+
+        let link = CommitmentLink(model: model, commitmentId: "c-9")
+        await link.open()
+        #expect(EngagementIdLinkTests.name(link.resolution) == "notFound")
+        #expect(link.checkIn == nil)
+    }
+
+    @Test("an offline read served from the cache leaves a commitment link unknown, never 'not found'")
+    func cachedOfflineAnswerIsNotNotFound() async throws {
+        let client = LinkReadClient()
+        client.script(LinkReadClient.commitments, Self.listing("c-0"), .failure(.offline))
+        let model = Self.commitmentsModel(client)
+        await model.refresh()
+        try await Task.sleep(for: .milliseconds(5)) // the link opens strictly after the list was answered
+
+        let link = CommitmentLink(model: model, commitmentId: "c-1")
+        await link.open()
+        #expect(EngagementIdLinkTests.name(link.resolution) == "failed(offline)")
     }
 }

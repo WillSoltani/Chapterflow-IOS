@@ -516,3 +516,85 @@ struct EngagementIdLinkTests {
         #expect(model.profileRouter.path == NavigationPath([ProfileRoute.commitments]))
     }
 }
+
+// MARK: - Id link screens and reads (V2-08): a link judges from its own forced
+// read and its Try Again reads again. `LinkReadClient`, `builtView`, the fixtures
+// and more rows of this suite are in DeepLinkRouteValueTests.swift (line budget).
+
+@Suite("Engagement id link screens and reads (V2-08)")
+@MainActor
+struct EngagementIdLinkReadTests {
+
+    // MARK: The Profile stack builds the by-id screens (red-team G, H at the view)
+
+    @Test("an event or commitment id route builds the by-id screen for that id from the scope's own models")
+    func idRoutesBuildTheByIdScreens() async throws {
+        let graph = try await makeEngagementSeamGraph()
+        let owner = makeOwner(graph: graph)
+        let surfaces = try #require(owner.engagementSurfaces)
+        func built(_ route: ProfileRoute) -> AnyView? {
+            AppRootView.profileDestination(
+                route, models: owner, socialRepository: { graph.socialRepository }, openBook: { _ in }, returnToProfile: {}
+            )
+        }
+
+        let event = try #require(builtView(EventLinkView.self, from: built(.event(id: "autumn"))),
+                                 "events/autumn must open the event it names, not the hub")
+        #expect(event.eventId == "autumn")
+        #expect(event.model === surfaces.seasonalEvent)
+
+        let commitment = try #require(builtView(CommitmentLinkView.self, from: built(.commitment(id: "c-1"))),
+                                      "commitments/c-1 must open that commitment, not the list")
+        #expect(commitment.commitmentId == "c-1")
+        #expect(commitment.model === surfaces.commitments)
+
+        // The hubs keep their screens.
+        #expect(builtView(SeasonalEventLinkView.self, from: built(.seasonalEvent)) != nil)
+        #expect(builtView(CommitmentsView.self, from: built(.commitments)) != nil)
+    }
+
+    // MARK: A commitment link judges from its own read and presents its check-in
+
+    @Test("a commitment made after the list loaded is found and its check-in presented, once")
+    func commitmentMadeSinceTheListLoadedIsFound() async throws {
+        let client = LinkReadClient()
+        client.script(LinkReadClient.commitments, Self.listing("c-0"), Self.listing("c-0", "c-1"))
+        let model = Self.commitmentsModel(client)
+        await model.refresh() // the list as it was earlier in the session
+
+        let link = CommitmentLink(model: model, commitmentId: "c-1")
+        #expect(EngagementIdLinkTests.name(link.resolution) == "loading")
+        await link.open()
+        #expect(client.reads(LinkReadClient.commitments) == 2, "the link did not read the server")
+        #expect(EngagementIdLinkTests.name(link.resolution) == "found(c-1)")
+        #expect(link.checkIn?.id == "c-1", "the check-in for the named commitment was not presented")
+
+        link.checkIn = nil // the reader closes the sheet
+        await link.open()  // the screen appears again
+        #expect(link.checkIn == nil, "the check-in was presented a second time")
+        #expect(client.reads(LinkReadClient.commitments) == 2, "appearing again re-read and dropped the verdict")
+    }
+
+    @Test("Try Again after a failed first load reads the server again and opens the commitment")
+    func commitmentRetryAfterAFailedLoadReadsAgain() async {
+        let client = LinkReadClient()
+        client.script(LinkReadClient.commitments, .failure(.offline), .failure(.offline), Self.listing("c-1"))
+        let model = Self.commitmentsModel(client)
+        model.load() // the first load, from the scope or the hub: it fails
+        await settleOnMain(reason: "the failed first load") {
+            if case .error = model.loadState { return true }
+            return false
+        }
+        #expect(client.reads(LinkReadClient.commitments) == 1)
+
+        let link = CommitmentLink(model: model, commitmentId: "c-1")
+        await link.open()
+        #expect(client.reads(LinkReadClient.commitments) == 2)
+        #expect(EngagementIdLinkTests.name(link.resolution) == "failed(offline)")
+
+        await link.retry()
+        #expect(client.reads(LinkReadClient.commitments) == 3, "Try Again did not read the server")
+        #expect(EngagementIdLinkTests.name(link.resolution) == "found(c-1)")
+        #expect(link.checkIn?.id == "c-1")
+    }
+}
