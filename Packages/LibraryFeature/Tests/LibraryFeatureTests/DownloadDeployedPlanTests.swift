@@ -192,8 +192,9 @@ struct DownloadDeployedPlanTests {
 extension DownloadDeployedPlanTests {
 
     /// The plan route answers 403 `pro_required` to a non-Pro account
-    /// (`audio/route.ts:385-388`), which iOS maps to `.forbidden`
-    /// (`ErrorEnvelope.swift`: every 403). A download is still the book's text
+    /// (`audio/route.ts:385-388`). Until the W8 deploy guarantees that code, a
+    /// bare `.forbidden` on the plan GET is still read as that refusal (this
+    /// test; the typed reason is the next one). A download is still the book's text
     /// and quizzes: it completes without narration after that ONE refusal.
     @Test("a non-Pro download completes with chapters and quizzes, no narration, and one plan GET")
     func nonProDownloadCompletesWithoutNarration() async throws {
@@ -216,6 +217,43 @@ extension DownloadDeployedPlanTests {
 
         // No surface may offer this book's narration offline: nothing the
         // player could play from the device exists for either chapter.
+        let store = DownloadedAudioPlanStore(fileStore: stack.resources.downloadFileStore)
+        for chapter in [1, 2] {
+            if case .playable = store.availability(bookId: Self.bookId, chapterNumber: chapter) {
+                Issue.record("chapter \(chapter) claims narration is available offline")
+            }
+        }
+        await stack.manager.cancelAll()
+    }
+
+    /// The same refusal as the server sends it once the W8 deploy guarantees the
+    /// code: 403 `pro_required` (`audio/route.ts:385-388` at backend `f6c776d`),
+    /// which `ErrorEnvelope` maps to the typed reason (V5-19). The download still
+    /// completes with text and quizzes after that ONE plan GET.
+    @Test("a typed pro_required plan refusal completes the download with text and quizzes")
+    func typedProRequiredPlanRefusalCompletesWithTextAndQuizzes() async throws {
+        let stack = try await Self.makeStack(
+            namespace: "deployed-plan-free-typed-\(UUID().uuidString)",
+            plan: .failure(.server(
+                code: "pro_required",
+                message: "Audio mode requires a Pro subscription",
+                requestId: "req-typed4xx000000001",
+                refusal: .forbidden
+            ))
+        )
+
+        let outcome = await Self.run(stack)
+        #expect(outcome.failure == nil, "a typed pro_required failed the download: \(outcome.failure ?? "")")
+        #expect(outcome.completed)
+
+        let paths = await Self.paths(stack)
+        #expect(paths.filter { $0.hasSuffix("/audio") }.count == 1, "more than one plan GET after the typed 403")
+        for chapter in [1, 2] {
+            #expect(paths.contains("/book/books/\(Self.bookId)/chapters/\(chapter)"))
+            #expect(paths.contains("/book/books/\(Self.bookId)/chapters/\(chapter)/quiz"))
+        }
+        #expect(await stack.manager.isDownloaded(bookId: Self.bookId, userId: Self.account))
+
         let store = DownloadedAudioPlanStore(fileStore: stack.resources.downloadFileStore)
         for chapter in [1, 2] {
             if case .playable = store.availability(bookId: Self.bookId, chapterNumber: chapter) {

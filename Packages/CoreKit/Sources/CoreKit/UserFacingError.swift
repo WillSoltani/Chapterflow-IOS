@@ -78,12 +78,7 @@ public struct UserFacingError: Error, Sendable, Equatable {
         case .server(_, _, let requestId, .paymentRequired?):
             return UserFacingError(category: .upgradeRequired, recovery: .none, requestId: requestId)
         case .server(_, _, let requestId, .forbidden?):
-            switch appError.forbiddenReason {
-            case .chapterLocked?, .bookNotStarted?:
-                return UserFacingError(category: .lockedContent, recovery: .none, requestId: requestId)
-            case .emailVerificationRequired?, .accountDeleted?, nil:
-                return UserFacingError(category: .permission, recovery: .none, requestId: requestId)
-            }
+            return forbiddenRefusal(appError.forbiddenReason, requestId: requestId)
         case .rateLimited(_, _, .daily):
             return UserFacingError(category: .dailyLimitReached, recovery: .none)
         case .offline:
@@ -99,6 +94,22 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return UserFacingError(category: .serviceUnavailable, requestId: requestId)
         case .verifierUnavailable, .rateLimited, .invalidInput:
             return UserFacingError(category: .serviceUnavailable)
+        }
+    }
+
+    /// A typed 403 refusal, by its reason. Every reason is named (no `default`),
+    /// none is retryable, and the request id is kept.
+    private static func forbiddenRefusal(
+        _ reason: AppError.ForbiddenReason?,
+        requestId: String?
+    ) -> UserFacingError {
+        switch reason {
+        case .chapterLocked?, .bookNotStarted?, .bookNotUnlocked?:
+            return UserFacingError(category: .lockedContent, recovery: .none, requestId: requestId)
+        case .proRequired?:
+            return UserFacingError(category: .upgradeRequired, recovery: .none, requestId: requestId)
+        case .emailVerificationRequired?, .accountDeleted?, nil:
+            return UserFacingError(category: .permission, recovery: .none, requestId: requestId)
         }
     }
 

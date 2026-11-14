@@ -209,6 +209,30 @@ struct DownloadPrefetchModeTests {
         )) == nil)
         #expect(DownloadRefusal(readOnlyReadError: CancellationError()) == nil)
     }
+
+    // W6-STORE-INTEGRITY (V5-19, red-team D): the typed 403 `book_not_unlocked`
+    // (`_lib/ensure-book-started-core.ts:117` at backend f6c776d) is the unlock
+    // refusal itself, and the plan route's typed `pro_required` is not a
+    // download refusal at all. The bare-403 inference above stays until the W8 deploy.
+    @Test("a typed book_not_unlocked is the unlock refusal; a typed pro_required is not a download refusal")
+    func typedBookNotUnlockedIsTheUnlockRefusal() {
+        #expect(DownloadRefusal(readOnlyReadError: AppError.server(
+            code: "book_not_unlocked",
+            message: "Unlock this book before downloading its chapters.",
+            requestId: "req-typed4xx000000001",
+            refusal: .forbidden
+        )) == .bookNotUnlocked)
+        #expect(DownloadRefusal(readOnlyReadError: AppError.server(
+            code: "pro_required",
+            message: "Audio mode requires a Pro subscription",
+            requestId: "req-typed4xx000000001",
+            refusal: .forbidden
+        )) == nil)
+        // The same codes without the 403 refusal are not refusals.
+        #expect(DownloadRefusal(readOnlyReadError: AppError.server(
+            code: "book_not_unlocked", message: "", requestId: nil
+        )) == nil)
+    }
 }
 
 // MARK: - A real APIClient over recorded routes

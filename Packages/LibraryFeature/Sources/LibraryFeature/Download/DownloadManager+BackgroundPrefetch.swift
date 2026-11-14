@@ -168,16 +168,18 @@ public enum DownloadRefusal: LocalizedError, Sendable, Equatable {
 
     /// The refusal `error` stands for, or `nil` when it is not one.
     ///
-    /// `book_not_unlocked` is not an `AppError.ForbiddenReason`, and
-    /// `ErrorEnvelope` (outside this package's roots) maps it to a bare
-    /// `.forbidden`. On these two GETs a bare `.forbidden` has no other source
-    /// (backend `f6c776d`): `forbidden_origin` is checked for unsafe methods only
-    /// (`_lib/http.ts:72-74`); `pro_required` is the audio route's; the admin
-    /// `forbidden` (`_lib/admin-auth.ts:12`) is not on these routes; `blocked`
-    /// maps to `.server`; and the origin-verify 403 (`middleware.ts:110-114`)
-    /// answers only a request that bypassed CloudFront, which the app never
-    /// sends. `account_deleted` and `email_verification_required` keep their own
-    /// handling, so they are not refusals here.
+    /// `book_not_unlocked` is an `AppError.ForbiddenReason` (V5-19), so the typed
+    /// reason is read as itself. Until the W8 backend deploy guarantees that code,
+    /// a bare `.forbidden` on these two GETs is still read as `.bookNotUnlocked`:
+    /// it has no other source here (backend `f6c776d`): `forbidden_origin` is
+    /// checked for unsafe methods only (`_lib/http.ts:72-74`); `pro_required` is
+    /// the audio route's (typed, and not a refusal here); the admin `forbidden`
+    /// (`_lib/admin-auth.ts:12`) is not on these routes; `blocked` maps to
+    /// `.server`; and the origin-verify 403 (`middleware.ts:110-114`) answers
+    /// only a request that bypassed CloudFront, which the app never sends. That
+    /// bare arm is removed only after the W8 deploy. `account_deleted` and
+    /// `email_verification_required` keep their own handling, so they are not
+    /// refusals here.
     init?(readOnlyReadError error: any Error) {
         guard let appError = error as? AppError else { return nil }
         switch appError.forbiddenReason {
@@ -185,7 +187,9 @@ public enum DownloadRefusal: LocalizedError, Sendable, Equatable {
             self = .bookNotStarted
         case .chapterLocked?:
             self = .chapterLocked
-        case .emailVerificationRequired?, .accountDeleted?:
+        case .bookNotUnlocked?:
+            self = .bookNotUnlocked
+        case .emailVerificationRequired?, .accountDeleted?, .proRequired?:
             return nil
         case nil:
             switch appError {

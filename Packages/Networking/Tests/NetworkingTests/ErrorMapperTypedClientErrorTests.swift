@@ -48,8 +48,9 @@ let deployed402s: [DeployedClientError] = [
     ),
 ]
 
-/// The deployed 403s that are told apart (TYPED4XX). `pro_required` is not among them: see
-/// `pro_required stays .forbidden` below.
+/// The deployed 403s that are told apart (TYPED4XX), one fixture per `AppError.ForbiddenReason`.
+/// `book_not_unlocked` and `pro_required` joined them in W6-STORE-INTEGRITY (V5-19); their
+/// provenance is backend `f6c776d`.
 let deployedTyped403s: [DeployedClientError] = [
     // app/app/api/book/_lib/content-service.ts:234-236 (also :267-269; me/reflections/[bookId]/[chapterNumber]/route.ts:82)
     DeployedClientError(
@@ -78,6 +79,23 @@ let deployedTyped403s: [DeployedClientError] = [
         code: "account_deleted",
         message: "This account has been deleted and is no longer accessible.",
         provenance: "_lib/account-guard.ts:104-108, :120-124"
+    ),
+    // app/app/api/book/_lib/ensure-book-started-core.ts:117 at backend f6c776d: the download GETs'
+    // read-only mode (`?prefetch=1`, chapter and quiz) refuses a Free account that has not
+    // unlocked the book (also `_contracts/native-contract-registry.ts:746`).
+    DeployedClientError(
+        status: 403,
+        code: "book_not_unlocked",
+        message: "Unlock this book before downloading its chapters.",
+        provenance: "_lib/ensure-book-started-core.ts:117 (f6c776d)"
+    ),
+    // app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:385-388 at backend
+    // f6c776d: the plan route refuses any account whose server-side plan is not Pro.
+    DeployedClientError(
+        status: 403,
+        code: "pro_required",
+        message: "Audio mode requires a Pro subscription",
+        provenance: "audio/route.ts:385-388 (f6c776d)"
     ),
 ]
 
@@ -241,6 +259,8 @@ struct ErrorMapperTypedClientErrorTests {
             DeployedClientError(status: 403, code: "forbidden", message: "Forbidden", provenance: "generic"),
             DeployedClientError(status: 403, code: "some_future_code", message: "Nope.", provenance: "not deployed"),
             DeployedClientError(status: 403, code: "CHAPTER_LOCKED", message: "Shouting.", provenance: "near miss"),
+            DeployedClientError(status: 403, code: "PRO_REQUIRED", message: "Shouting.", provenance: "near miss"),
+            DeployedClientError(status: 403, code: "book_not_unlocked ", message: "Padded.", provenance: "near miss"),
         ]
         for fixture in untyped {
             let error = fixture.mapped()
@@ -251,20 +271,31 @@ struct ErrorMapperTypedClientErrorTests {
         }
     }
 
-    /// app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:387. Two production consumers
-    /// read the plan route's refusal as `.forbidden` and nothing else
-    /// (`LibraryFeature/Download/DownloadManager+Orchestration.swift:254` `catch AppError.forbidden`,
-    /// `AIFeature/Audio/AudioPlayerPhase.swift:138` `case .forbidden: return .requiresPro`), and the first is
-    /// outside this package's write roots, so `pro_required` keeps today's value.
-    @Test("pro_required stays .forbidden so the download run and the player keep reading it as the Pro gate")
-    func proRequiredStaysForbidden() {
+    /// app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:385-388 (backend `f6c776d`).
+    /// W6-STORE-INTEGRITY (V5-19) inverts the old `proRequiredStaysForbidden` pin (an authorized
+    /// inversion): the plan route's refusal now reaches the download run
+    /// (`DownloadManager+Orchestration.swift`) and the player (`AudioPlayerPhase.forFailure`) as the
+    /// typed reason itself. Both still read a bare `.forbidden` as the Pro gate until the W8 deploy.
+    @Test("pro_required is a typed 403 refusal, never a bare .forbidden")
+    func proRequiredIsATypedRefusal() {
         let fixture = DeployedClientError(
             status: 403,
             code: "pro_required",
             message: "Audio mode requires a Pro subscription",
-            provenance: "audio/route.ts:387"
+            provenance: "audio/route.ts:385-388 (f6c776d)"
         )
-        #expect(fixture.mapped() == .forbidden)
+        let error = fixture.mapped()
+        #expect(error != .forbidden)
+        #expect(error == .server(
+            code: "pro_required",
+            message: fixture.message,
+            requestId: DeployedClientError.requestId,
+            refusal: .forbidden
+        ))
+        #expect(error.forbiddenReason?.rawValue == "pro_required")
+        #expect(error.clientRefusal == .forbidden)
+        #expect(!error.isRetryable)
+        #expect(!error.isUpgradeRequired, "a 403 is not a 402")
     }
 
     @Test("5xx and other unmapped statuses stay retryable .server values")

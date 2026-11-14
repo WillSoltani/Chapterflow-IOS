@@ -159,13 +159,16 @@ extension AppError {
         case forbidden = 403
     }
 
-    /// The 403 codes the client tells apart (TYPED4XX). Every other 403 is
+    /// The 403 codes the client tells apart (TYPED4XX). `ErrorEnvelope` maps each
+    /// to `.server(code:message:requestId:refusal: .forbidden)`; every other 403 is
     /// `.forbidden`, exactly as before.
     ///
-    /// `pro_required` (`audio/route.ts:387`) is deliberately absent: the download
-    /// run (`DownloadManager+Orchestration.swift`, `catch AppError.forbidden`) and
-    /// the audio player (`AudioPlayerPhase.forFailure`) read the plan route's
-    /// refusal as `.forbidden`, so it keeps that value.
+    /// `book_not_unlocked` and `pro_required` joined in W6-STORE-INTEGRITY (V5-19).
+    /// The server guarantees both codes only from the W8 backend deploy, so the
+    /// readers of the plan route's and the download GETs' refusals
+    /// (`DownloadRefusal`, `DownloadManager+Orchestration.swift`,
+    /// `AudioPlayerPhase.forFailure`) read the typed reason AND still read a bare
+    /// `.forbidden` as before; those bare arms go only after that deploy.
     public enum ForbiddenReason: String, Sendable, Equatable, CaseIterable {
         /// `_lib/content-service.ts:235, :268`.
         case chapterLocked = "chapter_locked"
@@ -175,6 +178,14 @@ extension AppError {
         case emailVerificationRequired = "email_verification_required"
         /// `_lib/account-guard.ts:104-108, :120-124`.
         case accountDeleted = "account_deleted"
+        /// The download GETs' read-only mode (`?prefetch=1`, chapter and quiz):
+        /// a Free account that has not unlocked the book
+        /// (`_lib/ensure-book-started-core.ts:117` at backend `f6c776d`).
+        case bookNotUnlocked = "book_not_unlocked"
+        /// The audio plan route: an account whose server-side plan is not Pro
+        /// (`books/[bookId]/chapters/[chapterNumber]/audio/route.ts:385-388` at
+        /// backend `f6c776d`).
+        case proRequired = "pro_required"
     }
 
     /// The server's error envelope, when this value carries one. The
