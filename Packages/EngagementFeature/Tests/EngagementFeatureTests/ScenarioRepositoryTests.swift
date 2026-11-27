@@ -514,7 +514,7 @@ struct ScenarioResendCheckTests {
 
     private func filledModel(_ client: APIClient) -> ScenariosModel {
         let sent = Self.sendTime
-        let model = ScenariosModel(repository: ScenarioRepository(apiClient: client), bookId: "b1", chapterNumber: 2, now: { sent })
+        let model = ScenariosModel(repository: ScenarioRepository.withSubmissionGatesOpen(apiClient: client), bookId: "b1", chapterNumber: 2, now: { sent })
         model.title = "Coffee page"
         model.scenario = "Maya pours coffee every morning and reads one page."
         model.whatToDo = "Read a page while the coffee brews."

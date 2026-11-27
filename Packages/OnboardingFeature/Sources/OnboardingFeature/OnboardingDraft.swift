@@ -1,5 +1,6 @@
 import Foundation
 import Persistence
+import Networking
 
 // MARK: - OnboardingDraft
 
@@ -156,5 +157,111 @@ extension OnboardingDraftStore {
     /// so the gate asks again rather than assuming.
     func recordConfirmedTermsAcceptance(version: String?) {
         try? store.set(OnboardingTermsAcceptanceRecord(termsVersion: version), forKey: Self.termsAcceptanceKey)
+    }
+}
+
+// MARK: - Request bodies
+
+extension OnboardingModel {
+    func progressBody(step: OnboardingStep) -> OnboardingProgressBody {
+        OnboardingProgressBody(
+            step: step.rawValue,
+            interests: Array(selectedInterestIds),
+            chapterOrder: chapterOrder.rawValue,
+            tone: readingTone.rawValue,
+            dailyGoal: dailyGoalMinutes,
+            reminderHour: reminderHour,
+            reminderMinute: reminderMinute
+        )
+    }
+
+    func completeBody() -> OnboardingCompleteBody {
+        OnboardingCompleteBody(
+            interests: Array(selectedInterestIds),
+            chapterOrder: chapterOrder.rawValue,
+            tone: readingTone.rawValue,
+            dailyGoal: dailyGoalMinutes,
+            reminderHour: reminderHour,
+            reminderMinute: reminderMinute
+        )
+    }
+}
+
+// MARK: - What the account has confirmed (CR2-07)
+
+/// The answers a progress PATCH carries, compared as values (topics as a set).
+struct OnboardingAnswers: Equatable, Sendable {
+    let interests: Set<String>
+    let chapterOrder: String?
+    let tone: String?
+    let dailyGoal: Int?
+    let reminderHour: Int?
+    let reminderMinute: Int?
+
+    init(_ body: OnboardingProgressBody) {
+        interests = Set(body.interests ?? [])
+        chapterOrder = body.chapterOrder
+        tone = body.tone
+        dailyGoal = body.dailyGoal
+        reminderHour = body.reminderHour
+        reminderMinute = body.reminderMinute
+    }
+}
+
+extension OnboardingModel {
+    /// `true` only when this process's latest progress PATCH returned 2xx and
+    /// no answer changed after that PATCH was built. A failed, cancelled or
+    /// absent PATCH (a relaunch included) is `false`: the answers are then on
+    /// this device and reach the account when setup completes. Never stored.
+    var answersConfirmedByAccount: Bool {
+        guard let confirmed = confirmedProgressAnswers else { return false }
+        return confirmed == OnboardingAnswers(progressBody(step: currentStep))
+    }
+}
+
+// MARK: - Back (CR2-08)
+
+extension OnboardingModel {
+    /// The step Back returns to; `nil` where there is no Back (the value props,
+    /// the agreement and the shelf).
+    static func stepBefore(_ step: OnboardingStep) -> OnboardingStep? {
+        switch step {
+        case .interests: .welcome
+        case .readingPrefs: .interests
+        case .dailyGoal: .readingPrefs
+        case .notifications: .dailyGoal
+        case .welcome, .completed: nil
+        }
+    }
+
+    /// Whether Back can act now: an answering step, nothing in flight (a
+    /// progress or completion write, the server reconcile, the terms gate), and
+    /// no completion write owed.
+    var canGoBack: Bool {
+        Self.stepBefore(currentStep) != nil
+            && !isLoading
+            && !completionState.isSaving
+            && !hasQueuedCompletion
+            && !termsGate.holdsFlow
+    }
+
+    /// Back: returns one answering step, keeping every answer. The draft is
+    /// written at the earlier step before the step changes, no request is sent,
+    /// and a write that started earlier can no longer move the step. Refused
+    /// (returns `false`) whenever ``canGoBack`` is `false`.
+    @discardableResult
+    func goBack() -> Bool {
+        guard canGoBack, let earlier = Self.stepBefore(currentStep),
+              let ticket = try? workPermit.begin() else { return false }
+        do {
+            try workPermit.commit(ticket) {
+                navigationGeneration += 1
+                persistDraft(step: earlier, completionPending: false)
+                currentStep = earlier
+            }
+        } catch {
+            return false
+        }
+        return true
     }
 }

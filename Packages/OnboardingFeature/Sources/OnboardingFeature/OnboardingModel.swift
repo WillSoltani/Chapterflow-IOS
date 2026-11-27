@@ -50,6 +50,12 @@ public final class OnboardingModel {
     /// The action that met the gate, resumed once acceptance is confirmed.
     @ObservationIgnored var termsGatePendingAction: OnboardingTermsGateAction?
 
+    /// The answers this process's latest progress PATCH carried, set only when
+    /// it returned 2xx (CR2-07). In memory only: a relaunch starts at `nil`.
+    var confirmedProgressAnswers: OnboardingAnswers?
+    /// Bumped by Back, so a write that started earlier never moves the step.
+    @ObservationIgnored var navigationGeneration = 0
+
     // MARK: User selections
 
     /// Interest categories the user has toggled on (step 2).
@@ -395,8 +401,12 @@ public final class OnboardingModel {
             return
         }
 
+        let generation = navigationGeneration
+        let body = progressBody(step: step)
+        confirmedProgressAnswers = nil
         do {
-            try await repository.saveProgress(progressBody(step: step))
+            try await repository.saveProgress(body)
+            if (try? workPermit.validate(ticket)) != nil { confirmedProgressAnswers = OnboardingAnswers(body) }
         } catch is CancellationError {
             return
         } catch {
@@ -404,6 +414,7 @@ public final class OnboardingModel {
             // answers, so the run survives without the server round-trip.
         }
 
+        guard generation == navigationGeneration else { return }
         moveToStep(step, ticket: ticket)
     }
 
@@ -516,7 +527,7 @@ public final class OnboardingModel {
         }
     }
 
-    private func persistDraft(step: OnboardingStep, completionPending: Bool) {
+    func persistDraft(step: OnboardingStep, completionPending: Bool) {
         draftStore.save(
             OnboardingDraft(
                 step: step,
@@ -557,30 +568,5 @@ public final class OnboardingModel {
         if let raw = progress.step, let step = OnboardingStep(rawValue: raw), step != .completed {
             currentStep = step
         }
-    }
-
-    // MARK: Private — request bodies
-
-    private func progressBody(step: OnboardingStep) -> OnboardingProgressBody {
-        OnboardingProgressBody(
-            step: step.rawValue,
-            interests: Array(selectedInterestIds),
-            chapterOrder: chapterOrder.rawValue,
-            tone: readingTone.rawValue,
-            dailyGoal: dailyGoalMinutes,
-            reminderHour: reminderHour,
-            reminderMinute: reminderMinute
-        )
-    }
-
-    private func completeBody() -> OnboardingCompleteBody {
-        OnboardingCompleteBody(
-            interests: Array(selectedInterestIds),
-            chapterOrder: chapterOrder.rawValue,
-            tone: readingTone.rawValue,
-            dailyGoal: dailyGoalMinutes,
-            reminderHour: reminderHour,
-            reminderMinute: reminderMinute
-        )
     }
 }

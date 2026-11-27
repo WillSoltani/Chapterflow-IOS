@@ -15,13 +15,14 @@ import DesignSystem
 /// ``OnboardingModel/notificationsAuthorized``. Nothing here is decoration and
 /// nothing is a promise about a screen this package does not own.
 ///
-/// In particular it does **not** say the library now leads with these topics.
-/// `DiscoverModel.userInterests` — the "For You" shelf that would consume them —
-/// has no production caller on iOS today (`DiscoverView` is not mounted;
-/// `HomeView` does not read `AppPreferences.interestIds`), and wiring it is a
-/// `LibraryFeature` change outside WP-ONB-03's write roots. Saying "saved to
-/// your account", which is exactly what happened, costs the screen nothing and
-/// keeps it true.
+/// In particular it does **not** say the library now leads with these topics:
+/// whether a library surface reads `AppPreferences.interestIds` is
+/// `LibraryFeature`'s, outside this package, so the screen promises nothing
+/// about it. It says where the answers are, and only what is true: "saved to
+/// your account" once this process's latest progress PATCH returned 2xx and no
+/// answer changed after it (``OnboardingModel/answersConfirmedByAccount``),
+/// otherwise that they are saved on this device and reach the account when
+/// setup completes (CR2-07).
 struct FirstShelfView: View {
     @Bindable var model: OnboardingModel
 
@@ -103,13 +104,21 @@ struct FirstShelfView: View {
                 .multilineTextAlignment(.center)
                 .accessibilityAddTraits(.isHeader)
 
-            Text("Saved to your account, ready when you open the library.")
+            savedLine
                 .cfTextStyle(.body)
                 .foregroundStyle(Color.cfContentSecondary)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("onboarding-first-shelf-saved")
         }
         .padding(.horizontal, .cfSpacing32)
+    }
+
+    /// Where the answers are: the account only after a confirmed save.
+    private var savedLine: Text {
+        model.answersConfirmedByAccount
+            ? Text("Saved to your account, ready when you open the library.")
+            : Text("Saved on this device. Your answers reach your account when setup completes.")
     }
 
     @ViewBuilder
@@ -305,6 +314,7 @@ private struct FirstShelfFactRow<Content: View>: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("First shelf — light") {
     OnboardingFlowPreviewContainer(step: .completed)
 }
@@ -313,3 +323,4 @@ private struct FirstShelfFactRow<Content: View>: View {
     OnboardingFlowPreviewContainer(step: .completed)
         .preferredColorScheme(.dark)
 }
+#endif

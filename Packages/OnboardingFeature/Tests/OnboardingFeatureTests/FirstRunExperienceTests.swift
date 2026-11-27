@@ -498,4 +498,90 @@ struct FirstRunExperienceTests {
             """
         )
     }
+    // MARK: - Where the shelf says the answers are (CR2-07)
+
+    /// A run walked to the shelf through the real model: every progress PATCH
+    /// answers as `repository` does, then the pre-prompt is declined.
+    private static func walkedToShelf(
+        _ env: OnboardingTestEnvironment,
+        _ name: String,
+        repository: MockOnboardingRepository
+    ) async -> OnboardingModel {
+        let model = makeOnboardingModel(env.account(name), repository: repository)
+        await model.advance()
+        model.selectedInterestIds = ["psychology"]
+        await model.advance()
+        await model.advance()
+        await model.advance()
+        model.declineNotificationPrePrompt()
+        return model
+    }
+
+    @Test("the shelf claims the account only after a confirmed progress write")
+    func shelfClaimsTheAccountOnlyAfterAConfirmedWrite() async throws {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+
+        let confirmedRepo = MockOnboardingRepository()
+        let confirmed = await Self.walkedToShelf(env, "confirmed", repository: confirmedRepo)
+        #expect(confirmed.currentStep == .completed)
+        #expect(await confirmedRepo.savedProgressBodies.count == 3)
+        #expect(confirmed.answersConfirmedByAccount, "every PATCH returned 2xx and nothing changed after")
+
+        // A failed latest PATCH still moves forward, and claims nothing.
+        let failingRepo = MockOnboardingRepository()
+        await failingRepo.setSaveShouldThrow(AppError.offline)
+        let failed = await Self.walkedToShelf(env, "failed", repository: failingRepo)
+        #expect(failed.currentStep == .completed, "a failed PATCH must still move forward")
+        #expect(!failed.answersConfirmedByAccount)
+
+        // An answer changed after the confirmed PATCH was built: the account
+        // does not have it yet.
+        let changed = await Self.walkedToShelf(env, "changed", repository: MockOnboardingRepository())
+        changed.selectedInterestIds.insert("history")
+        #expect(!changed.answersConfirmedByAccount)
+        changed.selectedInterestIds.remove("history")
+        #expect(changed.answersConfirmedByAccount, "the confirmed answers are exactly what is on the shelf again")
+
+        // The measured pixel pair: the two claims draw differently, and the same
+        // claim draws the same way twice.
+        let confirmedAgain = await Self.walkedToShelf(env, "confirmed-again", repository: MockOnboardingRepository())
+        guard
+            let confirmedPixels = pixels(FirstShelfView(model: confirmed), size: Self.shelfCanvas),
+            let controlPixels = pixels(FirstShelfView(model: confirmedAgain), size: Self.shelfCanvas),
+            let devicePixels = pixels(FirstShelfView(model: failed), size: Self.shelfCanvas)
+        else {
+            Issue.record("the first shelf must rasterise")
+            return
+        }
+        let control = drift(confirmedPixels, controlPixels)
+        let difference = drift(confirmedPixels, devicePixels)
+        print("CR2-07 shelf pixel pair: control \(control), difference \(difference)")
+        // Measured on this host: control 0.0 exactly, difference 0.0022 (one line
+        // of the header in a 393 x 700 canvas). The floor sits at half of that.
+        #expect(control < 0.0005, "the same claim must draw the same shelf (control \(control))")
+        #expect(
+            difference > 0.001,
+            "'saved to your account' and 'saved on this device' must not draw the same shelf (\(difference))"
+        )
+    }
+
+    @Test("a resumed run never claims the account")
+    func resumedRunNeverClaimsTheAccount() async throws {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let first = await Self.walkedToShelf(env, "resume", repository: MockOnboardingRepository())
+        #expect(first.answersConfirmedByAccount)
+
+        // A relaunch: a new model over the same account stores. This process has
+        // sent no PATCH, so nothing it shows may claim the account.
+        let account = env.account("resume")
+        let resumed = makeOnboardingModel(account, repository: MockOnboardingRepository())
+        resumed.currentStep = .completed
+        #expect(resumed.selectedInterestIds == ["psychology"], "the resumed run must carry the answers")
+        #expect(resumed.confirmedProgressAnswers == nil)
+        #expect(!resumed.answersConfirmedByAccount, "a resumed run claimed the account")
+
+        // Nothing durable carries the claim: the draft has no field for it.
+        let fields = Mirror(reflecting: try #require(account.draftStore.load())).children.compactMap(\.label)
+        #expect(fields.contains("interestIds") && !fields.contains { $0.lowercased().contains("confirm") || $0.lowercased().contains("saved") })
+    }
 }

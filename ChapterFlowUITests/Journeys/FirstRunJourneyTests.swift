@@ -209,7 +209,85 @@ final class FirstRunJourneyTests: JourneyTestCase {
         )
     }
 
+    /// A mis-tapped answer is corrected with Back (CR2-08): Back returns one
+    /// step, keeps the answer that was given, "Step N of 4" follows it, and the
+    /// corrected answer is the one the shelf shows. Outside the tap budget: the
+    /// budget journey above is the shortest path and is unchanged.
+    func testBackCorrectsAMisTappedAnswer() {
+        let robot = self.robot
+
+        robot.waitUntil("the first-run value-prop sequence to appear", timeout: 45) {
+            self.valuePropScreen.exists
+        }
+        for index in 1...3 {
+            robot.waitUntil("value-prop screen \(index)") {
+                self.app.descendants(matching: .any)["onboarding-valueprop-\(index)"].exists
+            }
+            robot.tap(app.buttons["onboarding-valueprop-continue"], "value-prop \(index) continue")
+        }
+        robot.waitUntil("the terms agreement", timeout: 30) { self.agreeButton.isEnabled }
+        XCTAssertFalse(backButton.exists, "the agreement has no Back")
+        robot.tap(agreeButton, "I Agree")
+
+        // The mis-tap: Psychology instead of Business.
+        robot.waitUntil("the interests step") { self.app.buttons["Psychology"].exists }
+        robot.tap(app.buttons["Psychology"], "the mis-tapped topic")
+        robot.tap(app.buttons["onboarding-interests-continue"], "interests continue")
+        robot.waitUntil("the reading-preferences step") {
+            self.app.buttons["onboarding-reading-prefs-continue"].exists
+        }
+        XCTAssertTrue(stepIndicator("Step 2 of 4").exists, "reading preferences is step 2 of 4")
+
+        // Back: one step, the answer kept, the indicator follows.
+        XCTAssertTrue(backButton.isHittable, "an answering step must offer Back")
+        XCTAssertGreaterThanOrEqual(backButton.frame.height, 44, "Back must be at least 44 pt tall")
+        robot.tap(backButton, "Back")
+        XCTAssertTrue(
+            robot.waitUntil("the interests step again", timeout: 15) {
+                self.app.buttons["onboarding-interests-continue"].exists
+            },
+            "Back must return to the interests step"
+        )
+        XCTAssertTrue(app.buttons["Psychology"].isSelected, "Back must keep the answer that was given")
+        XCTAssertTrue(stepIndicator("Step 1 of 4").exists, "Step N of 4 must follow Back")
+
+        // The correction.
+        robot.tap(app.buttons["Psychology"], "deselect the mis-tapped topic")
+        robot.tap(app.buttons["Business"], "the intended topic")
+        robot.tap(app.buttons["onboarding-interests-continue"], "interests continue")
+        robot.waitUntil("the reading-preferences step") {
+            self.app.buttons["onboarding-reading-prefs-continue"].exists
+        }
+        robot.tap(app.buttons["onboarding-reading-prefs-continue"], "reading-prefs continue")
+        robot.waitUntil("the daily-goal step") { self.app.buttons["onboarding-daily-goal-continue"].exists }
+        robot.tap(app.buttons["onboarding-daily-goal-continue"], "daily-goal continue")
+        robot.waitUntil("the streak reminders pre-prompt") {
+            self.app.descendants(matching: .any)["onboarding-streak-preprompt"].exists
+        }
+        robot.tap(app.buttons["onboarding-preprompt-decline"], "the pre-prompt decline")
+        robot.waitUntil("the personalised first shelf") {
+            self.app.descendants(matching: .any)["onboarding-first-shelf"].exists
+        }
+        XCTAssertFalse(backButton.exists, "the shelf has no Back")
+        XCTAssertTrue(
+            app.descendants(matching: .any)["onboarding-first-shelf-topic-Business"].exists,
+            "the shelf must show the corrected answer"
+        )
+        XCTAssertFalse(
+            app.descendants(matching: .any)["onboarding-first-shelf-topic-Psychology"].exists,
+            "the mis-tapped answer must be gone from the shelf"
+        )
+    }
+
     // MARK: - Helpers
+
+    /// Back on the answering steps.
+    private var backButton: XCUIElement { app.buttons["onboarding-back"] }
+
+    /// The step indicator, by the label it reads out.
+    private func stepIndicator(_ label: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
 
     /// The first-run agreement's one affirmative control.
     private var agreeButton: XCUIElement { app.buttons["onboarding-terms-agree"] }

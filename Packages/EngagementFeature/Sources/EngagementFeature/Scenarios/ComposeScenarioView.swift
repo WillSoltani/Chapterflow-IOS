@@ -2,6 +2,7 @@ import SwiftUI
 import Models
 import DesignSystem
 import CoreKit
+import Networking
 
 // MARK: - ComposeScenarioView
 
@@ -13,6 +14,11 @@ import CoreKit
 /// is reviewed automatically by the AI provider and may be shown to other
 /// readers. A send is never retried automatically; status and points are
 /// server-authoritative.
+///
+/// Before the first send two gates must open (V2-15): the account agrees to the
+/// shared AI-processing disclosure (``AIProcessingDisclosureView``; Not now
+/// sends nothing), and the reader accepts the Code of Conduct, recorded by
+/// `POST /book/me/terms` before the scenario POST.
 public struct ComposeScenarioView: View {
 
     @Bindable private var model: ScenariosModel
@@ -38,6 +44,8 @@ public struct ComposeScenarioView: View {
                     composeFields
 
                     moderationDisclosure
+
+                    submissionGateStep
 
                     if let err = model.submitError {
                         Text(err)
@@ -66,7 +74,22 @@ public struct ComposeScenarioView: View {
                         .accessibilityLabel("Cancel scenario composition")
                 }
             }
+            .sheet(isPresented: aiConsentPresented) {
+                AIProcessingDisclosureView(
+                    onAgree: { Task { await agreeToAIProcessing() } },
+                    onNotNow: { model.declineAIProcessing() }
+                )
+            }
         }
+    }
+
+    /// The AI-processing disclosure is up exactly while the gate asks for it;
+    /// any close other than Agree is Not now.
+    private var aiConsentPresented: Binding<Bool> {
+        Binding(
+            get: { model.submissionGate == .needsAIConsent },
+            set: { if !$0 { model.declineAIProcessing() } }
+        )
     }
 
     // MARK: Header card
@@ -85,7 +108,7 @@ public struct ComposeScenarioView: View {
         .background(Color.cfAccent.opacity(0.06), in: RoundedRectangle(cornerRadius: .cfRadius12))
     }
 
-    // MARK: Disclosure (factual; the consent gate is an owner question, Q3)
+    // MARK: Disclosure, then the submission gates (V2-15: OD-09 AI consent, OD-20 Conduct)
 
     private var moderationDisclosure: some View {
         Label {
@@ -100,6 +123,74 @@ public struct ComposeScenarioView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("scenario.compose.disclosure")
+    }
+
+    /// The Code of Conduct agreement line, its link resolved from ``ChapterFlowWebLinks``.
+    static var conductAgreementText: AttributedString {
+        ChapterFlowWebLinks.resolvingLegalLinks(in: AttributedString(localized: """
+        Before your first scenario, read and agree to the [Code of Conduct](conduct).
+        """))
+    }
+
+    /// The step a gate is waiting on, drawn above Submit. Nothing here sends a
+    /// scenario: each control only answers its gate.
+    @ViewBuilder
+    private var submissionGateStep: some View {
+        switch model.submissionGate {
+        case .idle, .open, .needsAIConsent:
+            EmptyView()
+        case .accountUnavailable:
+            // No namespace: consent cannot be recorded, so nothing is offered.
+            let error = UserFacingError(category: .authentication, recovery: .none)
+            CFInlineStateView(state: CFInlineState(kind: .error, title: error.title, message: error.message))
+        case .checkingConduct, .recordingConduct:
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("Checking your Code of Conduct agreement")
+        case .needsConduct:
+            conductStep
+        case .conductFailed(let error):
+            CFInlineStateView(
+                state: CFInlineState(
+                    kind: error.category == .connection ? .offline : .error,
+                    title: error.title,
+                    message: error.message
+                ),
+                retryAction: CFInlineRetryAction("Try Again") {
+                    Task { await retryGate() }
+                }
+            )
+        }
+    }
+
+    private var conductStep: some View {
+        VStack(alignment: .leading, spacing: .cfSpacing12) {
+            Label("Code of Conduct", systemImage: "shield.checkered")
+                .font(.cf(.headline))
+                .foregroundStyle(Color.cfLabel)
+            Text(Self.conductAgreementText)
+                .font(.cf(.subhead))
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: .cfSpacing12) {
+                Button("Not now") { model.declineConduct() }
+                    .buttonStyle(.bordered)
+                    .frame(minHeight: 44)
+                Button {
+                    Task { await agreeToConduct() }
+                } label: {
+                    Text("I Agree").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("scenario.compose.conduct-agree")
+                .accessibilityHint("Records that you accept the Code of Conduct, then submits")
+            }
+        }
+        .padding(.cfSpacing16)
+        .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("scenario.compose.conduct")
     }
 
     // MARK: Scope picker
@@ -253,6 +344,25 @@ public struct ComposeScenarioView: View {
 
     private func submit() async {
         await model.submitScenario()
+        dismissIfAccepted()
+    }
+
+    private func agreeToAIProcessing() async {
+        await model.agreeToAIProcessing()
+        dismissIfAccepted()
+    }
+
+    private func agreeToConduct() async {
+        await model.agreeToConduct()
+        dismissIfAccepted()
+    }
+
+    private func retryGate() async {
+        await model.retrySubmissionGate()
+        dismissIfAccepted()
+    }
+
+    private func dismissIfAccepted() {
         switch model.submitState {
         case .accepted, .acceptedDetailsUnavailable:
             // Recorded by the server; the hub shows its status.

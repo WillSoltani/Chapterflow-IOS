@@ -205,7 +205,9 @@ public struct AcceptInviteView: View {
     private var acceptButton: some View {
         Button {
             Task {
-                await consent.perform { granted in await performAccept(consent: granted) }
+                await consent.perform(conduct: PairingConductTerms(repository: model.profileRepository)) { granted in
+                    await performAccept(consent: granted)
+                }
             }
         } label: {
             HStack(spacing: .cfSpacing8) {

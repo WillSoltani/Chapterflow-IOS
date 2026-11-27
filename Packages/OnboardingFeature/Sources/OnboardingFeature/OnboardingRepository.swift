@@ -77,7 +77,9 @@ public actor LiveOnboardingRepository: OnboardingRepository {
 
 // MARK: - Mock (previews and tests)
 
-/// An in-memory onboarding repository for previews and unit tests.
+#if DEBUG
+/// An in-memory onboarding repository for previews and unit tests. Debug
+/// builds only: no Release path can construct it.
 public actor MockOnboardingRepository: OnboardingRepository {
     public var stubbedProgress: OnboardingServerProgress?
     public var stubbedCompleted: Bool?
@@ -137,3 +139,4 @@ public actor MockOnboardingRepository: OnboardingRepository {
         return stubbedAcceptanceStatus ?? stubbedTermsStatus
     }
 }
+#endif

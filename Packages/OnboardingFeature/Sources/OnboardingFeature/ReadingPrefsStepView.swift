@@ -60,6 +60,7 @@ struct ReadingPrefsStepView: View {
             .padding(.horizontal, .cfSpacing24)
             .padding(.bottom, .cfSpacing40)
         }
+        .onboardingBack(model)
     }
 
     // MARK: Sections
@@ -202,7 +203,7 @@ struct PreferenceRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 22))
+                    .font(.cf(.title))
                     .foregroundStyle(isSelected ? Color.cfAccent : Color.cfSecondaryLabel)
                     .accessibilityHidden(true)
             }
@@ -224,6 +225,7 @@ struct PreferenceRow: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Reading Prefs — light") {
     OnboardingFlowPreviewContainer(step: .readingPrefs)
 }
@@ -237,3 +239,4 @@ struct PreferenceRow: View {
     OnboardingFlowPreviewContainer(step: .readingPrefs)
         .dynamicTypeSize(.accessibility3)
 }
+#endif
