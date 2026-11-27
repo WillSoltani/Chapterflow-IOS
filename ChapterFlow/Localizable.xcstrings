@@ -1442,6 +1442,17 @@
         }
       }
     },
+    "Agrees to the Terms of Service and the Code of Conduct" : {
+      "comment" : "legal copy, pending owner approval (OD-20); do not change the claim. VoiceOver hint of the first-run 'I Agree' button.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agrees to the Terms of Service and the Code of Conduct"
+          }
+        }
+      }
+    },
     "AirPlay" : {
       "localizations" : {
         "en" : {
@@ -2072,6 +2083,17 @@
         }
       }
     },
+    "Before You Begin" : {
+      "comment" : "legal copy, pending owner approval (OD-20); do not change the claim. Title of the first-run Terms and Code of Conduct agreement screen.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Before You Begin"
+          }
+        }
+      }
+    },
     "Before you ask" : {
       "comment" : "Title of the one-time AI-processing disclosure shown before the reader's first Ask-the-Book question.",
       "localizations" : {
@@ -2381,6 +2403,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Buy Now"
+          }
+        }
+      }
+    },
+    "By continuing, you agree to the [Terms of Service](terms) and the [Code of Conduct](conduct)." : {
+      "comment" : "legal copy, pending owner approval (OD-20); do not change the claim. Agreement line by Create Account and under the Apple and Google buttons. Keep the markdown link targets (terms) and (conduct) exactly as written: they open the Terms of Service and Code of Conduct pages.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "By continuing, you agree to the [Terms of Service](terms) and the [Code of Conduct](conduct)."
           }
         }
       }
@@ -2820,6 +2853,17 @@
         }
       }
     },
+    "ChapterFlow has zero tolerance for objectionable content and abusive users; you can report content and block other readers at any time." : {
+      "comment" : "legal copy, pending owner approval (OD-20); do not change the claim. First-run agreement screen; App Store user-generated-content rule (zero tolerance, reporting, blocking).",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow has zero tolerance for objectionable content and abusive users; you can report content and block other readers at any time."
+          }
+        }
+      }
+    },
     "ChapterFlow hasn't confirmed your plan yet." : {
       "comment" : "Subscription screen: explains that the reader's plan is not yet confirmed by the server. Unknown, never Free.",
       "localizations" : {
@@ -3017,6 +3061,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Checking what you saved to ChapterFlow…"
+          }
+        }
+      }
+    },
+    "Checking your agreement" : {
+      "comment" : "VoiceOver label of the progress indicator while the first-run agreement checks or records the reader's acceptance.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking your agreement"
           }
         }
       }
@@ -5976,6 +6031,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "How well did you recall this?"
+          }
+        }
+      }
+    },
+    "I Agree" : {
+      "comment" : "legal copy, pending owner approval (OD-20); do not change the claim. The one affirmative button on the first-run agreement screen; it records acceptance of both documents.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I Agree"
           }
         }
       }
@@ -12799,6 +12865,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "To fit the new limit, this removed %@."
+          }
+        }
+      }
+    },
+    "To use ChapterFlow, read and agree to the [Terms of Service](terms) and the [Code of Conduct](conduct)." : {
+      "comment" : "legal copy, pending owner approval (OD-20); do not change the claim. First-run agreement screen; acceptance is recorded only by the 'I Agree' button. Keep the markdown link targets (terms) and (conduct) exactly as written: they open the Terms of Service and Code of Conduct pages.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "To use ChapterFlow, read and agree to the [Terms of Service](terms) and the [Code of Conduct](conduct)."
           }
         }
       }
