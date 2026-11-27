@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 /// The one seam that gives the app's persistent stores and download roots their
 /// data-protection class (CR1-release-binary-hygiene-08).
@@ -15,8 +16,10 @@ import Foundation
 /// requested for every listed path, not that a locked device refuses a read.
 /// The recorder observes the outcome after the write: applied, failed with
 /// the original error, or not enforced on this platform. A store reports failure
-/// if any of its file writes fails. Protection remains best effort and does not
-/// fail the open.
+/// if any of its file writes fails, and every failure is logged through
+/// `os.Logger` at error level with the location kind and the error's domain and
+/// code; the path, which can hold an account namespace, is logged `.private`.
+/// Protection remains best effort and does not fail the open.
 public enum StoreProtection {
     /// The class requested for every store and download root.
     public static let storeClass: FileProtectionType = .completeUntilFirstUserAuthentication
@@ -60,6 +63,7 @@ public enum StoreProtection {
     public final class Recorder: @unchecked Sendable {
         private let lock = NSLock()
         private var stored: [Application] = []
+        private var logged: [Location] = []
 
         public init() {}
 
@@ -67,8 +71,17 @@ public enum StoreProtection {
             lock.withLock { stored }
         }
 
+        /// The location of every failed write that reached the error log.
+        public var loggedFailures: [Location] {
+            lock.withLock { logged }
+        }
+
         fileprivate func record(_ application: Application) {
             lock.withLock { stored.append(application) }
+        }
+
+        fileprivate func recordLoggedFailure(_ location: Location) {
+            lock.withLock { logged.append(location) }
         }
     }
 
@@ -93,9 +106,22 @@ public enum StoreProtection {
         apply(to: path, location: .store, files: [path] + sidecars)
     }
 
+    private static let log = Logger(subsystem: "com.chapterflow.ios", category: "StoreProtection")
+
     private static func apply(to path: String, location: Location, files: [String]) {
         let outcome = writeProtection(to: files)
+        if case .failed(let error) = outcome {
+            logFailure(at: path, location: location, error: error)
+        }
         recorder?.record(Application(path: path, location: location, protection: storeClass, outcome: outcome))
+    }
+
+    /// A failed write is never silent: the unified log carries the location kind
+    /// and the error's domain and code in clear, and the path only `.private`.
+    private static func logFailure(at path: String, location: Location, error: any Error) {
+        let failure = error as NSError
+        log.error("Data protection not applied to a \(location.rawValue, privacy: .public): \(failure.domain, privacy: .public) \(failure.code, privacy: .public) at \(path, privacy: .private)")
+        recorder?.recordLoggedFailure(location)
     }
 
     private static func writeProtection(to files: [String]) -> Outcome {

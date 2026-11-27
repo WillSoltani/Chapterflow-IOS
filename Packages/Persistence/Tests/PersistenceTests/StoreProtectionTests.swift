@@ -71,6 +71,7 @@ struct StoreProtectionTests {
 
         #expect(Set(recorder.applications.map(\.path)) == [downloads.path, artwork.path])
         #expect(recorder.applications.count == 2)
+        #expect(recorder.loggedFailures.isEmpty, "a write that succeeded is not logged as a failure")
         for application in recorder.applications {
             #expect(application.location == .directory)
             #expect(application.protection == .completeUntilFirstUserAuthentication)
@@ -122,6 +123,8 @@ struct StoreProtectionTests {
             return
         }
         #expect(error as? ProtectionFailure == .refused)
+        // Invariant 6: the failure reaches the error log, once, for this location.
+        #expect(recorder.loggedFailures == [location])
     }
 
     #if !os(iOS)
@@ -140,6 +143,7 @@ struct StoreProtectionTests {
             Issue.record("Expected a not-enforced protection outcome")
             return
         }
+        #expect(recorder.loggedFailures.isEmpty, "an unenforced platform is not a failed write")
     }
     #endif
 

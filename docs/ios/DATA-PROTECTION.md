@@ -34,8 +34,11 @@ inherit the class of their directory.
 
 The recorder records the outcome after the write attempt. It reports applied if
 all attribute writes succeeded, failed with the original error if any write
-failed, or not enforced on platforms without the iOS write. File protection
-remains best effort, and a failure leaves the store open.
+failed, or not enforced on platforms without the iOS write. Each failure is
+also logged through `os.Logger` (subsystem `com.chapterflow.ios`, category
+`StoreProtection`) at error level, with the location kind and the error's domain
+and code; the path, which can hold an account namespace, is logged `.private`.
+File protection remains best effort, and a failure leaves the store open.
 
 ## Test coverage
 
@@ -44,7 +47,9 @@ account loaders and in the App Group downloads and widget artwork paths.
 The App Group store uses the same `PersistenceController.init` call as a
 `.privateStore` test URL. The two App Group directories use a test-owned container.
 Injected writes verify success and failure outcomes, including a failed SQLite
-sidecar write. A macOS test verifies the outcome when the platform omits the write.
+sidecar write. The failure tests also verify that each failure reaches the
+logging call once; the unified-log entry itself is not read back by a package
+test. A macOS test verifies the outcome when the platform omits the write.
 
 Locked-device enforcement is UNEVALUABLE in these package tests. A physical
 device run before and after first unlock can verify enforcement (W9-DEVICE-PASS).
