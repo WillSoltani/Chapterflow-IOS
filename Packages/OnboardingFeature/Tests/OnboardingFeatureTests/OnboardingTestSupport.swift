@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import CoreKit
+import Networking
 import Persistence
 @testable import OnboardingFeature
 
@@ -89,4 +90,32 @@ func makeOnboardingModel(
         reminderSink: reminderSink,
         requestNotificationAuthorization: { notificationsGranted }
     )
+}
+
+// MARK: - Terms gate stubs (NL-app-store-submission-09)
+
+extension MockOnboardingRepository {
+    /// Sets what `GET` and `POST /book/me/terms` answer for a gate test. A
+    /// `nil` acceptance answers the GET status for the POST as well.
+    func setTermsStatus(
+        _ status: TermsAcceptanceStatus,
+        acceptance: TermsAcceptanceStatus? = nil,
+        fetchError: (any Error)? = nil,
+        acceptError: (any Error)? = nil
+    ) {
+        stubbedTermsStatus = status
+        stubbedAcceptanceStatus = acceptance
+        termsStatusShouldThrow = fetchError
+        acceptTermsShouldThrow = acceptError
+    }
+}
+
+/// Terms statuses in the deployed route's shape (`terms-consent-core.ts` :218-231).
+enum TermsStatusFixture {
+    static func status(version: String? = "shown-version", terms: Bool?, conduct: Bool?) -> TermsAcceptanceStatus {
+        TermsAcceptanceStatus(currentTermsVersion: version, requiresTermsAcceptance: terms, requiresConductAcceptance: conduct)
+    }
+
+    static let bothRequired = status(terms: true, conduct: true)
+    static let accepted = status(terms: false, conduct: false)
 }

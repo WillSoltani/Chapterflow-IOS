@@ -43,6 +43,13 @@ public final class OnboardingModel {
     /// `true` when a finished run is durably recorded but not yet server-confirmed.
     public internal(set) var hasQueuedCompletion: Bool = false
 
+    /// The first-run Terms and Conduct gate (NL-app-store-submission-09). Its
+    /// state machine is in `TermsAgreementView.swift`; nothing past `.welcome`
+    /// is written or completed until it is `.confirmed`.
+    var termsGate: OnboardingTermsGate = .idle
+    /// The action that met the gate, resumed once acceptance is confirmed.
+    @ObservationIgnored var termsGatePendingAction: OnboardingTermsGateAction?
+
     // MARK: User selections
 
     /// Interest categories the user has toggled on (step 2).
@@ -70,11 +77,11 @@ public final class OnboardingModel {
 
     // MARK: Dependencies
 
-    @ObservationIgnored private let repository: any OnboardingRepository
+    @ObservationIgnored let repository: any OnboardingRepository
     @ObservationIgnored private let preferences: AppPreferences
     @ObservationIgnored private let goalStore: DailyGoalStore
-    @ObservationIgnored private let draftStore: OnboardingDraftStore
-    @ObservationIgnored private let workPermit: SessionWorkPermit
+    @ObservationIgnored let draftStore: OnboardingDraftStore
+    @ObservationIgnored let workPermit: SessionWorkPermit
     @ObservationIgnored private let analytics: any AnalyticsClient
     @ObservationIgnored private let reminderSink: (any OnboardingReminderSink)?
 
@@ -122,6 +129,7 @@ public final class OnboardingModel {
         if let draft = draftStore.load() {
             apply(draft)
         }
+        if draftStore.hasConfirmedTermsAcceptance { termsGate = .confirmed }
     }
 
     // MARK: Lifecycle
@@ -131,7 +139,16 @@ public final class OnboardingModel {
     /// The local draft is applied first so the flow is usable with no network at
     /// all. The server is then consulted purely to (a) prove completion for a
     /// returning user and (b) seed a device that has no draft of its own.
+    /// A resumed run then waits at the agreement until acceptance is confirmed;
+    /// an account the server proved onboarded has already closed the flow.
     public func loadProgress() async {
+        await reconcileWithServer()
+        if currentStep != .welcome, !preferences.onboardingCompleted {
+            _ = await confirmTerms(before: .resume)
+        }
+    }
+
+    private func reconcileWithServer() async {
         guard let ticket = try? workPermit.begin() else { return }
         isLoading = true
         defer {
@@ -142,7 +159,7 @@ public final class OnboardingModel {
 
         let hadLocalDraft = draftStore.load() != nil
 
-        if hasQueuedCompletion, await flushQueuedCompletion(ticket: ticket) {
+        if hasQueuedCompletion, await confirmTerms(before: .resume), await flushQueuedCompletion(ticket: ticket) {
             return
         }
 
@@ -211,6 +228,7 @@ public final class OnboardingModel {
     /// Advances to the next step, saving progress durably and then to the server.
     public func advance() async {
         guard !completionState.isSaving else { return }
+        guard await confirmTerms(before: .advance) else { return }
         guard let ticket = try? workPermit.begin() else { return }
         switch currentStep {
         case .welcome:
@@ -233,6 +251,7 @@ public final class OnboardingModel {
     /// reminder stays off until the user turns it on in Settings.
     public func skip() async {
         guard !completionState.isSaving else { return }
+        guard await confirmTerms(before: .skip) else { return }
         guard let ticket = try? workPermit.begin() else { return }
         if currentStep == .notifications, notificationsAuthorized == nil {
             notificationsAuthorized = false
@@ -304,6 +323,7 @@ public final class OnboardingModel {
     /// finishing path can turn a "not now" into a system dialog by accident.
     public func requestNotificationsAndAdvance() async {
         guard !completionState.isSaving else { return }
+        guard await confirmTerms(before: .requestNotifications) else { return }
         guard let ticket = try? workPermit.begin() else { return }
         if promptCoordinator.decision == .unanswered { promptCoordinator.accept() }
         let granted = await promptCoordinator.requestSystemAuthorizationIfPermitted()
@@ -315,6 +335,7 @@ public final class OnboardingModel {
     /// Retries a completion write that previously failed.
     public func retryCompletion() async {
         guard !completionState.isSaving else { return }
+        guard await confirmTerms(before: .retryCompletion) else { return }
         guard let ticket = try? workPermit.begin() else { return }
         await completeOnboarding(ticket: ticket)
     }
@@ -333,7 +354,7 @@ public final class OnboardingModel {
     /// and the completion route never carries `reminderHour`/`reminderMinute` —
     /// so an answer not delivered here is lost rather than deferred.
     public func continueWithQueuedCompletion() async {
-        guard hasQueuedCompletion else { return }
+        guard hasQueuedCompletion, termsGate == .confirmed else { return }
         guard let ticket = try? workPermit.begin() else { return }
         do {
             try workPermit.commit(ticket) {

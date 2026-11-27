@@ -550,4 +550,35 @@ struct OnboardingContractAndWiringTests {
         #expect(bodies.first?.dailyGoal == 30)
         #expect(bodies.first?.chapterOrder == "scenarios_first")
     }
+
+    // MARK: Terms (NL-app-store-submission-09, red-team targets I and J)
+
+    @Test("terms endpoints use GET and POST /book/me/terms")
+    func termsEndpointsUseTheRoute() throws {
+        #expect(Endpoints.getTermsStatus().method == .get)
+        #expect(Endpoints.getTermsStatus().path == "/book/me/terms")
+        let post = try Endpoints.postTermsAcceptance(try #require(TermsAcceptanceBody(version: "v", documents: [.terms])))
+        #expect(post.method == .post)
+        #expect(post.path == "/book/me/terms")
+    }
+
+    @Test("LiveOnboardingRepository sends the terms GET and POST through its API client")
+    func liveRepositorySendsTheTermsRequests() async throws {
+        let client = MockAPIClient()
+        let status = #"{"currentTermsVersion":"v9","requiresTermsAcceptance":false,"requiresConductAcceptance":false}"#
+        await client.setStub(.success(Data(status.utf8)), for: "/book/me/terms")
+        let repo = LiveOnboardingRepository(apiClient: client)
+
+        #expect(try await repo.fetchTermsStatus().currentTermsVersion == "v9")
+        let request = try #require(TermsAcceptanceBody(version: "v9", documents: [.terms, .conduct]))
+        #expect(try await repo.acceptTerms(request).decision(for: [.terms, .conduct]) == .confirmed)
+        let sent = await client.recordedEndpoints
+        #expect(sent.map(\.method) == [.get, .post])
+        #expect(sent.map(\.path) == ["/book/me/terms", "/book/me/terms"])
+        #expect(sent.last?.httpBody == (try JSONCoding.encoder.encode(request)))
+
+        // No route (404 before the backend ships it) is a thrown unknown, never "nothing required".
+        let absent = LiveOnboardingRepository(apiClient: MockAPIClient())
+        await #expect(throws: AppError.self) { try await absent.fetchTermsStatus() }
+    }
 }

@@ -169,6 +169,59 @@ struct FederatedSignInTests {
         #expect(pending.load() == "reader@example.com")
     }
 
+    // MARK: Terms and Conduct (V5-23, red-team target W)
+
+    @Test("the provider buttons carry the Terms and Conduct agreement")
+    func providerButtonsCarryTheAgreement() throws {
+        // The copy: one localizable line, both links resolved from ChapterFlowWebLinks.
+        let text = AuthAgreementCopy.text
+        let links = text.runs.compactMap { run in run.link.map { (String(text[run.range].characters), $0) } }
+        #expect(links.map(\.0) == ["Terms of Service", "Code of Conduct"])
+        #expect(links.map(\.1) == [ChapterFlowWebLinks.terms, ChapterFlowWebLinks.conduct])
+
+        // The screens: `FederatedSignInButtons` and `SignUpView` are iOS-only, so
+        // their bodies are read as source. Each scan must find what it reads, so
+        // a moved or renamed type fails here rather than matching nothing.
+        let buttons = try authKitSource("FederatedProvider.swift")
+        let start = try #require(buttons.range(of: "struct FederatedSignInButtons: View"), "FederatedSignInButtons moved")
+        let end = try #require(buttons.range(of: "private struct FederatedProviderButton"), "the button type moved")
+        let buttonsBody = buttons[start.upperBound..<end.lowerBound]
+        let drawn = try #require(buttonsBody.range(of: "if !providers.isEmpty {"), "the provider guard moved")
+        #expect(buttonsBody[drawn.upperBound...].contains("AuthAgreementLine()"), "drawn whenever a provider is drawn")
+
+        let signUp = try authKitSource("SignUpView.swift")
+        let line = try #require(signUp.range(of: "AuthAgreementLine()"), "sign-up shows no agreement line")
+        let createAccount = try #require(signUp.range(of: "CFPrimaryButton(\"Create Account\""), "Create Account moved")
+        #expect(line.lowerBound < createAccount.lowerBound, "the line sits by Create Account, before it")
+    }
+
+    @Test("a first federated sign-in records nothing and leaves onboarding to the first-run gate")
+    func federatedSignInRecordsNothing() async throws {
+        let harness = makeHarness()
+        let model = makeModel(harness, pending: try makePendingStore())
+        await model._federatedSignIn(.apple)
+        #expect(harness.session.currentIdentity?.subject == subjectA, "the sign-in itself succeeds")
+        #expect(await harness.client.hostedUIProviders == [.apple])
+
+        // Neither sign-in path, nor anything else in AuthKit, records terms or
+        // touches onboarding: the first-run gate reads the server, not the path.
+        let sources = try authKitSources()
+        #expect(sources.count >= 20, "scanned \(sources.count) AuthKit sources")
+        let sessionManager = try #require(sources["SessionManager.swift"])
+        let flowModel = try #require(sources["AuthFlowModel.swift"])
+        #expect(sessionManager.contains("func signIn(with provider: AuthProvider)"), "the scan reads SessionManager.signIn(with:)")
+        #expect(flowModel.contains("func _federatedSignIn("), "the scan reads AuthFlowModel._federatedSignIn")
+        let forbidden = [
+            "/book/me/terms", "getTermsStatus", "postTermsAcceptance", "TermsAcceptance", "acceptTerms",
+            "/book/me/onboarding", "postOnboardingComplete", "postOnboardingProgress", "onboardingCompleted",
+        ]
+        for (file, text) in sources.sorted(by: { $0.key < $1.key }) {
+            for token in forbidden {
+                #expect(!text.contains(token), "\(file) mentions \(token)")
+            }
+        }
+    }
+
     @Test("an offered provider is the only one the screens draw")
     func modelDrawsTheOfferedProviders() throws {
         let harness = makeHarness(config: makeFederatedConfig(providers: "SignInWithApple"))
@@ -176,6 +229,28 @@ struct FederatedSignInTests {
         let unconfigured = makeHarness(config: makeAuthConfig())
         #expect(makeModel(unconfigured, pending: try makePendingStore()).federatedProviders.isEmpty)
     }
+}
+
+/// AuthKit's own sources, read from the repository this test file sits in.
+private func authKitSourceDirectory() -> URL {
+    URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent() // AuthKitTests
+        .deletingLastPathComponent() // Tests
+        .deletingLastPathComponent() // AuthKit
+        .appendingPathComponent("Sources/AuthKit")
+}
+
+private func authKitSource(_ name: String) throws -> String {
+    try String(contentsOf: authKitSourceDirectory().appendingPathComponent(name), encoding: .utf8)
+}
+
+private func authKitSources() throws -> [String: String] {
+    let names = try FileManager.default.contentsOfDirectory(atPath: authKitSourceDirectory().path)
+    var sources: [String: String] = [:]
+    for name in names where name.hasSuffix(".swift") {
+        sources[name] = try authKitSource(name)
+    }
+    return sources
 }
 
 private func expectUnauthenticated(_ error: AppError?, sourceLocation: SourceLocation = #_sourceLocation) {

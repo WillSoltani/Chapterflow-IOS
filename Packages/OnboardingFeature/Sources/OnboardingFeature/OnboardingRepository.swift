@@ -20,6 +20,16 @@ public protocol OnboardingRepository: Sendable {
     /// read-modify-write and the reward grant is keyed), so a replayed queued
     /// completion cannot double-award.
     func complete(_ body: OnboardingCompleteBody) async throws
+
+    /// `GET /book/me/terms`: this account's Terms and Code of Conduct status.
+    ///
+    /// Throws on every failure, 404 included: the first-run gate reads an
+    /// absent route as unknown, never as "nothing required" (OD-20).
+    func fetchTermsStatus() async throws -> TermsAcceptanceStatus
+
+    /// `POST /book/me/terms`: records acceptance of `request.documents` at
+    /// `request.version`, and returns the status as stored after the write.
+    func acceptTerms(_ request: TermsAcceptanceBody) async throws -> TermsAcceptanceStatus
 }
 
 // MARK: - Live implementation
@@ -55,6 +65,14 @@ public actor LiveOnboardingRepository: OnboardingRepository {
         let endpoint = try Endpoints.postOnboardingComplete(body)
         let _: OnboardingAckResponse = try await apiClient.send(endpoint)
     }
+
+    public func fetchTermsStatus() async throws -> TermsAcceptanceStatus {
+        try await apiClient.send(Endpoints.getTermsStatus())
+    }
+
+    public func acceptTerms(_ request: TermsAcceptanceBody) async throws -> TermsAcceptanceStatus {
+        try await apiClient.send(Endpoints.postTermsAcceptance(request))
+    }
 }
 
 // MARK: - Mock (previews and tests)
@@ -68,6 +86,21 @@ public actor MockOnboardingRepository: OnboardingRepository {
     public var fetchShouldThrow: (any Error)?
     public var saveShouldThrow: (any Error)?
     public var completeShouldThrow: (any Error)?
+    /// The terms status every GET and POST answers. Defaults to "nothing
+    /// required", so a test that is not about the first-run gate passes it.
+    public var stubbedTermsStatus = MockOnboardingRepository.nothingRequired
+    public var termsStatusShouldThrow: (any Error)?
+    public var acceptTermsShouldThrow: (any Error)?
+    /// What a POST answers; `nil` answers ``stubbedTermsStatus``.
+    public var stubbedAcceptanceStatus: TermsAcceptanceStatus?
+    public private(set) var termsStatusRequestCount = 0
+    public private(set) var acceptedTermsRequests: [TermsAcceptanceBody] = []
+
+    static let nothingRequired = TermsAcceptanceStatus(
+        currentTermsVersion: "mock-terms",
+        requiresTermsAcceptance: false,
+        requiresConductAcceptance: false
+    )
 
     public init(
         stubbedProgress: OnboardingServerProgress? = nil,
@@ -90,5 +123,17 @@ public actor MockOnboardingRepository: OnboardingRepository {
     public func complete(_ body: OnboardingCompleteBody) async throws {
         if let error = completeShouldThrow { throw error }
         completeBodies.append(body)
+    }
+
+    public func fetchTermsStatus() async throws -> TermsAcceptanceStatus {
+        termsStatusRequestCount += 1
+        if let error = termsStatusShouldThrow { throw error }
+        return stubbedTermsStatus
+    }
+
+    public func acceptTerms(_ request: TermsAcceptanceBody) async throws -> TermsAcceptanceStatus {
+        acceptedTermsRequests.append(request)
+        if let error = acceptTermsShouldThrow { throw error }
+        return stubbedAcceptanceStatus ?? stubbedTermsStatus
     }
 }

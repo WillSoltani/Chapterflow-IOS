@@ -44,6 +44,21 @@ public struct FederatedSignInAvailability: Sendable, Equatable {
     }
 }
 
+// MARK: - Agreement line (OD-20, NL-app-store-submission-09, V5-23)
+
+/// The one Terms of Service and Code of Conduct agreement line, shown by Create
+/// Account and under the Apple and Google buttons. One localizable markdown
+/// string; both links resolve from ``ChapterFlowWebLinks``. Signing up or
+/// signing in records nothing: the acceptance itself is recorded by the
+/// first-run agreement in OnboardingFeature, which reads the server's status.
+enum AuthAgreementCopy {
+    static var text: AttributedString {
+        ChapterFlowWebLinks.resolvingLegalLinks(in: AttributedString(localized: """
+        By continuing, you agree to the [Terms of Service](terms) and the [Code of Conduct](conduct).
+        """))
+    }
+}
+
 #if os(iOS)
 import DesignSystem
 import SwiftUI
@@ -69,6 +84,8 @@ struct FederatedSignInButtons: View {
                     FederatedProviderButton(provider: provider) { signIn(provider) }
                         .disabled(isLoading)
                 }
+                // A first Apple or Google sign-in is a sign-up (V5-23).
+                AuthAgreementLine()
             }
         }
     }
@@ -113,6 +130,17 @@ private struct FederatedProviderButton: View {
         .buttonStyle(.plain)
         .accessibilityLabel(Text(title))
         .accessibilityIdentifier("auth.federated.\(provider.rawValue)")
+    }
+}
+
+/// ``AuthAgreementCopy`` as a footnote; its two links open the web pages.
+struct AuthAgreementLine: View {
+    var body: some View {
+        Text(AuthAgreementCopy.text)
+            .cfTextStyle(.footnote)
+            .foregroundStyle(Color.cfContentSecondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

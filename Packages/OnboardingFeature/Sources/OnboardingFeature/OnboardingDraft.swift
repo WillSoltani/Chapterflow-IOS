@@ -127,3 +127,34 @@ public struct OnboardingDraftStore {
         store.removeValue(forKey: Self.storageKey)
     }
 }
+
+// MARK: - Confirmed Terms and Conduct acceptance (NL-app-store-submission-09)
+
+/// This account's record that the server confirmed its Terms of Service and Code
+/// of Conduct acceptance, so the first-run gate is not asked again after a
+/// relaunch or an offline resume.
+///
+/// Written only after a `200` from `GET` or `POST /book/me/terms` reporting both
+/// documents not required, and only while the session's work permit is valid.
+/// It lives beside the draft, in the same account-scoped ``KeyValueStore``, under
+/// its own key: completing onboarding clears the draft, not this record, and
+/// another account or guest state can never read it.
+struct OnboardingTermsAcceptanceRecord: Codable, Sendable, Equatable {
+    /// The `currentTermsVersion` of the confirming status, when it named one.
+    var termsVersion: String?
+}
+
+extension OnboardingDraftStore {
+    static let termsAcceptanceKey = "onboarding.termsAcceptance"
+
+    /// `true` when this account has a confirmed acceptance on record.
+    var hasConfirmedTermsAcceptance: Bool {
+        store.value(OnboardingTermsAcceptanceRecord.self, forKey: Self.termsAcceptanceKey) != nil
+    }
+
+    /// Records a server-confirmed acceptance. A failed encode records nothing,
+    /// so the gate asks again rather than assuming.
+    func recordConfirmedTermsAcceptance(version: String?) {
+        try? store.set(OnboardingTermsAcceptanceRecord(termsVersion: version), forKey: Self.termsAcceptanceKey)
+    }
+}

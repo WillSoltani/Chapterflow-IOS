@@ -113,11 +113,17 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
         # signal goes to the beacon). It was its operation's only producer and
         # had no matrix row, so operations and producers/relations each move by
         # one and matrixRowCount holds at 29.
-        self.assertEqual(first["operationKeyCount"], 81)
-        self.assertEqual(first["producerVariantCount"], 91)
+        # 81/91 -> 83/93 (W6-TERMS-ONBOARDING stage 1, NL-app-store-submission-09):
+        # Endpoints.getTermsStatus and Endpoints.postTermsAcceptance
+        # (GET/POST /book/me/terms) are the only producers of the new
+        # operations terms.get and terms.post, mapped in the existing onboarding
+        # row, so operations and producers/relations each move by two and
+        # matrixRowCount holds at 29.
+        self.assertEqual(first["operationKeyCount"], 83)
+        self.assertEqual(first["producerVariantCount"], 93)
         self.assertEqual(first["matrixRowCount"], 29)
-        self.assertEqual(first["relationalRecordCount"], 91)
-        self.assertEqual(len(first["records"]), 91)
+        self.assertEqual(first["relationalRecordCount"], 93)
+        self.assertEqual(len(first["records"]), 93)
         self.assertEqual(len(first["matrixRows"]), 29)
         self.assertEqual(
             {item["path"] for item in first["sourceInputs"]},
@@ -178,7 +184,8 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
         ):
             inventory.discover_producers(candidate)
         # A mapping that drops the record no longer meets the census (91 since
-        # W4-SETTINGS-ANALYTICS deleted the analytics track producer).
+        # W4-SETTINGS-ANALYTICS deleted the analytics track producer; 93 since
+        # W6-TERMS-ONBOARDING added the two /book/me/terms producers).
         self.assert_mapping_rejected(
             lambda candidate: candidate["records"].remove(
                 next(
@@ -187,7 +194,7 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
                     if record["operationVariantId"] == "reviews.get:getreviewstats"
                 )
             ),
-            "must contain exactly 91 producer records",
+            "must contain exactly 93 producer records",
         )
 
     def test_duplicate_record_is_rejected(self) -> None:

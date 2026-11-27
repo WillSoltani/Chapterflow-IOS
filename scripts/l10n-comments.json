@@ -150,5 +150,12 @@
   "Snooze": "Notification action button (lock screen / banner). Re-delivers this reminder once, later; it states no time because the time depends on the hour and the user's quiet hours.",
   "View Progress": "Notification action button on a tier, streak or Insight Points notification. Opens the Progress screen.",
   "View Submission": "Notification action button on a scenario-review notification. Opens the user's submitted scenario.",
-  "Load More": "Button at the end of the notification inbox that loads the next, older page of notifications."
+  "Load More": "Button at the end of the notification inbox that loads the next, older page of notifications.",
+  "By continuing, you agree to the [Terms of Service](terms) and the [Code of Conduct](conduct).": "legal copy, pending owner approval (OD-20); do not change the claim. Agreement line by Create Account and under the Apple and Google buttons. Keep the markdown link targets (terms) and (conduct) exactly as written: they open the Terms of Service and Code of Conduct pages.",
+  "Before You Begin": "legal copy, pending owner approval (OD-20); do not change the claim. Title of the first-run Terms and Code of Conduct agreement screen.",
+  "To use ChapterFlow, read and agree to the [Terms of Service](terms) and the [Code of Conduct](conduct).": "legal copy, pending owner approval (OD-20); do not change the claim. First-run agreement screen; acceptance is recorded only by the 'I Agree' button. Keep the markdown link targets (terms) and (conduct) exactly as written: they open the Terms of Service and Code of Conduct pages.",
+  "ChapterFlow has zero tolerance for objectionable content and abusive users; you can report content and block other readers at any time.": "legal copy, pending owner approval (OD-20); do not change the claim. First-run agreement screen; App Store user-generated-content rule (zero tolerance, reporting, blocking).",
+  "I Agree": "legal copy, pending owner approval (OD-20); do not change the claim. The one affirmative button on the first-run agreement screen; it records acceptance of both documents.",
+  "Agrees to the Terms of Service and the Code of Conduct": "legal copy, pending owner approval (OD-20); do not change the claim. VoiceOver hint of the first-run 'I Agree' button.",
+  "Checking your agreement": "VoiceOver label of the progress indicator while the first-run agreement checks or records the reader's acceptance."
 }

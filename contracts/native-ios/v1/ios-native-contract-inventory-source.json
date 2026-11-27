@@ -1192,6 +1192,32 @@
       "sourcePathExpression": "\"/book/me/streak\""
     },
     {
+      "operationId": "terms.get",
+      "method": "GET",
+      "routeTemplate": "/book/me/terms",
+      "matrixRowId": "onboarding",
+      "operationVariantId": "terms.get:gettermsstatus",
+      "producerKind": "endpoint_factory",
+      "producerSymbol": "getTermsStatus",
+      "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Onboarding.swift",
+      "stableVariantSuffix": "gettermsstatus",
+      "sourceMethodExpression": "method: .get",
+      "sourcePathExpression": "\"/book/me/terms\""
+    },
+    {
+      "operationId": "terms.post",
+      "method": "POST",
+      "routeTemplate": "/book/me/terms",
+      "matrixRowId": "onboarding",
+      "operationVariantId": "terms.post:posttermsacceptance",
+      "producerKind": "endpoint_factory",
+      "producerSymbol": "postTermsAcceptance",
+      "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Onboarding.swift",
+      "stableVariantSuffix": "posttermsacceptance",
+      "sourceMethodExpression": "method: .post",
+      "sourcePathExpression": "\"/book/me/terms\""
+    },
+    {
       "operationId": "tier.post",
       "method": "GET",
       "routeTemplate": "/book/me/tier",

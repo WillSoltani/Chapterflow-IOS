@@ -44,15 +44,23 @@ public struct OnboardingFlowView: View {
         ZStack {
             Color.cfBackground.ignoresSafeArea()
 
-            stepView
-                .transition(stepTransition)
+            if model.termsGate.holdsFlow {
+                // The agreement holds every step after the value props until
+                // acceptance is confirmed (NL-app-store-submission-09).
+                TermsAgreementView(model: model)
+                    .transition(stepTransition)
+            } else {
+                stepView
+                    .transition(stepTransition)
+            }
         }
         .animation(stepAnimation, value: model.currentStep)
+        .animation(stepAnimation, value: model.termsGate.holdsFlow)
         .overlay(alignment: .top) {
             // Only the answering steps carry a progress indicator. The value
             // sequence has its own page dots, and the first shelf is an arrival
             // rather than another step to get through.
-            if progressSteps.contains(model.currentStep) {
+            if progressSteps.contains(model.currentStep), !model.termsGate.holdsFlow {
                 progressIndicator
                     .padding(.top, 56)
                     .transition(.opacity)
