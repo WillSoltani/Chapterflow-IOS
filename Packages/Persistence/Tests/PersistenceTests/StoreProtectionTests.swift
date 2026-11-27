@@ -50,6 +50,68 @@ struct StoreProtectionTests {
         #expect(StoreProtection.storeClass == .completeUntilFirstUserAuthentication)
     }
 
+    private enum ProtectionFailure: Error {
+        case refused
+    }
+
+    @Test("a protection write failure is recorded after the attempt", arguments: [
+        StoreProtection.Location.directory, .store,
+    ])
+    func aFailedProtectionIsRecordedAsNotApplied(location: StoreProtection.Location) throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "cf-protect-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let store = root.appending(path: "test.store")
+        let failedPath = location == .store ? store.path + "-wal" : root.path
+        if location == .store {
+            for suffix in ["", "-wal", "-shm"] {
+                try Data().write(to: URL(fileURLWithPath: store.path + suffix))
+            }
+        }
+
+        let recorder = StoreProtection.Recorder()
+        let protector: StoreProtection.Protector = { path, protection in
+            #expect(protection == StoreProtection.storeClass)
+            #expect(recorder.applications.isEmpty, "the write must finish before the result is recorded")
+            if path == failedPath { throw ProtectionFailure.refused }
+        }
+        StoreProtection.$recorder.withValue(recorder) {
+            StoreProtection.$protector.withValue(protector) {
+                switch location {
+                case .directory: StoreProtection.protectDirectory(at: root)
+                case .store: StoreProtection.protectStore(at: store)
+                }
+            }
+        }
+
+        #expect(recorder.applications.count == 1)
+        let application = try #require(recorder.applications.first)
+        guard case .failed(let error) = application.outcome else {
+            Issue.record("Expected a failed protection outcome for \(location)")
+            return
+        }
+        #expect(error as? ProtectionFailure == .refused)
+    }
+
+    #if !os(iOS)
+    @Test("a host without iOS file protection records it as not enforced")
+    func nonIOSDirectoryProtectionIsRecordedAsNotEnforced() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "cf-protect-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let recorder = StoreProtection.Recorder()
+        StoreProtection.$recorder.withValue(recorder) {
+            StoreProtection.protectDirectory(at: root)
+        }
+
+        let application = try #require(recorder.applications.first)
+        guard case .notEnforced = application.outcome else {
+            Issue.record("Expected a not-enforced protection outcome")
+            return
+        }
+    }
+    #endif
+
     @Test("an in-memory store has no file to protect and records nothing")
     func inMemoryRecordsNothing() throws {
         let recorder = StoreProtection.Recorder()

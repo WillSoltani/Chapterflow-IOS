@@ -13,11 +13,12 @@ import Foundation
 /// iOS enforces the class; the Simulator and macOS do not, so device
 /// enforcement is UNEVALUABLE in package tests: they prove the class is
 /// requested for every listed path, not that a locked device refuses a read.
-/// Applying is best effort: a file system that refuses the attribute leaves the
-/// item on its inherited class (the container default on iOS is this same
-/// class), and the open itself is never failed for it.
+/// The recorder observes the outcome after the write: applied, failed with
+/// the original error, or not enforced on this platform. A store reports failure
+/// if any of its file writes fails. Protection remains best effort and does not
+/// fail the open.
 public enum StoreProtection {
-    /// The class every store and download root is given.
+    /// The class requested for every store and download root.
     public static let storeClass: FileProtectionType = .completeUntilFirstUserAuthentication
 
     /// What a location is, for the record a test reads.
@@ -28,11 +29,31 @@ public enum StoreProtection {
         case directory
     }
 
-    /// One application of the class.
+    /// The result of asking the file system to set the class.
+    public enum Outcome: Sendable {
+        case applied
+        case failed(any Error)
+        case notEnforced
+    }
+
+    /// The requested path and class, with the result of the write.
     public struct Application: Sendable, Equatable {
         public let path: String
         public let location: Location
         public let protection: FileProtectionType
+        public let outcome: Outcome
+
+        init(path: String, location: Location, protection: FileProtectionType, outcome: Outcome = .notEnforced) {
+            self.path = path
+            self.location = location
+            self.protection = protection
+            self.outcome = outcome
+        }
+
+        /// Equality matches the requested target and class. Inspect the outcome separately.
+        public static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.path == rhs.path && lhs.location == rhs.location && lhs.protection == rhs.protection
+        }
     }
 
     /// Records applications made on the current task (tests only).
@@ -55,27 +76,49 @@ public enum StoreProtection {
     /// `StoreProtection.$recorder.withValue(_:operation:)`.
     @TaskLocal public static var recorder: Recorder?
 
-    /// Gives a directory the store class. Its new files inherit it on iOS.
+    typealias Protector = @Sendable (String, FileProtectionType) throws -> Void
+
+    /// A task-local replacement for the attribute write, including on non-iOS test hosts.
+    @TaskLocal static var protector: Protector?
+
+    /// Requests the store class on a directory after creation.
     static func protectDirectory(at url: URL) {
-        apply(to: url.path, location: .directory)
+        apply(to: url.path, location: .directory, files: [url.path])
     }
 
-    /// Gives an opened SwiftData store's files the store class.
+    /// Requests the class on an opened store and any existing SQLite sidecars.
     static func protectStore(at url: URL) {
-        recorder?.record(Application(path: url.path, location: .store, protection: storeClass))
-        for suffix in ["", "-wal", "-shm"] where FileManager.default.fileExists(atPath: url.path + suffix) {
-            setClass(onPath: url.path + suffix)
+        let path = url.path
+        let sidecars = [path + "-wal", path + "-shm"].filter { FileManager.default.fileExists(atPath: $0) }
+        apply(to: path, location: .store, files: [path] + sidecars)
+    }
+
+    private static func apply(to path: String, location: Location, files: [String]) {
+        let outcome = writeProtection(to: files)
+        recorder?.record(Application(path: path, location: location, protection: storeClass, outcome: outcome))
+    }
+
+    private static func writeProtection(to files: [String]) -> Outcome {
+        guard let write = protector ?? platformProtector else { return .notEnforced }
+        var firstFailure: (any Error)?
+        for file in files {
+            do {
+                try write(file, storeClass)
+            } catch {
+                if firstFailure == nil { firstFailure = error }
+            }
         }
+        if let firstFailure { return .failed(firstFailure) }
+        return .applied
     }
 
-    private static func apply(to path: String, location: Location) {
-        recorder?.record(Application(path: path, location: location, protection: storeClass))
-        setClass(onPath: path)
-    }
-
-    private static func setClass(onPath path: String) {
+    private static let platformProtector: Protector? = {
         #if os(iOS)
-        try? FileManager.default.setAttributes([.protectionKey: storeClass], ofItemAtPath: path)
+        return { path, protection in
+            try FileManager.default.setAttributes([.protectionKey: protection], ofItemAtPath: path)
+        }
+        #else
+        return nil
         #endif
-    }
+    }()
 }
