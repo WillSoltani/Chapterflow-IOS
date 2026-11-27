@@ -158,6 +158,35 @@ struct AccountDeletionTeardownTests {
         #expect(settlement.launchOutcome?.settled == false)
     }
 
+    /// A single-slot store settles through the protocol default. If a newer
+    /// debt takes the slot while the launch purge runs, the purge's own
+    /// measurement settles only the debt it measured.
+    @Test("launch never settles a debt it did not measure, even in a single-slot store")
+    func launchNeverSettlesADebtItDidNotMeasure() async throws {
+        let owed = AccountPurgeDebt(accountID: "a", storageNamespace: "account-v1-measured")
+        let arriving = AccountPurgeDebt(accountID: "b", storageNamespace: "account-v1-arriving")
+        let debts = SlotTakenDuringPurgeStore(owed: owed, arriving: arriving)
+        let suiteName = "test.appfeature.slottaken.\(UUID().uuidString)"
+        let suite = try #require(UserDefaults(suiteName: suiteName))
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "cf-slot-taken-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let namespaceRoot = root.appending(path: owed.storageNamespace, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: namespaceRoot, withIntermediateDirectories: true)
+        let appGroup = try makeHermeticAppGroupPurge()
+        defer { appGroup.tearDown() }
+
+        await LiveAccountPurgeDebtSettlement(
+            debts: debts,
+            purge: AccountStoragePurge(accountsRoot: root, defaultsSuites: [suite], appGroup: appGroup.purge)
+        ).settleOwedPurge()
+
+        #expect(!FileManager.default.fileExists(atPath: namespaceRoot.path))
+        #expect(debts.settleCount == 0)
+        #expect(debts.pending() == arriving)
+    }
+
     /// One App Group that belongs to this test: its own suite, its own
     /// container directory and its own publisher.
     @MainActor
@@ -213,4 +242,34 @@ final class InMemoryPurgeDebtStore: AccountPurgeDebtStoring {
     func record(_ debt: AccountPurgeDebt) { self.debt = debt }
     func pending() -> AccountPurgeDebt? { debt }
     func settle() { debt = nil }
+}
+
+/// One slot, holding `owed` until the settlement first reads it; from then on
+/// it holds `arriving`, as if a newer debt were recorded while the purge ran.
+@MainActor
+final class SlotTakenDuringPurgeStore: AccountPurgeDebtStoring {
+    private var debt: AccountPurgeDebt?
+    private var arriving: AccountPurgeDebt?
+    private(set) var settleCount = 0
+
+    init(owed: AccountPurgeDebt, arriving: AccountPurgeDebt) {
+        self.debt = owed
+        self.arriving = arriving
+    }
+
+    func record(_ debt: AccountPurgeDebt) { self.debt = debt }
+
+    func pending() -> AccountPurgeDebt? {
+        let current = debt
+        if let arriving {
+            debt = arriving
+            self.arriving = nil
+        }
+        return current
+    }
+
+    func settle() {
+        settleCount += 1
+        debt = nil
+    }
 }

@@ -42,8 +42,10 @@ public protocol AccountPurgeDebtStoring: Sendable {
     func record(_ debt: AccountPurgeDebt)
     /// The newest purge still owed, or `nil` when nothing is outstanding.
     func pending() -> AccountPurgeDebt?
-    /// Settles the debt returned by `pending()` for single-debt callers.
-    /// Call only after a purge measures that account's stores clear.
+    /// Settles the debt returned by `pending()`, and only that one. This is the
+    /// single-slot primitive the default `settle(storageNamespace:)` builds on;
+    /// production callers settle by namespace. Call only after a purge measures
+    /// that account's stores clear.
     func settle()
     /// Every outstanding purge, in record order.
     func pendingDebts() -> [AccountPurgeDebt]

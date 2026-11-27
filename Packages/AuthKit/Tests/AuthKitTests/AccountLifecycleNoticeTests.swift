@@ -190,6 +190,42 @@ struct AccountPurgeDebtTests {
         #expect(store.pendingDebts() == [legacy])
     }
 
+    @Test("the single-debt settle clears only the newest debt, never another account's")
+    func singleDebtSettleClearsOnlyTheNewest() throws {
+        let suite = try defaults("settle-newest")
+        defer { suite.removeObject(forKey: UserDefaultsAccountPurgeDebtStore.key) }
+        let store: any AccountPurgeDebtStoring = UserDefaultsAccountPurgeDebtStore(defaults: suite)
+        let older = AccountPurgeDebt(accountID: "a", storageNamespace: "ns-a")
+        let newer = AccountPurgeDebt(accountID: "b", storageNamespace: "ns-b")
+        store.record(older)
+        store.record(newer)
+
+        store.settle()
+
+        #expect(store.pendingDebts() == [older])
+        #expect(UserDefaultsAccountPurgeDebtStore(defaults: suite).pendingDebts() == [older])
+    }
+
+    /// Single-slot conformers (the existing doubles) reach the namespace settle
+    /// through the protocol default; it must leave another account's debt owed.
+    @Test("the default namespace settle leaves a single-slot store's other debt owed")
+    func defaultNamespaceSettleLeavesAnotherAccountsDebt() {
+        let store = SingleSlotPurgeDebtStore()
+        let owed = AccountPurgeDebt(accountID: "a", storageNamespace: "ns-a")
+        store.record(owed)
+        #expect(store.pendingDebts() == [owed])
+
+        store.settle(storageNamespace: "ns-b")
+
+        #expect(store.pending() == owed)
+        #expect(store.settleCount == 0)
+
+        store.settle(storageNamespace: owed.storageNamespace)
+
+        #expect(store.pending() == nil)
+        #expect(store.settleCount == 1)
+    }
+
     @Test("a value this build cannot read is cleared rather than wedging every launch")
     func unreadableDebtIsCleared() throws {
         let suite = try defaults("unreadable")
@@ -246,5 +282,19 @@ struct AccountPurgeDebtTests {
         #expect(session.authState == .signedOut)
         #expect(session.currentIdentity == nil)
         #expect(try tokenStore.load() == nil)
+    }
+}
+
+/// A store with one slot and no namespace settle of its own, so the protocol
+/// default is what the namespace settle runs.
+@MainActor
+private final class SingleSlotPurgeDebtStore: AccountPurgeDebtStoring {
+    private var debt: AccountPurgeDebt?
+    private(set) var settleCount = 0
+    func record(_ debt: AccountPurgeDebt) { self.debt = debt }
+    func pending() -> AccountPurgeDebt? { debt }
+    func settle() {
+        settleCount += 1
+        debt = nil
     }
 }
