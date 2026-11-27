@@ -147,6 +147,49 @@ struct AccountPurgeDebtTests {
         #expect(later.pending()?.storageNamespace == "account-v1-abc")
     }
 
+    @Test("two accounts keep independent purge debts under the same device key")
+    func twoAccountsDebtsAreBothKept() throws {
+        let suite = try defaults("two-accounts")
+        defer { suite.removeObject(forKey: UserDefaultsAccountPurgeDebtStore.key) }
+        let store: any AccountPurgeDebtStoring = UserDefaultsAccountPurgeDebtStore(defaults: suite)
+        let first = AccountPurgeDebt(accountID: "a", storageNamespace: "ns-a")
+        let second = AccountPurgeDebt(accountID: "b", storageNamespace: "ns-b")
+
+        store.record(first)
+        store.record(second)
+
+        let reopened: any AccountPurgeDebtStoring = UserDefaultsAccountPurgeDebtStore(defaults: suite)
+        #expect(reopened.pendingDebts() == [first, second])
+        #expect(reopened.pending() == second)
+        reopened.record(first)
+        #expect(reopened.pendingDebts() == [second, first])
+        reopened.settle(storageNamespace: "absent")
+        #expect(reopened.pendingDebts() == [second, first])
+        reopened.settle(storageNamespace: second.storageNamespace)
+        #expect(reopened.pendingDebts() == [first])
+        reopened.settle(storageNamespace: first.storageNamespace)
+        #expect(reopened.pendingDebts().isEmpty)
+    }
+
+    @Test("a single-object debt written by the base build is still owed")
+    func aDebtRecordedByTheBaseBuildIsStillOwed() throws {
+        let suite = try defaults("legacy")
+        defer { suite.removeObject(forKey: UserDefaultsAccountPurgeDebtStore.key) }
+        suite.set(
+            Data(#"{"accountID":"a","storageNamespace":"ns-a"}"#.utf8),
+            forKey: UserDefaultsAccountPurgeDebtStore.key
+        )
+        let store: any AccountPurgeDebtStoring = UserDefaultsAccountPurgeDebtStore(defaults: suite)
+        let legacy = AccountPurgeDebt(accountID: "a", storageNamespace: "ns-a")
+        let newer = AccountPurgeDebt(accountID: "b", storageNamespace: "ns-b")
+
+        #expect(store.pendingDebts() == [legacy])
+        store.record(newer)
+        #expect(store.pendingDebts() == [legacy, newer])
+        store.settle(storageNamespace: newer.storageNamespace)
+        #expect(store.pendingDebts() == [legacy])
+    }
+
     @Test("a value this build cannot read is cleared rather than wedging every launch")
     func unreadableDebtIsCleared() throws {
         let suite = try defaults("unreadable")

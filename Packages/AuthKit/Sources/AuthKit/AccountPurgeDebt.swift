@@ -40,12 +40,26 @@ public protocol AccountPurgeDebtStoring: Sendable {
     /// Records that a confirmed deletion owes a local purge. Called BEFORE any
     /// local removal begins, never after.
     func record(_ debt: AccountPurgeDebt)
-    /// The purge still owed, or `nil` when nothing is outstanding.
+    /// The newest purge still owed, or `nil` when nothing is outstanding.
     func pending() -> AccountPurgeDebt?
-    /// Clears the debt. Only a purge that MEASURED the device clear may call
-    /// this: settling on "the calls ran" is how a partial purge became a
-    /// forgotten one.
+    /// Settles the debt returned by `pending()` for single-debt callers.
+    /// Call only after a purge measures that account's stores clear.
     func settle()
+    /// Every outstanding purge, in record order.
+    func pendingDebts() -> [AccountPurgeDebt]
+    /// Clears only the debt whose namespace was measured clear.
+    func settle(storageNamespace: String)
+}
+
+public extension AccountPurgeDebtStoring {
+    func pendingDebts() -> [AccountPurgeDebt] {
+        pending().map { [$0] } ?? []
+    }
+
+    func settle(storageNamespace: String) {
+        guard pending()?.storageNamespace == storageNamespace else { return }
+        settle()
+    }
 }
 
 /// Device-level store backed by `UserDefaults`.
@@ -63,23 +77,51 @@ public struct UserDefaultsAccountPurgeDebtStore: AccountPurgeDebtStoring {
     }
 
     public func record(_ debt: AccountPurgeDebt) {
-        guard let data = try? JSONEncoder().encode(debt) else { return }
-        defaults.set(data, forKey: Self.key)
+        var debts = pendingDebts()
+        debts.removeAll { $0.storageNamespace == debt.storageNamespace }
+        debts.append(debt)
+        save(debts)
     }
 
     public func pending() -> AccountPurgeDebt? {
-        guard let data = defaults.data(forKey: Self.key) else { return nil }
-        guard let debt = try? JSONDecoder().decode(AccountPurgeDebt.self, from: data) else {
-            // A value this build cannot read is not a debt it can settle, and
-            // leaving it would wedge every later launch on the same bytes.
-            defaults.removeObject(forKey: Self.key)
-            return nil
+        pendingDebts().last
+    }
+
+    public func pendingDebts() -> [AccountPurgeDebt] {
+        guard let value = defaults.object(forKey: Self.key) else { return [] }
+        if let data = value as? Data {
+            let decoder = JSONDecoder()
+            if let debts = try? decoder.decode([AccountPurgeDebt].self, from: data) {
+                return debts
+            }
+            // Earlier builds stored one object under the same key.
+            if let debt = try? decoder.decode(AccountPurgeDebt.self, from: data) {
+                return [debt]
+            }
         }
-        return debt
+        // An unreadable value would wedge every later launch on the same bytes.
+        defaults.removeObject(forKey: Self.key)
+        return []
     }
 
     public func settle() {
-        defaults.removeObject(forKey: Self.key)
+        guard let debt = pending() else { return }
+        settle(storageNamespace: debt.storageNamespace)
+    }
+
+    public func settle(storageNamespace: String) {
+        let debts = pendingDebts()
+        let remaining = debts.filter { $0.storageNamespace != storageNamespace }
+        guard remaining.count != debts.count else { return }
+        save(remaining)
+    }
+
+    private func save(_ debts: [AccountPurgeDebt]) {
+        if debts.isEmpty {
+            defaults.removeObject(forKey: Self.key)
+        } else if let data = try? JSONEncoder().encode(debts) {
+            defaults.set(data, forKey: Self.key)
+        }
     }
 }
 

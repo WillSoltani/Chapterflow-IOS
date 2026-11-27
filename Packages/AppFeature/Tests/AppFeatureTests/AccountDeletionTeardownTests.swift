@@ -121,6 +121,43 @@ struct AccountDeletionTeardownTests {
         appGroup.tearDown()
     }
 
+    @Test("launch settles each account using that account's own purge measurement")
+    func eachOwedPurgeIsSettledByItsOwnMeasurement() async throws {
+        let suiteName = "test.appfeature.owedpurge.\(UUID().uuidString)"
+        let suite = try #require(UserDefaults(suiteName: suiteName))
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        let debts: any AccountPurgeDebtStoring = UserDefaultsAccountPurgeDebtStore(defaults: suite)
+        let clearable = AccountPurgeDebt(accountID: "a", storageNamespace: "account-v1-clearable")
+        let stubborn = AccountPurgeDebt(accountID: "b", storageNamespace: "not a namespace")
+        debts.record(clearable)
+        debts.record(stubborn)
+
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "cf-owed-purge-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let namespaceRoot = root.appending(path: clearable.storageNamespace, directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: namespaceRoot, withIntermediateDirectories: true)
+        try Data("audio".utf8).write(to: namespaceRoot.appending(path: "segment.m4a"))
+        let appGroup = try makeHermeticAppGroupPurge()
+        defer { appGroup.tearDown() }
+        let settlement = LiveAccountPurgeDebtSettlement(
+            debts: debts,
+            purge: AccountStoragePurge(accountsRoot: root, defaultsSuites: [suite], appGroup: appGroup.purge)
+        )
+
+        #expect(settlement.owesPurge(forAccountID: clearable.accountID))
+        #expect(settlement.owesPurge(forAccountID: stubborn.accountID))
+        await settlement.settleOwedPurge()
+
+        #expect(!FileManager.default.fileExists(atPath: namespaceRoot.path))
+        #expect(debts.pendingDebts() == [stubborn])
+        #expect(settlement.owesPurge(forAccountID: clearable.accountID))
+        #expect(settlement.owesPurge(forAccountID: stubborn.accountID))
+        #expect(!settlement.owesPurge(forAccountID: "unrelated"))
+        #expect(settlement.launchOutcome?.accountID == stubborn.accountID)
+        #expect(settlement.launchOutcome?.settled == false)
+    }
+
     /// One App Group that belongs to this test: its own suite, its own
     /// container directory and its own publisher.
     @MainActor

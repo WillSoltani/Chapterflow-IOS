@@ -143,6 +143,44 @@ struct AccountDeletionRaceTests {
         #expect(debts.pending() == nil)
     }
 
+    @Test("a confirmed deletion settles only its own storage namespace")
+    @MainActor
+    func aDeletionSettlesOnlyItsOwnNamespace() async throws {
+        let suiteName = "test.settings.delete.only-own.\(UUID().uuidString)"
+        let suite = try #require(UserDefaults(suiteName: suiteName))
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        let debts: any AccountPurgeDebtStoring = UserDefaultsAccountPurgeDebtStore(defaults: suite)
+        let older = AccountPurgeDebt(accountID: "previous-account", storageNamespace: "ns-previous")
+        debts.record(older)
+        let container = try PersistenceController.makeDefault(storage: .inMemory).container
+        let erasure = SpyAccountErasure(container: container)
+        let model = try makeModel(
+            repository: FakeSettingsRepository(),
+            accountID: "settings-test-account",
+            erasure: erasure,
+            notices: SpyLifecycleNoticeStore(),
+            suite: suiteName,
+            quiesce: RequeuePurgeDebt(store: debts, debt: older),
+            debts: debts
+        )
+
+        await model.confirmDelete()
+
+        #expect(erasure.erasedAccountIDs == [model.accountContext.accountID])
+        #expect(debts.pendingDebts() == [older])
+    }
+
+    /// The older debt is recorded again while this deletion waits for its writers.
+    @MainActor
+    private struct RequeuePurgeDebt: AccountWorkQuiescing {
+        let store: any AccountPurgeDebtStoring
+        let debt: AccountPurgeDebt
+
+        func quiesceAccountWork() async {
+            store.record(debt)
+        }
+    }
+
     @Test("a purge that could not finish stays owed for the next launch")
     @MainActor
     func partialPurgeKeepsTheDebt() async throws {

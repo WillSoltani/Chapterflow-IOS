@@ -4,9 +4,8 @@ import Persistence
 
 // MARK: - AccountPurgeDebtSettling
 
-/// Finishes a local purge that a server-confirmed account deletion owed but did
-/// not complete, and remembers, for the rest of this launch, which account it
-/// was owed for.
+/// Finishes pending local purges for server-confirmed account deletions and
+/// remembers which accounts were owed a purge for the rest of this launch.
 ///
 /// The deletion itself is irreversible the moment the deployed route answers;
 /// the purge that follows can still be cut short by a process death, a store
@@ -25,8 +24,8 @@ protocol AccountPurgeDebtSettling: Sendable {
     /// Completes any owed purge, once per launch: a second call waits for the
     /// first attempt and runs nothing new. Does nothing when nothing is owed.
     func settleOwedPurge() async
-    /// What this launch's settlement found and measured. `nil` when nothing
-    /// was owed, or before ``settleOwedPurge()`` has finished.
+    /// The outcome for the most recently recorded debt this launch measured.
+    /// `nil` when nothing was owed or while settlement is still running.
     var launchOutcome: AccountPurgeLaunchOutcome? { get }
     /// Whether `accountID` is a deleted account on this device: a purge is
     /// still owed for it, or this launch found one. No scope may open for it.
@@ -54,14 +53,14 @@ struct AccountPurgeLaunchOutcome: Sendable, Equatable {
     }
 }
 
-/// The production settlement: reads the device-level debt, removes everything
-/// the recorded namespace owns, and clears the debt only when a re-read finds
-/// the device clear of it.
+/// Attempts every device-level debt and clears each namespace only after
+/// measuring its own stores clear.
 @MainActor
 final class LiveAccountPurgeDebtSettlement: AccountPurgeDebtSettling {
     private let debts: any AccountPurgeDebtStoring
     private let purge: AccountStoragePurge
-    private var attempt: Task<AccountPurgeLaunchOutcome?, Never>?
+    private var attempt: Task<Void, Never>?
+    private var launchOutcomes: [AccountPurgeLaunchOutcome] = []
     private(set) var launchOutcome: AccountPurgeLaunchOutcome?
 
     init(
@@ -74,37 +73,36 @@ final class LiveAccountPurgeDebtSettlement: AccountPurgeDebtSettling {
 
     func settleOwedPurge() async {
         if let attempt {
-            _ = await attempt.value
+            await attempt.value
             return
         }
-        let task = Task { @MainActor [weak self, debts, purge] () -> AccountPurgeLaunchOutcome? in
-            guard let debt = debts.pending() else { return nil }
-            // Settled on a measurement, never on the calls having run: a
-            // namespace that could not be removed keeps its debt, and the next
-            // launch tries again rather than forgetting it. The staged captures
-            // the policy keeps are not the account's stores, so they are read
-            // beside the answer and never hold the debt open.
-            let settled = await purge.purge(
-                storageNamespace: debt.storageNamespace,
-                accountID: debt.accountID
-            )
-            if settled { debts.settle() }
-            let outcome = AccountPurgeLaunchOutcome(
-                accountID: debt.accountID,
-                settled: settled,
-                unattributedCaptureResidue: purge.unattributedCaptureResidue()
-            )
-            // Published by the attempt itself, so every caller that waited on
-            // it reads the same outcome the moment it resumes.
-            self?.launchOutcome = outcome
-            return outcome
+        let task = Task { @MainActor [weak self, debts, purge] in
+            for debt in debts.pendingDebts() {
+                // Each namespace keeps its debt until its own stores are
+                // measured clear. Staged captures retained by policy are
+                // reported in the notice and do not hold the debt open.
+                let settled = await purge.purge(
+                    storageNamespace: debt.storageNamespace,
+                    accountID: debt.accountID
+                )
+                let outcome = AccountPurgeLaunchOutcome(
+                    accountID: debt.accountID,
+                    settled: settled,
+                    unattributedCaptureResidue: purge.unattributedCaptureResidue()
+                )
+                self?.launchOutcomes.append(outcome)
+                if settled { debts.settle(storageNamespace: debt.storageNamespace) }
+            }
+            // Every waiter sees the same newest outcome when it resumes.
+            self?.launchOutcome = self?.launchOutcomes.last
         }
         attempt = task
-        _ = await task.value
+        await task.value
     }
 
     func owesPurge(forAccountID accountID: String) -> Bool {
-        debts.pending()?.accountID == accountID || launchOutcome?.accountID == accountID
+        launchOutcomes.contains { $0.accountID == accountID }
+            || debts.pendingDebts().contains { $0.accountID == accountID }
     }
 
     func recordDebt(_ debt: AccountPurgeDebt) {
