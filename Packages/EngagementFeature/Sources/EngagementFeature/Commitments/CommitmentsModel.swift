@@ -52,8 +52,20 @@ public enum CommitmentWriteResult: Equatable, Sendable {
     case notSavedOffline
     /// The route refused (its code's own meaning).
     case refused(CommitmentWriteRefusal)
+    /// The server answered 2xx but its body could not be read: saved, details
+    /// unreadable (V2-10). No retry key is kept and the list is re-read, so the
+    /// commitment shown is the server's.
+    case savedDetailsUnreadable
     /// Any other failure; nothing is claimed saved.
     case failed(message: String)
+}
+
+/// The result of the last commitment create, with the chapter it was for, so
+/// a surface that launched the create can say what happened once it closes.
+public struct CommitmentCreateReceipt: Equatable, Sendable {
+    public let bookId: String
+    public let chapterNumber: Int
+    public let result: CommitmentWriteResult
 }
 
 // MARK: - CommitmentsModel
@@ -80,6 +92,8 @@ public final class CommitmentsModel {
     public private(set) var freshness: EngagementFreshness?
     /// Set when a refresh after a successful load failed; the loaded list stays.
     public private(set) var refreshFailure: AppError?
+    /// The last create that was sent, and what it came to (V2-10); `nil` until one is.
+    public private(set) var lastCreateResult: CommitmentCreateReceipt?
 
     // MARK: Dependencies
 
@@ -121,6 +135,12 @@ public final class CommitmentsModel {
         guard draft.isSendable else {
             return .failed(message: "Write both parts of the plan, 10 to 500 characters in all.")
         }
+        let result = await send(draft)
+        lastCreateResult = CommitmentCreateReceipt(bookId: draft.bookId, chapterNumber: draft.chapterNumber, result: result)
+        return result
+    }
+
+    private func send(_ draft: CommitmentDraft) async -> CommitmentWriteResult {
         isCreating = true
         defer { isCreating = false }
         let key: String
@@ -147,6 +167,12 @@ public final class CommitmentsModel {
         } catch AppError.offline {
             unconfirmedAttempt = (draft, key)
             return .notSavedOffline
+        } catch AppError.decoding {
+            // A 2xx whose body did not decode: the server saved it. Not "Not
+            // saved", and no retry key: a resend would be a second commitment.
+            unconfirmedAttempt = nil
+            await fetchCommitments(forceRefresh: true)
+            return .savedDetailsUnreadable
         } catch {
             // The outcome is unknown: a retry of this same draft reuses the key.
             unconfirmedAttempt = (draft, key)
@@ -176,6 +202,10 @@ public final class CommitmentsModel {
             return .refused(refusal)
         } catch AppError.offline {
             return .notSavedOffline
+        } catch AppError.decoding {
+            // A 2xx whose body did not decode: the follow-up was saved.
+            await fetchCommitments(forceRefresh: true)
+            return .savedDetailsUnreadable
         } catch {
             return .failed(message: (error as? AppError)?.errorDescription ?? "Couldn't save your follow-up.")
         }

@@ -195,7 +195,8 @@ public struct CommitmentReflectionView: View {
         )
         isSubmitting = false
         switch result {
-        case .saved:
+        case .saved, .savedDetailsUnreadable:
+            // Saved either way: the server's list is re-read and shows it (V2-10).
             dismiss()
         case .notSavedOffline:
             errorMessage = "Not saved — you're offline. Your reflection is kept; try again when you're connected."

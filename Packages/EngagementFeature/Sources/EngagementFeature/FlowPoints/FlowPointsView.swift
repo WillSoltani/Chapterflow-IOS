@@ -73,7 +73,7 @@ public struct FlowPointsView: View {
             VStack(spacing: .cfSpacing20) {
                 EngagementFreshnessNote(
                     freshness: model.selectedTab == .shop ? model.shopFreshness : model.freshness,
-                    refreshFailed: model.refreshFailure != nil
+                    refreshFailed: (model.selectedTab == .shop ? model.shopRefreshFailure : model.refreshFailure) != nil
                 )
                 balanceHero
                 tabPicker

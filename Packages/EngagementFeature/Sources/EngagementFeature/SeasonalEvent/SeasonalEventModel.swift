@@ -124,7 +124,7 @@ public final class SeasonalEventModel {
     public func refresh() async {
         isRefreshing = true
         defer { isRefreshing = false }
-        await performFetch(forceRefresh: true)
+        await performFetch(forceRefresh: true, forceProgress: true)
     }
 
     /// Join the active event. The joined state shown afterwards is the server's.
@@ -157,7 +157,11 @@ public final class SeasonalEventModel {
         }
     }
 
-    private func performFetch(forceRefresh: Bool) async {
+    /// - Parameter forceProgress: ask the server for participation even though
+    ///   the feed carries it (a pull-to-refresh, V2-10). Otherwise a feed this
+    ///   call fetched answers participation itself, and only a cached feed reads
+    ///   the progress through its TTL.
+    private func performFetch(forceRefresh: Bool, forceProgress: Bool = false) async {
         do {
             let eventRead = try await repository.fetchActiveEvent(forceRefresh: forceRefresh)
             let event = eventRead.value
@@ -166,10 +170,17 @@ public final class SeasonalEventModel {
             var progress: EventProgress?
             var readFreshness = eventRead.freshness
             if let event, event.hasJoined {
-                // Seeded from the feed's `participation`; a 404 is "not joined".
-                let progressRead = try await repository.fetchEventProgress(eventId: event.eventId)
-                progress = progressRead.value
-                readFreshness = Self.older(readFreshness, progressRead.freshness)
+                if !forceProgress, !eventRead.isFromCache {
+                    // This call's network answer carries the participation: it
+                    // is not a cached read, so it draws no "As of" (V2-10).
+                    progress = event.participation
+                } else {
+                    // A refresh asks the server, never the TTL cache the feed
+                    // seeded (V2-10); a 404 is "not joined".
+                    let progressRead = try await repository.fetchEventProgress(eventId: event.eventId, forceRefresh: forceProgress)
+                    progress = progressRead.value
+                    readFreshness = Self.older(readFreshness, progressRead.freshness)
+                }
             }
             guard !Task.isCancelled else { return }
             loadState = .loaded(event: event, progress: progress)
@@ -180,7 +191,8 @@ public final class SeasonalEventModel {
             if let event, let progress, progress.isCompleted {
                 celebrateCompletionOnce(event: event)
             }
-        } catch is CancellationError {
+        } catch where error.isCancellation {
+            // Superseded, including a cancelled request (`URLError.cancelled`), not failed (V4-02).
             return
         } catch {
             guard !Task.isCancelled else { return }

@@ -460,8 +460,9 @@ public actor EngagementRepository {
     /// named in `unknownFields` (W0-ENGAGE02, invariant 5):
     /// - streak ← `/me/streak`;
     /// - goal ← this account's ``dailyGoalStore``;
-    /// - today's minutes ← the Daily Goal's own answer
-    ///   (`DailyGoalModel.todayMinutes(in:clock:)`): a zone-bucketed body's
+    /// - today's minutes ← the Daily Goal's own answer, only while the device's
+    ///   current day owns it (`DailyGoalModel.publishableTodayMinutes(in:clock:)`,
+    ///   V4-05), from `DailyGoalModel.todayMinutes(in:clock:)`: a zone-bucketed body's
     ///   `todayReadingMinutes` on its `readingDayToday` (H6), else `readingDays`
     ///   for the server day ``ReadingDayClock`` calls today, or unknown;
     /// - due reviews ← the `mode=stats` TOTAL, or unknown;
@@ -479,7 +480,7 @@ public actor EngagementRepository {
         // here, and again by the writer when it actually writes.
         guard let ticket = try? workPermit.begin() else { return }
         let atRisk = computeStreakAtRisk(streak: snapshot.streak)
-        let todayMinutes = DailyGoalModel.todayMinutes(in: snapshot.dashboard, clock: readingDayClock)
+        let todayMinutes = DailyGoalModel.publishableTodayMinutes(in: snapshot.dashboard, clock: readingDayClock)
         var unknown: Set<SharedAppStateUnknownField> = []
         if todayMinutes == nil { unknown.insert(.goalProgressMinutes) }
         if snapshot.dueReviewTotal == nil { unknown.insert(.dueReviewCount) }

@@ -96,6 +96,32 @@ enum WidgetSnapshotOwnership {
         return Set(names.compactMap(UnknownField.init(rawValue:)))
     }
 
+    // MARK: - Goal minutes belong to one device day (V4-05)
+
+    /// Whether goal minutes published at `lastUpdated` may be stated at
+    /// `instant`: only while both fall on the same calendar day in `zone` (the
+    /// device's). The app publishes minutes only for the device's current day
+    /// (`DailyGoalModel.publishableTodayMinutes`), so minutes stamped on an
+    /// earlier day — yesterday's, or "Goal met!" from yesterday — are unknown.
+    /// A stamp this day has not reached yet (a clock set back) is unknown too.
+    static func goalMinutesAreCurrent(lastUpdated: Date, at instant: Date, in zone: TimeZone) -> Bool {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        return calendar.isDate(lastUpdated, inSameDayAs: instant)
+    }
+
+    /// The goal timeline's entry dates from `now`: `now`, and the next start of
+    /// day in `zone`, so the ring turns unknown at midnight without an app
+    /// publish. A calendar day is added, never 24 hours: on a DST day those differ.
+    static func goalTimelineDates(from now: Date, in zone: TimeZone) -> [Date] {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        guard let nextDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now)) else {
+            return [now]
+        }
+        return [now, nextDay]
+    }
+
     /// A count the server confirmed, or `nil` — never `0` — when it is unknown.
     ///
     /// Unknown means the marker names `field`, or the key is absent, or what is

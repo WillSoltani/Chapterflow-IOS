@@ -51,6 +51,7 @@ public struct ChapterApplySheet: View {
     public var body: some View {
         NavigationStack {
             List {
+                submitResultSection
                 ForEach(Self.parts(reflectionsInjected: reflections != nil), id: \.self) { part in
                     switch part {
                     case .commitment: commitmentSection
@@ -97,6 +98,29 @@ public struct ChapterApplySheet: View {
         defer { isRefreshing = false }
         await model.scenarios.refresh()
         await model.commitments.refresh()
+    }
+
+    // MARK: - Submit results
+
+    /// What the last commitment create and scenario submit for this chapter came
+    /// to, once their sheet has closed (V2-10): saved, may have been saved, or
+    /// not saved; submitted, may have been submitted, or not submitted.
+    @ViewBuilder
+    private var submitResultSection: some View {
+        if model.commitmentSubmitResult != nil || model.scenarioSubmitResult != nil {
+            Section {
+                if let line = model.commitmentSubmitResult {
+                    Text(line)
+                        .font(.cf(.footnote))
+                        .accessibilityIdentifier("chapterApply.commitmentResult")
+                }
+                if let line = model.scenarioSubmitResult {
+                    Text(line)
+                        .font(.cf(.footnote))
+                        .accessibilityIdentifier("chapterApply.scenarioResult")
+                }
+            }
+        }
     }
 
     // MARK: - Commitment
@@ -229,6 +253,41 @@ public final class ChapterApplyModel {
         scenarios.load()
         commitments.load()
     }
+
+    /// What the last commitment create for THIS chapter came to, or `nil` when
+    /// none was sent. A failure whose outcome is unknown (its retry key is kept)
+    /// may have been saved; offline and a refusal were not.
+    public var commitmentSubmitResult: String? {
+        guard let receipt = commitments.lastCreateResult,
+              receipt.bookId == bookId, receipt.chapterNumber == chapterNumber else { return nil }
+        switch receipt.result {
+        case .saved:
+            return String(localized: "Commitment saved.")
+        case .savedDetailsUnreadable:
+            return String(localized: "Commitment saved. Its details couldn't be read; your list shows the server's copy.")
+        case .failed:
+            return String(localized: "Your commitment may have been saved. Refresh to check before you save it again.")
+        case .notSavedOffline:
+            return String(localized: "Commitment not saved — you're offline.")
+        case .refused(let refusal):
+            return String(localized: "Commitment not saved. \(refusal.message)")
+        }
+    }
+
+    /// What the last scenario submit for this chapter came to, or `nil` while
+    /// nothing was submitted. Every state is named: a new one must be placed here.
+    public var scenarioSubmitResult: String? {
+        switch scenarios.submitState {
+        case .idle, .submitting:
+            return nil
+        case .accepted, .acceptedDetailsUnavailable:
+            return String(localized: "Scenario submitted.")
+        case .mayHaveBeenSubmitted:
+            return String(localized: "Your scenario may have been submitted. Check your scenarios before you send it again.")
+        case .refused(let message), .failed(let message):
+            return String(localized: "Scenario not submitted. \(message)")
+        }
+    }
 }
 
 // MARK: - ChapterApplyHub
@@ -262,3 +321,27 @@ public final class ChapterApplyHub {
         return model
     }
 }
+
+// MARK: - Previews
+
+#if DEBUG
+#Preview("Apply — after a commitment and a scenario") {
+    let hub = ChapterApplyHub(
+        scenarioRepository: .makePreview(),
+        commitments: CommitmentsModel(repository: .previewEmpty)
+    )
+    let model = hub.model(bookId: "atomic-habits", chapterNumber: 3)
+    return ChapterApplySheet(model: model)
+        .task {
+            _ = await model.commitments.create(CommitmentDraft(
+                bookId: "atomic-habits", chapterNumber: 3,
+                trigger: "I start my workday", action: "I review my top priorities first"
+            ))
+            model.scenarios.title = "Morning review"
+            model.scenarios.scenario = "Priya opens her laptop and lists her three priorities before email."
+            model.scenarios.whatToDo = "Write the three priorities first."
+            model.scenarios.whyItMatters = "The habit anchors to an existing cue."
+            await model.scenarios.submitScenario()
+        }
+}
+#endif

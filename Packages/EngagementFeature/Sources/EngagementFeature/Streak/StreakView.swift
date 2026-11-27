@@ -2,6 +2,7 @@ import SwiftUI
 import DesignSystem
 import Models
 import CoreKit
+import Networking
 
 // MARK: - StreakView
 
@@ -41,6 +42,10 @@ public struct StreakView: View {
     private func loadedView(_ streak: StreakState) -> some View {
         ScrollView {
             VStack(spacing: .cfSpacing20) {
+                // "As of" for a cached answer, "Couldn't refresh" after a failed
+                // refresh of the loaded streak; nothing for a network answer (V2-06).
+                EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
+
                 heroSection(streak)
 
                 if model.isAtRisk {
@@ -482,3 +487,44 @@ private struct StreakSkeletonView: View {
         StreakView(model: model)
     }
 }
+
+#if DEBUG
+#Preview("Streak — cached answer") {
+    let model = StreakModel(repository: .preview, celebrationPresenter: CelebrationPresenter())
+    return NavigationStack {
+        StreakView(model: model)
+    }
+    .task {
+        await model.refresh()
+        // Inside the streak TTL this is the cached answer: drawn "As of".
+        model.refreshForForeground()
+    }
+}
+
+#Preview("Streak — refresh failed") {
+    let server = StreakPreviewServer()
+    let model = StreakModel(
+        repository: EngagementRepository(apiClient: PreviewAPIClient { _ in try await server.answer() }, modelContainer: nil),
+        celebrationPresenter: CelebrationPresenter()
+    )
+    return NavigationStack {
+        StreakView(model: model)
+    }
+    .task {
+        await model.refresh()
+        // The server now fails: the loaded streak stays, drawn "Couldn't refresh".
+        await model.refresh()
+    }
+}
+
+/// Answers the streak once, then fails, for the refresh-failure preview.
+private actor StreakPreviewServer {
+    private var answered = false
+
+    func answer() throws -> Data {
+        guard !answered else { throw AppError.server(code: "preview", message: "Unavailable", requestId: nil) }
+        answered = true
+        return try JSONCoding.encoder.encode(StreakResponse(streak: .preview))
+    }
+}
+#endif

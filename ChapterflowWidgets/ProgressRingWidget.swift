@@ -21,10 +21,15 @@ struct ProgressProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<ProgressEntry>) -> Void) {
         let snapshot = WidgetSnapshot.load()
-        let entry = ProgressEntry(date: Date(), snapshot: snapshot)
+        let now = Date()
+        // Now, and the next device midnight: each entry is judged at its own
+        // date, so the ring turns unknown at midnight without an app publish (V4-05).
+        let entries = WidgetSnapshotOwnership.goalTimelineDates(from: now, in: .current).map {
+            ProgressEntry(date: $0, snapshot: snapshot)
+        }
         // Refresh every 15 minutes during the day
-        let next = Date().addingTimeInterval(900)
-        completion(Timeline(entries: [entry], policy: .after(next)))
+        let next = now.addingTimeInterval(900)
+        completion(Timeline(entries: entries, policy: .after(next)))
     }
 }
 
@@ -142,9 +147,10 @@ struct ProgressRingEntryView: View {
     @Environment(\.widgetFamily) var family
 
     var body: some View {
-        // Not this account's, or today's minutes unmeasured: unknown is drawn
-        // as unavailable, never as an empty ring or "0 min".
-        if let goal = entry.snapshot.confirmedGoal {
+        // Not this account's, today's minutes unmeasured, or minutes from
+        // another day: unknown is drawn as unavailable, never as an empty ring,
+        // "0 min" or an earlier day's "Goal met!".
+        if let goal = entry.snapshot.confirmedGoal(at: entry.date) {
             switch family {
             case .systemSmall:
                 ProgressSmallView(snapshot: goal)

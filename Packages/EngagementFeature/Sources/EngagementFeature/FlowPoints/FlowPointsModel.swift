@@ -63,11 +63,13 @@ public final class FlowPointsModel {
     /// The rewards the server listed, only while ``rewardsOffered`` is on.
     public private(set) var rewards: [FlowPointsReward] = []
 
-    /// How fresh the balance/ledger are, and whether a refresh after a
-    /// successful load failed (CL-111).
+    /// How fresh the balance/ledger are, and whether a refresh of the loaded
+    /// balance/ledger failed (CL-111). The shop keeps its own (V2-10).
     public private(set) var freshness: EngagementFreshness?
     public private(set) var refreshFailure: AppError?
     public private(set) var shopFreshness: EngagementFreshness?
+    /// Set when a refresh of the loaded shop failed; only the Shop tab says so.
+    public private(set) var shopRefreshFailure: AppError?
 
     /// The item waiting for the reader to confirm a purchase.
     public private(set) var pendingItem: ShopItem?
@@ -186,7 +188,8 @@ public final class FlowPointsModel {
             loadState = .loaded(balance: read.value.balance, ledger: read.value.ledger ?? [])
             freshness = read.freshness
             refreshFailure = nil
-        } catch is CancellationError {
+        } catch where error.isCancellation {
+            // Superseded, including a cancelled request (`URLError.cancelled`), not failed (V4-02).
             return
         } catch {
             guard !Task.isCancelled else { return }
@@ -209,14 +212,17 @@ public final class FlowPointsModel {
             }
             shopLoadState = .loaded(read.value.items)
             shopFreshness = read.freshness
-        } catch is CancellationError {
+            shopRefreshFailure = nil
+        } catch where error.isCancellation {
+            // Superseded, including a cancelled request (`URLError.cancelled`), not failed (V4-02).
             return
         } catch {
             guard !Task.isCancelled else { return }
             let appError = error as? AppError
                 ?? .server(code: "unknown", message: error.localizedDescription, requestId: nil)
             if case .loaded = shopLoadState {
-                refreshFailure = appError
+                // The shop's own ledger: the points tab is not marked (V2-10).
+                shopRefreshFailure = appError
             } else {
                 shopLoadState = .error(appError)
             }
