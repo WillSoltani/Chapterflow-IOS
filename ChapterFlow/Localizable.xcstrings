@@ -3192,6 +3192,46 @@
         }
       }
     },
+    "Commitment not saved — you're offline." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commitment not saved — you're offline."
+          }
+        }
+      }
+    },
+    "Commitment not saved. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commitment not saved. %@"
+          }
+        }
+      }
+    },
+    "Commitment saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commitment saved."
+          }
+        }
+      }
+    },
+    "Commitment saved. Its details couldn't be read; your list shows the server's copy." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commitment saved. Its details couldn't be read; your list shows the server's copy."
+          }
+        }
+      }
+    },
     "Commitments" : {
       "localizations" : {
         "en" : {
@@ -10226,6 +10266,16 @@
         }
       }
     },
+    "Saved on this device" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved on this device"
+          }
+        }
+      }
+    },
     "Saved on this device · waiting to sync" : {
       "localizations" : {
         "en" : {
@@ -10242,16 +10292,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Saved on this device, not yet synced."
-          }
-        }
-      }
-    },
-    "Saved to Notebook" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Saved to Notebook"
           }
         }
       }
@@ -10333,6 +10373,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Saving your setup"
+          }
+        }
+      }
+    },
+    "Scenario not submitted. %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scenario not submitted. %@"
+          }
+        }
+      }
+    },
+    "Scenario submitted." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scenario submitted."
           }
         }
       }
@@ -14377,6 +14437,16 @@
         }
       }
     },
+    "Your commitment may have been saved. Refresh to check before you save it again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your commitment may have been saved. Refresh to check before you save it again."
+          }
+        }
+      }
+    },
     "Your daily goal builds a consistent reading habit. Adjust it whenever your schedule changes." : {
       "localizations" : {
         "en" : {
@@ -14682,6 +14752,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your saved sign-in on this device is damaged and can't be used. Sign in again to keep going. Your books and anything waiting to sync stay on this device."
+          }
+        }
+      }
+    },
+    "Your scenario may have been submitted. Check your scenarios before you send it again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your scenario may have been submitted. Check your scenarios before you send it again."
           }
         }
       }
