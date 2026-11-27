@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import SwiftUI
 import Testing
 @testable import AIFeature
 @testable import Persistence
@@ -176,6 +177,74 @@ struct AskSaveToNotebookTests {
         #expect(row.onSaveToNotebook == nil)
         model.saveToNotebook(message)
         #expect(model.pinnedMessageIds.isEmpty)
+    }
+
+    // MARK: - W6-HONEST-SURFACES: the pin claims only what is known (V3-06, OWNER_DECISIONS §K)
+
+    // The journaled `.notebookWrite` has no server acknowledgement this app can
+    // read (no acknowledgement subject, no lasting receipt), so the confirmed
+    // "Saved to Notebook" half is DEFERRED (PARENT RULING S63 (b)) and every
+    // pin reads "Saved on this device". These read the text the REAL
+    // `AskMessageView.body` builds for the sheet's own row.
+
+    @Test("a journaled, unconfirmed save reads Saved on this device")
+    func journaledUnconfirmedSaveReadsSavedOnThisDevice() async throws {
+        let account = "acct-save-\(UUID().uuidString)"
+        let ctx = ModelContext(SharedAITestStore.container)
+        let model = try await Self.answeredModel(account: account, context: ctx, selection: nil)
+        let message = try #require(model.messages.first)
+
+        let before = Self.drawnText(AskTheBookSheet.messageView(for: message, model: model))
+        AskTheBookSheet.messageView(for: message, model: model).onSaveToNotebook?(message)
+        let rows = try ModelContext(SharedAITestStore.container).fetch(Self.mutations(account))
+        let after = Self.drawnText(AskTheBookSheet.messageView(for: message, model: model))
+        Self.cleanUp(account, ctx)
+
+        #expect(!before.contains("Saved on this device") && !before.contains("Saved to Notebook"), "nothing is pinned before the save")
+        #expect(rows.count == 1 && rows.first?.status == .pending, "the save is journaled, not confirmed")
+        #expect(after.contains("Saved on this device"), "the pin must say where the answer is saved: \(after)")
+        #expect(!after.contains("Saved to Notebook"), "no server confirmation exists: the pin must not claim the notebook")
+    }
+
+    @Test("a refused save never reads Saved to Notebook")
+    func refusedSaveNeverReadsSavedToNotebook() async throws {
+        let account = "acct-save-\(UUID().uuidString)"
+        let ctx = ModelContext(SharedAITestStore.container)
+        let model = try await Self.answeredModel(account: account, context: ctx, selection: Self.selection)
+        let message = try #require(model.messages.first)
+
+        AskTheBookSheet.messageView(for: message, model: model).onSaveToNotebook?(message)
+        // The server refused the row: the engine parks it, out of the send queue.
+        let row = try #require(try ctx.fetch(Self.mutations(account)).first)
+        row.statusRaw = MutationStatus.quarantined.rawValue
+        try ctx.save()
+        let parked = Self.drawnText(AskTheBookSheet.messageView(for: message, model: model))
+        // And once the row is gone: absence is not confirmation.
+        ctx.delete(row)
+        try ctx.save()
+        let gone = Self.drawnText(AskTheBookSheet.messageView(for: message, model: model))
+        Self.cleanUp(account, ctx)
+
+        #expect(!parked.contains("Saved to Notebook"), "a refused write is not in the notebook")
+        #expect(!gone.contains("Saved to Notebook"), "a row's absence is not a server confirmation")
+        #expect(parked.contains("Saved on this device") && gone.contains("Saved on this device"))
+    }
+
+    /// Every `Text` the view's body builds, verbatim or by key (accessibility labels included).
+    private static func drawnText(_ view: AskMessageView) -> [String] {
+        texts(in: view.body)
+    }
+
+    private static func texts(in value: Any, depth: Int = 0) -> [String] {
+        guard depth < 60 else { return [] }
+        if let text = value as? Text {
+            guard let storage = Mirror(reflecting: text).descendant("storage"),
+                  let payload = Mirror(reflecting: storage).children.first else { return [] }
+            if let verbatim = payload.value as? String { return [verbatim] }
+            if let key = Mirror(reflecting: payload.value).descendant("key", "key") as? String { return [key] }
+            return []
+        }
+        return Mirror(reflecting: value).children.flatMap { texts(in: $0.value, depth: depth + 1) }
     }
 
     // MARK: - Helpers

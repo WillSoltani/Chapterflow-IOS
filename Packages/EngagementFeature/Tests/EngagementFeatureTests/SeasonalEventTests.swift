@@ -488,3 +488,104 @@ final class FailingEventTestClient: APIClientProtocol, @unchecked Sendable {
         throw AppError.offline
     }
 }
+
+// MARK: - W6-HONEST-SURFACES: a refreshed joined event, and a wrapped cancellation
+
+@Suite("SeasonalEvent — refresh truth (V2-10, V4-02)")
+@MainActor
+struct SeasonalEventRefreshTruthTests {
+
+    /// The three shapes a cancelled request arrives in.
+    enum CancelShape: String, CaseIterable, Sendable {
+        case cancellationError, urlErrorCancelled, bridgedNSError
+
+        var error: any Error {
+            switch self {
+            case .cancellationError: CancellationError()
+            case .urlErrorCancelled: URLError(.cancelled)
+            case .bridgedNSError: NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+            }
+        }
+    }
+
+    @Test("a refreshed joined event is not drawn as cached")
+    func refreshedJoinedEventIsNotDrawnAsCached() async {
+        let client = EventTestClient(event: testEvent(participation: testProgress()), progress: testProgress())
+        let model = SeasonalEventModel(
+            repository: SeasonalEventRepository(apiClient: client),
+            celebrationPresenter: CelebrationPresenter()
+        )
+        await model.refresh()
+        // Both reads are this refresh's network answers: no "As of".
+        #expect(client.progressCallCount == 1, "the progress read came from the cache the feed seeded")
+        #expect(model.freshness?.isFromCache == false)
+        #expect(EngagementFreshnessNote.text(freshness: model.freshness, refreshFailed: model.refreshFailure != nil) == nil)
+        await model.refresh()
+        #expect(client.progressCallCount == 2)
+        #expect(model.freshness?.isFromCache == false)
+
+        // A first load (and the re-read after a join) takes the participation
+        // the feed it just fetched carries: this call's answer, not "As of".
+        let opened = SeasonalEventModel(
+            repository: SeasonalEventRepository(apiClient: client),
+            celebrationPresenter: CelebrationPresenter()
+        )
+        opened.load()
+        await waitUntil { if case .loading = opened.loadState { return false } else { return true } }
+        #expect(opened.freshness?.isFromCache == false)
+        if case .loaded(_, let progress) = opened.loadState { #expect(progress?.totalChaptersCompleted == 5) } else {
+            Issue.record("Expected .loaded, got \(opened.loadState)")
+        }
+        #expect(client.progressCallCount == 2, "the feed already answered participation")
+    }
+
+    @Test("a wrapped cancellation shows no error and keeps the loaded data", arguments: CancelShape.allCases)
+    func wrappedCancellationShowsNoErrorAndKeepsTheLoadedData(_ shape: CancelShape) async {
+        let client = CancellableEventClient(event: testEvent())
+        let model = SeasonalEventModel(
+            repository: SeasonalEventRepository(apiClient: client),
+            celebrationPresenter: CelebrationPresenter()
+        )
+        await model.refresh()
+        #expect(model.activeEvent?.eventId == "evt-1")
+        client.cancellation = shape.error
+        await model.refresh()
+        #expect(model.refreshFailure == nil, "a cancelled refresh is superseded, not failed: \(shape)")
+        #expect(model.activeEvent?.eventId == "evt-1", "the loaded event stays")
+
+        // Before any answer: a cancelled first load shows no error either.
+        let fresh = SeasonalEventModel(
+            repository: SeasonalEventRepository(apiClient: CancellableEventClient(event: testEvent(), cancellation: shape.error)),
+            celebrationPresenter: CelebrationPresenter()
+        )
+        await fresh.refresh()
+        if case .error(let error) = fresh.loadState {
+            Issue.record("a cancellation rendered as an error: \(error)")
+        }
+        #expect(fresh.refreshFailure == nil)
+    }
+}
+
+/// Answers the active event until `cancellation` is set, then throws it.
+private final class CancellableEventClient: APIClientProtocol, @unchecked Sendable {
+    // concurrency-invariant: test-only; `_cancellation` is guarded by `lock`.
+    private let lock = NSLock()
+    private let event: SeasonalEvent
+    private var _cancellation: (any Error)?
+
+    init(event: SeasonalEvent, cancellation: (any Error)? = nil) {
+        self.event = event
+        self._cancellation = cancellation
+    }
+
+    var cancellation: (any Error)? {
+        get { lock.withLock { _cancellation } }
+        set { lock.withLock { _cancellation = newValue } }
+    }
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        if let cancellation { throw cancellation }
+        guard endpoint.path == "/book/events/active" else { throw AppError.notFound }
+        return try JSONDecoder.chapterFlow.decode(T.self, from: JSONEncoder().encode(ActiveEventResponse(event: event)))
+    }
+}

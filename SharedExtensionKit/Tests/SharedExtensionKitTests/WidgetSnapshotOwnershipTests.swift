@@ -214,8 +214,12 @@ struct WidgetSnapshotOwnershipTests {
         let reader = try Self.widgetSource("WidgetDataReader.swift")
         #expect(try Self.code(in: reader, from: "var dueReviewCount: ", to: " var dailyGoalMinutes") == "Int?")
         #expect(try Self.code(in: reader, from: "var goalProgressMinutes: ", to: " var lastUpdated") == "Int?")
-        #expect(try Self.code(in: reader, from: "var confirmedGoal: ConfirmedGoalProgress? {", to: " /// The due count")
-            == "guard isAccountDataAvailable, let goalProgressMinutes else { return nil } "
+        // V4-05 (target H): judged at the entry's date, through the current-day rule below.
+        #expect(try Self.code(
+            in: reader, from: "func confirmedGoal(at date: Date, in zone: TimeZone = .current) -> ConfirmedGoalProgress? {",
+            to: " /// The due count"
+        ) == "guard isAccountDataAvailable, let goalProgressMinutes, "
+            + "WidgetSnapshotOwnership.goalMinutesAreCurrent(lastUpdated: lastUpdated, at: date, in: zone) else { return nil } "
             + "return ConfirmedGoalProgress( dailyGoalMinutes: dailyGoalMinutes, goalProgressMinutes: goalProgressMinutes ) }")
         #expect(try Self.code(in: reader, from: "var confirmedReviews: ConfirmedReviewCount? {", to: " // MARK: - Factory")
             == "guard isAccountDataAvailable, let dueReviewCount else { return nil } "
@@ -241,5 +245,69 @@ struct WidgetSnapshotOwnershipTests {
         #expect(WidgetSnapshotOwnership.unknownFields(in: suite.defaults) == [.continueReading])
         #expect(WidgetSnapshotOwnership.UnknownField.allCases.map(\.rawValue).sorted()
             == ["continueReading", "dueReviewCount", "goalProgressMinutes"])
+    }
+
+    // MARK: - V4-05: goal minutes belong to the device day they were published on
+
+    /// A device zone with a 23-hour and a 25-hour day.
+    static let newYork = TimeZone(identifier: "America/New_York")!
+
+    static func instant(_ iso: String) -> Date { ISO8601DateFormatter().date(from: iso)! }
+
+    @Test("goal minutes stamped yesterday are unknown")
+    func goalMinutesStampedYesterdayAreUnknown() {
+        // 23:59 on 26 November in New York, read at 00:01 on the 27th.
+        #expect(!WidgetSnapshotOwnership.goalMinutesAreCurrent(
+            lastUpdated: Self.instant("2026-11-27T04:59:00Z"), at: Self.instant("2026-11-27T05:01:00Z"), in: Self.newYork
+        ))
+        // A stamp the device day has not reached (a clock set back) states nothing either.
+        #expect(!WidgetSnapshotOwnership.goalMinutesAreCurrent(
+            lastUpdated: Self.instant("2026-11-28T06:00:00Z"), at: Self.instant("2026-11-27T18:00:00Z"), in: Self.newYork
+        ))
+        // A snapshot that never carried a stamp (`.distantPast`).
+        #expect(!WidgetSnapshotOwnership.goalMinutesAreCurrent(
+            lastUpdated: .distantPast, at: Self.instant("2026-11-27T18:00:00Z"), in: Self.newYork
+        ))
+    }
+
+    @Test("goal minutes stamped today are stated, on a DST day too")
+    func goalMinutesStampedTodayAreStated() {
+        #expect(WidgetSnapshotOwnership.goalMinutesAreCurrent(
+            lastUpdated: Self.instant("2026-11-27T05:01:00Z"), at: Self.instant("2026-11-28T04:59:00Z"), in: Self.newYork
+        ))
+        // 8 March 2026 has 23 hours in New York: 00:30 EST to 23:30 EDT is the same day.
+        #expect(WidgetSnapshotOwnership.goalMinutesAreCurrent(
+            lastUpdated: Self.instant("2026-03-08T05:30:00Z"), at: Self.instant("2026-03-09T03:30:00Z"), in: Self.newYork
+        ))
+        // 1 November 2026 has 25 hours: 00:10 EDT to 23:50 EST is the same day, 25 h 40 min apart.
+        #expect(WidgetSnapshotOwnership.goalMinutesAreCurrent(
+            lastUpdated: Self.instant("2026-11-01T04:10:00Z"), at: Self.instant("2026-11-02T04:50:00Z"), in: Self.newYork
+        ))
+        // And the minute after that day ends, they are unknown.
+        #expect(!WidgetSnapshotOwnership.goalMinutesAreCurrent(
+            lastUpdated: Self.instant("2026-11-01T04:10:00Z"), at: Self.instant("2026-11-02T05:01:00Z"), in: Self.newYork
+        ))
+    }
+
+    @Test("the goal timeline adds an entry at the next device start of day")
+    func goalTimelineAddsTheNextStartOfDay() throws {
+        let noon = Self.instant("2026-11-27T17:00:00Z")
+        #expect(WidgetSnapshotOwnership.goalTimelineDates(from: noon, in: Self.newYork)
+            == [noon, Self.instant("2026-11-28T05:00:00Z")])
+        // On the 23-hour day the next midnight is 04:00Z, not 24 hours after the last one.
+        let springNoon = Self.instant("2026-03-08T16:00:00Z")
+        #expect(WidgetSnapshotOwnership.goalTimelineDates(from: springNoon, in: Self.newYork)
+            == [springNoon, Self.instant("2026-03-09T04:00:00Z")])
+        let fallNoon = Self.instant("2026-11-01T17:00:00Z")
+        #expect(WidgetSnapshotOwnership.goalTimelineDates(from: fallNoon, in: Self.newYork)
+            == [fallNoon, Self.instant("2026-11-02T05:00:00Z")])
+        // The midnight entry is judged at its own date: today's stamp is unknown there.
+        let dates = WidgetSnapshotOwnership.goalTimelineDates(from: noon, in: Self.newYork)
+        #expect(dates.map { WidgetSnapshotOwnership.goalMinutesAreCurrent(lastUpdated: noon, at: $0, in: Self.newYork) }
+            == [true, false])
+        // The progress widget builds its timeline from these dates and judges each entry at its date.
+        let ring = try Self.widgetSource("ProgressRingWidget.swift")
+        #expect(ring.contains("WidgetSnapshotOwnership.goalTimelineDates(from: now, in: .current)"))
+        #expect(ring.contains("if let goal = entry.snapshot.confirmedGoal(at: entry.date) {"))
     }
 }
