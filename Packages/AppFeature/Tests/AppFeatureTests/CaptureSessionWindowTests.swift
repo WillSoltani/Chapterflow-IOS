@@ -5,20 +5,6 @@ import Persistence
 import Testing
 @testable import AppFeature
 
-// W6-ACCOUNT-PRIVACY stage 1.
-// - V5-02 (invariant 4): the coordinator closes an account's capture session
-//   window only on an authoritative end of its session (sign-out, with or
-//   without a session left; deletion; a switch to another account; an
-//   authoritative signed-out state); a scope-failure clear under a still-valid
-//   session, and re-preparing the same account's scope, keep it open.
-// - The `AccountEndTeardownTests` extension below holds that suite's additions
-//   (targets F, L, M, N). `AccountEndTeardownTests.swift` is at the 600-line
-//   `file_length` ceiling, so they live here, as members of that suite, with
-//   their own file-private helpers; the counted Spotlight pins in that file
-//   (:410, :490) are unchanged.
-
-// MARK: - Helpers
-
 private struct ScopeBuildRefused: Error {}
 
 @MainActor
@@ -34,6 +20,36 @@ private final class WindowDebts: AccountPurgeDebtStoring {
     func record(_ debt: AccountPurgeDebt) { self.debt = debt }
     func pending() -> AccountPurgeDebt? { debt }
     func settle() { debt = nil }
+}
+
+@MainActor
+private struct WindowPurgeFixture {
+    let suiteName: String
+    let container = FileManager.default.temporaryDirectory.appending(path: "cf-window-\(UUID().uuidString)")
+    let debts = WindowDebts()
+    let settlement: LiveAccountPurgeDebtSettlement
+
+    init(suiteName: String, suite: UserDefaults) throws {
+        self.suiteName = suiteName
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        settlement = LiveAccountPurgeDebtSettlement(debts: debts, purge: AccountStoragePurge(
+            accountsRoot: container.appending(path: "accounts"), defaultsSuites: [suite],
+            appGroup: AppGroupAccountPurge(
+                sharedState: SharedStateWriter(suiteName: suiteName, debounceInterval: 0),
+                staging: suite, containerRoot: container, widgets: NoopWidgetSurfaceRefresh()
+            )
+        ))
+    }
+
+    func recordDebt(for subject: String) throws {
+        let context = AccountContext(identity: try windowIdentity(subject), config: makeTestValidatedConfig())
+        settlement.recordDebt(AccountPurgeDebt(accountID: subject, storageNamespace: context.storageNamespace))
+    }
+
+    func cleanUp() {
+        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        try? FileManager.default.removeItem(at: container)
+    }
 }
 
 /// A Spotlight removal seam that is held until released, and counts entries.
@@ -124,8 +140,6 @@ struct CaptureSessionWindowTests {
     func scopeFailureClearKeepsTheWindowOpen() async throws {
         let suite = captureSuiteName()
         let store = SharedCaptureIdentityStore(suiteName: suite)
-        // A's session published before this launch (the window is open); this
-        // launch's scope build fails.
         #expect(store.publish(accountSubject: "window-a"))
         let model = try windowModel(
             session: try windowSession("window-a"), captureSuite: suite,
@@ -182,8 +196,6 @@ struct CaptureSessionWindowTests {
         #expect(store.sessionWindows()?.first?.closedAt == nil)
 
         if path == "deletedAccount" {
-            // The provider's local sign-out fails; the deleted account's
-            // session is ended anyway (`endClosedAccountSession`).
             await model.signOutAfterAccountDeletion()
         } else {
             session.endSessionForDeletedAccount()
@@ -232,8 +244,6 @@ struct CaptureSessionWindowTests {
         let opened = try #require(store.sessionWindows()?.first)
         #expect(opened.closedAt == nil)
 
-        // The scope stops being active under the same session; the next
-        // reconcile re-prepares a scope for the same account.
         await first.quiesce()
         await model.reconcileCurrentSession()
 
@@ -267,18 +277,10 @@ extension AccountEndTeardownTests {
 
     @Test("the launch purge-debt path purges the captures staged inside the deleted account's window")
     func launchSettlementPurgesInWindowCaptures() async throws {
-        let groupName = "test.appfeature.window.launch.\(UUID().uuidString)"
+        let groupName = captureSuiteName()
         let suite = try #require(UserDefaults(suiteName: groupName))
-        let container = FileManager.default.temporaryDirectory
-            .appending(path: "cf-window-launch-group-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let accountsRoot = FileManager.default.temporaryDirectory
-            .appending(path: "cf-window-launch-accounts-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
-        defer {
-            suite.removePersistentDomain(forName: groupName)
-            try? FileManager.default.removeItem(at: container)
-            try? FileManager.default.removeItem(at: accountsRoot)
-        }
+        let fixture = try WindowPurgeFixture(suiteName: groupName, suite: suite)
+        defer { fixture.cleanUp() }
         // B's earlier session (closed), then A's, which the process died in:
         // a scope failure had cleared A's name, so a capture was staged
         // unattributed inside A's still-open window.
@@ -291,20 +293,9 @@ extension AccountEndTeardownTests {
         ExtensionOutbox(suiteName: groupName).write(PendingExtensionItem(
             kind: .text, text: "staged inside A's session", attribution: .unattributed(.noPublishedIdentity)
         ))
-        let context = AccountContext(identity: try windowIdentity("window-a"), config: makeTestValidatedConfig())
-        let debts = WindowDebts()
-        debts.record(AccountPurgeDebt(accountID: "window-a", storageNamespace: context.storageNamespace))
-        let settlement = LiveAccountPurgeDebtSettlement(
-            debts: debts,
-            purge: AccountStoragePurge(
-                accountsRoot: accountsRoot,
-                defaultsSuites: [suite],
-                appGroup: AppGroupAccountPurge(
-                    sharedState: SharedStateWriter(suiteName: groupName, debounceInterval: 0),
-                    staging: suite, containerRoot: container, widgets: NoopWidgetSurfaceRefresh()
-                )
-            )
-        )
+        try fixture.recordDebt(for: "window-a")
+        let debts = fixture.debts
+        let settlement = fixture.settlement
         let notices = WindowNotices()
         let session = try windowSession("window-a")
         let model = try windowModel(session: session, captureSuite: groupName, owedPurge: settlement, notices: notices)
@@ -317,7 +308,6 @@ extension AccountEndTeardownTests {
         #expect(debts.pending() == nil)
         #expect(notices.recorded == [.deleted])
         #expect(session.authState == .signedOut)
-        // A's windows went with A; B's survive untouched.
         #expect(identity.sessionWindows()?.map(\.fingerprint) == [fingerprint("window-b")])
     }
 
@@ -359,11 +349,8 @@ extension AccountEndTeardownTests {
         #expect(removals.entered == 1, "the sign-out success path bypassed the removeSpotlightIndex seam")
     }
 
-    /// One case per teardown that removes the index (V5-45): with a Spotlight
-    /// seam that has not replied, the scope is already invalidated (on the
-    /// macOS host `cancelAccountBackgroundWork` is compiled out, `#if os(iOS)`,
-    /// so invalidation is the observable half), the removal ran once, and the
-    /// teardown itself has not finished: nothing of the removal outlives it.
+    /// Each teardown invalidates before Spotlight replies and waits for its one removal.
+    /// Background-work cancellation runs on iOS only.
     @Test("each teardown cancels and invalidates before Spotlight replies, and removes it once",
           arguments: ["closedAccountEnd", "accountSwitch", "authoritativeSignedOut"])
     func teardownCancelsAndInvalidatesBeforeSpotlightReplies(teardown: String) async throws {
@@ -384,9 +371,6 @@ extension AccountEndTeardownTests {
         var running: [Task<Void, Never>] = []
         switch teardown {
         case "closedAccountEnd":
-            // An ordinary sign-out is in flight (held in quiesce) when the
-            // deletion joins it; the local sign-out fails, the ordinary path
-            // resumes the scope, and `endClosedAccountSession` ends it.
             running.append(Task { await model.signOut() })
             #expect(await waitFor { quiesce.entered >= 1 })
             running.append(Task { await model.signOutAfterAccountDeletion() })
@@ -411,8 +395,6 @@ extension AccountEndTeardownTests {
             #expect(model.sessionScopePhase == .quiescing, "the switch finished before the removal replied")
         }
         if teardown == "closedAccountEnd" {
-            // The scope is closed and the session not yet ended: a reconcile
-            // in this wait must not reopen the deleted account.
             await model.reconcileCurrentSession()
             #expect(builds.value == 1, "a reconcile during the closed-account end built a scope for the deleted account")
             #expect(model.activeSessionScope == nil)
@@ -449,26 +431,12 @@ extension AccountEndTeardownTests {
 
     @Test("a launch purge's removal under an active scope leaves that scope's own removal")
     func launchRemovalUnderAnActiveScopeIsNotItsTeardown() async throws {
-        let groupName = "test.appfeature.window.launchactive.\(UUID().uuidString)"
+        let groupName = captureSuiteName()
         let suite = try #require(UserDefaults(suiteName: groupName))
-        let container = FileManager.default.temporaryDirectory
-            .appending(path: "cf-window-launchactive-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
-        defer {
-            suite.removePersistentDomain(forName: groupName)
-            try? FileManager.default.removeItem(at: container)
-        }
-        // The launch owes a purge for another account, X.
-        let debts = WindowDebts()
-        let other = AccountContext(identity: try windowIdentity("window-x"), config: makeTestValidatedConfig())
-        debts.record(AccountPurgeDebt(accountID: "window-x", storageNamespace: other.storageNamespace))
-        let settlement = LiveAccountPurgeDebtSettlement(debts: debts, purge: AccountStoragePurge(
-            accountsRoot: container.appending(path: "accounts"), defaultsSuites: [suite],
-            appGroup: AppGroupAccountPurge(
-                sharedState: SharedStateWriter(suiteName: groupName, debounceInterval: 0),
-                staging: suite, containerRoot: container, widgets: NoopWidgetSurfaceRefresh()
-            )
-        ))
+        let fixture = try WindowPurgeFixture(suiteName: groupName, suite: suite)
+        defer { fixture.cleanUp() }
+        try fixture.recordDebt(for: "window-x")
+        let settlement = fixture.settlement
         let removals = HeldSeam(held: false)
         let session = try windowSession("window-a")
         let model = try windowModel(
@@ -489,29 +457,14 @@ extension AccountEndTeardownTests {
         #expect(removals.entered == 2, "A's sign-out took the launch purge's removal for its own")
     }
 
-    /// V5-45 moved the scope's invalidation ahead of the Spotlight wait, while
-    /// the session is still signed in. Nothing may reopen the deleted account
-    /// in that wait: a reconcile that started just before it builds no scope
-    /// that activates, and a reconcile during it settles no launch purge.
     @Test("a closed-account end reopens nothing for the deleted account while it waits on Spotlight")
     func closedAccountEndReopensNothingWhileItWaits() async throws {
-        let groupName = "test.appfeature.window.closedend.\(UUID().uuidString)"
+        let groupName = captureSuiteName()
         let suite = try #require(UserDefaults(suiteName: groupName))
-        let container = FileManager.default.temporaryDirectory
-            .appending(path: "cf-window-closedend-\(UUID().uuidString)", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
-        defer {
-            suite.removePersistentDomain(forName: groupName)
-            try? FileManager.default.removeItem(at: container)
-        }
-        let debts = WindowDebts()
-        let settlement = LiveAccountPurgeDebtSettlement(debts: debts, purge: AccountStoragePurge(
-            accountsRoot: container.appending(path: "accounts"), defaultsSuites: [suite],
-            appGroup: AppGroupAccountPurge(
-                sharedState: SharedStateWriter(suiteName: groupName, debounceInterval: 0),
-                staging: suite, containerRoot: container, widgets: NoopWidgetSurfaceRefresh()
-            )
-        ))
+        let fixture = try WindowPurgeFixture(suiteName: groupName, suite: suite)
+        defer { fixture.cleanUp() }
+        let debts = fixture.debts
+        let settlement = fixture.settlement
         let notices = WindowNotices()
         let seam = HeldSeam(held: true)
         let laterBuild = HeldSeam(held: true)
@@ -527,8 +480,6 @@ extension AccountEndTeardownTests {
                 activate: { activations.value += 1 },
                 quiesce: {}, resume: {},
                 invalidate: {
-                    // The failed local sign-out closes A's scope; a reconcile
-                    // queued now runs as soon as that transaction ends.
                     guard reconciles.value.isEmpty, let model = modelBox.value else { return }
                     reconciles.value.append(Task { @MainActor in
                         while model.isCoordinatingSignOut { await Task.yield() }
@@ -543,13 +494,10 @@ extension AccountEndTeardownTests {
 
         let deletion = Task { await model.signOutAfterAccountDeletion() }
         #expect(await waitFor { seam.entered >= 1 }, "precondition: the closed-account end reached the Spotlight seam")
-        // A build held in the builder (only if one started) is let through
-        // while the end still waits on Spotlight.
+        // Let any unexpected build return while deletion waits on Spotlight.
         laterBuild.release()
-        // The purge debt for A is owed from here: a reconcile in the wait must
-        // not settle it (that is the Settings deletion's to settle).
-        let context = AccountContext(identity: try windowIdentity("window-a"), config: makeTestValidatedConfig())
-        settlement.recordDebt(AccountPurgeDebt(accountID: "window-a", storageNamespace: context.storageNamespace))
+        // Settings owns this deletion's debt.
+        try fixture.recordDebt(for: "window-a")
         reconciles.value.append(Task { await model.reconcileCurrentSession() })
         for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(10)) }
 
@@ -564,6 +512,44 @@ extension AccountEndTeardownTests {
         #expect(seam.entered == 1)
         #expect(activations.value == 1)
         #expect(session.authState == .signedOut)
+    }
+
+    @Test("a reconcile held at launch Spotlight cannot publish during a confirmed deletion")
+    func closedAccountEndBlocksInFlightReconcile() async throws {
+        let groupName = captureSuiteName()
+        let suite = try #require(UserDefaults(suiteName: groupName))
+        let fixture = try WindowPurgeFixture(suiteName: groupName, suite: suite)
+        defer { fixture.cleanUp() }
+        try fixture.recordDebt(for: "window-x")
+        let launch = HeldSeam(held: true), teardown = HeldSeam(held: true)
+        let builds = Box(0), activations = Box(0)
+        let session = try windowSession("window-a", signOut: { false })
+        let model = try windowModel(session: session, captureSuite: fixture.suiteName, scopeBuilder: { context in
+            builds.value += 1
+            return SessionScope(context: context, operations: SessionScopeOperations(
+                activate: { activations.value += 1 }, quiesce: {}, resume: {}, invalidate: {}
+            ))
+        }, owedPurge: fixture.settlement, spotlight: {
+            if launch.entered == 0 { await launch.pass() } else { await teardown.pass() }
+        })
+        await model.reconcileCurrentSession()
+        #expect(builds.value == 1 && activations.value == 1)
+        await fixture.settlement.settleOwedPurge()
+
+        let reconcile = Task { await model.reconcileCurrentSession() }
+        #expect(await waitFor { launch.entered == 1 })
+        let deletion = Task { await model.signOutAfterAccountDeletion() }
+        #expect(await waitFor { teardown.entered == 1 })
+        // The launch reconcile has passed its entry guard. The old scope is
+        // gone, but the deletion keeps its identity until teardown replies.
+        #expect(!model.isCoordinatingSignOut && session.currentIdentity?.subject == "window-a")
+        launch.release()
+        await reconcile.value
+        #expect(builds.value == 1 && activations.value == 1, "the in-flight reconcile reopened the deleted account")
+        #expect(model.activeSessionScope == nil)
+        teardown.release()
+        await deletion.value
+        #expect(session.authState == .signedOut && teardown.entered == 1)
     }
 
     /// A reconcile queued as the failed sign-out returns races the end's resumption (so repeated); both ends hold first.
