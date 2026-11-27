@@ -1442,6 +1442,17 @@
         }
       }
     },
+    "Agreeing also records that you accept the [Code of Conduct](conduct)." : {
+      "comment" : "legal copy, pending owner approval (OD-20); do not change the claim. Pairing consent sheet, shown when the reader has not accepted the Code of Conduct: I Agree records it before any pairing request. Keep the markdown link target (conduct) exactly as written.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agreeing also records that you accept the [Code of Conduct](conduct)."
+          }
+        }
+      }
+    },
     "Agrees to the Terms of Service and the Code of Conduct" : {
       "comment" : "legal copy, pending owner approval (OD-20); do not change the claim. VoiceOver hint of the first-run 'I Agree' button.",
       "localizations" : {
@@ -2053,6 +2064,17 @@
         }
       }
     },
+    "Back" : {
+      "comment" : "Onboarding control on the four answering steps that returns to the previous step and keeps every answer. Short, like the system back button.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back"
+          }
+        }
+      }
+    },
     "Badges" : {
       "localizations" : {
         "en" : {
@@ -2101,6 +2123,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Before you ask"
+          }
+        }
+      }
+    },
+    "Before your first scenario, read and agree to the [Code of Conduct](conduct)." : {
+      "comment" : "legal copy, pending owner approval (OD-20); do not change the claim. Scenario compose screen, before the first submission: I Agree records the Code of Conduct before anything is sent. Keep the markdown link target (conduct) exactly as written.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Before your first scenario, read and agree to the [Code of Conduct](conduct)."
           }
         }
       }
@@ -2671,7 +2704,7 @@
       }
     },
     "Chapter by chapter, minute by minute. Your progress is yours and it stays with you." : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -3061,6 +3094,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Checking what you saved to ChapterFlow…"
+          }
+        }
+      }
+    },
+    "Checking your Code of Conduct agreement" : {
+      "comment" : "VoiceOver label of the progress indicator while the app asks the server whether the reader has accepted the Code of Conduct.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking your Code of Conduct agreement"
           }
         }
       }
@@ -5317,7 +5361,7 @@
       }
     },
     "Every chapter ends in a quiz, and what you get wrong comes back for review." : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6448,7 +6492,7 @@
       }
     },
     "Keep your streak" : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6551,7 +6595,7 @@
       }
     },
     "Learn more from every book" : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7411,7 +7455,7 @@
       }
     },
     "Non-fiction, rewritten into chapters you can actually finish — at the depth you choose." : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -7422,7 +7466,7 @@
       }
     },
     "None picked — the library opens on everything." : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -9355,6 +9399,17 @@
         }
       }
     },
+    "Records that you accept the Code of Conduct, then submits" : {
+      "comment" : "legal copy, pending owner approval (OD-20); do not change the claim. VoiceOver hint of the I Agree button on the scenario compose screen's Code of Conduct step.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Records that you accept the Code of Conduct, then submits"
+          }
+        }
+      }
+    },
     "Redeem Offer Code" : {
       "localizations" : {
         "en" : {
@@ -9549,7 +9604,7 @@
       }
     },
     "Remember what you read" : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -10312,6 +10367,17 @@
         }
       }
     },
+    "Saved on this device. Your answers reach your account when setup completes." : {
+      "comment" : "WP-ONB-03 first-run shelf line (CR2-07), shown when no progress save has been confirmed by the account. A truth claim: keep both halves (saved on this device; reaches the account when setup completes).",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved on this device. Your answers reach your account when setup completes."
+          }
+        }
+      }
+    },
     "Saved to Notebook" : {
       "localizations" : {
         "en" : {
@@ -10323,7 +10389,7 @@
       }
     },
     "Saved to your account, ready when you open the library." : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11251,7 +11317,7 @@
       }
     },
     "Start Reading" : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11262,7 +11328,7 @@
       }
     },
     "Start Reading — finish setup and open the library" : {
-      "comment" : "VoiceOver label for the button that finishes first-run setup. [owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "VoiceOver label for the button that finishes first-run setup. WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -13012,7 +13078,7 @@
       }
     },
     "Topics" : {
-      "comment" : "Section label above the topics the user chose during onboarding. [owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "Section label above the topics the user chose during onboarding. WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -13551,7 +13617,7 @@
       }
     },
     "Want a daily nudge at the time you just picked?" : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -13562,7 +13628,7 @@
       }
     },
     "Watch it add up" : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -14041,7 +14107,7 @@
       }
     },
     "Yes, Remind Me" : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -14846,7 +14912,7 @@
       }
     },
     "Your topics are set" : {
-      "comment" : "[owner-tunable] WP-ONB-03 first-run copy — the owner may retune wording/tone post-hoc.",
+      "comment" : "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
       "localizations" : {
         "en" : {
           "stringUnit" : {
