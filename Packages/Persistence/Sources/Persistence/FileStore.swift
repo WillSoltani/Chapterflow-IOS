@@ -39,17 +39,26 @@ public struct FileStore: Sendable {
     /// A namespace the account loader would refuse addresses no account and is
     /// refused here too.
     public static func appGroup(storageNamespace: String, subdirectory: String = "Downloads") throws -> FileStore {
+        try appGroup(storageNamespace: storageNamespace, subdirectory: subdirectory) {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier)
+        }
+    }
+
+    static func appGroup(
+        storageNamespace: String,
+        subdirectory: String,
+        containerRoot: () -> URL?
+    ) throws -> FileStore {
         guard DefaultAccountPersistenceLoader.isValid(storageNamespace: storageNamespace) else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
-        guard let base = FileManager.default
-            .containerURL(forSecurityApplicationGroupIdentifier: AppGroup.identifier) else {
-            throw PersistenceError.appGroupUnavailable
-        }
+        guard let base = containerRoot() else { throw PersistenceError.appGroupUnavailable }
         let root = base.appending(path: "Downloads")
             .appending(path: storageNamespace, directoryHint: .isDirectory)
             .appending(path: subdirectory)
-        return try FileStore(root: root)
+        let store = try FileStore(root: root)
+        StoreProtection.protectDirectory(at: root)
+        return store
     }
 
     /// The on-disk URL for a named file (does not check existence).

@@ -219,6 +219,7 @@ public struct WidgetArtworkStore: Sendable {
         payload.append(data)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            StoreProtection.protectDirectory(at: directory)
             try payload.write(to: file, options: .atomic)
         } catch {
             return false

@@ -1,14 +1,14 @@
 # Data protection classes for on-device stores
 
-Issue: CR1-release-binary-hygiene-08 (W5-SYNC-RESILIENCE). Seam:
-`Packages/Persistence/Sources/Persistence/StoreProtection.swift`. Pin:
-`Packages/Persistence/Tests/PersistenceTests/StoreProtectionTests.swift`
-(`everyStoreLocationIsOpenedWithTheDocumentedClass`).
+The protection seam lives in
+`Packages/Persistence/Sources/Persistence/StoreProtection.swift`. Its tests are
+in `Packages/Persistence/Tests/PersistenceTests/StoreProtectionTests.swift`
+(CR1-release-binary-hygiene-08, V5-21, V5-41).
 
 ## The class
 
-Every location in the first table is given `FileProtectionType.completeUntilFirstUserAuthentication`
-(`StoreProtection.storeClass`) through `StoreProtection`, and only through it.
+For each location in the first table, `StoreProtection` requests the class
+`FileProtectionType.completeUntilFirstUserAuthentication` on iOS.
 
 Why not `.complete`: background outbox drains (BGAppRefresh), lock-screen playback of
 downloaded narration, and widget refreshes read these files while the device is locked
@@ -25,30 +25,33 @@ unlock, which is the protection these files need against a powered-off or reboot
 | `accounts/<namespace>/ChapterFlow.private.store`, with `-wal` and `-shm` | `StoreProtection.protectStore(at:)` after the store opens | `PersistenceController.init` (through `makeDefault`) |
 | `accounts/<namespace>/Downloads/` | `StoreProtection.protectDirectory(at:)` after the file store opens | `DefaultAccountPersistenceLoader`, `AccountPersistence.swift` |
 | App-level `Application Support/ChapterFlow/Downloads/` | `StoreProtection.protectDirectory(at:)` at the call site | `DefaultAppPersistenceLoader.makeFileStore`, `AppPersistenceBootstrap.swift` |
+| App Group `Downloads/<namespace>/<subdirectory>/` | `StoreProtection.protectDirectory(at:)` after the directory is created | `FileStore.appGroup(storageNamespace:subdirectory:)`, `FileStore.swift` |
+| App Group `WidgetArtwork/` | `StoreProtection.protectDirectory(at:)` after the directory is created | `WidgetArtworkStore.stage`, `WidgetArtworkStore.swift` |
 
-New files created inside a protected directory inherit its class on iOS. A store's
-`-wal` and `-shm` files are set when they exist at open; SQLite creates them later in the
-same directory, which carries the container's default class (the same class).
+New files in a protected directory inherit its class on iOS. A store's existing
+`-wal` and `-shm` files are included when it opens. Files SQLite creates later
+inherit the class of their directory.
 
-## What the test proves, and what it does not
+The recorder records the outcome after the write attempt. It reports applied if
+all attribute writes succeeded, failed with the original error if any write
+failed, or not enforced on platforms without the iOS write. File protection
+remains best effort, and a failure leaves the store open.
 
-`StoreProtectionTests` opens the app-level loader over an on-disk store and download root,
-and the account loader over a namespace, with a recording seam installed, and checks that
-each of the five locations above is passed through `StoreProtection` with
-`completeUntilFirstUserAuthentication`. The App Group store row is covered through the same
-`PersistenceController.init` call with a `.privateStore` URL: the App Group container cannot
-be resolved in a macOS package test, and the `.appGroup` case reaches the same
-`protectStore(at:)` line with the container URL.
+## Test coverage
 
-Device enforcement is UNEVALUABLE in package tests: the Simulator and macOS do not enforce
-file protection, and `StoreProtection` applies the attribute only on iOS. A locked-device
-read refusal needs a device run (W9-DEVICE-PASS).
+`StoreProtectionTests` observes the requested path and class in the app and
+account loaders and in the App Group downloads and widget artwork paths.
+The App Group store uses the same `PersistenceController.init` call as a
+`.privateStore` test URL. The two App Group directories use a test-owned container.
+Injected writes verify success and failure outcomes, including a failed SQLite
+sidecar write. A macOS test verifies the outcome when the platform omits the write.
+
+Locked-device enforcement is UNEVALUABLE in these package tests. A physical
+device run before and after first unlock can verify enforcement (W9-DEVICE-PASS).
 
 ## Not set by the app this wave
 
 | Location | Class | Why |
 |---|---|---|
 | App Group `UserDefaults` plists: the widget and Live Activity snapshot (`SharedStateWriter`), the extension outbox (`ExtensionOutbox.swift`, `SharedExtensionKit/ExtensionOutboxWriter.swift`) | Inherited: the App Group container's default, `completeUntilFirstUserAuthentication` on iOS | `UserDefaults` exposes no per-plist protection API |
-| App Group shared downloads root, `FileStore.appGroup(subdirectory:)` | Inherited container default | `FileStore.swift` is W5-SIGNIN-ACCOUNT's file this wave. Follow-up for its next owner: call `StoreProtection.protectDirectory(at:)` on the root it creates |
-| App Group widget artwork directory (`WidgetArtworkStore`) | Inherited container default | Outside this package's write roots; same follow-up |
 | `AppGroupSnapshot.store` | None: this build never creates it | The widget snapshot moved to App Group `UserDefaults` (CL-101); `AppGroupAccountPurge` removes a file an older install left |

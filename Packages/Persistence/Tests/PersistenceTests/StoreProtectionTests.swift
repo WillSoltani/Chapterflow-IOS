@@ -4,10 +4,9 @@ import Testing
 
 // MARK: - Data protection seam (CR1-release-binary-hygiene-08, red-team K)
 
-/// Every location `docs/ios/DATA-PROTECTION.md` lists as set by the app is
-/// opened through ``StoreProtection`` with `completeUntilFirstUserAuthentication`.
-/// The test records the requested class per path; the Simulator and macOS do not
-/// enforce file protection, so a locked device's refusal is UNEVALUABLE here.
+/// These tests record the requested class and outcome for the locations
+/// documented in `docs/ios/DATA-PROTECTION.md`. A locked device's enforcement
+/// is outside the simulator and macOS package tests.
 @Suite("Store protection", .serialized)
 struct StoreProtectionTests {
 
@@ -48,6 +47,38 @@ struct StoreProtectionTests {
         }
         #expect(recorder.applications.allSatisfy { $0.protection == StoreProtection.storeClass })
         #expect(StoreProtection.storeClass == .completeUntilFirstUserAuthentication)
+    }
+
+    @Test("the App Group downloads and widget artwork directories request the documented class after creation")
+    func appGroupDownloadsAndWidgetArtworkGetTheDocumentedClass() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "cf-app-group-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let downloads = root.appending(path: "Downloads/ns-protect/Audio", directoryHint: .isDirectory)
+        let artwork = root.appending(path: "WidgetArtwork", directoryHint: .isDirectory)
+        let identity = try #require(WidgetArtworkIdentity(bookId: "book-a", fingerprint: "cover-v1"))
+        let recorder = StoreProtection.Recorder()
+        let protector: StoreProtection.Protector = { path, protection in
+            #expect(FileManager.default.fileExists(atPath: path))
+            #expect(protection == .completeUntilFirstUserAuthentication)
+        }
+        try StoreProtection.$recorder.withValue(recorder) {
+            try StoreProtection.$protector.withValue(protector) {
+                let store = try FileStore.appGroup(storageNamespace: "ns-protect", subdirectory: "Audio") { root }
+                #expect(store.root.path == downloads.path)
+                #expect(WidgetArtworkStore(containerRoot: root).stage(Data([1]), for: identity))
+            }
+        }
+
+        #expect(Set(recorder.applications.map(\.path)) == [downloads.path, artwork.path])
+        #expect(recorder.applications.count == 2)
+        for application in recorder.applications {
+            #expect(application.location == .directory)
+            #expect(application.protection == .completeUntilFirstUserAuthentication)
+            guard case .applied = application.outcome else {
+                Issue.record("Expected the injected protector to complete successfully")
+                continue
+            }
+        }
     }
 
     private enum ProtectionFailure: Error {
