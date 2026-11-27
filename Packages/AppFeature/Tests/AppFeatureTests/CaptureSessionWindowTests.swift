@@ -211,7 +211,6 @@ struct CaptureSessionWindowTests {
         let suite = captureSuiteName()
         let store = SharedCaptureIdentityStore(suiteName: suite)
         let session = try windowSession("window-a")
-        // B's scope is never built, so nothing published for B can close A's window.
         let model = try windowModel(session: session, captureSuite: suite, scopeBuilder: { context in
             guard context.accountID == "window-a" else { throw ScopeBuildRefused() }
             return SessionScope(context: context)
@@ -256,7 +255,6 @@ struct CaptureSessionWindowTests {
     func signOutWithNoSessionClosesALeftoverWindow() async throws {
         let suite = captureSuiteName()
         let store = SharedCaptureIdentityStore(suiteName: suite)
-        // A's session published before this launch, which starts signed out.
         #expect(store.publish(accountSubject: "window-a"))
         let session = try windowSession("window-a")
         session.endSessionForDeletedAccount()
@@ -281,9 +279,7 @@ extension AccountEndTeardownTests {
         let suite = try #require(UserDefaults(suiteName: groupName))
         let fixture = try WindowPurgeFixture(suiteName: groupName, suite: suite)
         defer { fixture.cleanUp() }
-        // B's earlier session (closed), then A's, which the process died in:
-        // a scope failure had cleared A's name, so a capture was staged
-        // unattributed inside A's still-open window.
+        // The extension staged an unattributed capture inside A's still-open window.
         let previous = SharedCaptureIdentityStore(suiteName: groupName, now: { Date(timeIntervalSinceNow: -7_200) })
         #expect(previous.publish(accountSubject: "window-b"))
         #expect(previous.closeSessionWindows())
@@ -316,7 +312,6 @@ extension AccountEndTeardownTests {
         let sources = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
             .appending(path: "Sources/AppFeature")
-        // Line comments stripped, then every whitespace: the call shape alone.
         func compacted(_ name: String) throws -> String {
             try String(contentsOf: sources.appending(path: name), encoding: .utf8)
                 .components(separatedBy: .newlines)
@@ -445,8 +440,7 @@ extension AccountEndTeardownTests {
         await model.reconcileCurrentSession()
         #expect(model.activeSessionScope != nil)
 
-        // X's settlement finishes while A's scope is active; the next reconcile
-        // removes the index for it, and A's indexing goes on.
+        // X's launch purge removes the index while A's scope stays active.
         await settlement.settleOwedPurge()
         await model.reconcileCurrentSession()
         #expect(removals.entered == 1, "precondition: the launch purge removed the index")
@@ -496,7 +490,6 @@ extension AccountEndTeardownTests {
         #expect(await waitFor { seam.entered >= 1 }, "precondition: the closed-account end reached the Spotlight seam")
         // Let any unexpected build return while deletion waits on Spotlight.
         laterBuild.release()
-        // Settings owns this deletion's debt.
         try fixture.recordDebt(for: "window-a")
         reconciles.value.append(Task { await model.reconcileCurrentSession() })
         for _ in 0..<50 { try? await Task.sleep(for: .milliseconds(10)) }
@@ -552,25 +545,46 @@ extension AccountEndTeardownTests {
         #expect(session.authState == .signedOut && teardown.entered == 1)
     }
 
-    /// A reconcile queued as the failed sign-out returns races the end's resumption (so repeated); both ends hold first.
-    @Test("a reconcile between a closed account's failed sign-out and its end prepares no scope")
+    /// Reconciliation stays blocked before local sign-out starts and while deactivation awaits Spotlight.
+    @Test("deactivation blocks reconciliation before local sign-out and during Spotlight teardown")
     func reconcileBetweenSignOutAndEndStartsNothing() async throws {
-        for _ in 0..<8 {
-            let builds = Box(0), gap = Box<Task<Void, Never>?>(nil), modelBox = Box<AppModel?>(nil)
-            let session = try windowSession("window-a") { // the local sign-out fails
-                gap.value = gap.value ?? Task { @MainActor in await modelBox.value?.reconcileCurrentSession() }
-                return false
-            }
-            let model = try windowModel(session: session, captureSuite: captureSuiteName(), scopeBuilder: { context in
-                builds.value += 1
-                return SessionScope(context: context)
-            })
-            modelBox.value = model
+        let groupName = captureSuiteName()
+        let suite = try #require(UserDefaults(suiteName: groupName))
+        let fixture = try WindowPurgeFixture(suiteName: groupName, suite: suite)
+        defer { fixture.cleanUp() }
+        try fixture.recordDebt(for: "window-x")
+        let builds = Box(0), removals = Box(0), teardown = HeldSeam(held: true)
+        let session = try windowSession("window-a", signOut: { false })
+        let model = try windowModel(session: session, captureSuite: fixture.suiteName, scopeBuilder: { context in
+            builds.value += 1
+            return SessionScope(context: context)
+        }, owedPurge: fixture.settlement, spotlight: {
+            removals.value += 1
+            if session.authState == .signedOut, teardown.entered == 0 { await teardown.pass() }
+        })
+        await model.reconcileCurrentSession()
+        await fixture.settlement.settleOwedPurge()
+        #expect(fixture.settlement.launchOutcome?.accountID == "window-x")
+        let deactivation: Task<Void, Never>
+        if #available(macOS 26, iOS 26, *) {
+            // Run the end up to its first suspension, before its queued transaction can acquire the main actor.
+            deactivation = Task.immediate { @MainActor in await model.signOutAfterAccountDeactivation() }
+            #expect(!model.isCoordinatingSignOut && session.currentIdentity?.subject == "window-a")
             await model.reconcileCurrentSession()
-            await model.signOutAfterAccountDeactivation()
-            await gap.value?.value
-            #expect(builds.value == 1 && model.activeSessionScope == nil && session.authState == .signedOut, "a scope was prepared")
+            #expect(removals.value == 0, "reconciliation started before deactivation's local sign-out")
+        } else {
+            deactivation = Task { await model.signOutAfterAccountDeactivation() }
         }
+        #expect(await waitFor { teardown.entered == 1 })
+        // A second end completes with no scope left. Its return must not release the held deactivation.
+        await model.signOutAfterAccountDeletion()
+        let removalsBeforeReconcile = removals.value
+        await model.reconcileCurrentSession()
+        #expect(removals.value == removalsBeforeReconcile, "reconciliation started during deactivation's teardown")
+        teardown.release()
+        await deactivation.value
+        #expect(builds.value == 1 && model.activeSessionScope == nil && session.authState == .signedOut, "a scope was prepared")
+
         let source = try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().appending(path: "Sources/AppFeature/SessionCoordinator.swift"), encoding: .utf8)
         for kind in ["accountDeleted", "accountDeactivated"] {
             let held = "closedAccountEndsInFlight+=1defer{closedAccountEndsInFlight-=1}awaitrunSignOut(.\(kind))"
