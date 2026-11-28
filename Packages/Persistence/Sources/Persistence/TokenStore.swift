@@ -201,6 +201,7 @@ public struct TokenStore: TokenStoring, Sendable {
     }
 }
 
+#if DEBUG
 // MARK: - InMemoryTokenStore
 
 /// A non-persistent, thread-safe token store for use in tests and Previews.
@@ -227,3 +228,4 @@ public final class InMemoryTokenStore: TokenStoring, @unchecked Sendable {
         lock.withLock { _tokens = nil }
     }
 }
+#endif
