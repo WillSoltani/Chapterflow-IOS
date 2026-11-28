@@ -95,6 +95,7 @@ public enum DeviceRegistrationRejection: Error, LocalizedError, Sendable, Equata
     }
 }
 
+#if DEBUG
 // MARK: - Fake (for tests / previews)
 
 /// In-memory fake for unit tests and SwiftUI previews.
@@ -116,6 +117,7 @@ public final class FakeDeviceRegistrationRepository: DeviceRegistrationRepositor
         unregisteredTokens.append(apnsToken)
     }
 }
+#endif
 
 // MARK: - Wire responses
 

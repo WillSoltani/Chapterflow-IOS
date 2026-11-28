@@ -368,6 +368,7 @@ public struct LiveNotificationInboxRepository: NotificationInboxRepository {
     }
 }
 
+#if DEBUG
 // MARK: - Fake (tests + previews)
 
 public final class FakeNotificationInboxRepository: NotificationInboxRepository, @unchecked Sendable {
@@ -442,3 +443,4 @@ public final class FakeNotificationInboxRepository: NotificationInboxRepository,
         stubbedClaimState = .none
     }
 }
+#endif

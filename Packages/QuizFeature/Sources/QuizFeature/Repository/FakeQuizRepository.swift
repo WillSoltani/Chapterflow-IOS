@@ -1,6 +1,7 @@
 import Models
 import CoreKit
 
+#if DEBUG
 /// In-memory ``QuizRepository`` for unit tests and SwiftUI previews.
 ///
 /// Seed it with stubs, then inspect ``recordedResponses`` and ``savedDraft``.
@@ -143,3 +144,4 @@ public actor FakeQuizRepository: QuizRepository {
         return .graded(stub, draftCleared: true)
     }
 }
+#endif

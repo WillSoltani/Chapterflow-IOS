@@ -1,6 +1,7 @@
 import Models
 import CoreKit
 
+#if DEBUG
 /// In-memory ``LibraryRepository`` for unit tests and SwiftUI previews.
 ///
 /// Seed it with fixture data and inject it into models, then observe which IDs
@@ -78,3 +79,4 @@ public actor FakeLibraryRepository: LibraryRepository {
         return SearchIndexResponse(books: books)
     }
 }
+#endif

@@ -44,6 +44,7 @@ public struct LiveNotificationPreferencesRepository: NotificationPreferencesRepo
     }
 }
 
+#if DEBUG
 // MARK: - Fake (for tests and previews)
 
 public final class FakeNotificationPreferencesRepository: NotificationPreferencesRepository, @unchecked Sendable {
@@ -81,3 +82,4 @@ public final class FakeNotificationPreferencesRepository: NotificationPreference
         return stubbedPreferences
     }
 }
+#endif

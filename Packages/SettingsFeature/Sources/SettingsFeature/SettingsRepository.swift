@@ -232,6 +232,7 @@ public struct LiveSettingsRepository: SettingsRepository {
     }
 }
 
+#if DEBUG
 // MARK: - Fake implementation (tests & previews)
 
 public final class FakeSettingsRepository: SettingsRepository, @unchecked Sendable {
@@ -302,3 +303,4 @@ public final class FakeSettingsRepository: SettingsRepository, @unchecked Sendab
         deleteCalled = true
     }
 }
+#endif

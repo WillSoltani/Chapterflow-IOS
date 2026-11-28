@@ -1,6 +1,7 @@
 import Models
 import CoreKit
 
+#if DEBUG
 /// In-memory ``BookDetailRepository`` for unit tests and SwiftUI previews.
 ///
 /// Seed it with fixture data and configure operation-specific errors to exercise
@@ -63,3 +64,4 @@ public actor FakeBookDetailRepository: BookDetailRepository {
         return entitlementStub
     }
 }
+#endif
