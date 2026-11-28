@@ -240,6 +240,29 @@ struct ScenarioSubmissionGateTests {
         }
     }
 
+    @Test("an empty namespace never reads a stored shared key as granted")
+    func emptyNamespaceIgnoresStoredSharedKey() throws {
+        let suite = ScenarioConsentSuite(); defer { suite.tearDown() }
+        let defaults = try #require(UserDefaults(suiteName: suite.name))
+        let (client, _) = client(terms: [.json(200, ScenarioTermsFixture.conductAccepted)])
+        // The key an empty namespace maps to, written directly at the current
+        // disclosure version. No app path writes it (grant and withdraw both
+        // refuse ""), so only the read-side refusal keeps it from granting.
+        defaults.set(AIProcessingConsent.disclosureVersion, forKey: "account..aiProcessingConsent.disclosureVersion")
+        // Control: the same key shape seeded for a real namespace reads as
+        // granted, so the seed reaches the store the repository reads.
+        defaults.set(
+            AIProcessingConsent.disclosureVersion,
+            forKey: "account.\(Self.namespace).aiProcessingConsent.disclosureVersion"
+        )
+        let control = ScenarioRepository(apiClient: client, consentNamespace: Self.namespace, aiConsent: suite.consent)
+        #expect(control.isAIProcessingConsentGranted, "the seeded key did not reach the consent store")
+
+        let empty = ScenarioRepository(apiClient: client, consentNamespace: "", aiConsent: suite.consent)
+        #expect(!empty.isAIProcessingConsentGranted, "an empty namespace read the stored shared key as granted")
+        #expect(!suite.consent.isGranted(forAccount: ""), "AIProcessingConsent granted an empty namespace")
+    }
+
     @Test("a stale Conduct version re-reads the status and waits for a new tap")
     func staleConductVersionRefetchesAndWaits() async throws {
         let suite = ScenarioConsentSuite(); defer { suite.tearDown() }
