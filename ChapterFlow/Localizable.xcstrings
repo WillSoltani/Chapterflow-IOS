@@ -13636,6 +13636,16 @@
         }
       }
     },
+    "We couldn't confirm your scenario was submitted. %@ Check your scenarios before you send it again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't confirm your scenario was submitted. %@ Check your scenarios before you send it again."
+          }
+        }
+      }
+    },
     "We couldn't find an account with this email." : {
       "localizations" : {
         "en" : {
