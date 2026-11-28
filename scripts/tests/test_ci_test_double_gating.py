@@ -38,7 +38,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Dict, Iterator, List, Set, Tuple
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 ROOT = Path(__file__).resolve().parents[2]
 PACKAGES = ROOT / "Packages"
@@ -166,32 +166,44 @@ def import_verifier():
 
 # -- synthetic Mach-O with Swift type metadata ---------------------------------
 
-def synthetic_swift_macho(type_names: List[str]) -> bytes:
-    """A 64-bit little-endian arm64 Mach-O whose __TEXT holds `__swift5_types` and
-    one type context descriptor (flags, parent, name) per name, as the Swift
-    runtime lays them out: each `__swift5_types` entry is a direct relative
-    pointer to a descriptor, and each descriptor's third field is a relative
-    pointer to its NUL-terminated name."""
+def synthetic_swift_macho(types: List[Tuple[str, Optional[str]]]) -> bytes:
+    """A 64-bit little-endian arm64 Mach-O whose __TEXT holds `__swift5_types` and a
+    type context descriptor (flags, parent, name) per (type name, module name), laid
+    out as the Swift runtime does: each `__swift5_types` entry is a direct relative
+    pointer to a descriptor, each descriptor's parent is a relative pointer to its
+    module's context descriptor (kind 0), and each name field is a relative pointer
+    to a NUL-terminated string. A module of None leaves the parent null."""
     header_size, segment_size, section_size = 32, 72, 80
     commands = segment_size + 2 * section_size
+    modules = sorted({module for _, module in types if module is not None})
     types_addr = header_size + commands
-    types = b""
-    const_addr = types_addr + 4 * len(type_names)
-    descriptors = b""
+    const_addr = types_addr + 4 * len(types)
+    module_addr = {module: const_addr + 12 * index for index, module in enumerate(modules)}
+    type_addr0 = const_addr + 12 * len(modules)
+    names_addr = type_addr0 + 12 * len(types)
     names = b""
-    names_addr = const_addr + 12 * len(type_names)
-    for index, name in enumerate(type_names):
-        entry_addr = types_addr + 4 * index
-        descriptor_addr = const_addr + 12 * index
-        name_addr = names_addr + len(names)
-        types += struct.pack("<i", descriptor_addr - entry_addr)
-        descriptors += struct.pack("<Iii", 0x51, 0, name_addr - (descriptor_addr + 8))
-        names += name.encode() + b"\0"
-    body = types + descriptors + names
+
+    def string(value: str) -> int:
+        nonlocal names
+        address = names_addr + len(names)
+        names += value.encode() + b"\0"
+        return address
+
+    descriptors = b""
+    for module in modules:
+        address = module_addr[module]
+        descriptors += struct.pack("<Iii", 0, 0, string(module) - (address + 8))
+    entries = b""
+    for index, (name, module) in enumerate(types):
+        address = type_addr0 + 12 * index
+        entries += struct.pack("<i", address - (types_addr + 4 * index))
+        parent = 0 if module is None else module_addr[module] - (address + 4)
+        descriptors += struct.pack("<Iii", 0x51, parent, string(name) - (address + 8))
+    body = entries + descriptors + names
     size = types_addr + len(body)
     segment = struct.pack("<II16sQQQQiiII", 0x19, commands, b"__TEXT", 0, size, 0, size, 5, 5, 2, 0)
     section_types = struct.pack(
-        "<16s16sQQIIIIIIII", b"__swift5_types", b"__TEXT", types_addr, len(types), types_addr, 2, 0, 0, 0, 0, 0, 0
+        "<16s16sQQIIIIIIII", b"__swift5_types", b"__TEXT", types_addr, len(entries), types_addr, 2, 0, 0, 0, 0, 0, 0
     )
     section_const = struct.pack(
         "<16s16sQQIIIIIIII", b"__const", b"__TEXT", const_addr, len(descriptors) + len(names), const_addr, 2, 0, 0, 0, 0, 0, 0
@@ -232,6 +244,7 @@ SYNTHETIC_NM_LISTING = """\
 00000001001234b0 s protocol conformance descriptor for AIFeature.Foo : DeveloperToolsSupport.PreviewRegistry in AIFeature
 00000001001234c0 s nominal type descriptor for CoreKit.ReviewPromptVersionStore
 00000001001234d0 t type metadata accessor for SwiftUI.PreviewModifier
+00000001001234e0 s nominal type descriptor for Sentry.SentryMaskingPreviewView.(PreviewRenderer in _52E5225AC8B1B69B)
 """
 
 
@@ -285,14 +298,25 @@ class TestDoubleGatingTests(unittest.TestCase):
         )
         self.assertEqual(verifier.double_types_in_nm_listing([]), set())
 
-        # 3. Swift type-name strings from __swift5_types (they survive symbol stripping).
-        binary = synthetic_swift_macho(["MiniPlayerBar", "FakeLibraryRepository", "Stub", "SessionManager"])
+        # 3. Swift type-name strings from __swift5_types (they survive symbol stripping),
+        #    attributed to the module their parent chain ends in.
+        binary = synthetic_swift_macho(
+            [("MiniPlayerBar", "AIFeature"), ("FakeLibraryRepository", "LibraryFeature"), ("Stub", None), ("PreviewRenderer", "Sentry")]
+        )
         self.assertEqual(
             verifier.swift_type_names(binary, "synthetic"),
-            {"MiniPlayerBar", "FakeLibraryRepository", "Stub", "SessionManager"},
+            {"MiniPlayerBar", "FakeLibraryRepository", "Stub", "PreviewRenderer"},
+        )
+        self.assertEqual(
+            {(name, module) for name, module in verifier.swift_types(binary, "synthetic") if module},
+            {("FakeLibraryRepository", "LibraryFeature"), ("PreviewRenderer", "Sentry")},
         )
         self.assertEqual(verifier.swift_type_names(synthetic_swift_macho([]), "synthetic"), set())
         self.assertEqual(verifier.swift_type_names(b"synthetic, not a Mach-O\n", "synthetic"), set())
+        # Our modules come from this repository; a third-party SDK's module is not one of them.
+        modules = verifier.own_modules(["ChapterFlow"])
+        self.assertTrue({"AIFeature", "LibraryFeature", "Networking", "OnboardingFeature", "ChapterFlow"} <= modules)
+        self.assertNotIn("Sentry", modules)
 
         # 4. End to end: the verifier exits 1 on a double or a debug artefact and 0 when clean.
         tmp = Path(tempfile.mkdtemp(prefix="cf-double-gating-"))
@@ -307,17 +331,22 @@ class TestDoubleGatingTests(unittest.TestCase):
                 check=False,
             )
 
-        clean = verify(write_app(tmp / "clean", synthetic_swift_macho(["MiniPlayerBar", "SessionManager"])))
+        clean = verify(
+            write_app(
+                tmp / "clean",
+                synthetic_swift_macho([("MiniPlayerBar", "AIFeature"), ("SessionManager", "AuthKit"), ("PreviewRenderer", "Sentry")]),
+            )
+        )
         self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
         dirty = verify(
             write_app(
                 tmp / "dirty",
-                synthetic_swift_macho(["MiniPlayerBar", "FakeAudioRepository"]),
+                synthetic_swift_macho([("MiniPlayerBar", "AIFeature"), ("FakeAudioRepository", "AIFeature"), ("StubOrphan", None)]),
                 {
                     "PlugIns/ShareExtension.appex/Info.plist": plistlib.dumps(
                         {"CFBundleExecutable": "ShareExtension", "CFBundleShortVersionString": "1.0", "CFBundleVersion": "1"}
                     ),
-                    "PlugIns/ShareExtension.appex/ShareExtension": synthetic_swift_macho(["SpyNotificationCenter"]),
+                    "PlugIns/ShareExtension.appex/ShareExtension": synthetic_swift_macho([("SpyNotificationCenter", "ShareExtension")]),
                     "Products.storekit": b"{}",
                     "__preview.dylib": b"",
                     "ChapterFlow.debug.dylib": b"",
@@ -329,6 +358,7 @@ class TestDoubleGatingTests(unittest.TestCase):
             set(re.findall(r"^((?:test-double-type|debug-artefact): \S+: \S+)$", dirty.stdout, re.M)),
             {
                 "test-double-type: ChapterFlow: FakeAudioRepository",
+                "test-double-type: ChapterFlow: StubOrphan",
                 "test-double-type: PlugIns/ShareExtension.appex/ShareExtension: SpyNotificationCenter",
                 "debug-artefact: Products.storekit: Products.storekit",
                 "debug-artefact: __preview.dylib: __preview.dylib",
