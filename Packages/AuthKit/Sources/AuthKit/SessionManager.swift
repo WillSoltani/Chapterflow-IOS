@@ -78,6 +78,7 @@ public final class SessionManager {
         self.sessionRecords = authService.sessionRecords
     }
 
+#if DEBUG
     public init(
         tokenStore: any TokenStoring,
         refresher: any TokenRefreshing = StubTokenRefresher()
@@ -88,6 +89,7 @@ public final class SessionManager {
         self.authState = .signedOut
         self.currentIdentity = nil
     }
+#endif
 
     init(
         tokenStore: any TokenStoring,

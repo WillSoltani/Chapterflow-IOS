@@ -51,9 +51,11 @@ public struct VerifyEmailView: View {
     }
 }
 
+#if DEBUG
 #Preview("Verify Email") {
     NavigationStack {
         VerifyEmailView(model: previewAuthFlowModel(pendingUsername: "you@example.com"))
     }
 }
+#endif
 #endif // os(iOS)
