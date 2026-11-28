@@ -242,6 +242,7 @@ private struct ChartSection<Content: View>: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Dashboard — light") {
     let model = DashboardModel(repository: .preview)
     NavigationStack {
@@ -264,6 +265,7 @@ private struct ChartSection<Content: View>: View {
     }
     .dynamicTypeSize(.accessibility3)
 }
+#endif
 
 #Preview("Dashboard — skeleton") {
     DashboardSkeletonView()

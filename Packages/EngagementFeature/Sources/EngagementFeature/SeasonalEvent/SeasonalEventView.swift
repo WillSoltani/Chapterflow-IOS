@@ -463,6 +463,7 @@ public struct SeasonalEventView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Event — not joined (light)") {
     let presenter = CelebrationPresenter()
     let model = SeasonalEventModel(
@@ -522,6 +523,7 @@ public struct SeasonalEventView: View {
     }
     .dynamicTypeSize(.accessibility3)
 }
+#endif
 
 // MARK: - SeasonalEventLinkView
 

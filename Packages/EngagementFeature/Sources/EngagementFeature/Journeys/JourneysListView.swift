@@ -262,6 +262,7 @@ struct JourneysSkeletonView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Journeys List") {
     NavigationStack {
         JourneysListView(model: .preview, onOpenBook: { _ in })
@@ -281,3 +282,4 @@ struct JourneysSkeletonView: View {
     }
     .environment(\.sizeCategory, .accessibilityExtraExtraExtraLarge)
 }
+#endif

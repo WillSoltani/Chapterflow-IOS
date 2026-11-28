@@ -377,6 +377,7 @@ private struct ShopSkeletonView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Flow Points — light") {
     NavigationStack {
         FlowPointsView(model: .preview)
@@ -408,3 +409,4 @@ private struct ShopSkeletonView: View {
         FlowPointsView(model: .previewShop)
     }
 }
+#endif

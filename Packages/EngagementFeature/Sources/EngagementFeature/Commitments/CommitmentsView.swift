@@ -325,6 +325,7 @@ struct CommitmentsSkeletonView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Loaded — light") {
     NavigationStack {
         CommitmentsView(model: CommitmentsModel.preview)
@@ -350,3 +351,4 @@ struct CommitmentsSkeletonView: View {
         CommitmentsView(model: CommitmentsModel.previewEmpty)
     }
 }
+#endif

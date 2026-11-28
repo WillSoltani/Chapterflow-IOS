@@ -357,6 +357,7 @@ private struct GoalPickerSheet: View {
 // The preview repository serves the canonical dashboard shape, which carries
 // no `readingDays`: these render today's minutes as UNKNOWN, as the app would.
 
+#if DEBUG
 @MainActor
 private func previewModel(goal: Int, repo: EngagementRepository = .preview) -> DailyGoalModel {
     // Each preview uses an isolated UserDefaults suite so they don't share state.
@@ -390,3 +391,4 @@ private func previewModel(goal: Int, repo: EngagementRepository = .preview) -> D
     }
     .dynamicTypeSize(.accessibility3)
 }
+#endif

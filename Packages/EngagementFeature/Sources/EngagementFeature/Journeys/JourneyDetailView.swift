@@ -306,6 +306,7 @@ private struct CFProgressBar: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Journey Detail — not started") {
     NavigationStack {
         JourneyDetailView(
@@ -343,3 +344,4 @@ private struct CFProgressBar: View {
     }
     .environment(\.sizeCategory, .accessibilityExtraExtraExtraLarge)
 }
+#endif

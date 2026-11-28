@@ -359,6 +359,7 @@ private struct TierSkeletonView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Tier — Analyst (light)") {
     let model = TierModel(repository: .previewTierAnalyst, celebrationPresenter: CelebrationPresenter())
     return NavigationStack { TierView(model: model) }
@@ -375,6 +376,7 @@ private struct TierSkeletonView: View {
     return NavigationStack { TierView(model: model) }
         .dynamicTypeSize(.accessibility3)
 }
+#endif
 
 #Preview("Tier Explainer") {
     TierExplainerView(currentTier: .analyst, ladder: TierState.previewAnalyst.tiers ?? [])

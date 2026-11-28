@@ -3,6 +3,7 @@ import Models
 import Networking
 import CoreKit
 
+#if DEBUG
 // MARK: - Closure-based API client for previews
 
 /// A closure-driven `APIClientProtocol` for previews.
@@ -25,6 +26,7 @@ final class PreviewAPIClient: APIClientProtocol, @unchecked Sendable {
         }
     }
 }
+#endif
 
 // MARK: - Preview fixtures
 
@@ -195,6 +197,7 @@ extension TierState {
     )
 }
 
+#if DEBUG
 // MARK: - Preview EngagementRepository
 
 extension EngagementRepository {
@@ -335,6 +338,7 @@ extension EngagementRepository {
         return EngagementRepository(apiClient: client, modelContainer: nil)
     }
 }
+#endif
 
 // MARK: - AppError preview helper
 
@@ -367,6 +371,7 @@ extension JourneyCatalogItem {
     )
 }
 
+#if DEBUG
 // MARK: - Preview JourneysRepository
 
 extension JourneysRepository {
@@ -447,6 +452,7 @@ extension JourneyDetailModel {
         return model
     }
 }
+#endif
 
 // MARK: - Scenario fixtures
 
@@ -507,6 +513,7 @@ extension CommunityScenario {
     )
 }
 
+#if DEBUG
 // MARK: - Preview ScenarioRepository
 
 extension ScenarioRepository {
@@ -555,3 +562,4 @@ extension ScenariosModel {
         )
     }
 }
+#endif

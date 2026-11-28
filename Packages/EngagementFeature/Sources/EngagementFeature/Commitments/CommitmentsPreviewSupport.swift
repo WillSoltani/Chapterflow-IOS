@@ -60,6 +60,7 @@ extension Commitment {
     )
 }
 
+#if DEBUG
 // MARK: - CommitmentRepository preview
 
 extension CommitmentRepository {
@@ -156,3 +157,4 @@ private final class PreviewCommitmentAPIClient: APIClientProtocol, @unchecked Se
         }
     }
 }
+#endif
