@@ -54,7 +54,9 @@ public final class OnboardingModel {
     /// it returned 2xx (CR2-07). In memory only: a relaunch starts at `nil`.
     var confirmedProgressAnswers: OnboardingAnswers?
     /// `true` for the whole of a progress PATCH, from the send to its answer.
-    /// Back is refused while it is set (CR2-08). It is its own flag because
+    /// Back is refused while it is set (CR2-08), and ``advance()`` starts no
+    /// second write, so at most one PATCH is ever outstanding and the flag
+    /// clears only when the last one is answered. It is its own flag because
     /// ``isLoading`` is shared: a reconcile that finishes during the PATCH
     /// clears it, and a Back taken then would be undone when the PATCH lands.
     private(set) var isWritingProgress = false
@@ -235,9 +237,14 @@ public final class OnboardingModel {
     // MARK: Navigation
 
     /// Advances to the next step, saving progress durably and then to the server.
+    ///
+    /// Refused while a progress PATCH is in flight: a second Continue would start
+    /// a second write whose late answer moves the step again, undoing a Back
+    /// taken after the first one landed (CR2-08, invariant 16).
     public func advance() async {
         guard !completionState.isSaving else { return }
         guard await confirmTerms(before: .advance) else { return }
+        guard !isWritingProgress else { return }
         guard let ticket = try? workPermit.begin() else { return }
         switch currentStep {
         case .welcome:
