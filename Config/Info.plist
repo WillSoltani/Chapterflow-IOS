@@ -35,6 +35,14 @@
 	<string>$(COGNITO_CLIENT_ID)</string>
 	<key>CognitoDomain</key>
 	<string>$(COGNITO_DOMAIN)</string>
+	<key>CognitoFederatedProviders</key>
+	<string>$(COGNITO_FEDERATED_PROVIDERS)</string>
+	<key>CognitoSignInRedirectURI</key>
+	<string>$(COGNITO_SIGN_IN_REDIRECT_URI)</string>
+	<key>CognitoSignOutRedirectURI</key>
+	<string>$(COGNITO_SIGN_OUT_REDIRECT_URI)</string>
+	<key>CognitoOAuthScopes</key>
+	<string>$(COGNITO_OAUTH_SCOPES)</string>
 	<key>SentryDSN</key>
 	<string>$(SENTRY_DSN)</string>
 	<key>SKMonthlyProductID</key>
