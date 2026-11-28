@@ -276,6 +276,9 @@ public final class ChapterApplyModel {
 
     /// What the last scenario submit for this chapter came to, or `nil` while
     /// nothing was submitted. Every state is named: a new one must be placed here.
+    /// Only a refusal says "not submitted". `.failed` covers a 5xx, a 503
+    /// `service_busy` (a write may have applied) and a failed check before a
+    /// resubmit, whose earlier send may be on the server, so it claims no outcome.
     public var scenarioSubmitResult: String? {
         switch scenarios.submitState {
         case .idle, .submitting:
@@ -284,8 +287,12 @@ public final class ChapterApplyModel {
             return String(localized: "Scenario submitted.")
         case .mayHaveBeenSubmitted:
             return String(localized: "Your scenario may have been submitted. Check your scenarios before you send it again.")
-        case .refused(let message), .failed(let message):
+        case .refused(let message):
             return String(localized: "Scenario not submitted. \(message)")
+        case .failed(let message):
+            return String(
+                localized: "We couldn't confirm your scenario was submitted. \(message) Check your scenarios before you send it again."
+            )
         }
     }
 }

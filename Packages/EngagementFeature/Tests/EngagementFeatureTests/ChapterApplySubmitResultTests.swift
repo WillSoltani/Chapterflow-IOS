@@ -84,6 +84,55 @@ struct ChapterApplySubmitResultTests {
         }
     }
 
+    /// The line for `ScenarioSubmitState.failed`: a 5xx, a 503 `service_busy`
+    /// ("never a refusal (a write may have applied)", ErrorEnvelope.swift) or a
+    /// failed pre-resubmit check is an outcome the app has not measured, so the
+    /// sheet never says "not submitted" for it.
+    private static let failedPrefix = "We couldn't confirm your scenario was submitted. "
+    private static let scenarioResultPrefixes = [
+        "Scenario submitted.", "Scenario not submitted.", "Your scenario may have been submitted.", failedPrefix,
+    ]
+
+    @Test("a failed scenario submit claims no outcome")
+    func failedScenarioSubmitClaimsNoOutcome() async throws {
+        func isScenarioResult(_ line: String) -> Bool { Self.scenarioResultPrefixes.contains { line.hasPrefix($0) } }
+        func expectNoOutcomeClaimed(_ model: ChapterApplyModel, message: String) {
+            let drawn = Self.drawnText(model).filter(isScenarioResult)
+            #expect(drawn.count == 1, "drew \(drawn)")
+            #expect(drawn.first?.hasPrefix(Self.failedPrefix) == true, "drew \(drawn)")
+            #expect(drawn.first?.contains(message) == true, "drew \(drawn)")
+            #expect(!drawn.contains { $0.localizedCaseInsensitiveContains("not submitted") }, "drew \(drawn)")
+            #expect(!drawn.contains { $0.hasPrefix("Scenario submitted.") }, "drew \(drawn)")
+        }
+
+        // The POST answers 500 or 503 `service_busy`: the write may have applied.
+        let serverFailures: [(StubAnswer, String)] = [
+            (.error(500, "internal", "Something went wrong"), "Something went wrong"),
+            (.error(503, "service_busy", "ChapterFlow is busy right now."), "ChapterFlow is busy right now."),
+        ]
+        for (answer, message) in serverFailures {
+            let model = sheetModel([Self.submitPath: [answer]])
+            Self.fill(model.scenarios)
+            await model.scenarios.submitScenario()
+            #expect(model.scenarios.submitState == .failed(message: message))
+            expectNoOutcomeClaimed(model, message: message)
+        }
+
+        // The first send got no answer; the resubmit's check GET answers 503, so
+        // that first send may be on the server and nothing was measured.
+        let busy = "ChapterFlow is busy right now."
+        let model = sheetModel([
+            Self.submitPath: [.offline],
+            Self.scenariosPath: [.error(503, "service_busy", busy)],
+        ])
+        Self.fill(model.scenarios)
+        await model.scenarios.submitScenario()
+        #expect(model.scenarios.submitState == .mayHaveBeenSubmitted)
+        await model.scenarios.submitScenario()
+        #expect(model.scenarios.submitState == .failed(message: busy))
+        expectNoOutcomeClaimed(model, message: busy)
+    }
+
     // MARK: - Helpers
 
     private func sheetModel(_ routes: [String: [StubAnswer]]) -> ChapterApplyModel {
