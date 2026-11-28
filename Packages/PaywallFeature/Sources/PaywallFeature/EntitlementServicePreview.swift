@@ -4,6 +4,7 @@ import Models
 import Networking
 import Persistence
 
+#if DEBUG
 // MARK: - Preview StoreKit stub
 
 private actor PreviewStoreKitService: StoreKitServicing {
@@ -56,6 +57,7 @@ private func previewService(
         store: store
     )
 }
+#endif
 
 // MARK: - Diagnostic view
 
@@ -75,6 +77,7 @@ private struct EntitlementStatusView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Free — 3 free starts") {
     NavigationStack {
         EntitlementStatusView(
@@ -133,3 +136,4 @@ private struct EntitlementStatusView: View {
     }
     .dynamicTypeSize(.accessibility3)
 }
+#endif

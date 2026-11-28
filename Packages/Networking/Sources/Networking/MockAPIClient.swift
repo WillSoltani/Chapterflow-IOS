@@ -1,6 +1,7 @@
 import Foundation
 import CoreKit
 
+#if DEBUG
 /// An in-memory ``APIClientProtocol`` for previews and unit tests, so feature
 /// packages can be exercised without a live network.
 ///
@@ -124,3 +125,4 @@ public actor MockAPIClient: APIClientProtocol {
         }
     }
 }
+#endif
