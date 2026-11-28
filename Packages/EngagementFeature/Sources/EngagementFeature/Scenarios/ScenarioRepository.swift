@@ -178,9 +178,9 @@ public actor ScenarioRepository {
     // MARK: - Public: Submission gates (V2-15)
 
     /// Whether this account agreed to the AI-processing disclosure. Always
-    /// `false` without a namespace.
+    /// `false` without a namespace (`nil` or empty): unknown is never granted.
     public nonisolated var isAIProcessingConsentGranted: Bool {
-        guard let consentNamespace else { return false }
+        guard let consentNamespace, !consentNamespace.isEmpty else { return false }
         return aiConsent.isGranted(forAccount: consentNamespace)
     }
 
@@ -188,7 +188,7 @@ public actor ScenarioRepository {
     /// returns whether it is granted afterwards (`false` without a namespace).
     @discardableResult
     public nonisolated func grantAIProcessingConsent() -> Bool {
-        guard let consentNamespace else { return false }
+        guard let consentNamespace, !consentNamespace.isEmpty else { return false }
         aiConsent.grant(forAccount: consentNamespace)
         return aiConsent.isGranted(forAccount: consentNamespace)
     }

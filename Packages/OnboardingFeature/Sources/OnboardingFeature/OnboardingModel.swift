@@ -53,8 +53,11 @@ public final class OnboardingModel {
     /// The answers this process's latest progress PATCH carried, set only when
     /// it returned 2xx (CR2-07). In memory only: a relaunch starts at `nil`.
     var confirmedProgressAnswers: OnboardingAnswers?
-    /// Bumped by Back, so a write that started earlier never moves the step.
-    @ObservationIgnored var navigationGeneration = 0
+    /// `true` for the whole of a progress PATCH, from the send to its answer.
+    /// Back is refused while it is set (CR2-08). It is its own flag because
+    /// ``isLoading`` is shared: a reconcile that finishes during the PATCH
+    /// clears it, and a Back taken then would be undone when the PATCH lands.
+    private(set) var isWritingProgress = false
 
     // MARK: User selections
 
@@ -401,9 +404,13 @@ public final class OnboardingModel {
             return
         }
 
-        let generation = navigationGeneration
         let body = progressBody(step: step)
+        // A later write withdraws an earlier confirmation until it is answered.
         confirmedProgressAnswers = nil
+        // Back stays refused until this PATCH is answered, so no Back can be
+        // taken that the move below would undo.
+        isWritingProgress = true
+        defer { isWritingProgress = false }
         do {
             try await repository.saveProgress(body)
             if (try? workPermit.validate(ticket)) != nil { confirmedProgressAnswers = OnboardingAnswers(body) }
@@ -414,7 +421,6 @@ public final class OnboardingModel {
             // answers, so the run survives without the server round-trip.
         }
 
-        guard generation == navigationGeneration else { return }
         moveToStep(step, ticket: ticket)
     }
 

@@ -58,6 +58,8 @@ final class SessionEngagementSurfaces {
     ///     carry `accountID`, never in a process-global key (invariant 26).
     ///   - consentNamespace: the account's `storageNamespace`, the key of its
     ///     AI-processing consent; scenario submission is blocked without it (V2-15).
+    ///     Required, with no default, so the composition root cannot leave it out
+    ///     and silently block every scenario submission.
     ///   - celebrations: the scope's one presenter, which the shell draws.
     init(
         apiClient: any APIClientProtocol,
@@ -65,7 +67,7 @@ final class SessionEngagementSurfaces {
         engagementRepository: EngagementRepository,
         accountStore: KeyValueStore,
         accountID: String,
-        consentNamespace: String? = nil,
+        consentNamespace: String,
         celebrations: CelebrationPresenter
     ) {
         self.engagementRepository = engagementRepository

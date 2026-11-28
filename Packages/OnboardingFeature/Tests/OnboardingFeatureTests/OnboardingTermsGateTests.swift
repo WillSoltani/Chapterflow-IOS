@@ -46,6 +46,84 @@ struct OnboardingTermsGateTests {
         #expect(account.draftStore.load()?.step != .interests)
     }
 
+    /// A run that finished on this device with its completion write still owed.
+    private func queuedCompletionDraft() -> OnboardingDraft {
+        OnboardingDraft(
+            step: .completed, interestIds: ["psychology"], chapterOrder: .summaryFirst,
+            readingTone: "direct", dailyGoalMinutes: 20, reminderHour: 20, reminderMinute: 0,
+            completionPending: true
+        )
+    }
+
+    @Test("Retry on a failed completion cannot write before acceptance is confirmed")
+    func retryCompletionWaitsForAcceptance() async throws {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+        let repo = MockOnboardingRepository()
+        await repo.setTermsStatus(Fixture.bothRequired, acceptance: Fixture.accepted)
+        let model = makeOnboardingModel(account, repository: repo)
+        model.currentStep = .notifications
+        model.completionState = .failed(UserFacingError(category: .serviceUnavailable))
+
+        await model.retryCompletion()
+
+        #expect(model.termsGate == .awaitingAgreement(try body("shown-version", [.terms, .conduct])))
+        await expectNothingWritten(repo, account)
+
+        // The tap that records acceptance continues the held Retry.
+        await model.agreeToTerms()
+        #expect(model.termsGate == .confirmed)
+        #expect(await repo.completeBodies.count == 1, "the held Retry sends its completion once")
+        #expect(account.preferences.onboardingCompleted)
+    }
+
+    @Test("a resumed queued completion is not replayed before acceptance, and is kept")
+    func queuedCompletionIsNotReplayedBeforeAcceptance() async throws {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+        account.draftStore.save(queuedCompletionDraft())
+        let repo = MockOnboardingRepository()
+        await repo.setTermsStatus(Fixture.bothRequired, acceptance: Fixture.accepted)
+        let model = makeOnboardingModel(account, repository: repo)
+
+        await model.loadProgress()
+
+        #expect(model.termsGate == .awaitingAgreement(try body("shown-version", [.terms, .conduct])))
+        await expectNothingWritten(repo, account)
+        #expect(model.hasQueuedCompletion, "the owed completion is kept, never dropped")
+        #expect(account.draftStore.load()?.completionPending == true)
+
+        // Once acceptance is confirmed, the next reconcile replays it.
+        await model.agreeToTerms()
+        #expect(model.termsGate == .confirmed)
+        await model.loadProgress()
+        #expect(await repo.completeBodies.count == 1)
+        #expect(account.preferences.onboardingCompleted)
+    }
+
+    @Test("Continue with a queued completion waits for acceptance")
+    func continueWithQueuedCompletionWaitsForAcceptance() async throws {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("a")
+        account.draftStore.save(queuedCompletionDraft())
+        let repo = MockOnboardingRepository()
+        await repo.setTermsStatus(Fixture.bothRequired)
+        let model = makeOnboardingModel(account, repository: repo)
+        #expect(model.hasQueuedCompletion)
+
+        await model.continueWithQueuedCompletion()
+
+        #expect(account.preferences.onboardingCompleted == false, "the flow closed before acceptance")
+        #expect(model.completionState == .queued)
+        #expect(await repo.completeBodies.isEmpty)
+
+        // With acceptance on record (a relaunch after agreeing), Continue closes the flow.
+        account.draftStore.recordConfirmedTermsAcceptance(version: "shown-version")
+        let relaunched = makeOnboardingModel(account, repository: repo)
+        await relaunched.continueWithQueuedCompletion()
+        #expect(account.preferences.onboardingCompleted)
+    }
+
     @Test("a first federated sign-in meets the first-run gate like a sign-up")
     func federatedFirstSignInMeetsTheGate() async throws {
         // A first Apple or Google sign-in leaves exactly this: an account with no
@@ -109,11 +187,23 @@ struct OnboardingTermsGateTests {
         let firstTap = Task { await model.agreeToTerms() }
         try await repo.waitForAcceptance(count: 1)
         #expect(model.termsGate == .recording(shown))
-        await model.agreeToTerms()
-        await model.agreeToTerms()
+        // Two more taps while the POST is in flight. They run in their own task
+        // and the POST is always released below, so a tap that wrongly sends
+        // (and waits on the held POST) fails this test instead of hanging it.
+        let lateTaps = TapProbe()
+        let tapping = Task {
+            await model.agreeToTerms()
+            await model.agreeToTerms()
+            lateTaps.returned = true
+        }
+        for _ in 0..<2_000 where !lateTaps.returned {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        #expect(lateTaps.returned, "a tap while the POST is in flight must return at once, sending nothing")
         #expect(await repo.accepted == [shown], "taps while the POST is in flight send nothing")
 
         await repo.release()
+        await tapping.value
         await firstTap.value
         #expect(await repo.accepted == [shown])
         #expect(model.termsGate == .confirmed)
@@ -395,6 +485,12 @@ enum UnknownStatus: Sendable, CustomTestStringConvertible {
                 + "conduct \(String(describing: status.requiresConductAcceptance))"
         }
     }
+}
+
+/// Records, on the main actor, that a task of late taps returned.
+@MainActor
+final class TapProbe {
+    var returned = false
 }
 
 /// A repository whose `POST /book/me/terms` stays in flight until released, so

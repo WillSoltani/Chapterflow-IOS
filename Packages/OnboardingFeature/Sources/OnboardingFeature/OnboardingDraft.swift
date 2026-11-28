@@ -236,9 +236,11 @@ extension OnboardingModel {
 
     /// Whether Back can act now: an answering step, nothing in flight (a
     /// progress or completion write, the server reconcile, the terms gate), and
-    /// no completion write owed.
+    /// no completion write owed. A progress PATCH refuses Back for its whole
+    /// flight through ``isWritingProgress``, whatever else clears ``isLoading``.
     var canGoBack: Bool {
         Self.stepBefore(currentStep) != nil
+            && !isWritingProgress
             && !isLoading
             && !completionState.isSaving
             && !hasQueuedCompletion
@@ -246,16 +248,15 @@ extension OnboardingModel {
     }
 
     /// Back: returns one answering step, keeping every answer. The draft is
-    /// written at the earlier step before the step changes, no request is sent,
-    /// and a write that started earlier can no longer move the step. Refused
-    /// (returns `false`) whenever ``canGoBack`` is `false`.
+    /// written at the earlier step before the step changes, and no request is
+    /// sent. Refused (returns `false`) whenever ``canGoBack`` is `false`, so no
+    /// write is in flight that could move the step after it.
     @discardableResult
     func goBack() -> Bool {
         guard canGoBack, let earlier = Self.stepBefore(currentStep),
               let ticket = try? workPermit.begin() else { return false }
         do {
             try workPermit.commit(ticket) {
-                navigationGeneration += 1
                 persistDraft(step: earlier, completionPending: false)
                 currentStep = earlier
             }

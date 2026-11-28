@@ -232,6 +232,64 @@ struct ConductAcceptanceGateTests {
         #expect(await recorder.log.filter { $0 == "pairing" }.count == 2)
     }
 
+    @Test("a second pairing request while the sheet is up re-reads nothing and keeps one answer")
+    func secondRequestWhileAskingKeepsOneAnswer() async throws {
+        let recorder = ConductTermsRecorder(status: [.status(Fixture.required)])
+        let gate = PairingConsentGate()
+        await gate.perform(conduct: recorder.terms) { _ in await recorder.note("first request") }
+        let posting = try #require(gate.agree(), "I Agree must send the Conduct acceptance")
+
+        // The screen's pairing button is tapped again while the POST is in flight.
+        await gate.perform(conduct: recorder.terms) { _ in await recorder.note("second request") }
+        #expect(gate.isAsking)
+        #expect(
+            gate.conduct == .recording(try conductBody("shown-version")),
+            "a second request restarted the Conduct check under the acceptance in flight"
+        )
+        await posting.value
+
+        #expect(!gate.isAsking, "the confirmed Conduct closes the sheet")
+        await gate.consentSheetDidClose()?.value
+        #expect(
+            await recorder.log == ["GET terms", "POST terms [\"conduct\"] shown-version", "second request"],
+            "one status read, one acceptance, and only the latest request runs"
+        )
+    }
+
+    @Test("both pairing screens hand their gate the session repository's Conduct source")
+    func pairingScreensWireTheirConductSource() throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/SocialFeature")
+        let walker = try #require(FileManager.default.enumerator(atPath: root.path))
+        var scanned = 0
+        var gateOwners: [String] = []
+        var performCalls: [String: [String]] = [:]
+        for case let relative as String in walker where relative.hasSuffix(".swift") {
+            scanned += 1
+            let text = try String(contentsOf: root.appendingPathComponent(relative), encoding: .utf8)
+            if text.contains("PairingConsentGate()") { gateOwners.append(relative) }
+            for line in text.components(separatedBy: "\n")
+            where line.range(of: #"\bconsent\.perform\b"#, options: .regularExpression) != nil {
+                performCalls[relative, default: []].append(line.trimmingCharacters(in: .whitespaces))
+            }
+        }
+        #expect(scanned >= 50, "scanned only \(scanned) files")
+        // A gate is built in exactly these two screens, and each hands it its
+        // own repository's terms calls; a gate left without them fails closed.
+        let expected = [
+            "Views/Pairs/AcceptInviteView.swift": "consent.perform(conduct: PairingConductTerms(repository: model.profileRepository))",
+            "Views/Pairs/InvitePairView.swift": "consent.perform(conduct: PairingConductTerms(repository: repository))",
+        ]
+        #expect(gateOwners.sorted() == expected.keys.sorted(), "gate owners: \(gateOwners)")
+        #expect(performCalls.keys.sorted() == expected.keys.sorted(), "consent requests: \(performCalls)")
+        for (screen, call) in expected {
+            let calls = performCalls[screen] ?? []
+            #expect(calls.count == 1, "\(screen): \(calls)")
+            #expect(calls.allSatisfy { $0.contains(call) }, "\(screen) asks for consent without its Conduct source: \(calls)")
+        }
+    }
+
     @Test("LiveSocialRepository sends the terms GET and POST through its client")
     func liveRepositorySendsTermsThroughItsClient() async throws {
         // Body: `app/app/api/book/me/terms/route.test.ts` at backend f6c776d (GET 200 shape).

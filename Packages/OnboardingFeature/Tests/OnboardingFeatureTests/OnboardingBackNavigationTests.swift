@@ -174,4 +174,65 @@ struct OnboardingBackNavigationTests {
         model.hasQueuedCompletion = true
         #expect(!model.goBack())
     }
+
+    @Test("Back stays refused for the whole write, even after a reconcile clears the loading flag")
+    func backStaysRefusedWhenAReconcileEndsDuringTheWrite() async throws {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("held-reconcile")
+        let repo = HeldProgressRepository()
+        let model = OnboardingModel(
+            preferences: account.preferences,
+            repository: repo,
+            goalStore: account.goalStore,
+            draftStore: account.draftStore,
+            workPermit: SessionWorkPermit()
+        )
+        await model.advance()
+        model.selectedInterestIds = ["history"]
+
+        let advancing = Task { await model.advance() }
+        try await repo.waitForSave(count: 1)
+        // The screen's reconcile runs and finishes while the PATCH is pending;
+        // it clears the shared loading flag on its way out.
+        await model.loadProgress()
+        #expect(!model.isLoading, "precondition: the reconcile cleared the shared loading flag")
+        #expect(model.isWritingProgress)
+        #expect(!model.canGoBack, "Back must stay unavailable while the PATCH is in flight")
+        #expect(!model.goBack(), "Back acted while the PATCH was in flight")
+        #expect(model.currentStep == .interests)
+
+        await repo.release()
+        await advancing.value
+        #expect(!model.isWritingProgress)
+        #expect(model.currentStep == .readingPrefs, "the write that started first lands where it was going")
+        #expect(account.draftStore.load()?.step == .readingPrefs)
+        #expect(model.goBack(), "Back is available again once the PATCH is answered")
+        #expect(model.currentStep == .interests)
+    }
+
+    // MARK: CR2-07 with Back
+
+    @Test("after Back, a failed re-advance withdraws the earlier account claim")
+    func failedReAdvanceWithdrawsTheEarlierClaim() async throws {
+        let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+        let account = env.account("withdraw")
+        let repo = MockOnboardingRepository()
+        let model = makeOnboardingModel(account, repository: repo)
+        await model.advance()
+        model.selectedInterestIds = ["psychology"]
+        await model.advance()
+        #expect(model.currentStep == .readingPrefs)
+        #expect(model.answersConfirmedByAccount, "the first PATCH returned 2xx")
+
+        // Back, then forward again with the same answers; this PATCH fails.
+        #expect(model.goBack())
+        await repo.setSaveShouldThrow(AppError.offline)
+        await model.advance()
+        #expect(model.currentStep == .readingPrefs, "a failed PATCH still moves forward")
+        #expect(await repo.savedProgressBodies.count == 1)
+        #expect(
+            !model.answersConfirmedByAccount,
+            "the latest PATCH failed: an earlier confirmation must not keep the account claim"
+        )
+    }
 }

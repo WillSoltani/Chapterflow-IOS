@@ -575,7 +575,13 @@ struct OnboardingContractAndWiringTests {
         let sent = await client.recordedEndpoints
         #expect(sent.map(\.method) == [.get, .post])
         #expect(sent.map(\.path) == ["/book/me/terms", "/book/me/terms"])
-        #expect(sent.last?.httpBody == (try JSONCoding.encoder.encode(request)))
+        // Compared as JSON, not as bytes: the encoder sets no key order, so two
+        // encodings of the same body may order `version` and `documents` differently.
+        let sentBody = try #require(sent.last?.httpBody)
+        let posted = try #require(try JSONSerialization.jsonObject(with: sentBody) as? [String: Any])
+        #expect(Set(posted.keys) == ["version", "documents"])
+        #expect(posted["version"] as? String == "v9")
+        #expect(posted["documents"] as? [String] == ["terms", "conduct"])
 
         // No route (404 before the backend ships it) is a thrown unknown, never "nothing required".
         let absent = LiveOnboardingRepository(apiClient: MockAPIClient())
