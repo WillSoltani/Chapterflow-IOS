@@ -49,7 +49,7 @@ final class SessionFeatureModels {
     /// never drawn over the next one's shell.
     let celebrations: CelebrationPresenter
 
-    /// Badges, Tier, Insight Points & Shop, Journeys, the Seasonal Event,
+    /// Badges, Tier, Insight Points, Journeys, the Seasonal Event,
     /// Commitments and the chapter-end Apply sheet: their repositories and
     /// models, once per scope, from this scope's graph (CL-044, invariant 19).
     /// `nil` only for an owner a test assembled without a graph, which then
