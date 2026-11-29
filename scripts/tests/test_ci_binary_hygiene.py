@@ -378,7 +378,7 @@ SYMBOLS = {
 
 ENTITLEMENT_PAIR_BLOCKERS = [
     ("contracts/native-ios/v1/ios-native-contract-inventory-source.json", 81, 85, "liveentitlementrepository"),
-    ("scripts/contracts/generate_ios_native_inventory.py", 151, 152, "LiveEntitlementRepository"),
+    ("scripts/contracts/generate_ios_native_inventory.py", 163, 164, "LiveEntitlementRepository"),
 ]
 ENTITLEMENT_PAIR_FILES = [PAYWALL + "EntitlementRepository.swift", PAYWALL + "LiveEntitlementRepository.swift"]
 
@@ -437,7 +437,7 @@ JUSTIFICATIONS = {
         "state": "removed", "surviving_pin": "TierModelTests (nextTier.categoriesPercent)"},
     "AppError.isUpgradeRequired": {
         "state": "kept-for-blocker",
-        "blockers": [("Packages/CoreKit/Sources/CoreKit/AppError.swift", 201, 201, "isUpgradeRequired")],
+        "blockers": [("Packages/CoreKit/Sources/CoreKit/AppError.swift", 212, 212, "isUpgradeRequired")],
         "reason": "AppError.swift is outside the W5-BINARY-HYGIENE write roots (only SentryCrashReporter.swift "
                   "is granted in CoreKit Sources) and no exception is granted (RULES-DIGEST §4)",
         "own_files": ["Packages/CoreKit/Sources/CoreKit/AppError.swift"],
