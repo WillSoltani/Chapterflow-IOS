@@ -24,6 +24,40 @@ extension JourneyRobot {
         return window.exists ? window.frame.width : 0
     }
 
+    // MARK: - The shell's tabs, in either shape
+
+    /// A primary tab as the iPad shell publishes it: a tab-bar button in
+    /// portrait, or — in landscape, where `.sidebarAdaptable` shows a sidebar —
+    /// a sidebar row, which XCUI reports as a **cell**, not a button. Measured on
+    /// iPad Pro 13-inch (M5) at `46ba9f7`: in landscape the five tabs were cells
+    /// at x 26–264 and no button carried a tab's name, which is why
+    /// ``primaryTabControl(_:)`` alone timed out there.
+    func shellTabControl(_ title: String) -> XCUIElement {
+        let button = primaryTabControl(title)
+        if button.exists && button.isHittable { return button }
+        let rows = app.cells.matching(NSPredicate(format: "label == %@", title))
+        return rows.allElementsBoundByIndex.first { $0.isHittable } ?? button
+    }
+
+    // MARK: - Pushed screens
+
+    /// The first hittable button whose label begins with `prefix`, re-resolved
+    /// on every call (a screen pushed over another leaves the one behind in the
+    /// tree, but not hittable).
+    func hittableButton(labelBeginningWith prefix: String) -> () -> XCUIElement {
+        {
+            let matches = self.app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", prefix))
+            return matches.allElementsBoundByIndex.first { $0.isHittable } ?? matches.firstMatch
+        }
+    }
+
+    /// The Back control of the screen titled `title`, which returns to `previous`.
+    func backButton(in title: String, to previous: String) -> XCUIElement {
+        let bar = app.navigationBars[title]
+        let named = bar.buttons[previous]
+        return named.exists ? named : bar.buttons.element(boundBy: 0)
+    }
+
     // MARK: - Orientation
 
     /// Rotates the device and waits for the app's own layout to follow.

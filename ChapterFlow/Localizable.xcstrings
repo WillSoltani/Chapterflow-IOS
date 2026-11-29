@@ -1019,6 +1019,16 @@
         }
       }
     },
+    "A reading event is running now" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A reading event is running now"
+          }
+        }
+      }
+    },
     "AI Recommendation" : {
       "localizations" : {
         "en" : {
@@ -4667,6 +4677,16 @@
         }
       }
     },
+    "Discover is on Home" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Discover is on Home"
+          }
+        }
+      }
+    },
     "Dismiss" : {
       "localizations" : {
         "en" : {
@@ -5799,6 +5819,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Global search: books and chapters"
+          }
+        }
+      }
+    },
+    "Go" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Go"
           }
         }
       }
@@ -8016,6 +8046,16 @@
         }
       }
     },
+    "Open Discover from the Home tab." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open Discover from the Home tab."
+          }
+        }
+      }
+    },
     "Open Library" : {
       "localizations" : {
         "en" : {
@@ -8283,6 +8323,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Opens the event running now"
+          }
+        }
+      }
+    },
+    "Opens the reading event" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens the reading event"
           }
         }
       }
@@ -9216,16 +9266,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reading"
-          }
-        }
-      }
-    },
-    "Reading Events — join community challenges and group reads" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Reading Events — join community challenges and group reads"
           }
         }
       }
@@ -10809,6 +10849,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Share"
+          }
+        }
+      }
+    },
+    "Share %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Share %@"
           }
         }
       }

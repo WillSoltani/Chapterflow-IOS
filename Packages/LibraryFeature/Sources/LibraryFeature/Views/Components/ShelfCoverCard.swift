@@ -71,8 +71,12 @@ public struct ShelfCoverCard: View {
                     )
                 }
             }
-            ShareLink(item: bookURL) {
-                Label("Share", systemImage: "square.and.arrow.up")
+            // Shared through the one builder (CL-131): an https link a recipient
+            // without the app can open. The drag below keeps its app URL.
+            if let payload = BookSharePayload(title: book.title, author: book.author) {
+                BookShareLink(payload: payload) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
             }
         } preview: {
             contextMenuPreview

@@ -51,6 +51,11 @@ public struct AppRootView: View {
             .shakeToDebug(model: model)
             #endif
             .environment(model.reachability)
+            // The book-titled paywall (CL-169): set once, read by every Book Detail.
+            .environment(\.bookPaywall, BookPaywallAction { [model] title in
+                model.paywallContext = .bookDetail(bookTitle: title)
+                model.showPaywall = true
+            })
             // The captures banner and the screen it opens (defined in
             // `CapturedItemsView.swift`; this file is at the 600-line ceiling).
             // On the ROOT chain, never inside `mainTabView`: "Waiting for you
@@ -225,6 +230,11 @@ public struct AppRootView: View {
             LocalAuthDegradedView(reason: model.session.localAuthDegrade) { await model.resetDegradedLocalAuth() }
         } else {
             authGatedContent
+                // The ⌘ commands' target: the shell drawn, or nil (CL-173).
+                .focusedSceneValue(
+                    \.appCommandContext,
+                    AppCommandContext.make(model: model, isReaderPresented: readingFlow != nil)
+                )
         }
     }
 
@@ -369,14 +379,6 @@ public struct AppRootView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tint(.cfAccent)
-        // `IPadKeyboardShortcutsView` is deliberately NOT mounted here. It was,
-        // briefly; mounting it is what registers ⌘1–⌘5 and ⌘F, and it is also
-        // what puts six activatable duplicates of these five tabs into the
-        // accessibility tree on every iOS idiom. See the type's own
-        // documentation and docs/ios/IPAD-SUPPORT.md for the three removal
-        // techniques that were measured NOT to work, and
-        // `IPadContextJourneyTests.testTheKeyboardShortcutHostIsNotInTheAccessibilityTree`
-        // for the check that fails if it is mounted again.
         .environment(model.sessionCoordinator.audioPlayerModel)
         .safeAreaInset(edge: .bottom) {
             MiniPlayerBar()
@@ -499,14 +501,12 @@ public struct AppRootView: View {
                         variantFamily: variantFamily
                     )
                 },
-                onShowPaywall: {
-                    model.paywallContext = .lockedFeature(featureName: "Book")
-                    model.showPaywall = true
-                },
+                // A book's paywall is the environment's `bookPaywall` (CL-169).
                 onShowNotificationInbox: {
                     model.showNotificationInbox = true
                 },
-                today: homeTodayInputs // AppRootView+TabContent.swift (CL-108)
+                today: homeTodayInputs, // AppRootView+TabContent.swift (CL-108)
+                discoverBanners: discoverBanners
             )
         case .library:
             LibraryView(
@@ -527,11 +527,8 @@ public struct AppRootView: View {
                         chapterNumber: chapterNumber,
                         variantFamily: variantFamily
                     )
-                },
-                onShowPaywall: {
-                    model.paywallContext = .lockedFeature(featureName: "Book")
-                    model.showPaywall = true
                 }
+                // A book's paywall is the environment's `bookPaywall` (CL-169).
             )
         case .profile:
             // Built in AppRootView+TabContent.swift, which is also where the
@@ -543,6 +540,26 @@ public struct AppRootView: View {
             // Built in AppRootView+SettingsTab.swift.
             settingsTab
         }
+    }
+}
+
+extension AppRootView {
+    /// What Discover's banners open (CL-112), from this session scope's
+    /// engagement surfaces: the mounted Journeys list on Profile, and the event
+    /// `GET /book/events/active` said is running. `nil` without a scope.
+    var discoverBanners: DiscoverBanners? {
+        guard let surfaces = model.activeSessionFeatureModels?.engagementSurfaces else { return nil }
+        let event = surfaces.seasonalEvent
+        return DiscoverBanners(
+            onShowJourneys: { [model] in
+                model.selectedTab = .profile
+                model.profileRouter.popToRoot()
+                model.profileRouter.push(ProfileRoute.journeys)
+            },
+            activeEvent: { event.activeEvent },
+            loadActiveEvent: { event.load() },
+            onShowEvent: { [model] _ in model.handle(deepLink: .events) }
+        )
     }
 }
 

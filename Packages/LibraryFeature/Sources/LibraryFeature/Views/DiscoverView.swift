@@ -8,41 +8,46 @@ import Persistence
 import UIKit
 #endif
 
-/// The Discover tab: an artwork-forward "For You" editorial grid leads, followed
-/// by curated shelves, Journeys / Events entry points, and a category browser —
-/// all routing into ``BookDetailView`` and conforming to `DESIGN_LANGUAGE_SPEC`.
+/// Discover: an artwork-forward "For You" grid (only when it is personal),
+/// curated shelves, the Journeys / Events banners (only when each opens a
+/// mounted screen) and a category browser — conforming to `DESIGN_LANGUAGE_SPEC`.
 ///
-/// Journeys and Events are future features; pass closures from AppFeature when
-/// those screens are ready (P5.6 / P5.7). Until then the banners are displayed
-/// but the closures may be nil (tapping is a no-op).
+/// **Stackless** (CL-112): it is pushed on Home's `NavigationStack` (one stack
+/// per tab) and owns none. A book it pushes is a ``LibraryRoute`` on that stack,
+/// so Book Detail opened here is Home's Book Detail — same repositories,
+/// saved-books owner, download manager, account, work permit, guest flag and
+/// callbacks. A category it pushes is a ``DiscoverRoute`` resolved here, from
+/// the shelves this screen derived.
 public struct DiscoverView: View {
 
     @State private var model: DiscoverModel
-    @State private var router = Router()
     @State private var saveHapticTick = 0
 
+    /// The router of the stack this screen is pushed on.
+    private let router: Router
     private let bookDetailRepository: any BookDetailRepository
     private let aiRepository: (any AIRepository)?
     private let preferences: AppPreferences
     private let store: KeyValueStore
     private let downloadManager: DownloadManager?
     private let accountID: String?
+    private let isGuest: Bool
     private let workPermit: SessionWorkPermit
+    private let banners: DiscoverBanners?
     private let onOpenReader: ((String, Int, VariantFamily) -> Void)?
     private let onShowPaywall: (() -> Void)?
-    private let onShowJourneys: (() -> Void)?
-    private let onShowEvents: (() -> Void)?
+    private let onSignInRequired: ((String, VariantFamily) -> Void)?
 
-    /// - Parameter savedBooks: the saved-books owner this stack and every Book
-    ///   Detail it pushes read and write. Omit it and this screen owns a private
-    ///   store — convergence is then guaranteed within THIS navigation stack;
-    ///   pass one shared instance to hoist a single owner across tabs.
+    /// - Parameter savedBooks: the saved-books owner this screen and every Book
+    ///   Detail it pushes read and write — pass the host's, so the shelves and
+    ///   the host converge. Omit it and this screen owns a private store.
     /// - Parameter isGuest: when `true`, the private saved lane is skipped
     ///   entirely (absent, not errored) so a signed-out Discover renders the
     ///   public catalog fully and never surfaces `savedLaneErrorRow` to a guest
-    ///   (D2-GUEST-SCOPE). Forwarded to ``DiscoverModel`` — this is the view
-    ///   choke point that owns whether the guest flag reaches the model, mirroring
-    ///   ``HomeView``.
+    ///   (D2-GUEST-SCOPE), and no banner is drawn. Forwarded to ``DiscoverModel``.
+    /// - Parameter router: the router of the stack this screen is pushed on.
+    /// - Parameter banners: what the Journeys and Events banners open; `nil`
+    ///   draws neither.
     public init(
         repository: any LibraryRepository,
         bookDetailRepository: any BookDetailRepository,
@@ -55,10 +60,11 @@ public struct DiscoverView: View {
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         userInterests: [String] = [],
         savedBooks: SavedBooksStore? = nil,
+        router: Router = Router(),
+        banners: DiscoverBanners? = nil,
         onOpenReader: ((String, Int, VariantFamily) -> Void)? = nil,
         onShowPaywall: (() -> Void)? = nil,
-        onShowJourneys: (() -> Void)? = nil,
-        onShowEvents: (() -> Void)? = nil
+        onSignInRequired: ((String, VariantFamily) -> Void)? = nil
     ) {
         _model = State(initialValue: DiscoverModel(
             repository: repository,
@@ -67,33 +73,37 @@ public struct DiscoverView: View {
             savedBooks: savedBooks
                 ?? SavedBooksStore(repository: repository, workPermit: workPermit)
         ))
+        self.router = router
         self.bookDetailRepository = bookDetailRepository
         self.aiRepository = aiRepository
         self.preferences = preferences
         self.store = store
         self.downloadManager = downloadManager
         self.accountID = accountID
+        self.isGuest = isGuest
         self.workPermit = workPermit
+        self.banners = isGuest ? nil : banners
         self.onOpenReader = onOpenReader
         self.onShowPaywall = onShowPaywall
-        self.onShowJourneys = onShowJourneys
-        self.onShowEvents = onShowEvents
+        self.onSignInRequired = onSignInRequired
     }
 
     /// Deterministic render-guard seam for an already-fetched model.
-    init(model: DiscoverModel, bookDetailRepository: any BookDetailRepository) {
+    init(model: DiscoverModel, bookDetailRepository: any BookDetailRepository, banners: DiscoverBanners? = nil) {
         _model = State(initialValue: model)
+        self.router = Router()
         self.bookDetailRepository = bookDetailRepository
         self.aiRepository = nil
         self.preferences = AppPreferences()
         self.store = KeyValueStore()
         self.downloadManager = nil
         self.accountID = nil
+        self.isGuest = false
         self.workPermit = SessionWorkPermit()
+        self.banners = banners
         self.onOpenReader = nil
         self.onShowPaywall = nil
-        self.onShowJourneys = nil
-        self.onShowEvents = nil
+        self.onSignInRequired = nil
     }
 
     #if DEBUG
@@ -105,42 +115,22 @@ public struct DiscoverView: View {
     // MARK: - Body
 
     public var body: some View {
-        NavigationStack(path: $router.path) {
-            content
-                .navigationTitle("Discover")
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.large)
-                #endif
-                .refreshable { await model.refresh() }
-                .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
-                .navigationDestination(for: LibraryRoute.self) { route in
-                    switch route {
-                    case .bookDetail(let bookId):
-                        BookDetailView(
-                            bookId: bookId,
-                            repository: bookDetailRepository,
-                            savedBooks: model.savedBooksStore,
-                            aiRepository: aiRepository,
-                            preferences: preferences,
-                            store: store,
-                            downloadManager: downloadManager,
-                            accountID: accountID,
-                            workPermit: workPermit,
-                            onOpenReader: onOpenReader,
-                            onShowPaywall: onShowPaywall
-                        )
-                    case .globalSearch:
-                        EmptyView()
-                    case .categoryDetail(let category):
-                        categoryDetailView(for: category)
-                    case .notebook:
-                        // Only the Library tab pushes the notebook; it owns the one
-                        // NotebookModel, so this stack has nothing to render.
-                        EmptyView()
-                    }
+        content
+            .navigationTitle("Discover")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.large)
+            #endif
+            .refreshable { await model.refresh() }
+            .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
+            .navigationDestination(for: DiscoverRoute.self) { route in
+                switch route {
+                case .category(let category):
+                    categoryDetailView(for: category)
                 }
-        }
-        .task { await model.fetch() }
+            }
+            .task { await model.fetch() }
+            // Whether an event is running decides whether its banner is drawn.
+            .task { banners?.loadActiveEvent() }
     }
 
     // MARK: - Content
@@ -202,7 +192,7 @@ public struct DiscoverView: View {
                         title: "New & Updated",
                         books: model.newBooks,
                         savedBookIds: model.savedBookIds,
-                        onSeeAll: { router.push(LibraryRoute.categoryDetail(category: "_new")) },
+                        onSeeAll: { router.push(DiscoverRoute.category("_new")) },
                         onToggleSaved: shelfSaveHandler,
                         onBookTapped: pushBook(_:)
                     )
@@ -232,7 +222,7 @@ public struct DiscoverView: View {
                         books: group.books,
                         savedBookIds: model.savedBookIds,
                         onSeeAll: {
-                            router.push(LibraryRoute.categoryDetail(category: group.category))
+                            router.push(DiscoverRoute.category(group.category))
                         },
                         onToggleSaved: shelfSaveHandler,
                         onBookTapped: pushBook(_:)
@@ -283,44 +273,57 @@ public struct DiscoverView: View {
 
     // MARK: - Journeys / Events banners (accent-only — no decorative colours)
 
+    /// What the Journeys banner does, or `nil` when it must not be drawn: only a
+    /// signed-in reader whose session handed Discover a Journeys route gets one.
+    var journeysBannerAction: (() -> Void)? {
+        guard let banners else { return nil }
+        return { banners.onShowJourneys() }
+    }
+
+    /// The running event and what its banner does, or `nil` when no banner may
+    /// be drawn: no session route, or the server has not said an event is
+    /// running (a failed or unread `GET /book/events/active` is not one).
+    var eventBanner: (event: SeasonalEvent, open: () -> Void)? {
+        guard let banners, let event = banners.activeEvent() else { return nil }
+        return (event, { banners.onShowEvent(event) })
+    }
+
+    @ViewBuilder
     private var journeysBanner: some View {
-        Button {
-            onShowJourneys?()
-        } label: {
-            promoBanner(
-                icon: "map.fill",
-                title: "Reading Journeys",
-                subtitle: "Curated paths through interconnected books",
-                badge: "Coming Soon"
-            )
+        if let action = journeysBannerAction {
+            Button(action: action) {
+                promoBanner(
+                    icon: "map.fill",
+                    title: "Reading Journeys",
+                    subtitle: "Curated paths through interconnected books"
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, Space.md)
+            .accessibilityLabel("Reading Journeys — curated paths through interconnected books")
+            .accessibilityIdentifier("discover-journeys-banner")
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, Space.md)
-        .accessibilityLabel("Reading Journeys — curated paths through interconnected books")
     }
 
+    @ViewBuilder
     private var eventsBanner: some View {
-        Button {
-            onShowEvents?()
-        } label: {
-            promoBanner(
-                icon: "star.fill",
-                title: "Reading Events",
-                subtitle: "Join community challenges and group reads",
-                badge: "Coming Soon"
-            )
+        if let banner = eventBanner {
+            Button(action: banner.open) {
+                promoBanner(
+                    icon: "star.fill",
+                    title: banner.event.title,
+                    subtitle: banner.event.description ?? String(localized: "A reading event is running now")
+                )
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, Space.md)
+            .accessibilityLabel(banner.event.title)
+            .accessibilityHint("Opens the reading event")
+            .accessibilityIdentifier("discover-event-banner")
         }
-        .buttonStyle(.plain)
-        .padding(.horizontal, Space.md)
-        .accessibilityLabel("Reading Events — join community challenges and group reads")
     }
 
-    private func promoBanner(
-        icon: String,
-        title: String,
-        subtitle: String,
-        badge: String?
-    ) -> some View {
+    private func promoBanner(icon: String, title: String, subtitle: String) -> some View {
         HStack(spacing: Space.md) {
             ZStack {
                 RoundedRectangle(cornerRadius: CFCornerRadius.control, style: .continuous)
@@ -332,20 +335,9 @@ public struct DiscoverView: View {
             }
 
             VStack(alignment: .leading, spacing: Space.xxs) {
-                HStack(spacing: Space.xs) {
-                    Text(title)
-                        .cfTextStyle(.headline)
-                        .foregroundStyle(Color.cfContentPrimary)
-
-                    if let badge {
-                        Text(badge)
-                            .cfTextStyle(.caption)
-                            .foregroundStyle(Color.cfContentSecondary)
-                            .padding(.horizontal, Space.xs)
-                            .padding(.vertical, Space.xxs / 2)
-                            .background(Capsule().fill(Color.cfSecondaryFill))
-                    }
-                }
+                Text(title)
+                    .cfTextStyle(.headline)
+                    .foregroundStyle(Color.cfContentPrimary)
 
                 Text(subtitle)
                     .cfTextStyle(.subhead)
@@ -383,7 +375,7 @@ public struct DiscoverView: View {
 
     private func categoryChip(_ category: String) -> some View {
         Button {
-            router.push(LibraryRoute.categoryDetail(category: category))
+            router.push(DiscoverRoute.category(category))
         } label: {
             Text(category)
                 .cfTextStyle(.subhead)
@@ -422,6 +414,7 @@ public struct DiscoverView: View {
             store: store,
             downloadManager: downloadManager,
             accountID: accountID,
+            isGuest: isGuest,
             workPermit: workPermit,
             saveFailure: model.saveFailure,
             onToggleSaved: shelfSaveHandler,
@@ -429,7 +422,8 @@ public struct DiscoverView: View {
             // even in the states where the bookmark itself is withdrawn.
             onRetrySave: { toggleSaved($0) },
             onOpenReader: onOpenReader,
-            onShowPaywall: onShowPaywall
+            onShowPaywall: onShowPaywall,
+            onSignInRequired: onSignInRequired
         )
     }
 
@@ -525,28 +519,61 @@ public struct DiscoverView: View {
     }
 }
 
+// MARK: - Discover's routes and inputs
+
+/// What a stack that never pushes `LibraryRoute.discover` shows if it ever did:
+/// Discover is Home's, and this says where it is rather than drawing nothing.
+/// `DiscoverBannerHonestyTests` pins that no such stack pushes it.
+struct DiscoverRouteNotOfferedHere: View {
+    var body: some View {
+        ContentUnavailableView(
+            "Discover is on Home",
+            systemImage: "sparkles",
+            description: Text("Open Discover from the Home tab.")
+        )
+    }
+}
+
+// MARK: - Refresh that the origin refused
+
+/// What a pull-to-refresh leaves on screen when the origin refused it for a
+/// reason other than being offline and the catalog already shown was kept
+/// (`catalogRefreshFailed` on Home, Library and Discover). The offline case has
+/// its own banner; this one never claims the device is offline.
+struct CatalogRefreshFailedNotice: View {
+    var body: some View {
+        Label("Couldn't refresh. Showing books from the last update.", systemImage: "exclamationmark.arrow.circlepath")
+            .cfTextStyle(.footnote)
+            .foregroundStyle(Color.cfContentSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("catalog-refresh-failed")
+    }
+}
+
 // MARK: - Previews
 
 #if DEBUG
-#Preview("Discover — loaded") {
-    DiscoverView(
-        repository: PreviewData.loadedRepo,
-        bookDetailRepository: PreviewData.bookDetailInProgress,
-        preferences: AppPreferences(keyPrefix: "preview.discover."),
-        store: KeyValueStore(keyPrefix: "preview.discover."),
-        userInterests: ["Productivity", "Psychology"]
-    )
+/// Discover as Home pushes it, on a stack, for the previews below.
+@MainActor
+private func discoverPreview(
+    _ repository: any LibraryRepository = PreviewData.loadedRepo,
+    detail: any BookDetailRepository = PreviewData.bookDetailInProgress,
+    interests: [String] = ["Productivity"]
+) -> some View {
+    NavigationStack {
+        DiscoverView(
+            repository: repository,
+            bookDetailRepository: detail,
+            preferences: AppPreferences(keyPrefix: "preview.discover."),
+            store: KeyValueStore(keyPrefix: "preview.discover."),
+            userInterests: interests
+        )
+    }
 }
 
-#Preview("Discover — no interests (popular fallback)") {
-    DiscoverView(
-        repository: PreviewData.loadedRepo,
-        bookDetailRepository: PreviewData.bookDetailInProgress,
-        preferences: AppPreferences(keyPrefix: "preview.discover."),
-        store: KeyValueStore(keyPrefix: "preview.discover."),
-        userInterests: []
-    )
-}
+#Preview("Discover — loaded") { discoverPreview(interests: ["Productivity", "Psychology"]) }
+
+#Preview("Discover — no interests (no For You shelf)") { discoverPreview(interests: []) }
 
 #Preview("Discover — skeleton", traits: .sizeThatFitsLayout) {
     ScrollView {
@@ -560,33 +587,10 @@ public struct DiscoverView: View {
 }
 
 #Preview("Discover — error") {
-    DiscoverView(
-        repository: PreviewData.errorRepo,
-        bookDetailRepository: PreviewData.bookDetailFreeLocked,
-        preferences: AppPreferences(keyPrefix: "preview.discover."),
-        store: KeyValueStore(keyPrefix: "preview.discover.")
-    )
+    discoverPreview(PreviewData.errorRepo, detail: PreviewData.bookDetailFreeLocked, interests: [])
 }
 
-#Preview("Discover — dark mode") {
-    DiscoverView(
-        repository: PreviewData.loadedRepo,
-        bookDetailRepository: PreviewData.bookDetailInProgress,
-        preferences: AppPreferences(keyPrefix: "preview.discover."),
-        store: KeyValueStore(keyPrefix: "preview.discover."),
-        userInterests: ["Productivity"]
-    )
-    .preferredColorScheme(.dark)
-}
+#Preview("Discover — dark mode") { discoverPreview().preferredColorScheme(.dark) }
 
-#Preview("Discover — XXL text") {
-    DiscoverView(
-        repository: PreviewData.loadedRepo,
-        bookDetailRepository: PreviewData.bookDetailInProgress,
-        preferences: AppPreferences(keyPrefix: "preview.discover."),
-        store: KeyValueStore(keyPrefix: "preview.discover."),
-        userInterests: ["Productivity"]
-    )
-    .dynamicTypeSize(.accessibility3)
-}
+#Preview("Discover — XXL text") { discoverPreview().dynamicTypeSize(.accessibility3) }
 #endif

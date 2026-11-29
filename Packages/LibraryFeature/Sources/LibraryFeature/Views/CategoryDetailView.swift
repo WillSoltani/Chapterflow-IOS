@@ -152,6 +152,9 @@ public struct CategoryDetailView: View {
                     // Only the Library tab pushes the notebook; it owns the one
                     // NotebookModel, so this stack has nothing to render.
                     EmptyView()
+                case .discover:
+                    // Discover is Home's; nothing on this stack pushes it.
+                    DiscoverRouteNotOfferedHere()
                 }
             }
         }

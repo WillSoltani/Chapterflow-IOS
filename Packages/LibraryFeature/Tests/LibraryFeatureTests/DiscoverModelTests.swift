@@ -96,21 +96,39 @@ struct DiscoverModelTests {
         #expect(!model.forYouBooks.isEmpty)
     }
 
-    @Test("forYouBooks falls back to popularBooks when interests are empty")
+    // Authorized inversion (brief W6-IPAD-LIBRARY, red-team H / CL-112): these
+    // two pinned the Popular fallback under the "For You" title. Popular
+    // relabelled as personal is the defect; Popular keeps its own shelf.
+    @Test("no interests or no match yields no shelf titled For You — empty interests")
     func forYouFallback() async {
         let repo = FakeLibraryRepository(catalog: Fixtures.books)
         let model = DiscoverModel(repository: repo, userInterests: [])
         await model.fetch()
-        #expect(model.forYouBooks == model.popularBooks)
+        #expect(model.forYouBooks.isEmpty)
+        #expect(!model.popularBooks.isEmpty, "Popular is still shown, under its own title")
     }
 
-    @Test("forYouBooks falls back to popular when no book matches interests")
+    @Test("no interests or no match yields no shelf titled For You — no matching book")
     func forYouNoMatch() async {
         let repo = FakeLibraryRepository(catalog: Fixtures.books)
         let model = DiscoverModel(repository: repo, userInterests: ["Astrology"])
         await model.fetch()
-        // No book has category "Astrology" → fallback to popular
-        #expect(model.forYouBooks == model.popularBooks)
+        // No book has category "Astrology": nothing here is personal.
+        #expect(model.forYouBooks.isEmpty)
+        #expect(!model.popularBooks.isEmpty)
+    }
+
+    @Test("For You is built from the stored interest ids (onboarding's lowercase ids match catalog categories)")
+    func forYouFromStoredInterestIds() async throws {
+        let repo = FakeLibraryRepository(catalog: Fixtures.books)
+        let category = try #require(Fixtures.books.first?.categories.first)
+        let storedId = category.lowercased()
+        let model = DiscoverModel(repository: repo, userInterests: [storedId])
+        await model.fetch()
+        #expect(!model.forYouBooks.isEmpty)
+        #expect(model.forYouBooks.allSatisfy { book in
+            book.categories.contains { $0.lowercased() == storedId }
+        })
     }
 
     @Test("forYouBooks is capped at 12 items")

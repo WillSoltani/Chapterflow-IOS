@@ -15,28 +15,30 @@ import UIKit
 /// empty lanes never lead.
 public struct HomeView: View {
 
-    @State private var model: HomeModel
-    @State private var router = Router()
+    @State var model: HomeModel
+    @State var router = Router()
     @State private var saveHapticTick = 0
 
-    private let repository: any LibraryRepository
-    private let bookDetailRepository: any BookDetailRepository
-    private let aiRepository: (any AIRepository)?
-    private let preferences: AppPreferences
-    private let store: KeyValueStore
-    private let downloadManager: DownloadManager?
-    private let accountID: String?
-    private let isGuest: Bool
+    let repository: any LibraryRepository
+    let bookDetailRepository: any BookDetailRepository
+    let aiRepository: (any AIRepository)?
+    let preferences: AppPreferences
+    let store: KeyValueStore
+    let downloadManager: DownloadManager?
+    let accountID: String?
+    let isGuest: Bool
     private let analytics: any AnalyticsClient
-    private let workPermit: SessionWorkPermit
-    private let onOpenReader: ((String, Int, VariantFamily) -> Void)?
-    private let onShowPaywall: (() -> Void)?
+    let workPermit: SessionWorkPermit
+    let onOpenReader: ((String, Int, VariantFamily) -> Void)?
+    let onShowPaywall: (() -> Void)?
     /// Called when a guest taps a gated action (save, etc.). Triggers the auth gate.
     private let onRequireAuth: (() -> Void)?
     /// Called when a guest taps "Sign in to Read" on a book detail screen.
-    private let onSignInRequired: ((String, VariantFamily) -> Void)?
+    let onSignInRequired: ((String, VariantFamily) -> Void)?
     /// Called when the user taps the bell icon to open the notification inbox.
     private let onShowNotificationInbox: (() -> Void)?
+    /// What Discover's banners open (CL-112), from the session scope; `nil` for a guest.
+    let discoverBanners: DiscoverBanners?
 
     /// - Parameter savedBooks: the saved-books owner this tab and every Book
     ///   Detail it pushes read and write. Omit it and the tab owns a private
@@ -61,7 +63,8 @@ public struct HomeView: View {
         onRequireAuth: (() -> Void)? = nil,
         onSignInRequired: ((String, VariantFamily) -> Void)? = nil,
         onShowNotificationInbox: (() -> Void)? = nil,
-        today: HomeTodayInputs? = nil
+        today: HomeTodayInputs? = nil,
+        discoverBanners: DiscoverBanners? = nil
     ) {
         _model = State(initialValue: HomeModel(
             repository: repository,
@@ -85,6 +88,7 @@ public struct HomeView: View {
         self.onRequireAuth = onRequireAuth
         self.onSignInRequired = onSignInRequired
         self.onShowNotificationInbox = onShowNotificationInbox
+        self.discoverBanners = isGuest ? nil : discoverBanners
     }
 
     #if DEBUG
@@ -144,6 +148,7 @@ public struct HomeView: View {
                 .refreshable { await model.refresh() }
                 .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
                 .toolbar { searchToolbarItem }
+                .toolbar { discoverToolbarItem }
                 .navigationDestination(for: LibraryRoute.self) { route in
                     switch route {
                     case .bookDetail(let bookId):
@@ -181,6 +186,8 @@ public struct HomeView: View {
                         // Only the Library tab pushes the notebook; it owns the one
                         // NotebookModel, so this stack has nothing to render.
                         EmptyView()
+                    case .discover:
+                        discoverDestination()
                     }
                 }
         }
@@ -511,69 +518,80 @@ public struct HomeView: View {
     }
 }
 
-// MARK: - Refresh that the origin refused
+// MARK: - Home's way in (CL-112)
 
-/// What a pull-to-refresh leaves on screen when the origin refused it for a
-/// reason other than being offline and the catalog already shown was kept
-/// (`catalogRefreshFailed` on Home, Library and Discover). The offline case has
-/// its own banner; this one never claims the device is offline.
-struct CatalogRefreshFailedNotice: View {
-    var body: some View {
-        Label("Couldn't refresh. Showing books from the last update.", systemImage: "exclamationmark.arrow.circlepath")
-            .cfTextStyle(.footnote)
-            .foregroundStyle(Color.cfContentSecondary)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("catalog-refresh-failed")
+extension HomeView {
+
+    /// The one visible Home control that opens Discover, for readers and
+    /// guests alike, on every idiom.
+    @ToolbarContentBuilder
+    var discoverToolbarItem: some ToolbarContent {
+        ToolbarItem(placement: Self.discoverPlacement) {
+            Button {
+                router.push(LibraryRoute.discover)
+            } label: {
+                Label("Discover", systemImage: "sparkles")
+            }
+            .accessibilityIdentifier("home-discover")
+        }
+    }
+
+    private static var discoverPlacement: ToolbarItemPlacement {
+        #if os(iOS)
+        .topBarLeading
+        #else
+        .automatic
+        #endif
+    }
+
+    /// Discover as Home pushes it: built from Home's own dependencies, on Home's
+    /// stack, sharing Home's saved-books owner, with the account's stored
+    /// interests (`AppPreferences.interestIds`) as its "For You" input.
+    func discoverDestination() -> DiscoverView {
+        DiscoverView(
+            repository: repository,
+            bookDetailRepository: bookDetailRepository,
+            aiRepository: aiRepository,
+            preferences: preferences,
+            store: store,
+            downloadManager: downloadManager,
+            accountID: accountID,
+            isGuest: isGuest,
+            workPermit: workPermit,
+            userInterests: preferences.interestIds,
+            savedBooks: model.savedBooksStore,
+            router: router,
+            banners: discoverBanners,
+            onOpenReader: onOpenReader,
+            onShowPaywall: onShowPaywall,
+            onSignInRequired: onSignInRequired
+        )
     }
 }
 
 // MARK: - Previews
 
 #if DEBUG
-#Preview("Home — loaded") {
+@MainActor
+private func homePreview(
+    _ repository: any LibraryRepository = PreviewData.loadedRepo,
+    detail: any BookDetailRepository = PreviewData.bookDetailInProgress
+) -> HomeView {
     HomeView(
-        repository: PreviewData.loadedRepo,
-        bookDetailRepository: PreviewData.bookDetailInProgress,
+        repository: repository,
+        bookDetailRepository: detail,
         preferences: AppPreferences(keyPrefix: "preview.home."),
         store: KeyValueStore(keyPrefix: "preview.home.")
     )
 }
 
-#Preview("Home — empty") {
-    HomeView(
-        repository: PreviewData.emptyRepo,
-        bookDetailRepository: PreviewData.bookDetailFreeLocked,
-        preferences: AppPreferences(keyPrefix: "preview.home."),
-        store: KeyValueStore(keyPrefix: "preview.home.")
-    )
-}
+#Preview("Home — loaded") { homePreview() }
 
-#Preview("Home — error") {
-    HomeView(
-        repository: PreviewData.errorRepo,
-        bookDetailRepository: PreviewData.bookDetailFreeLocked,
-        preferences: AppPreferences(keyPrefix: "preview.home."),
-        store: KeyValueStore(keyPrefix: "preview.home.")
-    )
-}
+#Preview("Home — empty") { homePreview(PreviewData.emptyRepo, detail: PreviewData.bookDetailFreeLocked) }
 
-#Preview("Home — dark mode") {
-    HomeView(
-        repository: PreviewData.loadedRepo,
-        bookDetailRepository: PreviewData.bookDetailInProgress,
-        preferences: AppPreferences(keyPrefix: "preview.home."),
-        store: KeyValueStore(keyPrefix: "preview.home.")
-    )
-        .preferredColorScheme(.dark)
-}
+#Preview("Home — error") { homePreview(PreviewData.errorRepo, detail: PreviewData.bookDetailFreeLocked) }
 
-#Preview("Home — XXL text") {
-    HomeView(
-        repository: PreviewData.loadedRepo,
-        bookDetailRepository: PreviewData.bookDetailInProgress,
-        preferences: AppPreferences(keyPrefix: "preview.home."),
-        store: KeyValueStore(keyPrefix: "preview.home.")
-    )
-        .dynamicTypeSize(.accessibility3)
-}
+#Preview("Home — dark mode") { homePreview().preferredColorScheme(.dark) }
+
+#Preview("Home — XXL text") { homePreview().dynamicTypeSize(.accessibility3) }
 #endif

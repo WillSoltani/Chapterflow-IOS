@@ -1,59 +1,38 @@
 import XCTest
 
-/// WP-IPAD-02 — the iPad lane.
+/// WP-IPAD-02 / W6-IPAD-LIBRARY — the iPad lane.
 ///
-/// ChapterFlow ships `TARGETED_DEVICE_FAMILY = "1,2"`, so "runs on iPad" is a
-/// claim the product makes on the App Store. These journeys interrogate that
-/// claim through the doors an iPad user actually uses and nothing else: a
-/// hardware keyboard, a rotation, and the regular-width chrome that only exists
-/// on iPad. They are **product assertions** — each one requires what the app
-/// already says it does — so a failure here is a defect, never a missing
-/// affordance.
+/// ChapterFlow ships `TARGETED_DEVICE_FAMILY = "1,2"` (OD-16), so "runs on iPad"
+/// is a claim the product makes on the App Store. These journeys interrogate it
+/// through the doors an iPad user actually uses: a hardware keyboard, a
+/// rotation, the regular-width chrome only iPad has, Home's way into Discover
+/// and Book Detail's Share. They are **product assertions** — a failure here is
+/// a defect, never a missing affordance.
 ///
 /// ## Applicability, not a defect skip
 ///
-/// Every journey below is about a context that exists only on iPad: `⌘`-key
-/// shortcuts are hosted by `IPadKeyboardShortcutsView`, and the reader's
-/// contents *sidebar* only exists at regular width. On an iPhone simulator
-/// there is no such surface to assert against, so these skip with the idiom
-/// named. That is the distinction a defect skip draws from the other side: this
-/// means "this device is not the subject", not "the subject is broken" — and a
-/// defect skip names a reproducible defect, so it goes when the defect does.
+/// Every journey is about a context that exists only on iPad, so on an iPhone
+/// simulator each skips with the idiom named ("this device is not the
+/// subject"). On an iPad destination **nothing here is gated**:
+/// `scripts/ipad-ui-lane.sh` requires every journey in this file to execute
+/// (`REQUIRED_EXECUTED_TESTS`), and docs/ios/IPAD-SUPPORT.md records the run
+/// that proved it.
 ///
-/// ## What was failing when this file was written
+/// ## What closed the old blockers (W6-IPAD-LIBRARY)
 ///
-/// Measured on iPad Pro 11-inch (M5) / iOS 26.x, `-parallel-testing-enabled NO`,
-/// reset account state, at base `d9f92d0`:
-///
-/// - `testCommandNumberShortcutsReachThePrimaryTabs` and
-///   `testCommandFOpensTheSearchItIsNamedFor` both failed: the app defines
-///   ⌘1–⌘5 and ⌘F in `IPadKeyboardShortcutsView`, and that view was mounted
-///   **nowhere**, so every one of the six shortcuts was inert on a real iPad
-///   keyboard. `⌘F`'s button was additionally labelled "Search" while doing
-///   nothing but selecting the Library tab — a control that appears to do
-///   something must actually do it (AGENTS §3, §14). ⌘F's routing was fixed and
-///   the host was mounted; the mounting was then **reversed**, because it puts
-///   six activatable duplicates of the tabs into the accessibility tree on
-///   every idiom and no removal technique tried takes — see
-///   ``testTheKeyboardShortcutHostIsNotInTheAccessibilityTree()`` and
-///   ``skipBlockedByIntermittentTabSelection()``. The app ships no ⌘ shortcuts.
-/// - `testTheContentsSidebarCanBeClosedAgain` failed, and the WP-IPAD-02 re-gate
-///   established that it failed **before reaching its subject**: a tap on a
-///   catalog card did not open the book, so no iPad journey reached the reader.
-///   That was the card's hit area (W1-CATALOG-CONTRACT), and
-///   ``testTappingACatalogCardOpensBookDetail()`` now holds the catalog tap.
-///
-///   The defect it was written for is nonetheless real and is a **code** fact,
-///   not a measurement: `ReaderToolbar.tocButton` only ever wrote
-///   `isToCPresented = true`. On iPhone that is harmless — the contents are a
-///   sheet, and the sheet's own Done button writes the `false`. At regular width
-///   they are a *sidebar* with no Done button and no dismiss gesture
-///   (`ReaderView.loadedView`, `TableOfContentsView(isSheet: false)`), so an
-///   iPad reader who opened the contents could not get them off the screen for
-///   the rest of the reading session. The fix is enforced by
-///   `ChapterNavToCPresentationTests` in ReaderFeature, which is a unit proof of
-///   the state the control writes and NOT a proof that the control is wired to
-///   it on iPad. That end-to-end proof is what this file still owes.
+/// - `IPAD-KEYCOMMAND-UNPROVEN`: ⌘1–⌘5 and ⌘F are scene `Commands`
+///   (`AppCommands`, registered on `ChapterFlowApp`'s `WindowGroup`), which add
+///   nothing to the accessibility tree. The zero-opacity `IPadKeyboardShortcutsView`
+///   is deleted. The lead's probe at base `46ba9f7` found a `selectedTab`-only
+///   write (chapterflow://review) reached Reviews 10 of 10, so the router lead
+///   recorded before did not reproduce.
+/// - `IPAD-ROTATION-UNDRIVEABLE`: `XCUIDevice.orientation` turns iPad Pro
+///   13-inch (M5) at `46ba9f7` (window 1032 → 1376 pt). The tab journey's
+///   landscape failure was the locator: in landscape `.sidebarAdaptable` shows
+///   a sidebar whose tabs are **cells**, not buttons (`shellTabControl`).
+/// - `IPAD-READER-REFLOW-UNANCHORED`: a width change re-anchors the reader to
+///   the block measured before it (`ReaderControlsModel.columnWidthWillChange`,
+///   pinned by `ReaderWidthChangeAnchorTests`); the 680 pt skip is gone.
 final class IPadContextJourneyTests: JourneyTestCase {
 
     override func setUp() async throws {
@@ -81,73 +60,6 @@ final class IPadContextJourneyTests: JourneyTestCase {
             where that context does not exist. Run it with a destination such \
             as 'platform=iOS Simulator,name=iPad Pro 11-inch (M5)' — \
             scripts/ipad-ui-lane.sh does exactly that.
-            """
-        )
-    }
-
-    /// Flip to `true` to run the journeys blocked by `IPAD-KEYCOMMAND-UNPROVEN`.
-    ///
-    /// These now fail by construction: the shortcut host is unmounted, so the
-    /// app registers no ⌘ shortcuts at all. They are kept because the assertions
-    /// are the ones the app owes if it ever advertises the keys again, and the
-    /// gate below carries the whole reason it does not.
-    static let runsJourneyBlockedByIntermittentTabSelection = false
-
-    /// Skips the ⌘-number journey, naming the defect and its measurement.
-    ///
-    /// Never used to skip something that merely fails: this is reproduced,
-    /// bounded and routed, and the journey below is preserved exactly as it
-    /// would run so that re-enabling it is one constant rather than a rewrite.
-    private func skipBlockedByIntermittentTabSelection() throws {
-        guard !Self.runsJourneyBlockedByIntermittentTabSelection else { return }
-        throw XCTSkip(
-            """
-            BLOCKED by IPAD-KEYCOMMAND-UNPROVEN (docs/ios/IPAD-SUPPORT.md) — the app \
-            deliberately ships NO ⌘ shortcuts, so there is no key here to press.
-
-            What is ESTABLISHED. `IPadKeyboardShortcutsView` is mounted \
-            nowhere, so all six shortcuts are inert — a code fact, not a \
-            measurement. It was mounted during WP-IPAD-02, and ⌘F reached the \
-            Search screen and ⌘2 reached the Library screen on some runs \
-            afterwards, which they could not have done before. The mounting was \
-            then reversed: it puts six activatable duplicates of the five tabs \
-            into the accessibility tree on every iOS idiom and no removal \
-            technique tried takes, which is a measured harm bought with an \
-            unproven benefit. See \
-            testTheKeyboardShortcutHostIsNotInTheAccessibilityTree, which fails \
-            if the host comes back.
-
-            What was NOT established while it WAS mounted, and is the other half of why \
-            it is not. On an APP-ONLY reinstall (the runner was NOT removed — the id in \
-            use was wrong, see below) ⌘F and ⌘2 BOTH timed out at 15 s, iPad Pro 11-inch \
-            (M5) / iOS 26.5. Across all runs ⌘F passed twice and failed three times with \
-            the host unchanged. Two causes are in play and this package did not separate \
-            them: key-command delivery from XCUI to this destination may itself be \
-            unreliable, and — the stronger signal — an action whose ONLY effect is \
-            writing `selectedTab` was seen not to change the displayed tab while ⌘F, \
-            which writes the same `selectedTab` and ALSO pushes a route, landed. A probe \
-            shortcut on a letter key (⌘L, same action) failed the same way, so the \
-            system's own ⌘-digit handling is not the explanation.
-
-            Do NOT cite the second signal as a diagnosed defect; it is a lead. If it \
-            holds it is the navigation owner's, not the shortcut host's, and it is not \
-            keyboard-only: every deep link that selects a tab without pushing a \
-            destination (chapterflow://reviews, chapterflow://profile — \
-            AppRouter.consumeNavigationRequest) writes exactly the same way. Routed to \
-            the WP-NAV-02 / WP-ARCH-02 line with that surface named and that caveat \
-            attached.
-
-            An earlier round of measurements on this journey was taken against \
-            a STALE test bundle (xcodebuild recompiled the file without \
-            reinstalling the runner) and has been discarded. scripts/ipad-ui-lane.sh \
-            now removes both bundles itself, so a LANE run is fresh; by hand — and \
-            note the runner id, since ChapterFlowUITests.xctrunner, printed here \
-            before, is not a bundle this project builds:
-              xcrun simctl uninstall <udid> com.chapterflow.ios
-              xcrun simctl uninstall <udid> com.chapterflow.ios.uitests.xctrunner
-
-            To reproduce: set `runsJourneyBlockedByIntermittentTabSelection = \
-            true` here and run scripts/ipad-ui-lane.sh.
             """
         )
     }
@@ -320,66 +232,39 @@ final class IPadContextJourneyTests: JourneyTestCase {
 
     /// The same reachability, after the iPad has been turned.
     ///
-    /// Gated on `IPAD-ROTATION-UNDRIVEABLE` rather than deleted: the assertion
-    /// is the one this package owes, and it is preserved so that a harness that
-    /// can turn the device runs it unchanged.
+    /// `rotate` waits on the app's window changing width, so this cannot pass on
+    /// a device that did not turn. In landscape `.sidebarAdaptable` lays the
+    /// tabs out as sidebar rows (cells), which ``JourneyRobot/shellTabControl(_:)``
+    /// resolves; and a reachable row is proven by selecting through it.
     func testEveryPrimaryTabIsStillReachableAfterRotation() throws {
         try requireIPad()
-        try skipBlockedByUndriveableRotation()
         robot.waitForShell()
 
         robot.rotate(to: .landscapeLeft, named: "landscape")
 
         for tab in Self.primaryTabs {
             robot.waitUntil("the \(tab) tab to still be reachable in landscape") {
-                self.robot.primaryTabControl(tab).isHittable
+                self.robot.shellTabControl(tab).isHittable
             }
         }
-    }
-
-    /// Flip to `true` to run the journeys blocked by `IPAD-ROTATION-UNDRIVEABLE`.
-    static let runsJourneysBlockedByUndriveableRotation = false
-
-    /// Skips a journey whose geometry change the harness cannot produce.
-    ///
-    /// Measured on iPad Pro 11-inch (M5) / iOS 26.5, clean install: setting
-    /// `XCUIDevice.shared.orientation = .landscapeLeft` left the app's window
-    /// at 834 pt wide for the full 30 s bound — the device did not turn, so
-    /// there is nothing to assert about what survives the turn. This says
-    /// nothing about the product: an unturned device is an unrun experiment,
-    /// and reporting it as a pass would be the false success this campaign
-    /// exists to remove.
-    private func skipBlockedByUndriveableRotation() throws {
-        guard !Self.runsJourneysBlockedByUndriveableRotation else { return }
-        throw XCTSkip(
-            """
-            BLOCKED by harness gap IPAD-ROTATION-UNDRIVEABLE \
-            (docs/ios/IPAD-SUPPORT.md) — XCUIDevice.orientation did not turn \
-            this simulator: the app's window stayed 834 pt wide for the full \
-            30 s bound after the request. Rotation behaviour on iPad is \
-            therefore UNEVALUABLE on the lanes that exist, not passing.
-
-            To reproduce: set `runsJourneysBlockedByUndriveableRotation = true` \
-            here and run scripts/ipad-ui-lane.sh.
-            """
-        )
+        robot.tap(robot.shellTabControl("Library"), "the Library tab, in landscape")
+        robot.waitUntil("the Library tab to open in landscape") {
+            self.app.navigationBars["Library"].exists
+        }
     }
 
     // MARK: - Hardware keyboard
 
     /// The ⌘-number shortcuts the app defines must reach the tabs they name.
     ///
-    /// Not a new affordance: `IPadKeyboardShortcutsView` has advertised ⌘1–⌘5
-    /// since it was written. A shortcut the app registers and does not honour is
-    /// the same untruth as a button that does nothing. Currently gated — see
-    /// ``skipBlockedByIntermittentTabSelection()`` for what is and is not known.
+    /// The app registers ⌘1–⌘5 (`AppCommands`, OD-16); a shortcut it registers
+    /// and does not honour is the same untruth as a button that does nothing.
     ///
     /// Asserted on the **destination**, not on tab-bar chrome: at regular width
     /// `.sidebarAdaptable` may present the tabs as a sidebar or as a top bar, and
     /// what the user asked for is the Library screen either way.
     func testCommandNumberShortcutsReachThePrimaryTabs() throws {
         try requireIPad()
-        try skipBlockedByIntermittentTabSelection()
         robot.waitForShell()
         robot.waitUntil("the app to open on Home") {
             self.app.navigationBars["Home"].exists
@@ -401,6 +286,16 @@ final class IPadContextJourneyTests: JourneyTestCase {
             self.app.navigationBars["Reviews"].exists
         }
 
+        robot.pressCommand("4")
+        robot.waitUntil("⌘4 to reach the Profile tab", timeout: 15) {
+            self.app.navigationBars["Profile"].exists
+        }
+
+        robot.pressCommand("5")
+        robot.waitUntil("⌘5 to reach the Settings tab", timeout: 15) {
+            self.app.navigationBars["Settings"].exists
+        }
+
         // And back, so the assertion above cannot be satisfied by a shell that
         // simply drifted forwards on its own.
         robot.pressCommand("1")
@@ -412,14 +307,14 @@ final class IPadContextJourneyTests: JourneyTestCase {
         }
     }
 
-    /// ⌘F must open search.
+    /// ⌘F must open search, with the field focused (Invariant 4).
     ///
     /// The shortcut's own button is labelled "Search". Selecting the Library tab
     /// is not searching: the user pressed the standard Find shortcut and has to
-    /// land somewhere they can type a query.
+    /// land somewhere they can type a query — a field that holds keyboard focus,
+    /// so the next keystrokes are the query, not a field that merely exists.
     func testCommandFOpensTheSearchItIsNamedFor() throws {
         try requireIPad()
-        try skipBlockedByIntermittentTabSelection()
         robot.waitForShell()
 
         robot.pressCommand("f")
@@ -431,6 +326,53 @@ final class IPadContextJourneyTests: JourneyTestCase {
         }
         robot.waitUntil("the search screen to offer a field to type in") {
             self.app.searchFields.firstMatch.exists
+        }
+        robot.waitUntil("the search field to hold keyboard focus, ready for the query") {
+            (self.app.searchFields.firstMatch.value(forKey: "hasKeyboardFocus") as? Bool) == true
+        }
+    }
+
+    // MARK: - Home's way into Discover (CL-112)
+
+    /// One tap on Home's Discover control opens Discover on Home's own stack: a
+    /// book it pushes opens Book Detail there, and Back returns to Discover.
+    func testDiscoverOpensFromHomeWithOneTap() throws {
+        try requireIPad()
+        robot.waitForShell()
+        robot.tap(robot.primaryTabControl("Home"), "the Home tab")
+
+        robot.tap(app.buttons["home-discover"], "Home's Discover control")
+        robot.waitUntil("Discover to open from Home") {
+            self.app.navigationBars["Discover"].exists
+        }
+
+        let title = JourneyRobot.bookTitle
+        let book = robot.hittableButton(labelBeginningWith: title)
+        robot.waitUntil("Discover to show \(title)") { book().exists }
+        robot.tap(book(), "\(title) on Discover")
+        robot.waitUntil("Book Detail for \(title) to open on Home's stack") {
+            self.app.navigationBars[title].exists && self.robot.detailPrimaryAction.exists
+        }
+
+        robot.tap(robot.backButton(in: title, to: "Discover"), "Book Detail's Back control")
+        robot.waitUntil("Back to return to Discover") {
+            self.app.navigationBars["Discover"].exists && !self.app.navigationBars[title].exists
+        }
+    }
+
+    // MARK: - Book Detail's Share (CL-131)
+
+    /// One tap on Book Detail's Share control shows the share sheet — on iPad a
+    /// popover anchored to the control, which must present rather than raise.
+    func testBookDetailSharesWithOneTap() throws {
+        try requireIPad()
+        robot.waitForShell()
+        robot.openBookFromCatalog()
+
+        robot.tap(app.buttons["book-detail-share"], "Book Detail's Share control")
+        robot.waitUntil("the share sheet to appear") {
+            self.app.otherElements["ActivityListView"].exists
+                || self.app.otherElements["PopoverDismissRegion"].exists
         }
     }
 
@@ -450,7 +392,6 @@ final class IPadContextJourneyTests: JourneyTestCase {
     /// cannot establish.
     func testTheReadersMeasuredPositionSurvivesRotation() throws {
         try requireIPad()
-        try skipBlockedByUndriveableRotation()
         let readingAt = try enterTheReaderAndMoveOffTheChapterOpening()
 
         robot.rotate(to: .landscapeLeft, named: "landscape")
@@ -481,7 +422,6 @@ final class IPadContextJourneyTests: JourneyTestCase {
     func testTheReadersMeasuredPositionSurvivesOpeningTheContentsSidebar() throws {
         try requireIPad()
         robot.waitForShell()
-        try skipBlockedByUnanchoredReflow()
         let readingAt = try enterTheReaderAndMoveOffTheChapterOpening()
 
         robot.openReaderContents()
@@ -495,25 +435,6 @@ final class IPadContextJourneyTests: JourneyTestCase {
         ) {
             self.robot.positionValue == readingAt
         }
-    }
-
-    /// Skips the journey above where the 300 pt sidebar leaves a reading column
-    /// under the 680 pt measure cap (`IPAD-READER-REFLOW-UNANCHORED`); on iPad
-    /// Pro 13-inch (M5) the column stays above it and the journey runs.
-    private func skipBlockedByUnanchoredReflow() throws {
-        let column = robot.windowWidth - 300
-        guard column < 680 else { return }
-        throw XCTSkip(
-            """
-            BLOCKED by product defect IPAD-READER-REFLOW-UNANCHORED \
-            (docs/ios/IPAD-SUPPORT.md) — the contents sidebar leaves a \
-            \(Int(column)) pt reading column, under the 680 pt measure cap, so \
-            the chapter re-flows and nothing re-anchors the reader. Measured at \
-            1fb4736, 2 of 2 runs on iPad Pro 11-inch (M5): the position left \
-            9 percent read within 0.5 s. Routed to ReaderFeature (the \
-            WP-READER-SEEK line). On iPad Pro 13-inch (M5) this journey runs.
-            """
-        )
     }
 
     /// The contents the reader opened beside the chapter must be closable.
