@@ -60,8 +60,8 @@ final class RemoteKillSwitches {
         hasDestination && flags.isEnabled(.aiTutor)
     }
 
-    /// The Profile entry rows: the shop's one route (`.insightPoints`) leaves
-    /// with its switch; every other route is untouched, in order.
+    /// The Profile row opens Insight Points when the remote switch permits it.
+    /// The destination draws the cosmetics shop only for an explicit `shop: true`.
     nonisolated static func profileRoutes(_ routes: [ProfileRoute], flags: FeatureFlags) -> [ProfileRoute] {
         flags.isEnabled(.shop) ? routes : routes.filter { $0 != .insightPoints }
     }
