@@ -19,9 +19,8 @@
   in `scripts/release/verify_release_archive.py` flags those type names in a
   synthetic `nm` listing and in a synthetic Mach-O's Swift type metadata, flags
   the debug-only bundle artefacts, and fails the verifier (exit 1) end to end.
-- `test_allowlist_names_only_sibling_owned_files`: the scan's allowlist names
-  only files another wave-6 package owns and gates, each with its reason, and
-  every entry still matches an ungated hit (a stale entry is deleted).
+- `test_the_integrated_allowlist_is_empty`: every test double and its
+  preview users are subject to the same DEBUG-only scan.
 
 Hermetic: reads only this repository, resolved from this file's path; no Xcode,
 no network. It refuses a scan that read zero files.
@@ -44,18 +43,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PACKAGES = ROOT / "Packages"
 VERIFIER = ROOT / "scripts/release/verify_release_archive.py"
 
-# Files another wave-6 package owns and gates in its own branch. Each entry is
-# deleted by the integrator once that package is merged (RULES-DIGEST "Other
-# wave-6 co-roots and allowlists"). Never add a file this package can edit.
-SIBLING_REASON = "gated by W6-TERMS-ONBOARDING; integrator deletes after merge"
-SIBLING_OWNED: Dict[str, str] = {
-    "Packages/OnboardingFeature/Sources/OnboardingFeature/OnboardingRepository.swift": "W6-TERMS-ONBOARDING",
-    "Packages/OnboardingFeature/Sources/OnboardingFeature/OnboardingFlowView.swift": "W6-TERMS-ONBOARDING",
-}
-ALLOWLIST: Dict[str, str] = {
-    "Packages/OnboardingFeature/Sources/OnboardingFeature/OnboardingRepository.swift": SIBLING_REASON,
-    "Packages/OnboardingFeature/Sources/OnboardingFeature/OnboardingFlowView.swift": SIBLING_REASON,
-}
+ALLOWLIST: Dict[str, str] = {}
 
 DOUBLE_NAME = r"(?:Fake|Mock|Spy|Stub|Preview)[A-Za-z0-9]*|InMemory(?:TokenStore|Keychain|AccountPersistenceLoader|ReviewPromptVersionStore)"
 DECLARATION = re.compile(
@@ -249,7 +237,7 @@ SYNTHETIC_NM_LISTING = """\
 
 
 class TestDoubleGatingTests(unittest.TestCase):
-    """CR1-release-binary-hygiene-05: invariants 1-3 and the sibling allowlist."""
+    """CR1-release-binary-hygiene-05: invariants 1-3 with an empty allowlist."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -368,17 +356,8 @@ class TestDoubleGatingTests(unittest.TestCase):
         self.assertNotIn("test-double-type", verifier.ALLOWLISTABLE_RULES)
         self.assertNotIn("debug-artefact", verifier.ALLOWLISTABLE_RULES)
 
-    def test_allowlist_names_only_sibling_owned_files(self) -> None:
-        for rel, reason in ALLOWLIST.items():
-            with self.subTest(entry=rel):
-                self.assertIn(rel, SIBLING_OWNED, "the allowlist may name only a file a sibling package owns")
-                self.assertEqual(reason, SIBLING_REASON)
-                self.assertTrue((ROOT / rel).is_file(), "an allowlisted file must exist")
-        hits = self.scan.ungated_declarations() + self.scan.ungated_users()
-        hit_files = {rel for rel, _, _ in hits}
-        for rel in ALLOWLIST:
-            with self.subTest(still_needed=rel):
-                self.assertIn(rel, hit_files, "this entry matches nothing any more: the integrator deletes it")
+    def test_the_integrated_allowlist_is_empty(self) -> None:
+        self.assertEqual(ALLOWLIST, {})
 
 
 if __name__ == "__main__":
