@@ -58,7 +58,7 @@ struct AcknowledgementsView: View {
                 }
             } footer: {
                 Text("ChapterFlow is built with these open-source packages. Each one's licence is reproduced as its authors published it.")
-                    .font(.cfFootnote)
+                    .font(.cf(.footnote))
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
         }
@@ -67,14 +67,14 @@ struct AcknowledgementsView: View {
     private var unavailable: some View {
         VStack(spacing: .cfSpacing12) {
             Image(systemName: "doc.text.magnifyingglass")
-                .font(.cfTitle1)
+                .font(.cf(.titleXL))
                 .foregroundStyle(Color.cfTertiaryLabel)
                 .accessibilityHidden(true)
             Text("Acknowledgements Unavailable")
-                .font(.cfHeadline)
+                .font(.cf(.headline))
                 .foregroundStyle(Color.cfLabel)
             Text("This build couldn't read its list of open-source licences.")
-                .font(.cfBody)
+                .font(.cf(.body))
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .multilineTextAlignment(.center)
         }
@@ -93,10 +93,10 @@ private struct AcknowledgementRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: .cfSpacing4) {
             Text(package.displayName)
-                .font(.cfBody)
+                .font(.cf(.body))
                 .foregroundStyle(Color.cfLabel)
             Text(package.versionLabel)
-                .font(.cfFootnote.monospacedDigit())
+                .font(.cf(.footnote).monospacedDigit())
                 .foregroundStyle(Color.cfSecondaryLabel)
         }
         .frame(maxWidth: .infinity, minHeight: .cfIconLarge, alignment: .leading)
@@ -129,11 +129,11 @@ private struct AcknowledgementDetailView: View {
     private func licenceBlock(heading: String, text: String) -> some View {
         VStack(alignment: .leading, spacing: .cfSpacing8) {
             Text(verbatim: heading)
-                .font(.cfHeadline)
+                .font(.cf(.headline))
                 .foregroundStyle(Color.cfLabel)
                 .accessibilityAddTraits(.isHeader)
             Text(verbatim: text)
-                .font(.cfFootnote.monospaced())
+                .font(.cf(.footnote).monospaced())
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .textSelection(.enabled)
                 .fixedSize(horizontal: false, vertical: true)
