@@ -243,7 +243,9 @@ struct NotificationOwnerHarness {
         authorized: Bool = true,
         snooze: NotificationSnoozeResponder? = nil,
         presentation: NotificationPresentationGate? = nil,
-        now: Date = NotificationOwnerHarness.morning()
+        now: Date = NotificationOwnerHarness.morning(),
+        settingsRepository: (any NotificationPreferencesRepository)? = nil,
+        reminderSources: SessionReminderSources? = nil
     ) {
         let suite = "cf-notify-owner-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
@@ -280,12 +282,12 @@ struct NotificationOwnerHarness {
                 defaults: defaults
             ),
             settingsModel: NotificationSettingsModel(
-                repository: preferences,
+                repository: settingsRepository ?? preferences,
                 authorizer: DeniedTestAuthorizer(),
                 pendingStore: KeyValueStore(defaults: defaults, keyPrefix: "account.owner.")
             ),
             inboxModel: NotificationInboxModel(repository: inbox, badgeSink: badge),
-            sources: sources.sources,
+            sources: reminderSources ?? sources.sources,
             environment: SessionNotificationEnvironment(
                 center: center,
                 clock: FixedNotificationClock(now: now),
@@ -342,6 +344,75 @@ struct NotificationOwnerHarness {
         try await center.addRequest(UNNotificationRequest(
             identifier: identifier, content: UNMutableNotificationContent(), trigger: nil
         ))
+    }
+
+    /// Seeds the center as an older build left it (V5-29 (2)), before activation.
+    func seedPending(_ identifiers: [String]) async throws {
+        for identifier in identifiers { try await seedPending(identifier) }
+    }
+}
+
+// MARK: - V5-29 doubles (SessionNotificationsHonestyTests)
+
+/// A settings GET that ignores cancellation and never answers until ``answer(with:)``.
+final class NeverAnsweringPreferencesRepository: NotificationPreferencesRepository, Sendable {
+    private let state = OSAllocatedUnfairLock(
+        initialState: (fetches: 0, waiting: [CheckedContinuation<NotificationPreferences, Never>](), answer: NotificationPreferences?.none)
+    )
+    var fetches: Int { state.withLock { $0.fetches } }
+
+    func fetchPreferences() async throws -> NotificationPreferences {
+        await withCheckedContinuation { continuation in
+            let answer = state.withLock { held -> NotificationPreferences? in
+                held.fetches += 1
+                if held.answer == nil { held.waiting.append(continuation) }
+                return held.answer
+            }
+            if let answer { continuation.resume(returning: answer) }
+        }
+    }
+    func savePreferences(_ patch: NotificationPreferencesPatch) async throws -> NotificationPreferences {
+        patch.applied(to: NotificationPreferences())
+    }
+
+    /// Answers the waiting GETs, late, and every later one at once.
+    func answer(with preferences: NotificationPreferences) {
+        let waiting = state.withLock { held in
+            defer { held.waiting = [] }
+            held.answer = preferences
+            return held.waiting
+        }
+        waiting.forEach { $0.resume(returning: preferences) }
+    }
+}
+
+/// A streak source that swallows cancellation, as `try?` does. Disarmed: today's
+/// answer, last read yesterday. Armed: waits for its task's cancellation, drops
+/// the error and answers that the server confirms a reading today.
+final class SwallowingStreakSource: Sendable {
+    private let state = OSAllocatedUnfairLock(initialState: (armed: false, returnedAfterCancel: 0))
+    private let now: Date
+    init(now: Date) { self.now = now }
+    func arm() { state.withLock { $0.armed = true } }
+    var returnedAfterCancel: Int { state.withLock { $0.returnedAfterCancel } }
+
+    var read: @Sendable () async throws -> EngagementRead<StreakState> {
+        { [state, now] in
+            guard state.withLock({ $0.armed }) else {
+                return Self.streak(lastActivity: now.addingTimeInterval(-86_400), now: now)
+            }
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+            state.withLock { $0.returnedAfterCancel += 1 }
+            return Self.streak(lastActivity: now, now: now)
+        }
+    }
+
+    private static func streak(lastActivity: Date, now: Date) -> EngagementRead<StreakState> {
+        let value = StreakState(
+            currentStreak: 4, longestStreak: 4, streakShieldsHeld: 0,
+            lastActivityDate: NotificationOwnerHarness.dayKey(lastActivity), streakHistory: nil
+        )
+        return EngagementRead(value: value, fetchedAt: now, isFromCache: false)
     }
 }
 
