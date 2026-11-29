@@ -11,7 +11,9 @@ import DesignSystem
 /// and share it with attribution. **Save to Notebook** appears only when a
 /// caller passes `onSaveToNotebook`: the production sheet does so only when its
 /// model holds the account's store (CL-055). When a save did not commit
-/// (`saveFailed`), the answer says so and the action stays offered.
+/// (`saveFailed`), the answer says so and the action stays offered. A pinned
+/// answer reads "Saved on this device": its journaled notebook write has no
+/// server confirmation this app can read (V3-06), so it never claims the notebook.
 ///
 /// Citation chips are buttons only when a caller can open that chapter
 /// (`onJumpToChapter`); without one (a past thread of another book in Ask
@@ -98,7 +100,10 @@ struct AskMessageView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Color.cfAccent)
                         .padding(.top, 2)
-                        .accessibilityLabel("Saved to Notebook")
+                        // Journaled on this device (V3-06, OWNER_DECISIONS §K): the
+                        // notebook write has no server acknowledgement this app can
+                        // read, so the pin never claims the account's notebook.
+                        .accessibilityLabel("Saved on this device")
                 }
             }
 

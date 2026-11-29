@@ -252,6 +252,99 @@ struct FlowPointsModelTests {
         let pointsKeys = Mirror(reflecting: FlowPointsResponse(balance: 0)).children.compactMap(\.label)
         #expect(!pointsKeys.contains { $0.lowercased().contains("referral") })
     }
+
+    // MARK: - W6-HONEST-SURFACES: one refresh failure per ledger (V2-10), wrapped cancellation (V4-02)
+
+    @Test("a shop refresh failure does not mark the points ledger")
+    func shopRefreshFailureDoesNotMarkThePointsLedger() async {
+        let shopDown = FlagBox()
+        let pointsDown = FlagBox()
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: ledgerClient(pointsDown: pointsDown, shopDown: shopDown)))
+        await model.performFetch(forceRefresh: true)
+        await model.performShopFetch(forceRefresh: true)
+        shopDown.isOn = true
+        await model.refresh()
+        #expect(model.refreshFailure == nil, "the points ledger refreshed: its tab says nothing failed")
+        #expect(model.shopRefreshFailure != nil, "the shop's own failure is kept")
+        #expect(model.shopItems.count == 3, "the loaded shop stays")
+        // And the other way round: a points failure does not mark the shop.
+        shopDown.isOn = false
+        pointsDown.isOn = true
+        await model.refresh()
+        #expect(model.refreshFailure != nil)
+        #expect(model.shopRefreshFailure == nil, "the shop refreshed: its tab says nothing failed")
+        #expect(model.balance == 500, "the loaded balance stays")
+    }
+
+    @Test("a wrapped cancellation of the points load shows no error and keeps the loaded data", arguments: FlowCancelShape.allCases)
+    func pointsLoadWrappedCancellation(_ shape: FlowCancelShape) async {
+        let cancel = CancelBox()
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: ledgerClient(cancel: cancel)))
+        await model.performFetch(forceRefresh: true)
+        cancel.error = shape.error
+        await model.performFetch(forceRefresh: true)
+        #expect(model.refreshFailure == nil, "a cancelled refresh is superseded, not failed: \(shape)")
+        #expect(model.balance == 500 && model.ledger.count == 1, "the loaded balance and ledger stay")
+
+        let fresh = FlowPointsModel(repository: EngagementRepository(apiClient: ledgerClient(cancel: CancelBox(shape.error))))
+        await fresh.performFetch(forceRefresh: false)
+        if case .error(let error) = fresh.loadState { Issue.record("a cancellation rendered as an error: \(error)") }
+        #expect(fresh.refreshFailure == nil)
+    }
+
+    @Test("a wrapped cancellation of the shop load shows no error and keeps the loaded data", arguments: FlowCancelShape.allCases)
+    func shopLoadWrappedCancellation(_ shape: FlowCancelShape) async {
+        let cancel = CancelBox()
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: ledgerClient(cancel: cancel)))
+        await model.performShopFetch(forceRefresh: true)
+        cancel.error = shape.error
+        await model.performShopFetch(forceRefresh: true)
+        #expect(model.shopRefreshFailure == nil && model.refreshFailure == nil, "a cancelled refresh is superseded, not failed: \(shape)")
+        #expect(model.shopItems.count == 3, "the loaded shop stays")
+
+        let fresh = FlowPointsModel(repository: EngagementRepository(apiClient: ledgerClient(cancel: CancelBox(shape.error))))
+        await fresh.performShopFetch(forceRefresh: false)
+        if case .error(let error) = fresh.shopLoadState { Issue.record("a cancellation rendered as an error: \(error)") }
+    }
+}
+
+/// The three shapes a cancelled request arrives in (V4-02).
+enum FlowCancelShape: String, CaseIterable, Sendable {
+    case cancellationError, urlErrorCancelled, bridgedNSError
+
+    var error: any Error {
+        switch self {
+        case .cancellationError: CancellationError()
+        case .urlErrorCancelled: URLError(.cancelled)
+        case .bridgedNSError: NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)
+        }
+    }
+}
+
+private final class CancelBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: (any Error)?
+    init(_ error: (any Error)? = nil) { stored = error }
+    var error: (any Error)? {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
+/// The deployed points and shop answers; each ledger fails or is cancelled on its own.
+private func ledgerClient(pointsDown: FlagBox = FlagBox(), shopDown: FlagBox = FlagBox(), cancel: CancelBox = CancelBox()) -> StubClient {
+    StubClient { endpoint in
+        if let error = cancel.error { throw error }
+        switch (endpoint.method, endpoint.path) {
+        case (.get, "/book/me/flow-points"):
+            if pointsDown.isOn { throw AppError.server(code: "internal", message: "down", requestId: nil) }
+            return deployedFlowPointsBody(balance: 500)
+        case (.get, "/book/me/shop"):
+            if shopDown.isOn { throw AppError.server(code: "internal", message: "down", requestId: nil) }
+            return deployedShopBody(balance: 500)
+        default: throw AppError.notFound
+        }
+    }
 }
 
 private final class FlagBox: @unchecked Sendable {

@@ -177,9 +177,11 @@ struct WidgetSnapshot: Sendable {
 
     var hasContinueReading: Bool { continueBookId != nil }
 
-    /// The goal values a widget may state, or `nil` when it may state none.
-    var confirmedGoal: ConfirmedGoalProgress? {
-        guard isAccountDataAvailable, let goalProgressMinutes else { return nil }
+    /// The goal values a widget may state at `date`, or `nil` when it may state
+    /// none: unknown minutes, or minutes published on another device day (V4-05).
+    func confirmedGoal(at date: Date, in zone: TimeZone = .current) -> ConfirmedGoalProgress? {
+        guard isAccountDataAvailable, let goalProgressMinutes,
+              WidgetSnapshotOwnership.goalMinutesAreCurrent(lastUpdated: lastUpdated, at: date, in: zone) else { return nil }
         return ConfirmedGoalProgress(
             dailyGoalMinutes: dailyGoalMinutes,
             goalProgressMinutes: goalProgressMinutes

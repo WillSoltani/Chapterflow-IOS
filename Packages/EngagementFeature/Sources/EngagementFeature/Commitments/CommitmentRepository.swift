@@ -104,6 +104,12 @@ public actor CommitmentRepository {
             announceChange()
             return resp.commitment
         } catch let error as AppError {
+            // A 2xx whose body did not decode: the server saved it (V2-10). Drop
+            // the cached list so the next read is the server's, and announce it.
+            if case .decoding = error {
+                invalidate()
+                announceChange()
+            }
             if let refusal = CommitmentWriteRefusal.classify(error) { throw refusal }
             throw error
         }
@@ -131,6 +137,12 @@ public actor CommitmentRepository {
             announceChange()
             return resp
         } catch let error as AppError {
+            // A 2xx whose body did not decode: the server saved it (V2-10). Drop
+            // the cached list so the next read is the server's, and announce it.
+            if case .decoding = error {
+                invalidate()
+                announceChange()
+            }
             if let refusal = CommitmentWriteRefusal.classify(error) { throw refusal }
             throw error
         }

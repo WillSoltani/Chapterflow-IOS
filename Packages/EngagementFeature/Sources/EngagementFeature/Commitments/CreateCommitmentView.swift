@@ -174,7 +174,8 @@ public struct CreateCommitmentView: View {
         let result = await model.create(draft)
         isSaving = false
         switch result {
-        case .saved:
+        case .saved, .savedDetailsUnreadable:
+            // Saved either way: the server's list is re-read and shows it (V2-10).
             dismiss()
         case .notSavedOffline:
             errorMessage = String(localized: "Not saved — you're offline. Your draft is kept; try again when you're connected.")

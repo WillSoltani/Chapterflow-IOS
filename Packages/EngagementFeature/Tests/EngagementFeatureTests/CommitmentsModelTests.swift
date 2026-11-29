@@ -168,6 +168,48 @@ struct CommitmentsModelTests {
         }
         #expect(list.count == 1)
     }
+
+    // MARK: - W6-HONEST-SURFACES: a 2xx whose body is unreadable was saved (V2-10)
+
+    /// `me/commitments/route.ts` answers a create 201 `{commitment, created}` and a
+    /// follow-up 200 `{commitment}`; a body this client cannot decode is still
+    /// the server's 2xx. Fed through the production `APIClient` (`ApplyRouteStub`).
+    @Test("an unreadable 2xx is saved, never Not saved, and keeps no retry key")
+    func unreadable2xxIsSavedAndKeepsNoRetryKey() async throws {
+        let listed = #"""
+        {"commitments":[{"userId":"u-1","commitmentId":"c-1","bookId":"b1","chapterNumber":2,
+         "ifThenPlan":"If I pour coffee, then I read one page.","commitDate":"2026-09-20T08:00:00.000Z",
+         "followUpDate":"2099-09-23T08:00:00.000Z","followUpDays":3,"status":"active","followThroughReflection":null,
+         "followThroughSubmittedAt":null,"ipAwarded":0,"notificationSentAt":null,
+         "createdAt":"2026-09-20T08:00:00.000Z","updatedAt":"2026-09-20T08:00:00.000Z"}]}
+        """#
+        let unreadable = #"{"commitment":{"unexpected":true}}"#
+        let (client, host) = ApplyRouteStub.client([
+            "POST /book/me/commitments": [.json(201, unreadable)],
+            "GET /book/me/commitments": [.json(200, listed)],
+            "PATCH /book/me/commitments/c-1": [.json(200, unreadable)],
+        ])
+        let model = CommitmentsModel(repository: CommitmentRepository(apiClient: client))
+        let draft = CommitmentDraft(bookId: "b1", chapterNumber: 2, trigger: "I pour coffee", action: "I read one page")
+
+        let created = await model.create(draft)
+        #expect(created == .savedDetailsUnreadable)
+        if case .failed = created { Issue.record("a saved commitment was drawn 'Not saved'") }
+        #expect(model.lastCreateResult == CommitmentCreateReceipt(bookId: "b1", chapterNumber: 2, result: .savedDetailsUnreadable))
+        // The list is re-read: what the chapter shows is the server's record.
+        #expect(ApplyRouteStub.requests(host: host).map(\.method) == ["POST", "GET"])
+        #expect(model.activeCommitment(bookId: "b1", chapterNumber: 2)?.id == "c-1")
+        // No unconfirmed retry key is kept: the same draft again is a new attempt.
+        _ = await model.create(draft)
+        let keys = ApplyRouteStub.requests(host: host).filter { $0.method == "POST" }.map(\.idempotencyKey)
+        #expect(keys.count == 2)
+        #expect(keys.first != nil && keys.first != keys.last, "the saved attempt's key was kept for a retry")
+
+        let followed = await model.followUp(commitmentId: "c-1", action: .skip)
+        #expect(followed == .savedDetailsUnreadable)
+        if case .failed = followed { Issue.record("a saved follow-up was drawn 'Not saved'") }
+        #expect(ApplyRouteStub.requests(host: host).suffix(2).map(\.method) == ["PATCH", "GET"])
+    }
 }
 
 // MARK: - Stub

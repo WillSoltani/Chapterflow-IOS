@@ -355,6 +355,32 @@ struct EngagementSessionOwnershipTests {
         }
     }
 
+    /// W6-HONEST-SURFACES, red-team target G (V4-05): the widget states published
+    /// minutes until the DEVICE's midnight, so they are published only when the
+    /// device's current day is their reading day and ends when it ends.
+    @Test("publishSharedState withholds minutes the device day does not own")
+    func publishSharedStateWithholdsMinutesTheDeviceDayDoesNotOwn() async throws {
+        let (store, _) = makeAccountGoalStore()
+        let recorder = RecordingSharedState()
+        for (clock, day, expected) in [
+            // Control: the device zone is the UTC interim's zone.
+            (ReadingDayClock.fixed("2026-07-15T12:00:00Z", zone: "UTC"), "2026-07-15", 12 as Int?),
+            // The same date in London, but its day ends an hour before the UTC reading day.
+            (ReadingDayClock.fixed("2026-07-15T12:00:00Z", zone: "Europe/London"), "2026-07-15", nil),
+            // London equals UTC at 00:30Z on 29 March, and is UTC+1 by the end of its day.
+            (ReadingDayClock.fixed("2026-03-29T00:30:00Z", zone: "Europe/London"), "2026-03-29", nil),
+        ] {
+            let repo = EngagementRepository(
+                apiClient: makeDeployedClient(readingDays: [day: 720_000]),
+                modelContainer: nil, dailyGoalStore: store, sharedState: recorder, readingDayClock: clock
+            )
+            _ = try await repo.fetchDashboardSnapshot()
+            let snapshot = try #require(await recorder.published.last)
+            #expect(snapshot.confirmedGoalProgressMinutes == expected, "\(day) in \(clock.deviceTimeZone().identifier)")
+            #expect(snapshot.unknownFields.contains(.goalProgressMinutes) == (expected == nil))
+        }
+    }
+
     @Test("a publish whose scope ends before the write lands writes nothing")
     func publishWhoseScopeEndsBeforeTheWriteLandsWritesNothing() async throws {
         let suite = "cf-engagement-seal-\(UUID().uuidString)"

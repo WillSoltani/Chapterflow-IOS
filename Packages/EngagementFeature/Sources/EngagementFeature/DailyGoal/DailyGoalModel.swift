@@ -194,18 +194,56 @@ public final class DailyGoalModel {
             rebuildState()
         } catch {
             guard (try? workPermit.validate(ticket)) != nil else { return }
-            // A superseded load is not a failure the reader should see.
-            if error is CancellationError { return }
+            // A superseded load, including a cancelled request
+            // (`URLError.cancelled`), is not a failure the reader should see (V4-02).
+            if error.isCancellation { return }
             if case .loaded = loadState { return }
             loadState = .error(error as? AppError
                 ?? .server(code: "unknown", message: error.localizedDescription, requestId: nil))
         }
     }
 
-    /// Today's minutes as this scope measured them, or `nil` when unloaded or unknown.
+    /// Today's minutes as this scope measured them and the App Group may state
+    /// them, or `nil` when unloaded or unknown (``publishableTodayMinutes(in:clock:)``).
     private func measuredTodayMinutes() -> Int? {
         guard let loaded else { return nil }
-        return Self.todayMinutes(in: loaded.dashboard, clock: readingDayClock)
+        return Self.publishableTodayMinutes(in: loaded.dashboard, clock: readingDayClock)
+    }
+
+    /// Today's minutes as the App Group may state them, or `nil` (V4-05): the
+    /// one rule both publishers apply (`setGoal` and the repository's snapshot).
+    ///
+    /// The widget states minutes only while `shared.lastUpdated` is on the
+    /// device's current calendar day. That is exact only when the minutes
+    /// belong to that same day and that day ends when their reading day ends,
+    /// so they are known here only when (1) ``todayMinutes(in:clock:)`` knows
+    /// them, (2) their reading day is the device's current date, and (3) the
+    /// device zone is the reading-day zone: the same UTC offset now and at the
+    /// end of the device's day. The reading-day zone is the body's
+    /// `readingDayTimezone`, or ``ReadingDayClock/serverTimeZone`` for the UTC
+    /// interim. Anything else publishes unknown, never a number for another day.
+    nonisolated static func publishableTodayMinutes(in dashboard: Dashboard, clock: ReadingDayClock) -> Int? {
+        guard let minutes = todayMinutes(in: dashboard, clock: clock) else { return nil }
+        let instant = clock.now()
+        let device = clock.deviceTimeZone()
+        let readingDay: (key: String, zone: TimeZone?)
+        if dashboard.isZoneBucketed {
+            guard let day = ReaderDay(dashboard) else { return nil }
+            readingDay = (day.today, day.zone)
+        } else {
+            readingDay = (clock.today(at: instant).serverKey, ReadingDayClock.serverTimeZone)
+        }
+        guard let zone = readingDay.zone,
+              ReadingDayClock.dayKey(for: instant, in: device) == readingDay.key else { return nil }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = device
+        guard let nextDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: instant)) else {
+            return nil
+        }
+        let dayEnd = nextDay.addingTimeInterval(-1)
+        guard device.secondsFromGMT(for: instant) == zone.secondsFromGMT(for: instant),
+              device.secondsFromGMT(for: dayEnd) == zone.secondsFromGMT(for: dayEnd) else { return nil }
+        return minutes
     }
 
     /// Today's minutes for `dashboard`, or `nil` when unknown — the one answer

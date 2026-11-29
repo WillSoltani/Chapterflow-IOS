@@ -125,6 +125,11 @@ public final class StreakModel {
 
     public private(set) var loadState: LoadState = .loading
     public private(set) var isRefreshing = false
+    /// How fresh the loaded streak is (V2-06, as ``BadgesModel``): a cache
+    /// answer is "As of" the time the server answered it.
+    public private(set) var freshness: EngagementFreshness?
+    /// Set when a refresh after a successful load failed; the loaded streak stays.
+    public private(set) var refreshFailure: AppError?
 
     // MARK: Dependencies
 
@@ -388,25 +393,39 @@ public final class StreakModel {
     ///   lock screen either, because the account it would reconcile for is gone.
     private func fetchIntoState(forceRefresh: Bool, ticket: UInt64) async -> Bool {
         do {
-            let streak = try await repository.fetchStreak(forceRefresh: forceRefresh)
+            let read = try await repository.readStreak(forceRefresh: forceRefresh)
+            let streak = read.value
             // Superseded-state guard: a re-trigger / account switch cancels this
             // task via `loadSlot`. A cancelled task must not publish stale streak
             // state or fire a stale milestone celebration.
             guard !Task.isCancelled else { return false }
             // The commit is atomic with respect to scope teardown, so a streak
             // fetched for an account whose session has ended cannot land here.
-            guard commitIfLive(ticket, { loadState = .loaded(streak) }) else { return false }
+            guard commitIfLive(ticket, {
+                loadState = .loaded(streak)
+                freshness = read.freshness
+                refreshFailure = nil
+            }) else { return false }
             checkAndFireCelebration(streak)
         } catch let appErr as AppError {
-            if case .loaded = loadState { return true }
+            if case .loaded = loadState { return noteRefreshFailure(appErr, ticket: ticket) }
             guard commitIfLive(ticket, { loadState = .error(appErr) }) else { return false }
         } catch {
-            if case .loaded = loadState { return true }
             let appError = AppError.server(
                 code: "unknown", message: error.localizedDescription, requestId: nil
             )
+            if case .loaded = loadState { return noteRefreshFailure(appError, ticket: ticket) }
             guard commitIfLive(ticket, { loadState = .error(appError) }) else { return false }
         }
+        return true
+    }
+
+    /// A refresh of a loaded streak failed: the streak stays and the screen
+    /// says it could not refresh (V2-06). A cancelled task is superseded, not
+    /// failed, and says nothing.
+    private func noteRefreshFailure(_ error: AppError, ticket: UInt64) -> Bool {
+        guard !Task.isCancelled else { return true }
+        _ = commitIfLive(ticket) { refreshFailure = error }
         return true
     }
 
