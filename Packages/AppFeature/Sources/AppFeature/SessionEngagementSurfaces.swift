@@ -10,7 +10,7 @@ import SwiftUI
 
 /// The engagement surfaces one session scope owns (CL-044, OD-07, invariant 19).
 ///
-/// Badges, Tier, Insight Points & Shop, Journeys, the Seasonal Event,
+/// Badges, Tier, Insight Points, Journeys, the Seasonal Event,
 /// Commitments and the chapter-end Apply sheet each have exactly one model per
 /// scope, built here from that scope's graph only: its API client, its model
 /// container, its account id and its key-value store. `SessionFeatureModels`
