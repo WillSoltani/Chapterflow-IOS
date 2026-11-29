@@ -31,25 +31,19 @@ SCANNED_PACKAGES = ("EngagementFeature", "SocialFeature", "PaywallFeature")
 FORBIDDEN = re.compile(r"\bcatch\s+is\s+CancellationError\b|\berror\s+is\s+CancellationError\b")
 PREDICATE = re.compile(r"\.isCancellation\b")
 
-SIBLING_NOTE = (
-    "converted by W6-HONEST-SURFACES (wave 6); INT-W6 deletes these entries after merging both branches"
-)
+ALLOWLIST: dict[str, tuple[int, str]] = {}
 
-# The four sibling sites (orchestrator ruling, W6-ACCOUNT-PRIVACY brief, Risks):
-# W6-HONEST-SURFACES owns these files and converts them. Path -> (count, note).
-ALLOWLIST: dict[str, tuple[int, str]] = {
-    "Packages/EngagementFeature/Sources/EngagementFeature/FlowPoints/FlowPointsModel.swift": (2, SIBLING_NOTE),
-    "Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventModel.swift": (1, SIBLING_NOTE),
-    "Packages/EngagementFeature/Sources/EngagementFeature/DailyGoal/DailyGoalModel.swift": (1, SIBLING_NOTE),
-}
-
-# The 24 sites W6-ACCOUNT-PRIVACY converted (V4-02): path -> isCancellation uses.
+# The 28 converted sites across ACCOUNT-PRIVACY and HONEST-SURFACES.
+# Path -> isCancellation uses.
 CONVERTED: dict[str, int] = {
     "Packages/EngagementFeature/Sources/EngagementFeature/Badges/BadgesModel.swift": 1,
+    "Packages/EngagementFeature/Sources/EngagementFeature/DailyGoal/DailyGoalModel.swift": 1,
+    "Packages/EngagementFeature/Sources/EngagementFeature/FlowPoints/FlowPointsModel.swift": 2,
     "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneyDetailModel.swift": 1,
     "Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneysModel.swift": 1,
     "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsModel.swift": 4,
     "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsRepository.swift": 1,
+    "Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventModel.swift": 1,
     "Packages/EngagementFeature/Sources/EngagementFeature/Tier/TierModel.swift": 1,
     "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsModel.swift": 1,
     "Packages/SocialFeature/Sources/SocialFeature/Views/Reflections/ReflectionSaveFlow.swift": 2,
@@ -120,12 +114,9 @@ class CancellationSitesTests(unittest.TestCase):
         for package, count in counts.items():
             self.assertGreater(count, 0, f"{package}: a scan of zero files proves nothing")
 
-    def test_the_allowlist_holds_exactly_the_four_sibling_sites(self) -> None:
-        self.assertEqual(sum(count for count, _ in ALLOWLIST.values()), 4)
-        for path, (_, note) in ALLOWLIST.items():
-            self.assertEqual(note, SIBLING_NOTE, path)
-        self.assertEqual(sum(CONVERTED.values()), 24)
-        self.assertFalse(set(ALLOWLIST) & set(CONVERTED))
+    def test_all_twenty_eight_conversions_are_required_without_exceptions(self) -> None:
+        self.assertEqual(ALLOWLIST, {})
+        self.assertEqual(sum(CONVERTED.values()), 28)
 
     def test_the_scan_catches_a_reverted_site(self) -> None:
         import tempfile
