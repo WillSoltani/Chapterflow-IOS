@@ -133,10 +133,12 @@ public final class NotificationSettingsModel {
 
     /// The device moves its own reminders out of the SHOWN window (a retained
     /// change counts: reminders are this device's behaviour); the server
-    /// suppresses pushes only in the window it CONFIRMED.
+    /// suppresses pushes only in the window it CONFIRMED. A window whose start
+    /// equals its end is empty on the device and on the server, so it claims
+    /// nothing (V5-29 (1)).
     public var quietHoursNotice: QuietHoursNotice? {
         guard let prefs = preferences, prefs.quietHoursInForce,
-              let start = prefs.quietHoursStart, let end = prefs.quietHoursEnd else { return nil }
+              let start = prefs.quietHoursStart, let end = prefs.quietHoursEnd, start != end else { return nil }
         let server = confirmedPreferences
         let serverHoldsIt = server?.quietHoursInForce == true
             && server?.quietHoursStart == start && server?.quietHoursEnd == end
@@ -240,17 +242,27 @@ public final class NotificationSettingsModel {
 
     private func load(generation: Int) async {
         if let loadTask {
-            await loadTask.value
+            await Self.waitUnlessCancelled(for: loadTask)
             return
         }
         guard lifecycleGeneration == generation, !Task.isCancelled, preferences == nil else { return }
         let task = Task { [weak self] in
             guard let self else { return }
             await self.performLoad(generation: generation)
+            if self.lifecycleGeneration == generation { self.loadTask = nil }
         }
         loadTask = task
-        await task.value
-        if lifecycleGeneration == generation { loadTask = nil }
+        await Self.waitUnlessCancelled(for: task)
+    }
+
+    /// Waits for the shared load, but stops waiting once the waiter is cancelled
+    /// (V5-29 (4)): a session pass cancelled at session end must not wait out a
+    /// settings GET, which runs in this model's own task. The load carries on
+    /// for anyone else waiting; its late answer for an ended scope writes nothing.
+    private static func waitUnlessCancelled(for task: Task<Void, Never>) async {
+        let (finished, signal) = AsyncStream.makeStream(of: Void.self)
+        Task { await task.value; signal.finish() }
+        for await _ in finished {}
     }
 
     private func performLoad(generation: Int) async {
@@ -312,17 +324,17 @@ public final class NotificationSettingsModel {
             preferences = next
             return
         }
-        // A user's edit is an explicit attempt, so it clears an earlier rejection.
-        let merged = PendingPreferenceChange(
-            patch: (pendingChange()?.patch ?? NotificationPreferencesPatch()).merging(delta),
-            rejection: nil
-        )
+        let (merged, droppedRejected) = retainedChange(adding: delta)
         guard store(merged) else {
             syncState = .notStored(Failure(
                 code: "local_store_unavailable",
                 message: String(localized: "This change couldn't be saved on this device.")
             ))
             return
+        }
+        // A dropped rejected key shows the server's confirmed value again, never a value nothing will send.
+        if droppedRejected, let confirmed = confirmedPreferences {
+            next = presented(confirmed: confirmed, patch: merged.patch)
         }
         preferences = delta.applied(to: next)
         if saveTask == nil { syncState = .pendingRetry(nil) }
@@ -346,10 +358,7 @@ public final class NotificationSettingsModel {
         let answer = NotificationPreferencesPatch(
             readingReminderEnabled: enabled, reminderTimeLocal: reminderTimeLocal, reminderTimezone: deviceTimeZone()
         )
-        let merged = PendingPreferenceChange(
-            patch: (pendingChange()?.patch ?? NotificationPreferencesPatch()).merging(answer), rejection: nil
-        )
-        guard store(merged) else {
+        guard store(retainedChange(adding: answer).change) else {
             log.error("Failed to retain the onboarding reminder answer")
             syncState = .notStored(Failure(
                 code: "local_store_unavailable",
@@ -370,6 +379,18 @@ public final class NotificationSettingsModel {
         if next.quietHoursEnd.map(NotificationPreferences.isWellFormedTime) != true {
             next.quietHoursEnd = "08:00"
         }
+    }
+
+    /// The change to retain after a user's edit `delta` (V5-29 (3)). A retained change the server has
+    /// not refused rides along (S11 item 1). One it permanently refused (the record holds one rejection
+    /// for its whole patch) is dropped: only this edit's keys go out, and a refused key is sent again
+    /// only when the user edits it. `droppedRejected` says whether keys were dropped.
+    private func retainedChange(
+        adding delta: NotificationPreferencesPatch
+    ) -> (change: PendingPreferenceChange, droppedRejected: Bool) {
+        guard let retained = pendingChange() else { return (PendingPreferenceChange(patch: delta, rejection: nil), false) }
+        guard retained.rejection == nil else { return (PendingPreferenceChange(patch: delta, rejection: nil), true) }
+        return (PendingPreferenceChange(patch: retained.patch.merging(delta), rejection: nil), false)
     }
 
     // MARK: - Save
@@ -455,11 +476,19 @@ public final class NotificationSettingsModel {
         loadState = .notLoaded
         syncState = .synced
         permissionStatus = .notDetermined
-        await saving?.value
-        await loading?.value
+        // Bounded (V5-29 (4)): a request that never answers cannot hold session
+        // end. A late answer writes nothing: every write after an await checks
+        // the generation bumped above.
+        _ = await BoundedSettlement.run(within: Self.teardownBound) {
+            await saving?.value
+            await loading?.value
+        }
         saveTask = nil
         loadTask = nil
     }
+
+    /// How long ``cancelAndReset()`` waits for a cancelled load or save to settle.
+    static let teardownBound: Duration = .seconds(1)
 
     func waitForPendingSave() async {
         let task = saveTask
