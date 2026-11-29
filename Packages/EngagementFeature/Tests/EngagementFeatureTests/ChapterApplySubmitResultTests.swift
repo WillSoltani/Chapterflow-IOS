@@ -143,7 +143,7 @@ struct ChapterApplySubmitResultTests {
         table.merge(routes) { _, new in new }
         let (client, _) = ApplyRouteStub.client(table)
         let hub = ChapterApplyHub(
-            scenarioRepository: ScenarioRepository(apiClient: client),
+            scenarioRepository: .withSubmissionGatesOpen(apiClient: client),
             commitments: CommitmentsModel(repository: CommitmentRepository(apiClient: client))
         )
         return hub.model(bookId: "b1", chapterNumber: 2)
