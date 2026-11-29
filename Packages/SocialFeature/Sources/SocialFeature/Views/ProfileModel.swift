@@ -206,7 +206,7 @@ public final class ProfileModel {
     }
 
     private static func reason(_ error: any Error) -> String? {
-        if error is CancellationError || Task.isCancelled { return nil }
+        if error.isCancellation || Task.isCancelled { return nil }
         if let appError = error as? AppError {
             return appError.errorDescription ?? appError.code
         }

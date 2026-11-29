@@ -410,18 +410,29 @@ public struct ExtensionOutbox: @unchecked Sendable {
 
     // MARK: - Account erasure seam
 
-    /// What ``purgeRows(attributedTo:)`` did.
+    /// What ``purgeRows(attributedTo:sessionWindows:at:)`` did.
     public enum AttributedRowPurge: Sendable, Equatable {
-        /// A re-read found no row stamped for that account. Rows stamped for
-        /// ANOTHER account, and rows no account could be named for, are still
-        /// staged — they are not this account's to destroy.
+        /// A re-read found no row the account claims (stamped for it, or
+        /// unattributed inside one of its session windows). Rows stamped for
+        /// ANOTHER account, and unattributed rows outside the account's
+        /// windows, are still staged — they are not this account's to destroy.
         case purged
         /// Nothing was removed, for this reason. The account's rows are still
         /// staged and the erasure that asked is not complete.
         case refused(RowRemovalRefusal)
     }
 
-    /// Removes only the rows stamped for `fingerprint`.
+    /// Removes the rows the erased account claims: those stamped for
+    /// `fingerprint`, and the unattributed rows staged inside one of its
+    /// capture session windows and inside no other account's (CL-029; the rule is
+    /// ``StagedCapturePurge/ErasedAccount/claims(_:)``, shared with
+    /// ``AppGroupAccountPurge``).
+    ///
+    /// - Parameters:
+    ///   - sessionWindows: the recorded windows (``CaptureSessionWindows/read(in:)``):
+    ///     `fingerprint`'s claim rows, every other account's keep the rows inside
+    ///     them. Empty names no window, so only the stamped rows go.
+    ///   - purgeTime: where a window still open ends.
     ///
     /// The erasure of one account used to delete this whole key. Rows carry a
     /// ``CaptureAttribution`` now, so that took every row stamped for a DIFFERENT
@@ -435,10 +446,17 @@ public struct ExtensionOutbox: @unchecked Sendable {
     /// possibly leaving one of this account's. It leaves them: the same rule the
     /// rest of this file follows, and the residue is stated on
     /// ``AppGroupAccountKeys/extensionStaging`` rather than hidden.
-    public func purgeRows(attributedTo fingerprint: String) -> AttributedRowPurge {
+    public func purgeRows(
+        attributedTo fingerprint: String,
+        sessionWindows: [CaptureSessionWindow] = [],
+        at purgeTime: Date = Date()
+    ) -> AttributedRowPurge {
         guard storage.isAvailable else { return .refused(.sharedStorageUnavailable) }
+        let account = StagedCapturePurge.ErasedAccount(
+            fingerprint: fingerprint, windows: sessionWindows, purgeTime: purgeTime
+        )
         guard let rewrite = StagedCapturePurge.removingRows(
-            attributedTo: fingerprint,
+            claimedBy: account,
             from: storage.readOutboxData()
         ) else {
             return .refused(.payloadUnreadable)
@@ -452,7 +470,7 @@ public struct ExtensionOutbox: @unchecked Sendable {
         }
         return StagedCapturePurge.confirm(
             rewrite,
-            attributedTo: fingerprint,
+            claimedBy: account,
             in: readForImport()
         ) ? .purged : .refused(.notConfirmed)
     }

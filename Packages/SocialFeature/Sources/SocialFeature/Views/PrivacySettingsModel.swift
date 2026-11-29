@@ -128,7 +128,7 @@ public final class PrivacySettingsModel {
     }
 
     private static func reason(_ error: any Error) -> String? {
-        if error is CancellationError { return nil }
+        if error.isCancellation { return nil }
         if let appError = error as? AppError {
             return appError.errorDescription ?? appError.code
         }

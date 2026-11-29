@@ -209,7 +209,7 @@ public final class ReflectionsModel {
         historyPhase = .loading
         do {
             _ = try await repository.syncPendingReflections(bookId: bookId, chapterN: chapterN)
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             historyPhase = .idle
             return
         } catch {
@@ -225,7 +225,7 @@ public final class ReflectionsModel {
         do {
             serverReflections = try await repository.getReflections(bookId: bookId, chapterN: chapterN)
             historyPhase = .loaded
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             if historyPhase == .loading { historyPhase = .idle }
             return
         } catch {
@@ -289,7 +289,7 @@ public final class ReflectionsModel {
                 exampleId: exampleId,
                 text: text
             )
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch {
             // Not attempted (the account scope closed): the draft stays.

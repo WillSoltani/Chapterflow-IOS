@@ -106,7 +106,7 @@ public enum VerifyFailureClassifier {
     /// failure is transient.
     public static func classify(_ error: any Error) -> VerifyFailureClass {
         if let appError = error as? AppError { return classify(appError) }
-        if error is CancellationError { return .neither }
+        if error.isCancellation { return .neither }
         if let serviceError = error as? StoreKitServiceError {
             switch serviceError {
             case .inactive, .accountBindingUnavailable: return .neither

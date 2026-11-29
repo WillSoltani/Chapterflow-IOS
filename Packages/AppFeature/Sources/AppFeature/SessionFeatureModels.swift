@@ -139,7 +139,10 @@ final class SessionFeatureModels {
                 // deleted account's streak, next review and continue-reading
                 // book in the group, and the home-screen widget could go on
                 // rendering them.
-                appGroup: .production()
+                appGroup: .production(),
+                // CL-176: the process's book-cover cache, which Persistence
+                // cannot reach. Reported erased only after this returns.
+                eraseBookArtworkCache: { await BookArtworkCache.eraseAll() }
             ),
             // Carries the confirmed outcome across the sign-out boundary to the
             // signed-out entry surface, which `AuthFlowModel` reads once.

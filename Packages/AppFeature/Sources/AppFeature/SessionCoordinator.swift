@@ -96,7 +96,29 @@ final class SessionCoordinator {
     /// Held while a deleted account's session is being ended, so repeat signals
     /// and the 403s the teardown's own requests draw start nothing new.
     @ObservationIgnored private var isEndingDeletedAccount = false
+    /// Held for the WHOLE end of a deleted or deactivated account's session:
+    /// its sign-out AND `endClosedAccountSession`. A failed local sign-out
+    /// hands the session back signed in, so between those two steps the auth
+    /// observer's reconcile would otherwise find a signed-in account with no
+    /// scope and prepare one (or settle the deletion's own purge debt). The end
+    /// also closes the scope BEFORE it waits on Core Spotlight (V5-45), and the
+    /// session stays signed in until its last step, so in that wait a reconcile
+    /// starts nothing either (no launch-purge settlement, no transition), and a
+    /// transition already in flight publishes no scope for the account.
+    /// Counted, so one end finishing never releases another still running.
+    @ObservationIgnored private var closedAccountEndsInFlight = 0
+    private var isEndingClosedAccountSession: Bool { closedAccountEndsInFlight > 0 }
     @ObservationIgnored private var didRemoveSpotlightForLaunchPurge = false
+    /// Counts the scopes this process has made active: the only way content
+    /// reaches the Spotlight index is `startSpotlightIndexing()` over an active
+    /// scope. A removal made with no scope active records the count it ran at,
+    /// so one teardown never removes the index twice (V5-22): the launch
+    /// purge's removal and the sign-out that ends the restored deleted account
+    /// are one teardown. A removal is only ever recorded with no scope active,
+    /// and a scope that resumes after a failed sign-out was active throughout,
+    /// so a resumed scope's teardown always finds the count unrecorded.
+    @ObservationIgnored private var spotlightActivationEpoch: UInt64 = 0
+    @ObservationIgnored private var spotlightRemovedAtEpoch: UInt64?
 
     // MARK: - Session-transition state machine
 
@@ -197,6 +219,8 @@ final class SessionCoordinator {
     /// device. The account is gone whether or not Cognito's local sign-out
     /// succeeded, so this ends the session either way.
     func signOutAfterAccountDeletion() async {
+        closedAccountEndsInFlight += 1
+        defer { closedAccountEndsInFlight -= 1 }
         await runSignOut(.accountDeleted)
         // Unconditional, and idempotent: after a clean sign-out there is
         // nothing left to end. It also covers the case where an ordinary
@@ -217,6 +241,8 @@ final class SessionCoordinator {
     /// session whatever the local sign-out returns. `SessionScope.invalidate()`
     /// sends no request (W5-NOTIFY-PUSH keeps it that way).
     func signOutAfterAccountDeactivation() async {
+        closedAccountEndsInFlight += 1
+        defer { closedAccountEndsInFlight -= 1 }
         await runSignOut(.accountDeactivated)
         await endClosedAccountSession(.accountDeactivated)
     }
@@ -228,7 +254,7 @@ final class SessionCoordinator {
             showsSignOutFailure = false
             environment.apiObservationHealthRecorder.transition(to: .signedOut)
             router.isGuestMode = false
-            clearAccountPresentationState()
+            clearAccountPresentationState(closingCaptureWindows: true)
             return
         }
         if let signOutTask {
@@ -259,7 +285,9 @@ final class SessionCoordinator {
             // rebuildable cache goes, exactly as a sign-out would leave it.
             environment.session.endSessionForDeactivatedAccount()
         }
-        await cancelSpotlightIndexingAndRemoveAll()
+        // V5-45: indexing and background work stop and the scope closes
+        // before anything waits on Core Spotlight's reply.
+        await cancelSpotlightIndexing()
         await cancelAccountBackgroundWork()
         environment.apiObservationHealthRecorder.transition(to: .signedOut)
         endSessionFeatureModels()
@@ -270,10 +298,11 @@ final class SessionCoordinator {
         }
         activeSessionScope = nil
         sessionScopePhase = .none
+        await removeSpotlightIndexOncePerTeardown()
         displayName = ""
         router.isGuestMode = false
         router.showAuthGate = false
-        clearAccountPresentationState()
+        clearAccountPresentationState(closingCaptureWindows: true)
         // Locally and unconditionally signed out: the entry surface that reads
         // the recorded notice is only constructed from `.signedOut`.
         if kind == .accountDeleted {
@@ -312,8 +341,8 @@ final class SessionCoordinator {
             displayName = ""
             router.isGuestMode = false
             router.showAuthGate = false
-            clearAccountPresentationState()
-            await environment.spotlightIndexer.removeAll()
+            clearAccountPresentationState(closingCaptureWindows: true)
+            await removeSpotlightIndexOncePerTeardown()
         } else if kind != .reversible {
             // The account is deleted or deactivated server-side. Resuming the
             // scope here would re-open the work permit for an account that no
@@ -409,6 +438,11 @@ final class SessionCoordinator {
     private func removeSpotlightIndexForLaunchPurge() async {
         guard owedPurge.launchOutcome != nil, !didRemoveSpotlightForLaunchPurge else { return }
         didRemoveSpotlightForLaunchPurge = true
+        // Under an active scope this is not that scope's teardown: its indexing
+        // goes on after this removal, so its own end still removes the index.
+        if activeSessionScope == nil {
+            spotlightRemovedAtEpoch = spotlightActivationEpoch
+        }
         await removeSpotlightIndex()
     }
 
@@ -470,7 +504,7 @@ final class SessionCoordinator {
 
     /// Deterministic test seam and the sole auth-observer reconciliation path.
     func reconcileCurrentSession() async {
-        guard !isCoordinatingSignOut else { return }
+        guard !isCoordinatingSignOut, !isEndingClosedAccountSession else { return }
         await removeSpotlightIndexForLaunchPurge()
         let target: SessionTransitionTarget
         switch environment.session.authState {
@@ -556,11 +590,18 @@ final class SessionCoordinator {
             sessionScopePhase = .quiescing
             activeSessionScope = nil
             endSessionFeatureModels()
-            await cancelSpotlightIndexingAndRemoveAll()
+            // V5-45: cancel and invalidate before waiting on Core Spotlight; the
+            // removal is still awaited here, so none of it outlives into the
+            // next account's scope.
+            await cancelSpotlightIndexing()
             await cancelAccountBackgroundWork()
             await oldScope.invalidate()
+            await removeSpotlightIndexOncePerTeardown()
+            // A switch to another account ends the old account's session (its
+            // capture window closes); re-preparing the same account does not.
             clearAccountPresentationState(
-                preservingPendingNavigation: preservesPendingNavigation
+                preservingPendingNavigation: preservesPendingNavigation,
+                closingCaptureWindows: !preservesPendingNavigation
             )
 
             // A production SessionManager requires A's sign-out transaction to
@@ -596,6 +637,7 @@ final class SessionCoordinator {
                 return
             }
             activeSessionScope = scope
+            spotlightActivationEpoch &+= 1
             installSessionFeatureModels(for: scope)
             installUnsyncedRetentionWiper(for: scope)
             #if DEBUG
@@ -612,8 +654,10 @@ final class SessionCoordinator {
             // nothing published they stage a capture as explicitly unattributed
             // and the app asks on import. Published here — from an ACTIVATED
             // scope, so it names an account this device is really signed into —
-            // and removed by `clearAccountPresentationState()` on every path
-            // out, so a fingerprint cannot outlive its session.
+            // and removed by `clearAccountPresentationState` on every path
+            // out, so a fingerprint cannot outlive its session. Publishing also
+            // opens (or, on a relaunch, keeps) this account's capture session
+            // window, which only an authoritative end of the session closes.
             captureIdentity.publish(accountSubject: context.accountID)
             scope.graph?.analytics.track(.appOpen)
             startSpotlightIndexing()
@@ -627,8 +671,9 @@ final class SessionCoordinator {
                 endSessionFeatureModels()
                 // The Recovery retry is still bound to this same proven
                 // identity, so preserve its exact request until retry,
-                // cancellation, sign-out, or an account mismatch.
-                clearAccountPresentationState(preservingPendingNavigation: true)
+                // cancellation, sign-out, or an account mismatch. The session
+                // is still valid, so its capture window stays open (CL-029).
+                clearAccountPresentationState(preservingPendingNavigation: true, closingCaptureWindows: false)
                 sessionScopePhase = .failure
             }
         }
@@ -655,6 +700,7 @@ final class SessionCoordinator {
         !Task.isCancelled
             && generation == sessionPreparationGeneration
             && !isCoordinatingSignOut
+            && !isEndingClosedAccountSession
             && environment.session.currentIdentity?.subject == context.accountID
     }
 
@@ -663,18 +709,27 @@ final class SessionCoordinator {
         activeSessionScope = nil
         endSessionFeatureModels()
         sessionScopePhase = .quiescing
-        await cancelSpotlightIndexingAndRemoveAll()
+        // V5-45: cancel and invalidate before waiting on Core Spotlight.
+        await cancelSpotlightIndexing()
         await cancelAccountBackgroundWork()
         if let scope {
             await scope.invalidate()
         }
+        await removeSpotlightIndexOncePerTeardown()
         sessionScopePhase = .none
         displayName = ""
-        clearAccountPresentationState()
+        clearAccountPresentationState(closingCaptureWindows: true)
     }
 
+    /// - Parameter closingCaptureWindows: `true` only on an authoritative end
+    ///   of the account's session (a confirmed sign-out, a deleted or
+    ///   deactivated account's end, a switch to another account, an
+    ///   authoritative signed-out state). A scope failure under a still-valid
+    ///   session passes `false`: clearing the published name never closes the
+    ///   account's capture session window (CL-029).
     private func clearAccountPresentationState(
-        preservingPendingNavigation: Bool = false
+        preservingPendingNavigation: Bool = false,
+        closingCaptureWindows: Bool
     ) {
         // Navigation surface (tabs, stacks, modal, pending route, auth gate) is
         // owned by the router; reset it there.
@@ -684,6 +739,9 @@ final class SessionCoordinator {
         // fingerprint left behind would let an extension attribute a capture to
         // somebody nobody is signed in as.
         captureIdentity.clear()
+        if closingCaptureWindows {
+            captureIdentity.closeSessionWindows()
+        }
         // Non-navigation presentation state owned by the composition root.
         showsSignOutFailure = false
         isHoldingReauthSurface = false
@@ -1004,11 +1062,17 @@ final class SessionCoordinator {
         await task.value
     }
 
-    /// Removes through `removeSpotlightIndex`, whose production value is
-    /// `environment.spotlightIndexer.removeAll()`, so a host test that records
-    /// it never waits on Core Spotlight's reply to end a closed account.
-    private func cancelSpotlightIndexingAndRemoveAll() async {
-        await cancelSpotlightIndexing()
+    /// The one Spotlight removal a session end makes (V5-22, V5-45): every
+    /// teardown removes through the `removeSpotlightIndex` seam (production:
+    /// `environment.spotlightIndexer.removeAll()`), and each calls this only
+    /// after it cancelled indexing and background work and invalidated the
+    /// scope. Skipped when no scope became active since the last removal: then
+    /// nothing can have been indexed since, and the removal already ran for
+    /// this teardown (the launch purge's removal before the restored deleted
+    /// account's sign-out).
+    private func removeSpotlightIndexOncePerTeardown() async {
+        guard spotlightRemovedAtEpoch != spotlightActivationEpoch else { return }
+        spotlightRemovedAtEpoch = spotlightActivationEpoch
         await removeSpotlightIndex()
     }
 

@@ -118,7 +118,7 @@ public final class JourneysModel {
             loadState = .loaded(read.value)
             freshness = read.freshness
             refreshFailure = nil
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch {
             guard !Task.isCancelled else { return }

@@ -69,7 +69,7 @@ public final class BlockedPeopleModel {
         do {
             _ = try await repository.refreshBlockedUsers()
             isServerUnreachable = false
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch {
             isServerUnreachable = true

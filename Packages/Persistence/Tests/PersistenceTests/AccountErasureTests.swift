@@ -337,6 +337,46 @@ struct AccountErasureTests {
         #expect(!receipt.isComplete)
     }
 
+    // MARK: - The book-cover cache (V5-20, CL-176)
+
+    @Test("the cover cache is reported erased only after its injected eraser returns")
+    @MainActor
+    func bookArtworkCacheIsReportedOnlyAfterItsEraser() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let resources = try await DefaultAccountPersistenceLoader(accountsRoot: root)
+            .load(storageNamespace: "account-erasure-covers")
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let gate = CoverCacheEraserGate()
+        let erasure = LiveAccountErasure(
+            resources: resources,
+            downloads: StubDownloads(),
+            appGroup: group.purge,
+            defaultsSuites: [group.suite],
+            eraseBookArtworkCache: { await gate.pass() }
+        )
+        let finished = CoverCacheFlag()
+        let running = Task { @MainActor in
+            let receipt = await erasure.eraseAccountData(accountID: "account-a")
+            finished.value = true
+            return receipt
+        }
+
+        #expect(await gate.waitUntilEntered(), "the erasure never ran the injected cover-cache eraser")
+        // A second of the eraser holding: an erasure that does not wait for
+        // it finishes well inside this.
+        for _ in 0..<100 where !finished.value { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(!finished.value, "the erasure returned while the cover-cache eraser had not")
+        await gate.release()
+        let receipt = await running.value
+
+        #expect(receipt.erased.contains(.bookArtworkCache))
+        #expect(!receipt.failed.contains(.bookArtworkCache))
+        #expect(await gate.entered == 1)
+        #expect(AccountErasureRegistry.externallyBacked.contains(.bookArtworkCache))
+    }
+
     // MARK: - The imported-capture inbox (CL-099)
 
     /// The inbox lives in the account's own store as an ``AccountScopedCache``
@@ -387,6 +427,45 @@ struct AccountErasureTests {
             FetchDescriptor<CachedKeyValue>(predicate: #Predicate { $0.key == key })
         ) == 0)
     }
+
+    // MARK: - The pending analytics opt-out (V4-08)
+
+    /// An opt-out the server never confirmed is kept per account namespace
+    /// (`UserDefaultsAnalyticsConsentStore`, CoreKit) so a relaunch keeps
+    /// retrying it. It is the account's data: erasure removes it, by re-read,
+    /// and leaves another account's pending opt-out alone. The key's spelling is
+    /// pinned against the CoreKit writer by SettingsFeature's
+    /// `AnalyticsConsentStateTests.pendingOptOutSurvivesRelaunchAndRetries`.
+    @Test("account erasure removes the pending analytics opt-out, and only this account's")
+    @MainActor
+    func pendingAnalyticsOptOutKeyIsErased() async throws {
+        let root = makeRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let namespace = "account-erasure-pending-opt-out"
+        let resources = try await DefaultAccountPersistenceLoader(accountsRoot: root)
+            .load(storageNamespace: namespace)
+        let suiteName = "test.erasure.pending.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let pendingKey = AccountErasureRegistry.analyticsOptOutPendingKey(namespace: namespace)
+        let otherKey = AccountErasureRegistry.analyticsOptOutPendingKey(namespace: "account-erasure-other")
+        #expect(pendingKey == "com.chapterflow.privacy.analyticsOptOutPending.\(namespace)")
+        defaults.set(true, forKey: pendingKey)
+        defaults.set(true, forKey: otherKey)
+
+        let group = try HermeticAppGroup()
+        defer { group.tearDown() }
+        let receipt = await LiveAccountErasure(
+            resources: resources,
+            downloads: StubDownloads(),
+            appGroup: group.purge,
+            defaultsSuites: [defaults]
+        ).eraseAccountData(accountID: "account-a")
+
+        #expect(receipt.erased.contains(.accountDefaults))
+        #expect(defaults.object(forKey: pendingKey) == nil, "the deleted account's pending opt-out must go")
+        #expect(defaults.object(forKey: otherKey) != nil, "another account's pending opt-out is not this account's")
+    }
 }
 
 // MARK: - Stub
@@ -431,4 +510,40 @@ private enum StubDownloadError: Error { case refused }
 /// from a measurement rather than from the sweep having run.
 private final class StubbornDefaults: UserDefaults {
     override func removeObject(forKey defaultName: String) {}
+}
+
+// MARK: - Cover-cache eraser seam
+
+/// An injected cover-cache eraser that holds until released, so a test can
+/// see what the erasure reports while the eraser has not returned.
+actor CoverCacheEraserGate {
+    private(set) var entered = 0
+    private var held = true
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func pass() async {
+        entered += 1
+        guard held else { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func release() {
+        held = false
+        let pending = waiters
+        waiters = []
+        pending.forEach { $0.resume() }
+    }
+
+    /// Bounded: `false` when the eraser was never called within ten seconds.
+    func waitUntilEntered() async -> Bool {
+        for _ in 0..<1_000 where entered == 0 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return entered > 0
+    }
+}
+
+@MainActor
+final class CoverCacheFlag {
+    var value = false
 }

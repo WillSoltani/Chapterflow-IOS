@@ -95,6 +95,42 @@ struct AnalyticsConsentServiceTests {
         #expect(await applied.last == .denied)
         #expect(store.consent(forAccount: accountA) == .denied)   // persisted
     }
+
+    // MARK: - Pending opt-out (V4-08)
+
+    @Test("a pending opt-out is persisted per account namespace and survives a new service")
+    func pendingOptOutIsPersistedPerAccount() {
+        let suite = "ConsentPending-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = UserDefaultsAnalyticsConsentStore(defaults: defaults)
+
+        let serviceA = PrivacySettingsService(namespace: accountA, store: store)
+        #expect(!serviceA.analyticsOptOutPending, "nothing is pending by default")
+        serviceA.setAnalyticsOptOutPending(true)
+
+        // A relaunch builds a new service over the same store.
+        let relaunchedA = PrivacySettingsService(namespace: accountA, store: store)
+        #expect(relaunchedA.analyticsOptOutPending)
+        #expect(defaults.object(forKey: "com.chapterflow.privacy.analyticsOptOutPending.\(accountA)") != nil)
+        // Account B never inherits A's pending opt-out.
+        #expect(!PrivacySettingsService(namespace: accountB, store: store).analyticsOptOutPending)
+
+        relaunchedA.setAnalyticsOptOutPending(false)
+        #expect(!PrivacySettingsService(namespace: accountA, store: store).analyticsOptOutPending)
+        #expect(defaults.object(forKey: "com.chapterflow.privacy.analyticsOptOutPending.\(accountA)") == nil,
+                "a cleared opt-out leaves no key behind")
+    }
+
+    @Test("a stored value this build cannot read still counts as pending")
+    func unreadablePendingValueStaysPending() {
+        let suite = "ConsentPendingUnreadable-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("from-a-later-build", forKey: "com.chapterflow.privacy.analyticsOptOutPending.\(accountA)")
+        let store = UserDefaultsAnalyticsConsentStore(defaults: defaults)
+        #expect(store.isOptOutPending(forAccount: accountA), "unknown is not 'nothing pending'")
+    }
 }
 
 /// Records the consent values a `PrivacySettingsService` pushes into the facade.

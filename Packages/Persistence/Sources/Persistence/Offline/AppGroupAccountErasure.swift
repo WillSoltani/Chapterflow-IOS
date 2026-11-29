@@ -23,47 +23,66 @@ public enum AppGroupAccountKeys {
     /// outbox (``ExtensionOutbox/outboxKey`` — the text, links and Ask queries
     /// the reader saved into ChapterFlow), the capture-attribution fingerprint
     /// the extensions read to name the signed-in account
-    /// (``SharedCaptureIdentityStore/fingerprintKey``), and the App-Intent
-    /// artifacts below.
+    /// (``SharedCaptureIdentityStore/fingerprintKey``), the capture session
+    /// windows (``CaptureSessionWindows/key``), and the App-Intent artifacts
+    /// below.
     ///
     /// The fingerprint is a one-way digest, but it is still this account's — it
     /// is what identifies its captures — and an account that is gone leaves no
     /// name on the device for a later capture to be stamped with.
     ///
-    /// ### The outbox key is NARROWED, not removed
+    /// ### The outbox and window keys are NARROWED, not removed
     ///
-    /// ``ExtensionOutbox/outboxKey`` is the one key here that is not this
-    /// account's alone. Every row in it carries a ``CaptureAttribution``, so the
+    /// ``CaptureSessionWindows/key`` holds every account's session windows on
+    /// this device: the purge removes the erased fingerprint's windows, and
+    /// only after its captures' removal was confirmed by a re-read, so a purge
+    /// that failed keeps the windows its retry needs. Every other account's
+    /// windows stay.
+    ///
+    /// ``ExtensionOutbox/outboxKey`` is not this account's alone either. Every row in it carries a ``CaptureAttribution``, so the
     /// same value can hold captures stamped for a DIFFERENT account signed in on
     /// this device and captures no account could be named for — work a share
     /// sheet already told somebody was kept. Deleting the key took all of them.
-    /// ``AppGroupAccountPurge`` rewrites the payload through
-    /// ``ExtensionOutbox/purgeRows(attributedTo:)`` instead, keeping every row
-    /// that is not this account's, and only the keys in
-    /// ``removedWholesale`` are deleted outright.
+    /// ``AppGroupAccountPurge`` rewrites the payload through the rule
+    /// ``ExtensionOutbox/purgeRows(attributedTo:sessionWindows:at:)`` shares
+    /// instead, keeping every row that is not this account's, and only the
+    /// keys in ``removedWholesale`` are deleted outright.
+    ///
+    /// The policy is the owner's (CAPTURE-RESIDUE, CL-029; OWNER_DECISIONS §O
+    /// O10 addendum, 2026-11-05: "yes, purge them"). The erasure removes the
+    /// rows stamped for this account AND the unattributed rows whose
+    /// `createdAt` lies inside one of this account's capture session windows
+    /// (``CaptureSessionWindow``; a window still open ends at the purge) and
+    /// inside no other account's window. A
+    /// window opens when a session scope publishes the account's fingerprint
+    /// and closes only on an authoritative end of that session, so a capture
+    /// staged unattributed while a scope failure had cleared the key under a
+    /// still-valid session is still this account's. Windows are not widened
+    /// for clock skew: over-purging another account's work is the worse error.
     ///
     /// What that leaves behind, stated rather than hidden. Three kinds of
     /// element survive the rewrite:
     /// - a row stamped for a DIFFERENT account, which is that account's work;
-    /// - a row staged as unattributed (no account was published when it was
-    ///   saved), which decodes, keeps its text and is offered to the next
-    ///   account that opens, and which may have been this account's;
+    /// - a row staged as unattributed OUTSIDE every one of this account's
+    ///   windows (inside another account's, or while no account's session was
+    ///   open), or inside one of this account's windows AND another account's
+    ///   (windows overlap at a shared instant or when the clock moved back),
+    ///   which decodes, keeps its text and is offered to the next account
+    ///   that opens;
     /// - an element this build cannot decode, because nothing can read whose
     ///   capture it is.
     ///
     /// The last two are the residue an erasure cannot rule out: they are
     /// counted after the rewrite (``AppGroupPurgeOutcome/unattributedCaptureResidue``)
     /// and a receipt that carries any of them is not complete
-    /// (``AccountErasureReceipt/isComplete``). Destroying another account's
-    /// work is the worse of the two errors; whether the unattributed rows staged
-    /// during the erased account's session should go too is an owner question
-    /// (CAPTURE-RESIDUE, CL-029), not a decision this code makes.
+    /// (``AccountErasureReceipt/isComplete``).
     public static var extensionStaging: [String] {
-        removedWholesale + [ExtensionOutbox.outboxKey]
+        removedWholesale + [ExtensionOutbox.outboxKey, CaptureSessionWindows.key]
     }
 
     /// The staging keys that are this account's outright, and are deleted as a
-    /// whole. Everything in ``extensionStaging`` except the capture outbox.
+    /// whole. Everything in ``extensionStaging`` except the capture outbox and
+    /// the capture session windows.
     public static var removedWholesale: [String] {
         [SharedCaptureIdentityStore.fingerprintKey] + intentArtifacts
     }
@@ -243,17 +262,22 @@ public struct AppGroupAccountPurge {
     private let staging: UserDefaults?
     private let containerRoot: URL?
     private let widgets: any WidgetSurfaceRefreshing
+    private let now: @Sendable () -> Date
 
+    /// - Parameter now: the purge's clock: where a capture session window
+    ///   still open ends. A test fixes it.
     public init(
         sharedState: SharedStateWriter,
         staging: UserDefaults?,
         containerRoot: URL?,
-        widgets: any WidgetSurfaceRefreshing = LiveWidgetSurfaceRefresh()
+        widgets: any WidgetSurfaceRefreshing = LiveWidgetSurfaceRefresh(),
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.sharedState = sharedState
         self.staging = staging
         self.containerRoot = containerRoot
         self.widgets = widgets
+        self.now = now
     }
 
     /// The production purge: the one publisher the app actually writes through,
@@ -324,14 +348,17 @@ public struct AppGroupAccountPurge {
         )
 
         // The account's own staging keys go outright; the capture outbox is
-        // rewritten to drop this account's rows and keep everyone else's. Both
-        // halves are ANDed: a narrowed rewrite that could not be confirmed is
-        // not a cleared store, and neither is a key that would not go.
+        // rewritten to drop the rows this account claims (stamped for it, or
+        // unattributed inside its session windows) and keep everyone else's;
+        // then, and only once that rewrite was confirmed, its windows go. All
+        // three are ANDed: a narrowed rewrite that could not be confirmed is
+        // not a cleared store, nor is a key or a window that would not go.
         let stagingKeysCleared = removeKeys(AppGroupAccountKeys.removedWholesale)
         let capturesCleared = purgeStagedCaptures(of: accountFingerprint)
+        let windowsCleared = capturesCleared && removeSessionWindows(of: accountFingerprint)
         record(
             .appGroupExtensionStaging,
-            cleared: stagingKeysCleared && capturesCleared
+            cleared: stagingKeysCleared && capturesCleared && windowsCleared
         )
 
         // This account's subtree of the shared download tree, and only that:
@@ -400,16 +427,24 @@ public struct AppGroupAccountPurge {
         return items.isEmpty
     }
 
-    /// Drops the staged captures stamped for this account and keeps the rest.
+    /// Drops the staged captures this account claims — stamped for it, or
+    /// unattributed inside one of its capture session windows, read through
+    /// this purge's own `staging` suite — and keeps the rest.
     ///
     /// Returns whether a re-read confirmed no row of this account's remains. A
     /// store this process cannot address answers `false` for the same reason
-    /// ``removeKeys(_:)`` does: unanswerable is never cleared.
+    /// ``removeKeys(_:)`` does: unanswerable is never cleared. So does a window
+    /// record that cannot be read: which unattributed rows are this account's
+    /// is then unknown, and a purge that guessed would be claiming a removal it
+    /// cannot scope.
     private func purgeStagedCaptures(of fingerprint: String) -> Bool {
-        guard let staging else { return false }
+        guard let staging, let windows = CaptureSessionWindows.read(in: staging) else { return false }
         let key = ExtensionOutbox.outboxKey
+        let account = StagedCapturePurge.ErasedAccount(
+            fingerprint: fingerprint, windows: windows, purgeTime: now()
+        )
         guard let rewrite = StagedCapturePurge.removingRows(
-            attributedTo: fingerprint,
+            claimedBy: account,
             from: staging.data(forKey: key)
         ) else {
             // Bytes this build cannot walk. Rewriting them would destroy every
@@ -429,9 +464,18 @@ public struct AppGroupAccountPurge {
         // plainly landed.
         return StagedCapturePurge.confirm(
             rewrite,
-            attributedTo: fingerprint,
+            claimedBy: account,
             in: ExtensionOutbox.stagedCaptures(in: staging.data(forKey: key))
         )
+    }
+
+    /// Removes the erased fingerprint's capture session windows, keeping every
+    /// other account's, and returns whether a re-read confirmed it. Called only
+    /// after the captures' purge was confirmed, so a purge that failed leaves
+    /// the windows a retry (the launch purge-debt path) still needs.
+    private func removeSessionWindows(of fingerprint: String) -> Bool {
+        guard let staging else { return false }
+        return CaptureSessionWindows.remove(of: fingerprint, in: staging)
     }
 
     /// Removes keys from the App Group suite and returns whether a RE-READ

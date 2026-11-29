@@ -172,8 +172,21 @@ public final class SettingsModel {
     /// The account's opt-in as the server last confirmed it (an echoed PATCH or a
     /// load). Starts from this account's recorded decision, which is only ever
     /// `granted` after a server confirmation. The Settings toggle shows this
-    /// value, never the one a change in flight is aiming at.
+    /// value, never the one a change in flight is aiming at — and only once
+    /// ``analyticsParticipationKnown`` says a server value backs it.
     public internal(set) var analyticsParticipationConfirmed: Bool
+
+    /// Whether this model has a server value for the opt-in: a read that
+    /// answered (`true`, `false` or absent) or an echoed PATCH. Until then
+    /// (a new device, a failed or unreadable read) Settings shows the opt-in as
+    /// unknown, never Off and never On (V4-08).
+    public internal(set) var analyticsParticipationKnown = false
+
+    /// An opt-out this device could not confirm was already pending when the
+    /// model was built (the app was relaunched with it unsaved), so every load
+    /// re-sends `false` until the server echoes it (V4-08). An opt-out that
+    /// fails in this model's lifetime keeps its Try Again on screen instead.
+    @ObservationIgnored var retriesPendingOptOutOnLoad = false
 
     /// The value a consent change in flight is trying to reach, or `nil`.
     public internal(set) var analyticsConsentPendingTarget: Bool?
@@ -240,6 +253,12 @@ public final class SettingsModel {
         self.aiProcessingConsent = aiProcessingConsent
         self.aiProcessingConsentGranted = aiProcessingConsent.isGranted(forAccount: accountContext.storageNamespace)
         self.exportAccountsRoot = exportAccountsRoot
+        if privacyService.analyticsOptOutPending {
+            // The device stopped collecting before the PATCH left, and the
+            // account never confirmed `false`: say so again, and retry it.
+            self.analyticsConsentIssue = .optOutNotSaved
+            self.retriesPendingOptOutOnLoad = true
+        }
         Self.purgeLegacyAppLockPreference()
         // An export a closed share sheet did not get to remove goes when this
         // model is released (below), and one the process did not live to remove
@@ -260,8 +279,9 @@ public final class SettingsModel {
     /// Loads the account's settings document: the reading preferences under
     /// `settings.reading` go into `AppPreferences`, and the server's analytics
     /// opt-in replaces the recorded decision (invariant 5). A failed read
-    /// changes neither. Also refreshes the downloads inventory and the
-    /// AI-processing consent state.
+    /// changes neither. Re-sends an analytics opt-out a relaunch found unsaved
+    /// (V4-08). Also refreshes the downloads inventory and the AI-processing
+    /// consent state.
     public func load() async {
         guard let ticket = try? workPermit.begin() else { return }
         try? workPermit.commit(ticket) {
@@ -277,6 +297,7 @@ public final class SettingsModel {
             aiProcessingConsentGranted = aiProcessingConsent.isGranted(forAccount: accountContext.storageNamespace)
         }
         await loadAccountSettings(ticket: ticket)
+        await retryPendingAnalyticsOptOut()
         await loadDownloads(ticket: ticket)
     }
 

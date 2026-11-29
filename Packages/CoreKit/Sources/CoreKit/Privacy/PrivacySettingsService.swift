@@ -34,6 +34,12 @@ public protocol AnalyticsConsentStore: Sendable {
     /// decision as `.denied`: "never asked" and "said no" both collect nothing,
     /// but only the first may be asked (OD-15's one post-onboarding prompt).
     func recordedConsent(forAccount namespace: String) -> AnalyticsConsent?
+    /// Whether this account turned analytics off and the server has not yet
+    /// confirmed it (V4-08). Survives a relaunch, so the opt-out keeps the
+    /// device off and is re-sent until the account echoes `false`.
+    func isOptOutPending(forAccount namespace: String) -> Bool
+    /// Records (`true`) or clears (`false`) this account's pending opt-out.
+    func setOptOutPending(_ pending: Bool, forAccount namespace: String)
 }
 
 /// `UserDefaults`-backed consent store. Stores only the enum `rawValue` under an
@@ -45,6 +51,9 @@ public protocol AnalyticsConsentStore: Sendable {
 public struct UserDefaultsAnalyticsConsentStore: AnalyticsConsentStore, @unchecked Sendable {
     private let defaults: UserDefaults
     private static let keyPrefix = "com.chapterflow.privacy.analyticsConsent."
+    /// The pending opt-out (V4-08). Persistence's `AccountErasureRegistry`
+    /// spells the same key and account erasure removes it.
+    private static let pendingOptOutPrefix = "com.chapterflow.privacy.analyticsOptOutPending."
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -69,6 +78,22 @@ public struct UserDefaultsAnalyticsConsentStore: AnalyticsConsentStore, @uncheck
 
     public func setConsent(_ consent: AnalyticsConsent, forAccount namespace: String) {
         defaults.set(consent.rawValue, forKey: key(namespace))
+    }
+
+    /// Any value under the key is a pending opt-out, including one this build
+    /// cannot read: unknown is not "nothing pending", and the answer that keeps
+    /// the device off is the safe one.
+    public func isOptOutPending(forAccount namespace: String) -> Bool {
+        defaults.object(forKey: Self.pendingOptOutPrefix + namespace) != nil
+    }
+
+    /// A cleared opt-out leaves no key behind.
+    public func setOptOutPending(_ pending: Bool, forAccount namespace: String) {
+        if pending {
+            defaults.set(true, forKey: Self.pendingOptOutPrefix + namespace)
+        } else {
+            defaults.removeObject(forKey: Self.pendingOptOutPrefix + namespace)
+        }
     }
 }
 
@@ -116,6 +141,18 @@ public final class PrivacySettingsService: Sendable {
     /// ``AnalyticsConsentStore/recordedConsent(forAccount:)``.
     public var recordedConsent: AnalyticsConsent? {
         store.recordedConsent(forAccount: namespace)
+    }
+
+    /// Whether an opt-out this account made is still waiting for the server to
+    /// confirm it (V4-08). Persisted per account namespace, so it survives a
+    /// relaunch; SettingsFeature keeps the device off and re-sends it.
+    public var analyticsOptOutPending: Bool {
+        store.isOptOutPending(forAccount: namespace)
+    }
+
+    /// Records or clears this account's pending opt-out (V4-08).
+    public func setAnalyticsOptOutPending(_ pending: Bool) {
+        store.setOptOutPending(pending, forAccount: namespace)
     }
 
     /// Applies the persisted consent to the analytics facade before the first

@@ -130,7 +130,7 @@ public final class PairsModel {
             hasLoaded = true
             loadNotice = nil
             phase = .loaded
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             if hadLoaded { phase = .loaded }
             return
         } catch {
