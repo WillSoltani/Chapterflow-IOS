@@ -143,6 +143,29 @@ struct ReadingFlowAudioEntryTests {
         await audio.stopForSessionBoundary()
     }
 
+    /// W6-STORE-INTEGRITY (V5-19, red-team B): the same gate as the server sends it
+    /// once the W8 deploy guarantees the code, the typed 403 `pro_required`
+    /// (`audio/route.ts:385-388` at backend f6c776d). The bare case above stays.
+    @Test("a typed plan-route pro_required is stated as needing Pro", .timeLimit(.minutes(1)))
+    func typedProRequiredShowsRequiresPro() async {
+        let repository = FakeAudioRepository(errorToThrow: AppError.server(
+            code: "pro_required",
+            message: "Audio mode requires a Pro subscription",
+            requestId: "req-typed4xx000000001",
+            refusal: .forbidden
+        ))
+        let audio = Self.makePlayer(repository: repository, isPro: true)
+        let reader = Self.makeReader(chapter: 1)
+
+        ReadingFlowView.startNarration(of: reader, with: audio) {}
+        #expect(await Self.settle { audio.phase != .idle && audio.phase != .loading })
+
+        #expect(audio.phase == .requiresPro)
+        #expect(audio.phase.statusMessage == "Listening to chapters is part of ChapterFlow Pro.")
+        #expect(audio.canRetryPlayback == false)
+        await audio.stopForSessionBoundary()
+    }
+
     // MARK: - The predicate enters through the account scope
 
     @Test("Listen is offered only on the server-confirmed entitlement, and never by default")

@@ -143,6 +143,72 @@ struct AccountDeletionRaceTests {
         #expect(debts.pending() == nil)
     }
 
+    @Test("a confirmed deletion settles only its own storage namespace")
+    @MainActor
+    func aDeletionSettlesOnlyItsOwnNamespace() async throws {
+        let suiteName = "test.settings.delete.only-own.\(UUID().uuidString)"
+        let suite = try #require(UserDefaults(suiteName: suiteName))
+        defer { suite.removePersistentDomain(forName: suiteName) }
+        let debts: any AccountPurgeDebtStoring = UserDefaultsAccountPurgeDebtStore(defaults: suite)
+        let older = AccountPurgeDebt(accountID: "previous-account", storageNamespace: "ns-previous")
+        debts.record(older)
+        let container = try PersistenceController.makeDefault(storage: .inMemory).container
+        let erasure = SpyAccountErasure(container: container)
+        let model = try makeModel(
+            repository: FakeSettingsRepository(),
+            accountID: "settings-test-account",
+            erasure: erasure,
+            notices: SpyLifecycleNoticeStore(),
+            suite: suiteName,
+            quiesce: RequeuePurgeDebt(store: debts, debt: older),
+            debts: debts
+        )
+
+        await model.confirmDelete()
+
+        #expect(erasure.erasedAccountIDs == [model.accountContext.accountID])
+        #expect(debts.pendingDebts() == [older])
+    }
+
+    /// A single-slot store settles through the protocol default: when another
+    /// account's debt holds the slot by the time this purge is measured, this
+    /// deletion's settle must leave that debt owed.
+    @Test("a confirmed deletion never settles another account's debt in a single-slot store")
+    @MainActor
+    func aDeletionNeverSettlesAnotherAccountsSingleSlotDebt() async throws {
+        let debts = SpyPurgeDebtStore()
+        let other = AccountPurgeDebt(accountID: "previous-account", storageNamespace: "ns-previous")
+        let container = try PersistenceController.makeDefault(storage: .inMemory).container
+        let erasure = SpyAccountErasure(container: container)
+        let model = try makeModel(
+            repository: FakeSettingsRepository(),
+            accountID: "settings-test-account",
+            erasure: erasure,
+            notices: SpyLifecycleNoticeStore(),
+            suite: "test.settings.delete.single-slot-other",
+            quiesce: RequeuePurgeDebt(store: debts, debt: other),
+            debts: debts
+        )
+
+        await model.confirmDelete()
+
+        #expect(erasure.erasedAccountIDs == [model.accountContext.accountID])
+        #expect(debts.recorded.first?.storageNamespace == model.accountContext.storageNamespace)
+        #expect(debts.settleCount == 0)
+        #expect(debts.pending() == other)
+    }
+
+    /// The older debt is recorded again while this deletion waits for its writers.
+    @MainActor
+    private struct RequeuePurgeDebt: AccountWorkQuiescing {
+        let store: any AccountPurgeDebtStoring
+        let debt: AccountPurgeDebt
+
+        func quiesceAccountWork() async {
+            store.record(debt)
+        }
+    }
+
     @Test("a purge that could not finish stays owed for the next launch")
     @MainActor
     func partialPurgeKeepsTheDebt() async throws {

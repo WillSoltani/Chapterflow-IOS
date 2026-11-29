@@ -58,6 +58,24 @@ struct AudioFailureVisibilityTests {
         }
     }
 
+    // W6-STORE-INTEGRITY (V5-19, red-team B): the plan route's typed 403
+    // `pro_required` (`audio/route.ts:385-388` at backend f6c776d) is the Pro
+    // gate as itself; the bare `.forbidden` arm stays until the W8 deploy.
+    @Test("a typed pro_required plan refusal is requiresPro, as is the bare 403")
+    func typedProRequiredIsRequiresPro() {
+        let typed = AppError.server(
+            code: "pro_required",
+            message: "Audio mode requires a Pro subscription",
+            requestId: "req-typed4xx000000001",
+            refusal: .forbidden
+        )
+        #expect(AudioPlayerPhase.forFailure(typed) == .requiresPro)
+        #expect(AudioPlayerPhase.forFailure(AppError.forbidden) == .requiresPro)
+        // Another typed 403 is not the Pro gate.
+        let locked = AppError.server(code: "chapter_locked", message: "m", requestId: nil, refusal: .forbidden)
+        #expect(AudioPlayerPhase.forFailure(locked) != .requiresPro)
+    }
+
     @Test("the offline message promises nothing about downloads")
     func offlineMessageMakesNoDownloadClaim() {
         // This app cannot yet play a chapter's audio without a connection

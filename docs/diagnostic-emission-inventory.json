@@ -46,6 +46,7 @@
         "Packages/LibraryFeature/Sources/LibraryFeature/Repository/LiveBookPreferencesRepository.swift",
         "Packages/Models/Sources/Models/Common/LossyDecodable.swift",
         "Packages/Networking/Sources/Networking/RequestLogger.swift",
+        "Packages/Persistence/Sources/Persistence/StoreProtection.swift",
         "Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveAnnotationRepository.swift",
         "Packages/ReaderFeature/Sources/ReaderFeature/Repository/LiveReaderRepository.swift",
         "Packages/SettingsFeature/Sources/SettingsFeature/ReadingSettingsJournal.swift",

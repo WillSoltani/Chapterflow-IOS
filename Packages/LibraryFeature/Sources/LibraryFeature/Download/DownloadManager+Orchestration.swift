@@ -224,8 +224,10 @@ extension DownloadManager {
         // download ended as "did not finish" with every byte already on disk.
         var plannedIds: Set<String> = []
         var segmentsToFetch: [PlannedSegmentDownload] = []
-        // Set by the plan route's 403 (`pro_required`, `audio/route.ts:385-388`;
-        // iOS keeps only `.forbidden`). Narration is then not this account's to
+        // Set by the plan route's 403 (`pro_required`, `audio/route.ts:385-388`):
+        // the typed reason (`AppError.ForbiddenReason.proRequired`, V5-19), or a
+        // bare `.forbidden`, which is still read as the same refusal until the W8
+        // deploy guarantees the code. Narration is then not this account's to
         // download, and asking again for the next chapter would only repeat the
         // refusal: the run completes with text and quizzes (invariant 28).
         var narrationRefused = false
@@ -252,6 +254,9 @@ extension DownloadManager {
                     Endpoints.getAudioPlanFreshURLs(bookId: bookId, chapterNumber: chapter.number)
                 )
             } catch AppError.forbidden {
+                narrationRefused = true
+                continue
+            } catch let error as AppError where error.forbiddenReason == .proRequired {
                 narrationRefused = true
                 continue
             }

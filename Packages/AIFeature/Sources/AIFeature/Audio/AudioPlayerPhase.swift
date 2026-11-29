@@ -35,9 +35,11 @@ public enum AudioPlayerPhase: Sendable, Equatable {
     /// The server refused narration for this account.
     ///
     /// The plan route answers 403 `pro_required` to anyone whose server-side
-    /// plan is not Pro (`audio/route.ts:385-388`). `ErrorEnvelope` maps every
-    /// 403 to `.forbidden` and the code is lost, but on this route the only
-    /// other 403 is `account_deleted`, which no signed-in listener can reach.
+    /// plan is not Pro (`audio/route.ts:385-388`). `ErrorEnvelope` maps it to the
+    /// typed reason (`AppError.ForbiddenReason.proRequired`, V5-19), which is read
+    /// as itself. A bare `.forbidden` is still read the same way until the W8
+    /// deploy guarantees the code: on this route the only other 403 is
+    /// `account_deleted` (typed), which no signed-in listener can reach.
     /// It is a statement, not a load failure (invariant 11): the listener is
     /// told narration needs Pro, and no "Try again" re-sends a billable request
     /// the server has already refused.
@@ -131,9 +133,11 @@ public enum AudioPlayerPhase: Sendable, Equatable {
             }
         }
         if isConnectivityFailure(error) { return .offline }
-        // The plan route's Pro gate (see ``requiresPro``). Matched with a
-        // `default` arm so an `AppError` case another package adds compiles.
+        // The plan route's Pro gate (see ``requiresPro``): the typed reason, or
+        // a bare `.forbidden` until the W8 deploy. Matched with a `default` arm
+        // so an `AppError` case another package adds compiles.
         if let appError = error as? AppError {
+            if appError.forbiddenReason == .proRequired { return .requiresPro }
             switch appError {
             case .forbidden: return .requiresPro
             default: break

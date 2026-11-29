@@ -160,7 +160,7 @@ extension SettingsModel {
         // open, or every later launch would purge again for rows it will
         // never take (CAPTURE-RESIDUE, CL-029).
         if receipt.ownedStoresErased {
-            purgeDebtStore.settle()
+            purgeDebtStore.settle(storageNamespace: accountContext.storageNamespace)
         }
         // The receipt's completeness has to cross the sign-out boundary: this
         // sheet is torn down a frame later, so the entry surface's banner is the

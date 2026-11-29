@@ -61,6 +61,33 @@ struct UserFacingErrorTests {
         }
     }
 
+    // W6-STORE-INTEGRITY (V5-19, red-team E): the two reasons the download GETs and the plan
+    // route send are told apart in the one reason switch, with no new copy.
+    @Test("a typed book_not_unlocked is locked content and a typed pro_required is upgrade-required")
+    func typedBookNotUnlockedIsLockedAndProRequiredIsUpgrade() throws {
+        let requestId = "req-observe1234567890"
+        let locked = try mapped(.server(
+            code: "book_not_unlocked", message: "m", requestId: requestId, refusal: .forbidden
+        ))
+        #expect(locked.category == .lockedContent)
+        #expect(locked.category != .permission)
+        #expect(locked.recovery == .none)
+        #expect(locked.requestId == requestId)
+        #expect(locked.message == UserFacingError(category: .lockedContent).message, "no new string")
+
+        let pro = try mapped(.server(
+            code: "pro_required", message: "m", requestId: requestId, refusal: .forbidden
+        ))
+        #expect(pro.category == .upgradeRequired)
+        #expect(pro.category != .permission)
+        #expect(pro.recovery == .none)
+        #expect(pro.requestId == requestId)
+        #expect(pro.message == UserFacingError(category: .upgradeRequired).message, "no new string")
+
+        // A bare 403 is unchanged: the permission category.
+        #expect(try mapped(.forbidden).category == .permission)
+    }
+
     @Test("a daily cap has its own fixed copy and no retry; a burst 429 is unchanged")
     func dailyCapCategory() throws {
         let envelope = AppError.ServerEnvelope(code: "question_limit", message: "Daily question limit reached (5/day)", requestId: nil)
