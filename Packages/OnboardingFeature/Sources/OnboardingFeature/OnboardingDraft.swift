@@ -1,5 +1,6 @@
 import Foundation
 import Persistence
+import Networking
 
 // MARK: - OnboardingDraft
 
@@ -125,5 +126,143 @@ public struct OnboardingDraftStore {
     /// Removes the draft. Called only once the server has confirmed completion.
     public func clear() {
         store.removeValue(forKey: Self.storageKey)
+    }
+}
+
+// MARK: - Confirmed Terms and Conduct acceptance (NL-app-store-submission-09)
+
+/// This account's record that the server confirmed its Terms of Service and Code
+/// of Conduct acceptance, so the first-run gate is not asked again after a
+/// relaunch or an offline resume.
+///
+/// Written only after a `200` from `GET` or `POST /book/me/terms` reporting both
+/// documents not required, and only while the session's work permit is valid.
+/// It lives beside the draft, in the same account-scoped ``KeyValueStore``, under
+/// its own key: completing onboarding clears the draft, not this record, and
+/// another account or guest state can never read it.
+struct OnboardingTermsAcceptanceRecord: Codable, Sendable, Equatable {
+    /// The `currentTermsVersion` of the confirming status, when it named one.
+    var termsVersion: String?
+}
+
+extension OnboardingDraftStore {
+    static let termsAcceptanceKey = "onboarding.termsAcceptance"
+
+    /// `true` when this account has a confirmed acceptance on record.
+    var hasConfirmedTermsAcceptance: Bool {
+        store.value(OnboardingTermsAcceptanceRecord.self, forKey: Self.termsAcceptanceKey) != nil
+    }
+
+    /// Records a server-confirmed acceptance. A failed encode records nothing,
+    /// so the gate asks again rather than assuming.
+    func recordConfirmedTermsAcceptance(version: String?) {
+        try? store.set(OnboardingTermsAcceptanceRecord(termsVersion: version), forKey: Self.termsAcceptanceKey)
+    }
+}
+
+// MARK: - Request bodies
+
+extension OnboardingModel {
+    func progressBody(step: OnboardingStep) -> OnboardingProgressBody {
+        OnboardingProgressBody(
+            step: step.rawValue,
+            interests: Array(selectedInterestIds),
+            chapterOrder: chapterOrder.rawValue,
+            tone: readingTone.rawValue,
+            dailyGoal: dailyGoalMinutes,
+            reminderHour: reminderHour,
+            reminderMinute: reminderMinute
+        )
+    }
+
+    func completeBody() -> OnboardingCompleteBody {
+        OnboardingCompleteBody(
+            interests: Array(selectedInterestIds),
+            chapterOrder: chapterOrder.rawValue,
+            tone: readingTone.rawValue,
+            dailyGoal: dailyGoalMinutes,
+            reminderHour: reminderHour,
+            reminderMinute: reminderMinute
+        )
+    }
+}
+
+// MARK: - What the account has confirmed (CR2-07)
+
+/// The answers a progress PATCH carries, compared as values (topics as a set).
+struct OnboardingAnswers: Equatable, Sendable {
+    let interests: Set<String>
+    let chapterOrder: String?
+    let tone: String?
+    let dailyGoal: Int?
+    let reminderHour: Int?
+    let reminderMinute: Int?
+
+    init(_ body: OnboardingProgressBody) {
+        interests = Set(body.interests ?? [])
+        chapterOrder = body.chapterOrder
+        tone = body.tone
+        dailyGoal = body.dailyGoal
+        reminderHour = body.reminderHour
+        reminderMinute = body.reminderMinute
+    }
+}
+
+extension OnboardingModel {
+    /// `true` only when this process's latest progress PATCH returned 2xx and
+    /// no answer changed after that PATCH was built. A failed, cancelled or
+    /// absent PATCH (a relaunch included) is `false`: the answers are then on
+    /// this device and reach the account when setup completes. Never stored.
+    var answersConfirmedByAccount: Bool {
+        guard let confirmed = confirmedProgressAnswers else { return false }
+        return confirmed == OnboardingAnswers(progressBody(step: currentStep))
+    }
+}
+
+// MARK: - Back (CR2-08)
+
+extension OnboardingModel {
+    /// The step Back returns to; `nil` where there is no Back (the value props,
+    /// the agreement and the shelf).
+    static func stepBefore(_ step: OnboardingStep) -> OnboardingStep? {
+        switch step {
+        case .interests: .welcome
+        case .readingPrefs: .interests
+        case .dailyGoal: .readingPrefs
+        case .notifications: .dailyGoal
+        case .welcome, .completed: nil
+        }
+    }
+
+    /// Whether Back can act now: an answering step, nothing in flight (a
+    /// progress or completion write, the server reconcile, the terms gate), and
+    /// no completion write owed. A progress PATCH refuses Back for its whole
+    /// flight through ``isWritingProgress``, whatever else clears ``isLoading``.
+    var canGoBack: Bool {
+        Self.stepBefore(currentStep) != nil
+            && !isWritingProgress
+            && !isLoading
+            && !completionState.isSaving
+            && !hasQueuedCompletion
+            && !termsGate.holdsFlow
+    }
+
+    /// Back: returns one answering step, keeping every answer. The draft is
+    /// written at the earlier step before the step changes, and no request is
+    /// sent. Refused (returns `false`) whenever ``canGoBack`` is `false`, so no
+    /// write is in flight that could move the step after it.
+    @discardableResult
+    func goBack() -> Bool {
+        guard canGoBack, let earlier = Self.stepBefore(currentStep),
+              let ticket = try? workPermit.begin() else { return false }
+        do {
+            try workPermit.commit(ticket) {
+                persistDraft(step: earlier, completionPending: false)
+                currentStep = earlier
+            }
+        } catch {
+            return false
+        }
+        return true
     }
 }

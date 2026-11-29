@@ -22,12 +22,26 @@ private let log = Logger(subsystem: "com.chapterflow.engagement", category: "sce
 /// the draft. Status and points are server-authoritative — never granted
 /// client-side. ``syncPendingUploads()`` is an inert drainer kept for rows an
 /// older build may have written; their schema is W5-SYNC-RESILIENCE's.
+///
+/// It also answers the two submission gates (V2-15): the account's
+/// AI-processing consent (OD-09, keyed by ``consentNamespace``) and the
+/// reader's Code of Conduct acceptance (OD-20, `GET`/`POST /book/me/terms`).
+/// A repository built without a namespace can never report consent.
 public actor ScenarioRepository {
 
     // MARK: Dependencies
 
     private let apiClient: any APIClientProtocol
     private let modelContainer: ModelContainer?
+    /// The account's opaque `storageNamespace`, the key of its AI-processing
+    /// consent. `nil` is unknown: no consent can be read or recorded.
+    public nonisolated let consentNamespace: String?
+    private nonisolated let aiConsent: AIProcessingConsent
+    /// The client the terms calls go through. Production passes ``apiClient``.
+    private let termsClient: any APIClientProtocol
+    /// Set once the server confirmed this reader's Conduct in this session.
+    /// In memory only: a relaunch asks the server again.
+    private var conductConfirmed = false
 
     // MARK: In-memory cache (keyed by "bookId/chapterNumber")
 
@@ -36,9 +50,37 @@ public actor ScenarioRepository {
 
     // MARK: Init
 
-    public init(apiClient: some APIClientProtocol, modelContainer: ModelContainer? = nil) {
+    /// - Parameters:
+    ///   - consentNamespace: the account's `storageNamespace`. Defaults to
+    ///     `nil`, which blocks every scenario submission.
+    ///   - aiConsent: where the account's AI-processing decision is kept.
+    public init(
+        apiClient: some APIClientProtocol,
+        modelContainer: ModelContainer? = nil,
+        consentNamespace: String? = nil,
+        aiConsent: AIProcessingConsent = AIProcessingConsent()
+    ) {
+        self.init(
+            apiClient: apiClient,
+            modelContainer: modelContainer,
+            consentNamespace: consentNamespace,
+            aiConsent: aiConsent,
+            termsClient: apiClient
+        )
+    }
+
+    init(
+        apiClient: some APIClientProtocol,
+        modelContainer: ModelContainer?,
+        consentNamespace: String?,
+        aiConsent: AIProcessingConsent,
+        termsClient: any APIClientProtocol
+    ) {
         self.apiClient = apiClient
         self.modelContainer = modelContainer
+        self.consentNamespace = consentNamespace
+        self.aiConsent = aiConsent
+        self.termsClient = termsClient
     }
 
     // MARK: - Public: Fetch
@@ -131,6 +173,49 @@ public actor ScenarioRepository {
             return submission.createdAt >= sentAt
         }
         return candidates.first { $0.scenario == text } ?? candidates.first
+    }
+
+    // MARK: - Public: Submission gates (V2-15)
+
+    /// Whether this account agreed to the AI-processing disclosure. Always
+    /// `false` without a namespace: `nil` is refused here, and
+    /// ``AIProcessingConsent`` never grants an empty one (unknown is never granted).
+    public nonisolated var isAIProcessingConsentGranted: Bool {
+        guard let consentNamespace else { return false }
+        return aiConsent.isGranted(forAccount: consentNamespace)
+    }
+
+    /// Records the account's agreement to the AI-processing disclosure, and
+    /// returns whether it is granted afterwards (`false` without a namespace:
+    /// `nil` is refused here, and ``AIProcessingConsent`` records nothing for an
+    /// empty one).
+    @discardableResult
+    public nonisolated func grantAIProcessingConsent() -> Bool {
+        guard let consentNamespace else { return false }
+        aiConsent.grant(forAccount: consentNamespace)
+        return aiConsent.isGranted(forAccount: consentNamespace)
+    }
+
+    /// The reader's Code of Conduct decision from `GET /book/me/terms`, or
+    /// `.confirmed` without a request once this session's server confirmed it.
+    /// Throws on every failure, 404 included: the caller holds the gate.
+    public func conductDecision() async throws -> TermsAcceptanceDecision {
+        if conductConfirmed { return .confirmed }
+        let status: TermsAcceptanceStatus = try await termsClient.send(Endpoints.getTermsStatus())
+        return record(status.decision(for: [.conduct]))
+    }
+
+    /// `POST /book/me/terms` with `request`, which names only Conduct (it is
+    /// the body ``conductDecision()`` returned), and the decision its `200` proves.
+    public func acceptConduct(_ request: TermsAcceptanceBody) async throws -> TermsAcceptanceDecision {
+        guard request.documents == [.conduct] else { return .unknown }
+        let status: TermsAcceptanceStatus = try await termsClient.send(Endpoints.postTermsAcceptance(request))
+        return record(status.decision(for: [.conduct]))
+    }
+
+    private func record(_ decision: TermsAcceptanceDecision) -> TermsAcceptanceDecision {
+        if decision == .confirmed { conductConfirmed = true }
+        return decision
     }
 
     // MARK: - Public: Sync outbox

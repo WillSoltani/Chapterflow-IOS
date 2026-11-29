@@ -34,6 +34,33 @@ public enum ScenarioSubmitState: Equatable, Sendable {
     case failed(message: String)
 }
 
+// MARK: - ScenarioSubmissionGate
+
+/// What stands between a valid draft and its POST (V2-15): the account's
+/// AI-processing consent (OD-09) and the reader's Code of Conduct acceptance
+/// (OD-20). Kept apart from ``ScenarioSubmitState``, which reports only what a
+/// send did: nothing in this enum was ever sent.
+public enum ScenarioSubmissionGate: Equatable, Sendable {
+    /// Not consulted since the last answer, or the reader said Not now.
+    case idle
+    /// No account namespace: consent can be neither read nor recorded, so
+    /// nothing is sent and no Agree is offered.
+    case accountUnavailable
+    /// The AI-processing disclosure is up: Agree records consent and sends;
+    /// Not now sends nothing.
+    case needsAIConsent
+    /// `GET /book/me/terms` is in flight.
+    case checkingConduct
+    /// The Code of Conduct must be accepted; I Agree sends exactly this request.
+    case needsConduct(TermsAcceptanceBody)
+    /// `POST /book/me/terms` is in flight with this request.
+    case recordingConduct(TermsAcceptanceBody)
+    /// The Conduct status is unknown or the acceptance did not land: Retry.
+    case conductFailed(UserFacingError)
+    /// Both gates are confirmed for this account; the send may go.
+    case open
+}
+
 // MARK: - Community scenario reporting
 
 /// What a community-scenario Report sends to `POST /book/moderation/reports`:
@@ -79,6 +106,8 @@ public final class ScenariosModel {
 
     public private(set) var loadState: ScenarioLoadState = .idle
     public private(set) var submitState: ScenarioSubmitState = .idle
+    /// The AI-consent and Code of Conduct gates in front of every send (V2-15).
+    public private(set) var submissionGate: ScenarioSubmissionGate = .idle
 
     /// How fresh the loaded list is (invariant 15).
     public private(set) var freshness: EngagementFreshness?
@@ -210,6 +239,7 @@ public final class ScenariosModel {
     /// Sends the composed scenario once and records what the server said.
     public func submitScenario() async {
         guard isFormValid, submitState != .submitting else { return }
+        guard await openSubmissionGate() else { return }
         submitState = .submitting
         let body = ScenarioPostBody(
             title: title.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -306,5 +336,104 @@ public final class ScenariosModel {
     public func communityRows(reportAction: CommunityScenarioReportAction?) -> [CommunityScenarioReportTarget]? {
         guard reportAction != nil else { return nil }
         return communityScenarios.map(CommunityScenarioReportTarget.init(scenario:))
+    }
+}
+
+// MARK: - Submission gates (V2-15: OD-09 AI consent, OD-20 Code of Conduct)
+
+extension ScenariosModel {
+    /// `true` only when this account has agreed to AI processing and the
+    /// server confirmed its Code of Conduct. Otherwise ``submissionGate`` says
+    /// what is needed and nothing is sent. A missing namespace is unknown.
+    func openSubmissionGate() async -> Bool {
+        guard repository.consentNamespace?.isEmpty == false else {
+            submissionGate = .accountUnavailable
+            return false
+        }
+        guard repository.isAIProcessingConsentGranted else {
+            submissionGate = .needsAIConsent
+            return false
+        }
+        switch submissionGate {
+        case .checkingConduct, .recordingConduct:
+            return false
+        case .idle, .accountUnavailable, .needsAIConsent, .needsConduct, .conductFailed, .open:
+            break
+        }
+        submissionGate = .checkingConduct
+        do {
+            apply(try await repository.conductDecision())
+        } catch {
+            submissionGate = .conductFailed(Self.gateFailure(error, fallback: .requestNotCompleted))
+        }
+        return submissionGate == .open
+    }
+
+    /// Agree on the AI-processing disclosure: records this account's consent,
+    /// then continues the submission that met the gate.
+    public func agreeToAIProcessing() async {
+        guard submissionGate == .needsAIConsent else { return }
+        guard repository.grantAIProcessingConsent() else {
+            submissionGate = .accountUnavailable
+            return
+        }
+        submissionGate = .idle
+        await submitScenario()
+    }
+
+    /// Not now on the disclosure: nothing is recorded or sent; the draft stays.
+    public func declineAIProcessing() {
+        guard submissionGate == .needsAIConsent else { return }
+        submissionGate = .idle
+    }
+
+    /// I Agree on the Code of Conduct step: one `POST /book/me/terms` naming
+    /// only Conduct at the version shown. The submission continues only after a
+    /// `200` that confirms it; a `409` shows the current version and waits.
+    public func agreeToConduct() async {
+        guard case .needsConduct(let request) = submissionGate else { return }
+        submissionGate = .recordingConduct(request)
+        do {
+            switch try await repository.acceptConduct(request) {
+            case .confirmed:
+                submissionGate = .idle
+                await submitScenario()
+            case .required, .unknown:
+                submissionGate = .conductFailed(UserFacingError(category: .requestNotCompleted))
+            }
+        } catch {
+            if TermsAcceptanceBody.isVersionMismatch(error) {
+                submissionGate = .idle
+                _ = await openSubmissionGate()
+            } else {
+                submissionGate = .conductFailed(Self.gateFailure(error, fallback: .serviceUnavailable))
+            }
+        }
+    }
+
+    /// Not now on the Code of Conduct step: nothing is sent; the draft stays.
+    public func declineConduct() {
+        guard case .needsConduct = submissionGate else { return }
+        submissionGate = .idle
+    }
+
+    /// Retry after an unknown Conduct status: re-checks, and continues the
+    /// submission once it is confirmed.
+    public func retrySubmissionGate() async {
+        guard case .conductFailed = submissionGate else { return }
+        submissionGate = .idle
+        await submitScenario()
+    }
+
+    private func apply(_ decision: TermsAcceptanceDecision) {
+        switch decision {
+        case .confirmed: submissionGate = .open
+        case .required(let request): submissionGate = .needsConduct(request)
+        case .unknown: submissionGate = .conductFailed(UserFacingError(category: .serviceUnavailable))
+        }
+    }
+
+    private static func gateFailure(_ error: any Error, fallback: UserFacingError.Category) -> UserFacingError {
+        UserFacingError.mapping(error) ?? UserFacingError(category: fallback)
     }
 }

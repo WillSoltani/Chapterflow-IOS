@@ -231,4 +231,43 @@ struct OnboardingRenderGuardTests {
             OnboardingFlowView(model: model)
         }
     }
+    // MARK: - Back on the answering steps (CR2-08)
+
+    /// Red-team target Q: each answering step draws Back, a 44 pt control that
+    /// renders, and the value props, the agreement and the shelf draw none.
+    @Test("every answering step renders a Back control")
+    func everyAnsweringStepRendersABackControl() throws {
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/OnboardingFeature")
+        func source(_ file: String) throws -> String {
+            try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+        }
+        for file in ["InterestsStepView.swift", "ReadingPrefsStepView.swift", "DailyGoalStepView.swift", "NotificationsStepView.swift"] {
+            #expect(try source(file).contains(".onboardingBack(model)"), "\(file) draws no Back")
+        }
+        for file in ["ValuePropSequenceView.swift", "TermsAgreementView.swift", "FirstShelfView.swift"] {
+            #expect(try !source(file).contains("onboardingBack"), "\(file) must have no Back")
+        }
+        let control = try source("OnboardingFlowView.swift")
+        #expect(control.contains(".accessibilityIdentifier(\"onboarding-back\")"))
+        #expect(control.contains(".accessibilityLabel(\"Back\")"))
+
+        // The control itself renders, at no less than 44 x 44 pt, at the
+        // default size and at AX5.
+        let model = Self.makeModel(step: .readingPrefs, suite: "back")
+        for size in [DynamicTypeSize.large, .accessibility5] {
+            let renderer = ImageRenderer(
+                content: OnboardingBackButton(model: model).fixedSize().environment(\.dynamicTypeSize, size)
+            )
+            renderer.scale = 1
+            let image = try #require(renderer.cgImage, "Back did not render at \(size)")
+            #expect(image.width >= 44 && image.height >= 44, "Back is \(image.width) x \(image.height) pt at \(size)")
+            let drawn = try #require(renderedPixels(
+                OnboardingBackButton(model: model).environment(\.dynamicTypeSize, size),
+                size: CGSize(width: image.width, height: image.height)
+            ))
+            #expect(drawn.contains { $0 != 0 }, "Back drew nothing at \(size)")
+        }
+    }
 }

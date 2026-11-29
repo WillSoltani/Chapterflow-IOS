@@ -13,9 +13,9 @@ import DesignSystem
 /// ``NotificationsStepView`` documents the app cannot yet deliver, so that claim
 /// is not repeated here.
 ///
-/// Copy and symbols are `[owner-tunable]`: the strings are marked as such in
-/// `scripts/l10n-comments.json`, which is the sidecar `scripts/l10n-extract.sh`
-/// re-applies to the committed catalogs, so the marking survives re-extraction.
+/// Copy and symbols ship as written (OD-25); the approval is recorded beside
+/// each string in `scripts/l10n-comments.json`, which `scripts/l10n-extract.sh`
+/// re-applies to the committed catalogs.
 enum OnboardingValueProp: String, CaseIterable, Identifiable, Sendable {
     /// What the product is.
     case understand

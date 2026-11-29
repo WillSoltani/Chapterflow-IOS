@@ -268,6 +268,8 @@ nonisolated enum CFStubRoutes {
 
         // ── Onboarding ───────────────────────────────────────────────────────
         (Route(path: "/book/me/onboarding", method: nil), { emptyOK }),
+        (Route(path: "/book/me/terms", method: "GET"), { #"{"currentTermsVersion":"uitest-terms","terms":{"acceptedAt":null,"version":null},"conduct":{"acceptedAt":null,"version":null},"requiresTermsAcceptance":true,"requiresConductAcceptance":true}"# }),
+        (Route(path: "/book/me/terms", method: "POST"), { #"{"currentTermsVersion":"uitest-terms","terms":{"acceptedAt":"2026-11-01T10:00:00.000Z","version":"uitest-terms"},"conduct":{"acceptedAt":"2026-11-01T10:00:00.000Z","version":"uitest-terms"},"requiresTermsAcceptance":false,"requiresConductAcceptance":false}"# }),
 
         // ── Search index ─────────────────────────────────────────────────────
         (Route(path: "/book/search-index", method: nil), { searchIndex }),

@@ -231,7 +231,7 @@ struct ScenariosHTTPTests {
 
     private func filledModel(_ client: APIClient, now: Date = sendTime) -> ScenariosModel {
         let model = ScenariosModel(
-            repository: ScenarioRepository(apiClient: client), bookId: "b1", chapterNumber: 2, now: { now }
+            repository: ScenarioRepository.withSubmissionGatesOpen(apiClient: client), bookId: "b1", chapterNumber: 2, now: { now }
         )
         model.title = "Coffee page"
         model.scenario = "Maya pours coffee every morning and reads one page."

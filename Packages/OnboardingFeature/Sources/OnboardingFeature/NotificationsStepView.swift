@@ -53,6 +53,7 @@ struct NotificationsStepView: View {
                 .padding(.horizontal, .cfSpacing24)
                 .padding(.bottom, .cfSpacing40)
         }
+        .onboardingBack(model)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("onboarding-streak-preprompt")
     }
@@ -183,6 +184,7 @@ private struct NotificationBenefit: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Streak pre-prompt — light") {
     OnboardingFlowPreviewContainer(step: .notifications)
 }
@@ -196,3 +198,4 @@ private struct NotificationBenefit: View {
     OnboardingFlowPreviewContainer(step: .notifications)
         .dynamicTypeSize(.accessibility3)
 }
+#endif

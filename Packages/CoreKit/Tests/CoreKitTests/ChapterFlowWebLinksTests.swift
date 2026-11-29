@@ -24,6 +24,22 @@ struct ChapterFlowWebLinksTests {
         #expect(ChapterFlowWebLinks.accountBilling.absoluteString == "https://app.chapterflow.ca/account/billing")
     }
 
+    @Test("conduct is the OD-20 Code of Conduct page, and agreement copy links only the legal pages")
+    func conductAndAgreementCopyLinks() throws {
+        #expect(ChapterFlowWebLinks.conduct.absoluteString == "https://app.chapterflow.ca/legal/conduct")
+        #expect(ChapterFlowWebLinks.conduct.scheme == "https")
+        #expect(ChapterFlowWebLinks.conduct.host == "app.chapterflow.ca")
+
+        let copy = try AttributedString(
+            markdown: "Agree to the [Terms of Service](terms), the [Code of Conduct](conduct) and [this](elsewhere)."
+        )
+        let resolved = ChapterFlowWebLinks.resolvingLegalLinks(in: copy)
+        let links = resolved.runs.compactMap { run in run.link.map { (String(resolved[run.range].characters), $0) } }
+        #expect(links.map(\.0) == ["Terms of Service", "Code of Conduct"])
+        #expect(links.map(\.1) == [ChapterFlowWebLinks.terms, ChapterFlowWebLinks.conduct])
+        #expect(String(resolved.characters) == String(copy.characters), "only the link targets change")
+    }
+
     @Test("every link is https on the web-app host, never the marketing domain")
     func everyLinkIsOnTheAppHost() {
         let all = [

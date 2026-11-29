@@ -46,6 +46,7 @@ struct DailyGoalStepView: View {
             .padding(.horizontal, .cfSpacing24)
             .padding(.bottom, .cfSpacing40)
         }
+        .onboardingBack(model)
         .onAppear {
             var c = DateComponents()
             c.hour = model.reminderHour
@@ -129,8 +130,10 @@ private struct GoalTileButton: View {
     var body: some View {
         Button(action: onSelect) {
             VStack(spacing: .cfSpacing4) {
+                // A Dynamic Type token (`.largeTitle`) that ranks above the
+                // "min" label's `.cfSubheadline` at every size up to AX5 (CL-167).
                 Text("\(minutes)")
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
+                    .font(.cf(.display))
                     .foregroundStyle(isSelected ? Color.cfAccent : Color.cfLabel)
                 Text("min")
                     .font(.cfSubheadline)
@@ -162,6 +165,7 @@ private struct GoalTileButton: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Daily Goal — light") {
     OnboardingFlowPreviewContainer(step: .dailyGoal)
 }
@@ -175,3 +179,4 @@ private struct GoalTileButton: View {
     OnboardingFlowPreviewContainer(step: .dailyGoal)
         .dynamicTypeSize(.accessibility3)
 }
+#endif

@@ -92,11 +92,23 @@ GENERATOR_PATH = "scripts/contracts/generate_ios_native_inventory.py"
 # can throw on every non-2xx. The beacon body ({type, event, occurredAt,
 # <declared fields>}) is not part of the record; W8-CONTRACT-REPIN carries it.
 #
+# 81 -> 83 operations, 91 -> 93 producers, matrix rows unchanged at 29
+# (W6-TERMS-ONBOARDING stage 1, NL-app-store-submission-09, OD-20):
+# Endpoints.getTermsStatus (GET /book/me/terms) and
+# Endpoints.postTermsAcceptance (POST /book/me/terms) are the one producer
+# each of the new operations terms.get and terms.post, declared in
+# Networking's Endpoint+Onboarding.swift with static paths and mapped as
+# terms.get:gettermsstatus and terms.post:posttermsacceptance in the existing
+# onboarding row. The route exists at backend f6c776d (not deployed until
+# W8-BE-SHIP). The POST body ({"version","documents":["terms"|"conduct"]})
+# and the status shape are not part of the records; W8-CONTRACT-REPIN
+# registers both operations in the backend registry and the manifest.
+#
 # .github/workflows/pr-v2.yml pins the same census against the COMMITTED
 # manifest, which is deliberately still at 83/92 (see regenerationDebt in the
 # ledger); those two sites move when the regenerated manifest lands, not before.
-EXPECTED_OPERATION_COUNT = 81
-EXPECTED_PRODUCER_COUNT = 91
+EXPECTED_OPERATION_COUNT = 83
+EXPECTED_PRODUCER_COUNT = 93
 EXPECTED_MATRIX_ROW_COUNT = 29
 
 EXPECTED_MATRIX_ROW_IDS = frozenset(

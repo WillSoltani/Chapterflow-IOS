@@ -106,6 +106,33 @@ final class SignInFlowTests: CFUITestCase {
         XCTAssertFalse(relaunched.buttons["Verify your email"].exists, "A dismissed verification must stay gone")
     }
 
+    /// NL-app-store-submission-09 (OD-20): sign-up names both documents by
+    /// Create Account, each a link the reader can open. Recording the acceptance
+    /// is the first-run gate's job, not this screen's.
+    func testSignUpShowsTheTermsAndConductAgreement() throws {
+        app.terminate()
+
+        let freshApp = XCUIApplication()
+        freshApp.launchEnvironment[TestEnv.stubServer] = "1"
+        freshApp.launchEnvironment[TestEnv.hermeticConfiguration] = "1"
+        freshApp.launch()
+        defer { freshApp.terminate() }
+
+        let createAnAccount = freshApp.buttons["Create an account"]
+        XCTAssertTrue(createAnAccount.waitForExistence(timeout: 10))
+        createAnAccount.tap()
+
+        let createAccount = freshApp.buttons["Create Account"]
+        XCTAssertTrue(createAccount.waitForExistence(timeout: 8), "the sign-up form must be on screen")
+        let terms = freshApp.links["Terms of Service"]
+        let conduct = freshApp.links["Code of Conduct"]
+        XCTAssertTrue(terms.waitForExistence(timeout: 5), "sign-up must link the Terms of Service")
+        XCTAssertTrue(conduct.exists, "sign-up must link the Code of Conduct")
+        XCTAssertTrue(terms.isHittable, "the Terms link must be reachable by Create Account")
+        XCTAssertTrue(conduct.isHittable, "the Conduct link must be reachable by Create Account")
+        XCTAssertLessThan(terms.frame.minY, createAccount.frame.minY, "the agreement sits by Create Account, above it")
+    }
+
     /// Navigate to the log-in form and verify the field layout.
     func testLogInFormHasExpectedFields() throws {
         app.terminate()

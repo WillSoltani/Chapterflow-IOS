@@ -1,4 +1,5 @@
 import Models
+import Networking
 
 /// The single async data-layer contract for all of Lane S — profile, pairs,
 /// reflections, share cards, and safety. Gifts and referrals are not here:
@@ -309,6 +310,42 @@ public protocol SocialRepository: Sendable {
     ///   banner will be back and the caller must not imply it was dismissed.
     @discardableResult
     func retireLatestReport(reportKey: String) async -> Bool
+
+    // MARK: - Code of Conduct (OD-20, existing readers)
+
+    /// `GET /book/me/terms`: this reader's Terms of Service and Code of Conduct
+    /// status, read before any pairing invite is created or accepted.
+    ///
+    /// Throws on every failure, 404 included (the route before W8-BE-SHIP):
+    /// the pairing consent reads that as unknown, never as "not required". The
+    /// default implementation below always throws.
+    func fetchTermsStatus() async throws -> TermsAcceptanceStatus
+
+    /// `POST /book/me/terms`: records acceptance of `request.documents` at
+    /// `request.version` and returns the status as stored after the write.
+    /// Pairing only ever sends `documents == ["conduct"]`. The default
+    /// implementation below always throws.
+    func acceptTerms(_ request: TermsAcceptanceBody) async throws -> TermsAcceptanceStatus
+}
+
+// MARK: - Code of Conduct (fail-closed default)
+
+/// What a ``SocialRepository`` without a terms client answers for the Code of
+/// Conduct: the status is unknown, so the pairing consent holds with Retry.
+public struct ConductStatusUnavailable: Error, Sendable, Equatable {
+    public init() {}
+}
+
+extension SocialRepository {
+    /// No terms client: unknown, never "not required" (OD-20).
+    public func fetchTermsStatus() async throws -> TermsAcceptanceStatus {
+        throw ConductStatusUnavailable()
+    }
+
+    /// No terms client: nothing is recorded, so nothing is confirmed.
+    public func acceptTerms(_ request: TermsAcceptanceBody) async throws -> TermsAcceptanceStatus {
+        throw ConductStatusUnavailable()
+    }
 }
 
 // MARK: - Reflection feedback (default)

@@ -44,15 +44,23 @@ public struct OnboardingFlowView: View {
         ZStack {
             Color.cfBackground.ignoresSafeArea()
 
-            stepView
-                .transition(stepTransition)
+            if model.termsGate.holdsFlow {
+                // The agreement holds every step after the value props until
+                // acceptance is confirmed (NL-app-store-submission-09).
+                TermsAgreementView(model: model)
+                    .transition(stepTransition)
+            } else {
+                stepView
+                    .transition(stepTransition)
+            }
         }
         .animation(stepAnimation, value: model.currentStep)
+        .animation(stepAnimation, value: model.termsGate.holdsFlow)
         .overlay(alignment: .top) {
             // Only the answering steps carry a progress indicator. The value
             // sequence has its own page dots, and the first shelf is an arrival
             // rather than another step to get through.
-            if progressSteps.contains(model.currentStep) {
+            if progressSteps.contains(model.currentStep), !model.termsGate.holdsFlow {
                 progressIndicator
                     .padding(.top, 56)
                     .transition(.opacity)
@@ -208,9 +216,14 @@ public struct OnboardingFlowView: View {
         .interests, .readingPrefs, .dailyGoal, .notifications,
     ]
 
-    private var progressLabel: String {
-        guard let idx = progressSteps.firstIndex(of: model.currentStep) else { return "" }
-        return "Step \(idx + 1) of \(progressSteps.count)"
+    private var progressLabel: String { Self.progressLabel(for: model.currentStep) }
+
+    /// "Step N of 4" for an answering step, `""` elsewhere. It follows Back:
+    /// the label is read from the step on screen, never from a counter.
+    static func progressLabel(for step: OnboardingStep) -> String {
+        let steps: [OnboardingStep] = [.interests, .readingPrefs, .dailyGoal, .notifications]
+        guard let idx = steps.firstIndex(of: step) else { return "" }
+        return "Step \(idx + 1) of \(steps.count)"
     }
 }
 
@@ -279,7 +292,47 @@ func continueButton(
     .accessibilityHint(isEnabled ? "" : "Make a selection to continue")
 }
 
+// MARK: - Back (CR2-08)
+
+/// Back on an answering step: returns one step and keeps every answer
+/// (``OnboardingModel/goBack()``). Unavailable while a write is in flight.
+struct OnboardingBackButton: View {
+    let model: OnboardingModel
+
+    var body: some View {
+        Button {
+            model.goBack()
+        } label: {
+            Label("Back", systemImage: "chevron.backward")
+                .labelStyle(.titleAndIcon)
+                .lineLimit(1)
+        }
+        .cfTextStyle(.body)
+        .foregroundStyle(Color.cfAccent)
+        // Navigation chrome stops growing at AX2, as the system back button
+        // does, so it never covers the step's own heading.
+        .dynamicTypeSize(...DynamicTypeSize.accessibility2)
+        .frame(minWidth: 44, minHeight: 44)
+        .contentShape(Rectangle())
+        .disabled(!model.canGoBack)
+        .accessibilityIdentifier("onboarding-back")
+        .accessibilityLabel("Back")
+    }
+}
+
+extension View {
+    /// Places Back at the top leading corner of an answering step.
+    func onboardingBack(_ model: OnboardingModel) -> some View {
+        overlay(alignment: .topLeading) {
+            OnboardingBackButton(model: model)
+                .padding(.leading, .cfSpacing8)
+        }
+    }
+}
+
 // MARK: - Preview support
+
+#if DEBUG
 
 /// A preview container that starts the flow at a given step, using mock dependencies.
 struct OnboardingFlowPreviewContainer: View {
@@ -314,3 +367,4 @@ struct OnboardingFlowPreviewContainer: View {
     OnboardingFlowPreviewContainer(step: .welcome)
         .dynamicTypeSize(.accessibility3)
 }
+#endif

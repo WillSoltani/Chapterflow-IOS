@@ -65,6 +65,7 @@ struct PairingConsentGateTests {
         let client = await acceptClient()
         let model = PairsModel(repository: try Fixture.accepterRepository(client))
         let gate = PairingConsentGate()
+        gate.conductTerms = .alreadyAccepted
 
         // Tapping Accept asks first.
         await gate.perform { consent in _ = try? await model.acceptInvite(code: "ABCD2345", consent: consent) }
@@ -101,6 +102,7 @@ struct PairingConsentGateTests {
         let deepLinkModel = PairsModel(repository: try Fixture.accepterRepository(client))
 
         let first = PairingConsentGate()
+        first.conductTerms = .alreadyAccepted
         await first.perform { consent in _ = try? await deepLinkModel.acceptInvite(code: "ABCD2345", consent: consent) }
         first.agree()
         await first.consentSheetDidClose()?.value
@@ -109,6 +111,7 @@ struct PairingConsentGateTests {
         // The sheet closes and a new deep link opens it again: a new gate, a
         // new question. Consent from the last presentation is not replayed.
         let second = PairingConsentGate()
+        second.conductTerms = .alreadyAccepted
         #expect(!second.hasAgreed)
         await second.perform { consent in _ = try? await deepLinkModel.acceptInvite(code: "ABCD2345", consent: consent) }
         #expect(second.isAsking)
@@ -121,6 +124,7 @@ struct PairingConsentGateTests {
         let client = await acceptClient()
         let repo = try Fixture.accepterRepository(client)
         let gate = PairingConsentGate()
+        gate.conductTerms = .alreadyAccepted
         let shown = ShownCodes()
         let create: @MainActor (PairingConsent) async -> Void = { consent in
             if let invite = try? await repo.createInvite(consent: consent) { shown.codes.append(invite.inviteCode) }

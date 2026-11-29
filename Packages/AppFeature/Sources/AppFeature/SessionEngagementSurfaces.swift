@@ -47,6 +47,7 @@ final class SessionEngagementSurfaces {
             engagementRepository: graph.engagementRepository,
             accountStore: graph.keyValueStore,
             accountID: graph.context.accountID,
+            consentNamespace: graph.context.storageNamespace,
             celebrations: celebrations
         )
     }
@@ -55,6 +56,10 @@ final class SessionEngagementSurfaces {
     ///   - accountStore: this account's key-value store. The tier, journey and
     ///     event "already celebrated" records live in it under keys that also
     ///     carry `accountID`, never in a process-global key (invariant 26).
+    ///   - consentNamespace: the account's `storageNamespace`, the key of its
+    ///     AI-processing consent; scenario submission is blocked without it (V2-15).
+    ///     Required, with no default, so the composition root cannot leave it out
+    ///     and silently block every scenario submission.
     ///   - celebrations: the scope's one presenter, which the shell draws.
     init(
         apiClient: any APIClientProtocol,
@@ -62,13 +67,18 @@ final class SessionEngagementSurfaces {
         engagementRepository: EngagementRepository,
         accountStore: KeyValueStore,
         accountID: String,
+        consentNamespace: String,
         celebrations: CelebrationPresenter
     ) {
         self.engagementRepository = engagementRepository
         journeysRepository = JourneysRepository(apiClient: apiClient, modelContainer: container)
         seasonalEventRepository = SeasonalEventRepository(apiClient: apiClient)
         commitmentRepository = CommitmentRepository(apiClient: apiClient)
-        scenarioRepository = ScenarioRepository(apiClient: apiClient, modelContainer: container)
+        scenarioRepository = ScenarioRepository(
+            apiClient: apiClient,
+            modelContainer: container,
+            consentNamespace: consentNamespace
+        )
 
         badges = BadgesModel(repository: engagementRepository, presenter: celebrations)
         tier = TierModel(

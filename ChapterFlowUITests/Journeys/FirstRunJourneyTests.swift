@@ -24,18 +24,20 @@ import XCTest
 /// own record of what it did rather than a number written down beside it.
 final class FirstRunJourneyTests: JourneyTestCase {
 
-    /// N = 9. The taps, in order:
+    /// N = 10. The taps, in order:
     ///
     /// 1. value-prop 1 → Continue
     /// 2. value-prop 2 → Continue
     /// 3. value-prop 3 → Get Started
-    /// 4. Interests → one topic chip
-    /// 5. Interests → Continue
-    /// 6. Reading preferences → Continue
-    /// 7. Daily goal → Continue
-    /// 8. Streak reminders pre-prompt → Not Now
-    /// 9. First shelf → Start Reading
-    static let declaredTapBudget = 9
+    /// 4. Terms and Code of Conduct → I Agree (NL-app-store-submission-09: the
+    ///    one tap W6-TERMS-ONBOARDING adds; the hermetic stub requires both)
+    /// 5. Interests → one topic chip
+    /// 6. Interests → Continue
+    /// 7. Reading preferences → Continue
+    /// 8. Daily goal → Continue
+    /// 9. Streak reminders pre-prompt → Not Now
+    /// 10. First shelf → Start Reading
+    static let declaredTapBudget = 10
 
     private var taps = 0
 
@@ -85,18 +87,30 @@ final class FirstRunJourneyTests: JourneyTestCase {
             "a fourth value-prop screen would break the three-screen cap"
         )
 
-        // ── 4–5. Interests ───────────────────────────────────────────────────
+        // ── 4. The Terms and Code of Conduct agreement ───────────────────────
+        // The stub's GET requires both documents, so Get Started stops here:
+        // no answering step is reachable before the acceptance is recorded.
+        XCTAssertTrue(
+            robot.waitUntil("the terms agreement", timeout: 30) { self.agreeButton.isEnabled },
+            "Get Started must stop at the Terms and Code of Conduct agreement"
+        )
+        XCTAssertFalse(app.buttons["Psychology"].exists, "no answering step before the agreement")
+        XCTAssertTrue(app.links["Terms of Service"].exists, "the agreement must link the Terms of Service")
+        XCTAssertTrue(app.links["Code of Conduct"].exists, "the agreement must link the Code of Conduct")
+        tapCounted(agreeButton, "I Agree")
+
+        // ── 5–6. Interests ───────────────────────────────────────────────────
         robot.waitUntil("the interests step") { self.app.buttons["Psychology"].exists }
         tapCounted(app.buttons["Psychology"], "a topic chip")
         tapCounted(app.buttons["onboarding-interests-continue"], "interests continue")
 
-        // ── 6. Reading preferences ───────────────────────────────────────────
+        // ── 7. Reading preferences ───────────────────────────────────────────
         tapCounted(app.buttons["onboarding-reading-prefs-continue"], "reading-prefs continue")
 
-        // ── 7. Daily goal (streak setup) ─────────────────────────────────────
+        // ── 8. Daily goal (streak setup) ─────────────────────────────────────
         tapCounted(app.buttons["onboarding-daily-goal-continue"], "daily-goal continue")
 
-        // ── 8. The notification pre-prompt, declined ─────────────────────────
+        // ── 9. The notification pre-prompt, declined ─────────────────────────
         // Declining is the hermetic path *and* the one that carries the
         // acceptance criterion: the system notification dialog is a one-shot
         // resource, so a decline here must never spend it. If the app were to
@@ -108,7 +122,7 @@ final class FirstRunJourneyTests: JourneyTestCase {
         tapCounted(app.buttons["onboarding-preprompt-decline"], "the pre-prompt decline")
         XCTAssertTrue(noSystemNotificationAlert(), "declining the pre-prompt must not spend the system dialog")
 
-        // ── 9. The personalised first shelf, then the app ────────────────────
+        // ── 10. The personalised first shelf, then the app ───────────────────
         robot.waitUntil("the personalised first shelf") {
             self.app.descendants(matching: .any)["onboarding-first-shelf"].exists
         }
@@ -171,6 +185,8 @@ final class FirstRunJourneyTests: JourneyTestCase {
             }
             robot.tap(app.buttons["onboarding-valueprop-continue"], "value-prop \(index) continue")
         }
+        robot.waitUntil("the terms agreement", timeout: 30) { self.agreeButton.isEnabled }
+        robot.tap(agreeButton, "I Agree")
         robot.waitUntil("the interests step") { self.app.buttons["Psychology"].exists }
         robot.tap(app.buttons["Psychology"], "a topic chip")
         robot.tap(app.buttons["onboarding-interests-continue"], "interests continue")
@@ -187,9 +203,94 @@ final class FirstRunJourneyTests: JourneyTestCase {
             valuePropScreen.exists,
             "a resumed run must not restart at the value-prop sequence"
         )
+        XCTAssertFalse(
+            agreeButton.exists,
+            "a recorded acceptance is durable: the resumed run is not asked again"
+        )
+    }
+
+    /// A mis-tapped answer is corrected with Back (CR2-08): Back returns one
+    /// step, keeps the answer that was given, "Step N of 4" follows it, and the
+    /// corrected answer is the one the shelf shows. Outside the tap budget: the
+    /// budget journey above is the shortest path and is unchanged.
+    func testBackCorrectsAMisTappedAnswer() {
+        let robot = self.robot
+
+        robot.waitUntil("the first-run value-prop sequence to appear", timeout: 45) {
+            self.valuePropScreen.exists
+        }
+        for index in 1...3 {
+            robot.waitUntil("value-prop screen \(index)") {
+                self.app.descendants(matching: .any)["onboarding-valueprop-\(index)"].exists
+            }
+            robot.tap(app.buttons["onboarding-valueprop-continue"], "value-prop \(index) continue")
+        }
+        robot.waitUntil("the terms agreement", timeout: 30) { self.agreeButton.isEnabled }
+        XCTAssertFalse(backButton.exists, "the agreement has no Back")
+        robot.tap(agreeButton, "I Agree")
+
+        // The mis-tap: Psychology instead of Business.
+        robot.waitUntil("the interests step") { self.app.buttons["Psychology"].exists }
+        robot.tap(app.buttons["Psychology"], "the mis-tapped topic")
+        robot.tap(app.buttons["onboarding-interests-continue"], "interests continue")
+        robot.waitUntil("the reading-preferences step") {
+            self.app.buttons["onboarding-reading-prefs-continue"].exists
+        }
+        XCTAssertTrue(stepIndicator("Step 2 of 4").exists, "reading preferences is step 2 of 4")
+
+        // Back: one step, the answer kept, the indicator follows.
+        XCTAssertTrue(backButton.isHittable, "an answering step must offer Back")
+        XCTAssertGreaterThanOrEqual(backButton.frame.height, 44, "Back must be at least 44 pt tall")
+        robot.tap(backButton, "Back")
+        XCTAssertTrue(
+            robot.waitUntil("the interests step again", timeout: 15) {
+                self.app.buttons["onboarding-interests-continue"].exists
+            },
+            "Back must return to the interests step"
+        )
+        XCTAssertTrue(app.buttons["Psychology"].isSelected, "Back must keep the answer that was given")
+        XCTAssertTrue(stepIndicator("Step 1 of 4").exists, "Step N of 4 must follow Back")
+
+        // The correction.
+        robot.tap(app.buttons["Psychology"], "deselect the mis-tapped topic")
+        robot.tap(app.buttons["Business"], "the intended topic")
+        robot.tap(app.buttons["onboarding-interests-continue"], "interests continue")
+        robot.waitUntil("the reading-preferences step") {
+            self.app.buttons["onboarding-reading-prefs-continue"].exists
+        }
+        robot.tap(app.buttons["onboarding-reading-prefs-continue"], "reading-prefs continue")
+        robot.waitUntil("the daily-goal step") { self.app.buttons["onboarding-daily-goal-continue"].exists }
+        robot.tap(app.buttons["onboarding-daily-goal-continue"], "daily-goal continue")
+        robot.waitUntil("the streak reminders pre-prompt") {
+            self.app.descendants(matching: .any)["onboarding-streak-preprompt"].exists
+        }
+        robot.tap(app.buttons["onboarding-preprompt-decline"], "the pre-prompt decline")
+        robot.waitUntil("the personalised first shelf") {
+            self.app.descendants(matching: .any)["onboarding-first-shelf"].exists
+        }
+        XCTAssertFalse(backButton.exists, "the shelf has no Back")
+        XCTAssertTrue(
+            app.descendants(matching: .any)["onboarding-first-shelf-topic-Business"].exists,
+            "the shelf must show the corrected answer"
+        )
+        XCTAssertFalse(
+            app.descendants(matching: .any)["onboarding-first-shelf-topic-Psychology"].exists,
+            "the mis-tapped answer must be gone from the shelf"
+        )
     }
 
     // MARK: - Helpers
+
+    /// Back on the answering steps.
+    private var backButton: XCUIElement { app.buttons["onboarding-back"] }
+
+    /// The step indicator, by the label it reads out.
+    private func stepIndicator(_ label: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", label)).firstMatch
+    }
+
+    /// The first-run agreement's one affirmative control.
+    private var agreeButton: XCUIElement { app.buttons["onboarding-terms-agree"] }
 
     /// The value-prop sequence, by any of its three screens.
     private var valuePropScreen: XCUIElement {
@@ -328,6 +429,15 @@ final class FirstRunJourneyAccessibilityTests: JourneyTestCase {
             requireUsable(app.buttons["onboarding-valueprop-skip"], "value-prop \(index) skip")
             robot.tap(app.buttons["onboarding-valueprop-continue"], "value-prop \(index) continue")
         }
+
+        // ── The Terms and Code of Conduct agreement ──────────────────────────
+        let agree = app.buttons["onboarding-terms-agree"]
+        XCTAssertTrue(
+            robot.waitUntil("the terms agreement at AX5", timeout: 30) { agree.isEnabled },
+            "Get Started must stop at the agreement at AX5 too"
+        )
+        requireUsable(agree, "the I Agree control")
+        robot.tap(agree, "I Agree")
 
         // ── 4–5. Interests ───────────────────────────────────────────────────
         robot.waitUntil("the interests step at AX5") { self.app.buttons["Psychology"].exists }

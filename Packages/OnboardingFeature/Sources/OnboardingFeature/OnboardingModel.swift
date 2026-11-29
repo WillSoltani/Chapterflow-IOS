@@ -43,6 +43,24 @@ public final class OnboardingModel {
     /// `true` when a finished run is durably recorded but not yet server-confirmed.
     public internal(set) var hasQueuedCompletion: Bool = false
 
+    /// The first-run Terms and Conduct gate (NL-app-store-submission-09). Its
+    /// state machine is in `TermsAgreementView.swift`; nothing past `.welcome`
+    /// is written or completed until it is `.confirmed`.
+    var termsGate: OnboardingTermsGate = .idle
+    /// The action that met the gate, resumed once acceptance is confirmed.
+    @ObservationIgnored var termsGatePendingAction: OnboardingTermsGateAction?
+
+    /// The answers this process's latest progress PATCH carried, set only when
+    /// it returned 2xx (CR2-07). In memory only: a relaunch starts at `nil`.
+    var confirmedProgressAnswers: OnboardingAnswers?
+    /// `true` for the whole of a progress PATCH, from the send to its answer.
+    /// Back is refused while it is set (CR2-08), and ``advance()`` starts no
+    /// second write, so at most one PATCH is ever outstanding and the flag
+    /// clears only when the last one is answered. It is its own flag because
+    /// ``isLoading`` is shared: a reconcile that finishes during the PATCH
+    /// clears it, and a Back taken then would be undone when the PATCH lands.
+    private(set) var isWritingProgress = false
+
     // MARK: User selections
 
     /// Interest categories the user has toggled on (step 2).
@@ -70,11 +88,11 @@ public final class OnboardingModel {
 
     // MARK: Dependencies
 
-    @ObservationIgnored private let repository: any OnboardingRepository
+    @ObservationIgnored let repository: any OnboardingRepository
     @ObservationIgnored private let preferences: AppPreferences
     @ObservationIgnored private let goalStore: DailyGoalStore
-    @ObservationIgnored private let draftStore: OnboardingDraftStore
-    @ObservationIgnored private let workPermit: SessionWorkPermit
+    @ObservationIgnored let draftStore: OnboardingDraftStore
+    @ObservationIgnored let workPermit: SessionWorkPermit
     @ObservationIgnored private let analytics: any AnalyticsClient
     @ObservationIgnored private let reminderSink: (any OnboardingReminderSink)?
 
@@ -122,6 +140,7 @@ public final class OnboardingModel {
         if let draft = draftStore.load() {
             apply(draft)
         }
+        if draftStore.hasConfirmedTermsAcceptance { termsGate = .confirmed }
     }
 
     // MARK: Lifecycle
@@ -131,7 +150,16 @@ public final class OnboardingModel {
     /// The local draft is applied first so the flow is usable with no network at
     /// all. The server is then consulted purely to (a) prove completion for a
     /// returning user and (b) seed a device that has no draft of its own.
+    /// A resumed run then waits at the agreement until acceptance is confirmed;
+    /// an account the server proved onboarded has already closed the flow.
     public func loadProgress() async {
+        await reconcileWithServer()
+        if currentStep != .welcome, !preferences.onboardingCompleted {
+            _ = await confirmTerms(before: .resume)
+        }
+    }
+
+    private func reconcileWithServer() async {
         guard let ticket = try? workPermit.begin() else { return }
         isLoading = true
         defer {
@@ -142,7 +170,7 @@ public final class OnboardingModel {
 
         let hadLocalDraft = draftStore.load() != nil
 
-        if hasQueuedCompletion, await flushQueuedCompletion(ticket: ticket) {
+        if hasQueuedCompletion, await confirmTerms(before: .resume), await flushQueuedCompletion(ticket: ticket) {
             return
         }
 
@@ -209,8 +237,14 @@ public final class OnboardingModel {
     // MARK: Navigation
 
     /// Advances to the next step, saving progress durably and then to the server.
+    ///
+    /// Refused while a progress PATCH is in flight: a second Continue would start
+    /// a second write whose late answer moves the step again, undoing a Back
+    /// taken after the first one landed (CR2-08, invariant 16).
     public func advance() async {
         guard !completionState.isSaving else { return }
+        guard await confirmTerms(before: .advance) else { return }
+        guard !isWritingProgress else { return }
         guard let ticket = try? workPermit.begin() else { return }
         switch currentStep {
         case .welcome:
@@ -233,6 +267,7 @@ public final class OnboardingModel {
     /// reminder stays off until the user turns it on in Settings.
     public func skip() async {
         guard !completionState.isSaving else { return }
+        guard await confirmTerms(before: .skip) else { return }
         guard let ticket = try? workPermit.begin() else { return }
         if currentStep == .notifications, notificationsAuthorized == nil {
             notificationsAuthorized = false
@@ -304,6 +339,7 @@ public final class OnboardingModel {
     /// finishing path can turn a "not now" into a system dialog by accident.
     public func requestNotificationsAndAdvance() async {
         guard !completionState.isSaving else { return }
+        guard await confirmTerms(before: .requestNotifications) else { return }
         guard let ticket = try? workPermit.begin() else { return }
         if promptCoordinator.decision == .unanswered { promptCoordinator.accept() }
         let granted = await promptCoordinator.requestSystemAuthorizationIfPermitted()
@@ -315,6 +351,7 @@ public final class OnboardingModel {
     /// Retries a completion write that previously failed.
     public func retryCompletion() async {
         guard !completionState.isSaving else { return }
+        guard await confirmTerms(before: .retryCompletion) else { return }
         guard let ticket = try? workPermit.begin() else { return }
         await completeOnboarding(ticket: ticket)
     }
@@ -333,7 +370,7 @@ public final class OnboardingModel {
     /// and the completion route never carries `reminderHour`/`reminderMinute` —
     /// so an answer not delivered here is lost rather than deferred.
     public func continueWithQueuedCompletion() async {
-        guard hasQueuedCompletion else { return }
+        guard hasQueuedCompletion, termsGate == .confirmed else { return }
         guard let ticket = try? workPermit.begin() else { return }
         do {
             try workPermit.commit(ticket) {
@@ -374,8 +411,16 @@ public final class OnboardingModel {
             return
         }
 
+        let body = progressBody(step: step)
+        // A later write withdraws an earlier confirmation until it is answered.
+        confirmedProgressAnswers = nil
+        // Back stays refused until this PATCH is answered, so no Back can be
+        // taken that the move below would undo.
+        isWritingProgress = true
+        defer { isWritingProgress = false }
         do {
-            try await repository.saveProgress(progressBody(step: step))
+            try await repository.saveProgress(body)
+            if (try? workPermit.validate(ticket)) != nil { confirmedProgressAnswers = OnboardingAnswers(body) }
         } catch is CancellationError {
             return
         } catch {
@@ -495,7 +540,7 @@ public final class OnboardingModel {
         }
     }
 
-    private func persistDraft(step: OnboardingStep, completionPending: Bool) {
+    func persistDraft(step: OnboardingStep, completionPending: Bool) {
         draftStore.save(
             OnboardingDraft(
                 step: step,
@@ -536,30 +581,5 @@ public final class OnboardingModel {
         if let raw = progress.step, let step = OnboardingStep(rawValue: raw), step != .completed {
             currentStep = step
         }
-    }
-
-    // MARK: Private — request bodies
-
-    private func progressBody(step: OnboardingStep) -> OnboardingProgressBody {
-        OnboardingProgressBody(
-            step: step.rawValue,
-            interests: Array(selectedInterestIds),
-            chapterOrder: chapterOrder.rawValue,
-            tone: readingTone.rawValue,
-            dailyGoal: dailyGoalMinutes,
-            reminderHour: reminderHour,
-            reminderMinute: reminderMinute
-        )
-    }
-
-    private func completeBody() -> OnboardingCompleteBody {
-        OnboardingCompleteBody(
-            interests: Array(selectedInterestIds),
-            chapterOrder: chapterOrder.rawValue,
-            tone: readingTone.rawValue,
-            dailyGoal: dailyGoalMinutes,
-            reminderHour: reminderHour,
-            reminderMinute: reminderMinute
-        )
     }
 }

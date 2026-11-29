@@ -139,6 +139,18 @@ public actor LiveSocialRepository: SocialRepository {
         return response.profile
     }
 
+    // MARK: - Code of Conduct (OD-20)
+
+    /// `GET /book/me/terms` over this session's client (`Endpoints.getTermsStatus()`).
+    public func fetchTermsStatus() async throws -> TermsAcceptanceStatus {
+        try await client.send(Endpoints.getTermsStatus())
+    }
+
+    /// `POST /book/me/terms` over this session's client (`Endpoints.postTermsAcceptance(_:)`).
+    public func acceptTerms(_ request: TermsAcceptanceBody) async throws -> TermsAcceptanceStatus {
+        try await client.send(Endpoints.postTermsAcceptance(request))
+    }
+
     // MARK: - Reading pairs
 
     public func sessionAccountID() async -> String? { accountID }

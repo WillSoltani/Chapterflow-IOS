@@ -208,7 +208,9 @@ public struct InvitePairView: View {
 
     /// Every invite creation goes through this presentation's consent.
     private func requestInvite() async {
-        await consent.perform { granted in await generateInvite(consent: granted) }
+        await consent.perform(conduct: PairingConductTerms(repository: repository)) { granted in
+            await generateInvite(consent: granted)
+        }
     }
 
     private func generateInvite(consent granted: PairingConsent) async {
