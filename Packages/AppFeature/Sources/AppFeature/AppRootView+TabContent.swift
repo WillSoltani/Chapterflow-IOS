@@ -239,10 +239,6 @@ extension AppRootView {
         }
         .tabViewStyle(.sidebarAdaptable)
         .tint(.cfAccent)
-        // Guests get the same keyboard as everyone else, and — like everyone
-        // else — no ⌘ shortcuts: `IPadKeyboardShortcutsView` is unmounted in
-        // both shells, for the reason recorded at the other mount site in
-        // `AppRootView` and on the type itself.
         .safeAreaInset(edge: .bottom) {
             GuestAffordancePill {
                 model.requestAuth(intent: .none)
