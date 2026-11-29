@@ -57,6 +57,25 @@ struct AcknowledgementsTests {
         #expect(Set(identities).count == identities.count, "an identity is listed twice")
     }
 
+    /// The screen's own loader reads the same resource, and an absent one is an
+    /// error the screen states, never an empty list.
+    @Test("the loader decodes every bundled entry and refuses a bundle without the resource")
+    func loaderDecodesTheBundledResource() throws {
+        let acknowledgements = try Acknowledgements.load()
+        #expect(acknowledgements.schemaVersion == Acknowledgements.supportedSchemaVersion)
+        #expect(!acknowledgements.packages.isEmpty)
+        for package in acknowledgements.packages {
+            #expect(!package.displayName.isEmpty)
+            #expect(!package.versionLabel.isEmpty, "\(package.identity) shows no version")
+        }
+        let nio = try #require(acknowledgements.packages.first { $0.identity == "swift-nio" })
+        #expect(nio.displayName == "swift-nio")
+        #expect(nio.noticeText?.isEmpty == false, "an Apache-2.0 NOTICE was dropped")
+        #expect(throws: Acknowledgements.LoadError.missing) {
+            try Acknowledgements.load(from: Bundle(for: BundleProbe.self))
+        }
+    }
+
     /// Red-team C: Settings ▸ About offers the row, and both Settings surfaces
     /// mount that one About section. Read from source: `SettingsAboutSection`'s
     /// row is inside a `Section`, which a host test cannot render into rows.
@@ -85,3 +104,6 @@ struct AcknowledgementsTests {
         #expect(signedIn.contains("SettingsAbout" + "Section()"), "signed-in Settings no longer mounts the About section")
     }
 }
+
+/// A class whose bundle is the test bundle, which carries no acknowledgements.
+private final class BundleProbe {}
