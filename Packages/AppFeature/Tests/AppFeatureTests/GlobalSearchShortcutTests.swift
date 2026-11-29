@@ -6,21 +6,10 @@ import Testing
 
 /// WP-IPAD-02 — what ⌘F does.
 ///
-/// The shortcut's button has always been labelled "Search" and has always done
-/// nothing but select the Library tab; `showGlobalSearch()` now routes to
-/// search. These tests pin that routing — the tab, the destination on the
-/// stack, and the repeat-press behaviour a hardware-keyboard user produces
-/// trivially and a finger does not.
-///
-/// **They do not prove the key press, and right now there is no key.**
-/// `IPadKeyboardShortcutsView` — the only thing that would bind ⌘F to this
-/// action — is deliberately mounted nowhere, because mounting it publishes six
-/// activatable duplicates of the tabs to VoiceOver on every iOS idiom
-/// (docs/ios/IPAD-SUPPORT.md). So `showGlobalSearch()` currently has no
-/// production caller, and the XCUI journey written for the key
-/// (`IPadContextJourneyTests.testCommandFOpensTheSearchItIsNamedFor`) is
-/// unconditionally skipped. What is checked here is the action itself, called
-/// directly: the finished half, kept correct for when it can be bound again.
+/// These tests call `showGlobalSearch()` directly and pin the selected tab,
+/// the search destination and repeated presses. The iPad journey
+/// `IPadContextJourneyTests.testCommandFOpensTheSearchItIsNamedFor`
+/// checks delivery of the hardware shortcut.
 ///
 /// The destination is asserted by comparing the whole `NavigationPath`, not by
 /// counting it: a depth of 1 is satisfied by pushing the notebook, a category
