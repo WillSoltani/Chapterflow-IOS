@@ -369,7 +369,11 @@ struct AppliedSurfaceFreshnessTests {
         ApplyRouteStub.set(AppliedWire.commitmentsPath, [AppliedWire.serverError], host: host)
         await model.refresh()
         #expect(model.refreshFailure != nil, "the failed refresh was swallowed")
-        #expect(model.commitment(id: "c-1") != nil, "the loaded list stays")
+        guard case .loaded(let kept) = model.loadState else {
+            Issue.record("the loaded list was replaced by \(model.loadState)")
+            return
+        }
+        #expect(kept.contains { $0.id == "c-1" }, "the loaded list stays")
 
         ApplyRouteStub.set(AppliedWire.commitmentsPath, [.offline], host: host)
         await model.refresh()

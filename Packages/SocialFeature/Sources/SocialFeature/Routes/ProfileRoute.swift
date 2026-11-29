@@ -176,8 +176,8 @@ struct ProfileEngagementEntries: View {
             entry(route, icon: "chart.bar", title: "Tier",
                   hint: "Opens your tier and your progress to the next one", id: "tier")
         case .insightPoints:
-            entry(route, icon: "sparkles", title: "Insight Points & Shop",
-                  hint: "Opens your Insight Points balance and the shop", id: "insightPoints")
+            entry(route, icon: "sparkles", title: "Insight Points",
+                  hint: "Opens your Insight Points balance", id: "insightPoints")
         case .journeys:
             entry(route, icon: "map", title: "Journeys",
                   hint: "Opens curated multi-book journeys", id: "journeys")

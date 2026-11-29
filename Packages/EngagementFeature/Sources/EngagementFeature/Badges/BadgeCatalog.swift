@@ -36,11 +36,10 @@ public enum BadgeCatalog {
     /// The catalog entry for `badgeId`, or `nil` for an id it does not know.
     public static func entry(for badgeId: String) -> Entry? { byId[badgeId] }
 
-    /// `badge` named for display: catalog entries win; otherwise a name from
-    /// `definitionNames` (journey/event definitions loaded elsewhere) or the name
-    /// the body carried (for example a journey or event badge `{badgeId, name}`);
+    /// `badge` named for display: catalog entries win; otherwise the name the
+    /// body carried (for example a journey or event badge `{badgeId, name}`);
     /// otherwise its localized class label, ``unnamedLabel(for:)``. Never the raw id.
-    public static func named(_ badge: BadgeItem, definitionNames: [String: String] = [:]) -> BadgeItem {
+    public static func named(_ badge: BadgeItem) -> BadgeItem {
         if let entry = byId[badge.badgeId] {
             return BadgeItem(
                 badgeId: badge.badgeId,
@@ -53,8 +52,7 @@ public enum BadgeCatalog {
             )
         }
         let carried = badge.name == badge.badgeId ? nil : badge.name
-        let name = definitionNames[badge.badgeId]
-            ?? carried.flatMap { $0 == BadgeItem.genericName ? nil : $0 }
+        let name = carried.flatMap { $0 == BadgeItem.genericName ? nil : $0 }
             ?? unnamedLabel(for: badge.badgeId)
         return BadgeItem(
             badgeId: badge.badgeId,

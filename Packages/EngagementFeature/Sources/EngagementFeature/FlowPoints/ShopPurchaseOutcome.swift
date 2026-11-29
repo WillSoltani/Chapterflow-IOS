@@ -88,14 +88,6 @@ public enum ShopPurchaseOutcome: Equatable, Sendable {
         }
     }
 
-    /// `true` only when the server answered 2xx to the purchase.
-    public var isPurchased: Bool {
-        switch self {
-        case .purchased, .purchasedDetailsUnavailable: return true
-        default: return false
-        }
-    }
-
     /// The alert title: one honest heading per outcome. An unknown outcome is
     /// "not confirmed", never "not purchased" (the request may have arrived).
     public var title: LocalizedStringResource {

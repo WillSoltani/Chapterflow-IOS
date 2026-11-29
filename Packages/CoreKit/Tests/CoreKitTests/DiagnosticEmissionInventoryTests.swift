@@ -36,6 +36,8 @@ struct DiagnosticEmissionInventoryTests {
         }
         let schemaVersion: Int
         let surfaces: [Surface]
+        /// The source roots the census states it covers (CL-144).
+        let scanRoots: [String]?
     }
 
     // MARK: - Repo access
@@ -68,34 +70,70 @@ struct DiagnosticEmissionInventoryTests {
         return try JSONDecoder().decode(Inventory.self, from: Data(contentsOf: url))
     }
 
-    /// Production Swift sources: every `.swift` under a package `Sources/` tree
-    /// and the app host, excluding build artifacts, checkouts and test targets.
+    /// A directory whose Swift sources compile into a shipping target, walked
+    /// recursively or (SharedExtensionKit) at its top level only.
+    struct ScanRoot: Sendable, CustomStringConvertible {
+        let path: String
+        let recursive: Bool
+        var description: String { recursive ? "\(path)/**" : "\(path)/*.swift" }
+    }
+
+    /// CL-144: the packages, the app host, the five extension targets and the
+    /// SharedExtensionKit sources the Share, Action and widget extensions compile
+    /// (its `Package.swift` uses `path: "."` and excludes `Tests`, so only its
+    /// top-level files ship). `docs/diagnostic-emission-inventory.json` states
+    /// the same list as `scanRoots`.
+    static let shippingSourceRoots: [ScanRoot] = [
+        ScanRoot(path: "Packages", recursive: true),
+        ScanRoot(path: "ChapterFlow", recursive: true),
+        ScanRoot(path: "ShareExtension", recursive: true),
+        ScanRoot(path: "ActionExtension", recursive: true),
+        ScanRoot(path: "ChapterflowWidgets", recursive: true),
+        ScanRoot(path: "NotificationService", recursive: true),
+        ScanRoot(path: "NotificationContent", recursive: true),
+        ScanRoot(path: "SharedExtensionKit", recursive: false)
+    ]
+
+    /// Production Swift sources: every `.swift` under the shipping source roots,
+    /// excluding build artifacts, checkouts, test targets and package manifests.
     private func productionSwiftSources(root: URL) -> [(path: String, source: String)] {
+        Self.shippingSourceRoots.flatMap { productionSwiftSources(in: $0, root: root) }
+    }
+
+    private func productionSwiftSources(in top: ScanRoot, root: URL) -> [(path: String, source: String)] {
         var files: [(String, String)] = []
-        for top in ["Packages", "ChapterFlow"] {
-            let base = root.appendingPathComponent(top)
-            guard let walker = FileManager.default.enumerator(
-                at: base, includingPropertiesForKeys: nil
-            ) else { continue }
-            for case let url as URL in walker where url.pathExtension == "swift" {
-                let path = url.path
-                if path.contains("/.build/") || path.contains("/Tests/")
-                    || path.contains("/checkouts/") || path.contains("/.git/") {
+        let base = root.appendingPathComponent(top.path)
+        var urls: [URL] = []
+        if top.recursive, let walker = FileManager.default.enumerator(at: base, includingPropertiesForKeys: nil) {
+            for case let url as URL in walker {
+                // Build products and checkouts never ship; do not descend.
+                if [".build", ".git", "checkouts"].contains(url.lastPathComponent) {
+                    walker.skipDescendants()
                     continue
                 }
-                // DesignSystemSnapshotSupport is snapshot TEST tooling that
-                // lives under Sources/ only because SwiftPM requires targets
-                // there. It is linked exclusively by testTargets — a claim the
-                // census does not take on faith: `snapshotSupportStaysTestOnly`
-                // below fails the day a production target links it, at which
-                // point this exclusion becomes wrong and must go with it.
-                if path.contains("/Sources/DesignSystemSnapshotSupport/") {
-                    continue
-                }
-                guard let source = try? String(contentsOf: url, encoding: .utf8) else { continue }
-                let relative = String(path.dropFirst(root.path.count + 1))
-                files.append((relative, source))
+                urls.append(url)
             }
+        } else if !top.recursive {
+            urls = (try? FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: nil)) ?? []
+        }
+        for url in urls where url.pathExtension == "swift" && url.lastPathComponent != "Package.swift" {
+            let path = url.path
+            if path.contains("/.build/") || path.contains("/Tests/")
+                || path.contains("/checkouts/") || path.contains("/.git/") {
+                continue
+            }
+            // DesignSystemSnapshotSupport is snapshot TEST tooling that
+            // lives under Sources/ only because SwiftPM requires targets
+            // there. It is linked exclusively by testTargets — a claim the
+            // census does not take on faith: `snapshotSupportStaysTestOnly`
+            // below fails the day a production target links it, at which
+            // point this exclusion becomes wrong and must go with it.
+            if path.contains("/Sources/DesignSystemSnapshotSupport/") {
+                continue
+            }
+            guard let source = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            let relative = String(path.dropFirst(root.path.count + 1))
+            files.append((relative, source))
         }
         return files
     }
@@ -138,6 +176,24 @@ struct DiagnosticEmissionInventoryTests {
                     "AppLog emission sites missing from docs/diagnostic-emission-inventory.json: \(real.subtracting(census).sorted())")
             #expect(census.subtracting(real).isEmpty,
                     "census lists AppLog sites that no longer emit: \(census.subtracting(real).sorted())")
+        }
+    }
+
+    /// CL-144: the census covers every shipping source root, each root yields
+    /// at least one production file (an empty walk certifies nothing), and the
+    /// committed census claims exactly the roots this suite walks.
+    @Test("the census walks every shipping source root and says so")
+    func censusWalksEveryShippingSourceRoot() throws {
+        try withKnownIssueIfNoRepo {
+            let root = try #require(Self.repoRoot())
+            for scanRoot in Self.shippingSourceRoots {
+                #expect(!productionSwiftSources(in: scanRoot, root: root).isEmpty,
+                        "\(scanRoot) yields no production Swift source: the census walk is vacuous there")
+            }
+            let claimed = try #require(try loadInventory(root: root).scanRoots,
+                                       "docs/diagnostic-emission-inventory.json states no scanRoots")
+            #expect(claimed == Self.shippingSourceRoots.map(\.description),
+                    "the census claims roots \(claimed), the suite walks \(Self.shippingSourceRoots)")
         }
     }
 

@@ -5,11 +5,16 @@ import SwiftUI
 /// Ops sets the deployed Lambda env `IOS_FEATURE_FLAGS` to a JSON object of
 /// key-to-boolean pairs; the route serves it as `featureFlags`
 /// (`config/ios/config-core.ts:37-38`, `:81-104`). Every surface named here
-/// ships (OD-07, OD-08, OD-09, OD-11), so a switch can only turn one off:
+/// ships (OD-07, OD-08, OD-09, OD-11), so a switch can only turn one off,
+/// except `shop`, which has three states:
 ///
-/// - key absent or `true`: the surface behaves as it always did;
-/// - key explicitly `false`: no entry point to it is drawn;
-/// - no config ever held (`served == nil`): every surface is on.
+/// - key absent or `true`: the surface behaves as it always did, except that
+///   only an explicit `true` draws the `shop` cosmetics section, which sells
+///   items nothing on iOS applies (OD-35);
+/// - key explicitly `false`: no entry point to it is drawn (for `shop`, the
+///   Insight Points row);
+/// - no config ever held (`served == nil`): every surface is on, and `shop`
+///   shows the Insight Points row with balance and ledger only.
 ///
 /// The keys are listed for ops in `docs/ios/REMOTE-KILL-SWITCHES.md`. Each key
 /// string is written exactly once in code, here. A value, not a model: the app
@@ -27,7 +32,11 @@ public struct FeatureFlags: Equatable, Sendable {
         case social = "social"
         /// Audio narration: every Listen control.
         case audioNarration = "audio_narration"
-        /// The Insight Points shop: its one Profile route.
+        /// Insight Points and its cosmetics shop, in three states: explicit
+        /// `false` removes the Insight Points row; only an explicit `true`
+        /// draws the cosmetics section, which sells items nothing on iOS
+        /// applies (OD-35); key absent or no config held shows the row with
+        /// balance and ledger only.
         case shop = "shop"
 
         /// The value when the served flags do not name this key: on.

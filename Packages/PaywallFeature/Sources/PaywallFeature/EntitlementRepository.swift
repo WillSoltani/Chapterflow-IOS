@@ -4,7 +4,11 @@ import CoreKit
 /// Data-access protocol for fetching entitlement state from the server.
 ///
 /// - ``LiveEntitlementRepository`` hits the real API.
-/// - ``FakeEntitlementRepository`` returns canned data for tests and previews.
+///
+/// No production code calls this pair (CL-121 remainder). It is kept, not
+/// deleted, only because `LiveEntitlementRepository.verifyAppleTransaction` is
+/// a mapped contract producer; the blocker, the follow-up that removes it and
+/// the check that it gains no caller are in `scripts/tests/test_ci_binary_hygiene.py`.
 public protocol EntitlementRepository: Sendable {
     /// Fetches entitlement + paywall config.
     /// Maps to `GET /book/me/entitlements`.

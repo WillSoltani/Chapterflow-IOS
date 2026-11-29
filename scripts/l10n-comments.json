@@ -49,7 +49,7 @@
   "of %lld min today": "Caption after today's reading minutes on the Home Today lane, e.g. '12' / 'of 10 min today'. %lld is the daily goal in minutes.",
   "Not enough IP": "Shop button state: the reader's Insight Points (IP) balance is below the item's cost. IP = Insight Points, the app's reward points.",
   "%@ tier": "Shop item lock: the item needs the named reader tier, e.g. 'Analyst tier'. %@ is the tier's display name.",
-  "Insight Points & Shop": "Profile row that opens the Insight Points (reward points) balance and the cosmetic shop.",
+  "Insight Points": "Title of the Insight Points (reward points) screen, and of the Profile row that opens its balance.",
   "%@: no data": "Accessibility label of a streak-heatmap day the server did not report. %@ is the date. 'No data' means unknown, not zero reading.",
   "%@: no reading recorded": "Accessibility label of a streak-heatmap day the server reported with zero reading minutes. %@ is the date.",
   "%lld IP": "Insight Points amount, e.g. '400 IP'. IP = Insight Points, the app's reward points.",

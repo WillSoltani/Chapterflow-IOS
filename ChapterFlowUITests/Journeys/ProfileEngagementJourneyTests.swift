@@ -219,12 +219,13 @@ final class EngagementSurfacesJourneyTests: JourneyTestCase {
         robot.waitUntil("the server's next tier", timeout: 20) { self.app.staticTexts["Working toward Analyst"].exists }
         goBack(from: "Tier")
 
-        // Insight Points & Shop: every deployed item is listed.
+        // Insight Points: the balance and ledger load. The stubs serve no config
+        // flags, so the cosmetics shop is hidden (V2-16: drawn only on an
+        // explicit served `shop: true`, OD-35 under OD-19).
         openEntry("insightPoints", expecting: "Insight Points")
-        robot.tap(app.buttons["Shop"], "the Shop segment")
-        robot.waitUntil("the shop's deployed items", timeout: 20) {
-            self.anyLabel(containing: "Obsidian").exists && self.anyLabel(containing: "Analyst Frame").exists
-        }
+        robot.waitUntil("the loaded balance", timeout: 20) { self.anyLabel(containing: "Balance").exists }
+        XCTAssertFalse(app.buttons["Shop"].exists, "The cosmetics shop must be hidden under the default flags")
+        XCTAssertFalse(anyLabel(containing: "Obsidian").exists, "No shop item may be drawn under the default flags")
         goBack(from: "Insight Points")
 
         // Journeys: the list, then that journey's detail.

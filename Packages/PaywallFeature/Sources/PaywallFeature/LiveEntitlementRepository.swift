@@ -3,7 +3,11 @@ import Models
 import CoreKit
 import Networking
 
-/// Production ``EntitlementRepository`` backed by the ChapterFlow REST API.
+/// ``EntitlementRepository`` backed by the ChapterFlow REST API.
+///
+/// No production code calls it (CL-121 remainder): kept only as the mapped
+/// `apple-verify.post` contract producer. Justification, blocker and follow-up:
+/// `scripts/tests/test_ci_binary_hygiene.py`.
 public actor LiveEntitlementRepository: EntitlementRepository {
 
     private let client: any APIClientProtocol

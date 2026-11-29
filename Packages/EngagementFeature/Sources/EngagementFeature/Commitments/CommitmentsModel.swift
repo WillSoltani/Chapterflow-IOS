@@ -213,21 +213,9 @@ public final class CommitmentsModel {
 
     // MARK: - Accessors
 
-    /// One commitment, derived from the loaded list (there is no item GET).
-    public func commitment(id: String) -> Commitment? {
-        guard case .loaded(let all) = loadState else { return nil }
-        return all.first { $0.id == id }
-    }
-
     public var activeCommitments: [Commitment] {
         guard case .loaded(let all) = loadState else { return [] }
         return all.filter { $0.status == .active }
-    }
-
-    /// The server's `completed` commitments.
-    public var doneCommitments: [Commitment] {
-        guard case .loaded(let all) = loadState else { return [] }
-        return all.filter { $0.status == .done }
     }
 
     /// Every commitment that is not active (completed, skipped, expired, or a

@@ -155,7 +155,11 @@ struct FlowPointsModelTests {
         await model.refresh()
         await model.purchase(item())
         #expect(model.purchaseOutcome == .alreadyOwned)
-        #expect(model.purchaseOutcome?.isPurchased == false)
+        // Not one of the two confirmed-purchase outcomes (V2-22: `isPurchased` removed).
+        switch model.purchaseOutcome {
+        case .purchased?, .purchasedDetailsUnavailable?: Issue.record("a refused purchase reads as purchased")
+        default: break
+        }
         #expect(model.balance == 500)
     }
 
@@ -361,39 +365,29 @@ private final class FlagBox: @unchecked Sendable {
 @Suite("EngagementRepository — Insight Points")
 struct EngagementRepositoryFlowPointsTests {
 
-    @Test("fetchFlowPoints maps the deployed summary.balance, ledger and rewards")
+    @Test("readFlowPoints maps the deployed summary.balance, ledger and rewards")
     func fetchFlowPointsDeployed() async throws {
         let repo = EngagementRepository(apiClient: economyClient(balance: 140))
-        let resp = try await repo.fetchFlowPoints()
+        let resp = try await repo.readFlowPoints().value
         #expect(resp.balance == 140)
         #expect(resp.ledger?.count == 1)
         #expect(resp.rewards?.first?.status == .locked)
     }
 
-    @Test("a reward redeem sends exactly {rewardId} and drops the cached balance")
-    func redeemRewardSendsRewardId() async throws {
-        let client = economyClient(balance: 1_000)
-        let repo = EngagementRepository(apiClient: client)
-        _ = try await repo.fetchFlowPoints()
-        let resp = try await repo.redeemReward(rewardId: "bonus_book_unlock")
-        #expect(resp.balance == 0)
-        let post = try #require(client.recorded.first { $0.method == .post })
-        #expect(post.path == "/book/me/flow-points/redeem")
-        let body = try #require(post.httpBody)
-        #expect(try JSONSerialization.jsonObject(with: body) as? [String: String] == ["rewardId": "bonus_book_unlock"])
-        _ = try await repo.fetchFlowPoints()
-        #expect(client.recorded.filter { $0.path == "/book/me/flow-points" }.count == 2)
-    }
+    // V2-07 / OD-34: `EngagementRepository.redeemReward` had no production
+    // caller (iOS v1 offers no reward) and was removed with the test that
+    // pinned only it. The redeem wire body stays pinned where the factory
+    // lives: NetworkingTests `EngagementWireBodyTests` (`Endpoints.redeemFlowPoints`).
 
     @Test("a purchase drops the cached shop and balance so the next read asks the server")
     func purchaseInvalidatesCaches() async throws {
         let client = economyClient()
         let repo = EngagementRepository(apiClient: client)
-        _ = try await repo.fetchShop()
-        _ = try await repo.fetchFlowPoints()
+        _ = try await repo.readShop().value
+        _ = try await repo.readFlowPoints().value
         _ = try await repo.purchaseShopItem(itemId: "obsidian")
-        _ = try await repo.fetchShop()
-        _ = try await repo.fetchFlowPoints()
+        _ = try await repo.readShop().value
+        _ = try await repo.readFlowPoints().value
         #expect(client.recorded.filter { $0.method == .get && $0.path == "/book/me/shop" }.count == 2)
         #expect(client.recorded.filter { $0.path == "/book/me/flow-points" }.count == 2)
     }

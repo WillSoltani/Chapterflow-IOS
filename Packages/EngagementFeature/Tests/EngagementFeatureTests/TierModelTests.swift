@@ -218,7 +218,7 @@ struct TierModelDerivedStateTests {
         let sut = TierModel(repository: makeTierRepository(tier: analystState()), celebrationPresenter: CelebrationPresenter())
         #expect(sut.currentTier == nil)
         #expect(sut.nextTier == nil)
-        #expect(sut.loopsFraction == nil)
+        #expect(sut.nextTier?.loopsPercent == nil)
         #expect(!sut.isTopTier)
 
         await sut.refresh()
@@ -227,8 +227,10 @@ struct TierModelDerivedStateTests {
         #expect(next?.name == .synthesizer)
         #expect(next?.loopsRequired == 100)
         #expect(next?.avgScoreMet == true)
-        #expect(sut.loopsFraction == 0.31)       // the server's loopsPercent, not loops/required
-        #expect(sut.categoriesFraction == 0.60)  // the server's categoriesPercent
+        // V2-22: `loopsFraction` / `categoriesFraction` had no production caller
+        // and were removed; the screen's fractions are `TierView.metricRows` below.
+        #expect(next?.loopsPercent == 31)       // the server's loopsPercent, not loops/required
+        #expect(next?.categoriesPercent == 60)  // the server's categoriesPercent
         guard case .loaded(let state) = sut.loadState else {
             Issue.record("expected the deployed body to load")
             return
@@ -266,7 +268,7 @@ struct TierModelDerivedStateTests {
         await unknown.refresh()
         #expect(!unknown.isTopTier)
         #expect(unknown.nextTier == nil)
-        #expect(unknown.loopsFraction == nil)
+        #expect(unknown.nextTier?.loopsPercent == nil)
     }
 
     @Test("a refresh that fails after a successful load is surfaced, and the loaded tier stays")

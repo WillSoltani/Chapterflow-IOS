@@ -124,10 +124,6 @@ public final class ScenariosModel {
 
     private var unconfirmedSend: UnconfirmedSend?
 
-    /// Set after a send with an unknown outcome; the next submit re-reads the
-    /// chapter's submissions first and does not resend one the server has.
-    public var mustCheckBeforeResubmit: Bool { unconfirmedSend != nil }
-
     public var isSubmitting: Bool { submitState == .submitting }
 
     /// The message to show for the last submit, if any.
@@ -221,9 +217,6 @@ public final class ScenariosModel {
     public var scenarioCharCount: Int { ScenarioBounds.serverLength(scenario) }
     public var whatToDoCharCount: Int { ScenarioBounds.serverLength(whatToDo) }
     public var whyItMattersCharCount: Int { ScenarioBounds.serverLength(whyItMatters) }
-
-    public static let titleLimit = ScenarioBounds.title.upperBound
-    public static let fieldLimit = ScenarioBounds.scenario.upperBound
 
     public var isTitleOverLimit: Bool { titleCharCount > ScenarioBounds.title.upperBound }
     public var isScenarioOverLimit: Bool { scenarioCharCount > ScenarioBounds.scenario.upperBound }

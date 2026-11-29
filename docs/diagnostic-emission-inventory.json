@@ -1,6 +1,17 @@
 {
   "schemaVersion": 1,
   "note": "WP-OBS-02. The committed census of every production diagnostic emission surface in the iOS packages. Reconciled against real source by CoreKitTests/DiagnosticEmissionInventoryTests: adding or removing an emitter fails that test until this file is updated, so a new unaudited emission site cannot land silently. Being listed here is not a claim of safety \u2014 it is the list a reviewer must look at. Disposition per surface is in docs/ios/OBSERVABILITY_EXECUTION_STATUS.md (WP-OBS-02).",
+  "scanRoots": [
+    "Packages/**",
+    "ChapterFlow/**",
+    "ShareExtension/**",
+    "ActionExtension/**",
+    "ChapterflowWidgets/**",
+    "NotificationService/**",
+    "NotificationContent/**",
+    "SharedExtensionKit/*.swift"
+  ],
+  "scanRootsNote": "CL-144: every source root compiled into a shipping target (the app, its five extensions, and SharedExtensionKit's top-level sources, which the Share, Action and widget extensions compile). DiagnosticEmissionInventoryTests walks exactly these roots, excluding Tests/, .build, checkouts, Package.swift and the test-only DesignSystemSnapshotSupport target, and fails when a root yields no file.",
   "surfaces": [
     {
       "kind": "app-log",
@@ -27,6 +38,7 @@
       "kind": "os-logger",
       "redaction": "os-log-default-private",
       "files": [
+        "NotificationService/NotificationServiceExtension.swift",
         "Packages/AIFeature/Sources/AIFeature/Audio/LiveAudioRepository.swift",
         "Packages/AIFeature/Sources/AIFeature/Model/AskTheBookModel.swift",
         "Packages/AIFeature/Sources/AIFeature/Store/AskThreadStore.swift",
