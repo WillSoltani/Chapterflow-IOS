@@ -410,7 +410,7 @@ final class SwallowingStreakSource: Sendable {
     private static func streak(lastActivity: Date, now: Date) -> EngagementRead<StreakState> {
         let value = StreakState(
             currentStreak: 4, longestStreak: 4, streakShieldsHeld: 0,
-            lastActivityDate: NotificationOwnerHarness.dayKey(lastActivity), streakHistory: nil
+            lastActivityDate: lastActivity.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()), streakHistory: nil
         )
         return EngagementRead(value: value, fetchedAt: now, isFromCache: false)
     }
