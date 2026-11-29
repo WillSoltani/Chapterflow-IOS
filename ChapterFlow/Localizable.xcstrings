@@ -2042,6 +2042,16 @@
         }
       }
     },
+    "Back to Profile" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Back to Profile"
+          }
+        }
+      }
+    },
     "Badges" : {
       "localizations" : {
         "en" : {
@@ -3178,6 +3188,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Commitment"
+          }
+        }
+      }
+    },
+    "Commitment Not Found" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Commitment Not Found"
           }
         }
       }
@@ -7448,6 +7468,16 @@
         }
       }
     },
+    "Not checked yet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not checked yet"
+          }
+        }
+      }
+    },
     "Not confirmed" : {
       "comment" : "Plan value shown when the server has not confirmed the reader's plan (Subscription screen and Settings). Means unknown, never Free.",
       "localizations" : {
@@ -9953,6 +9983,16 @@
         }
       }
     },
+    "Returns to your profile" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Returns to your profile"
+          }
+        }
+      }
+    },
     "Review" : {
       "localizations" : {
         "en" : {
@@ -11727,6 +11767,16 @@
         }
       }
     },
+    "Sync has not been checked yet" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync has not been checked yet"
+          }
+        }
+      }
+    },
     "Sync is up to date" : {
       "localizations" : {
         "en" : {
@@ -11773,6 +11823,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Syncing ^[%1$lld item](inflect: true). Last synced %2$@."
+          }
+        }
+      }
+    },
+    "Syncing. Last synced %@." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Syncing. Last synced %@."
           }
         }
       }
@@ -12074,6 +12134,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The email or password is incorrect."
+          }
+        }
+      }
+    },
+    "The event this link names isn't running now." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The event this link names isn't running now."
           }
         }
       }
@@ -12450,6 +12520,16 @@
         }
       }
     },
+    "This Event Isn't Running" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This Event Isn't Running"
+          }
+        }
+      }
+    },
     "This Week" : {
       "localizations" : {
         "en" : {
@@ -12558,6 +12638,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This code can't be used. Your email may already be verified. Try logging in."
+          }
+        }
+      }
+    },
+    "This commitment isn't in your commitments any more." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This commitment isn't in your commitments any more."
           }
         }
       }

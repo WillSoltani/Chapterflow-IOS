@@ -44,16 +44,18 @@ struct DeployedChapterShapeTests {
         #expect(response.progress.currentChapterNumber == 1)
     }
 
-    @Test("a chapter missing optional serializer keys still renders")
+    // Invariant 13 (V5-01 #30): the chapter route always sends `number` (route.ts:80 @ f6c776d).
+    @Test("a chapter missing optional serializer keys still renders; one without a number fails")
     func sparseChapterDecodes() throws {
-        let sparse = #"""
-        {"chapterId":"c1","contentVariants":{"easy":{"importantSummary":"s"}}}
-        """#
+        let sparse = #"{"chapterId":"c1","number":3,"contentVariants":{"easy":{"importantSummary":"s"}},"examples":[]}"#
         let chapter = try decode(Chapter.self, sparse)
         #expect(chapter.chapterId == "c1")
+        #expect(chapter.number == 3)
         #expect(chapter.activeVariant == .easy)      // derived from variants
         #expect(chapter.availableVariants == [.easy]) // derived from variants
         #expect(chapter.content.importantSummary == "s") // derived content
+        let numberless = #"{"chapterId":"c1","contentVariants":{"easy":{"importantSummary":"s"}},"examples":[]}"#
+        #expect(throws: DecodingError.self) { _ = try decode(Chapter.self, numberless) }
     }
 
     @Test("a chapter with NO content at all is rejected (nothing to render)")

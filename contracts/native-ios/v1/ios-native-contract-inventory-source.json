@@ -110,7 +110,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "askbook",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/books/\\(bookId)/ask\""
+      "sourcePathExpression": "\"/book/books/\\(bookId.pathSegment)/ask\""
     },
     {
       "operationId": "audio-plan.get",
@@ -123,7 +123,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "getaudioplan",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/books/\\(bookId)/chapters/\\(chapterNumber)/audio\""
+      "sourcePathExpression": "\"/book/books/\\(bookId.pathSegment)/chapters/\\(chapterNumber)/audio\""
     },
     {
       "operationId": "audio-plan.get",
@@ -136,7 +136,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Downloads.swift",
       "stableVariantSuffix": "getaudioplanfreshurls",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/books/\\(bookId)/chapters/\\(chapterNumber)/audio\""
+      "sourcePathExpression": "\"/book/books/\\(bookId.pathSegment)/chapters/\\(chapterNumber)/audio\""
     },
     {
       "operationId": "badges.get",
@@ -175,7 +175,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Safety.swift",
       "stableVariantSuffix": "unblockuser",
       "sourceMethodExpression": "method: .delete",
-      "sourcePathExpression": "\"/book/me/blocks/\\(userId)\""
+      "sourcePathExpression": "\"/book/me/blocks/\\(userId.pathSegment)\""
     },
     {
       "operationId": "blocked-users.get",
@@ -201,7 +201,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "getbook",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/books/\\(id)\""
+      "sourcePathExpression": "\"/book/books/\\(id.pathSegment)\""
     },
     {
       "operationId": "book-detail.get",
@@ -214,7 +214,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Downloads.swift",
       "stableVariantSuffix": "getmanifestfordownload",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/books/\\(bookId)\""
+      "sourcePathExpression": "\"/book/books/\\(bookId.pathSegment)\""
     },
     {
       "operationId": "book-state.get",
@@ -227,7 +227,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "getbookstate",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/me/books/\\(bookId)/state\""
+      "sourcePathExpression": "\"/book/me/books/\\(bookId.pathSegment)/state\""
     },
     {
       "operationId": "book-state.patch",
@@ -240,7 +240,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "patchbookcursor",
       "sourceMethodExpression": "method: .patch",
-      "sourcePathExpression": "\"/book/me/books/\\(bookId)/state\""
+      "sourcePathExpression": "\"/book/me/books/\\(bookId.pathSegment)/state\""
     },
     {
       "operationId": "book-state.patch",
@@ -253,7 +253,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "patchbookpreferredvariant",
       "sourceMethodExpression": "method: .patch",
-      "sourcePathExpression": "\"/book/me/books/\\(bookId)/state\""
+      "sourcePathExpression": "\"/book/me/books/\\(bookId.pathSegment)/state\""
     },
     {
       "operationId": "catalog.get",
@@ -279,7 +279,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "getchapter",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/books/\\(bookId)/chapters/\\(n)\""
+      "sourcePathExpression": "\"/book/books/\\(bookId.pathSegment)/chapters/\\(n)\""
     },
     {
       "operationId": "chapter.get",
@@ -292,7 +292,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Downloads.swift",
       "stableVariantSuffix": "getchapterfordownload",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/books/\\(bookId)/chapters/\\(chapterNumber)\""
+      "sourcePathExpression": "\"/book/books/\\(bookId.pathSegment)/chapters/\\(chapterNumber)\""
     },
     {
       "operationId": "commitment.patch",
@@ -305,7 +305,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "updatecommitment",
       "sourceMethodExpression": "method: .patch",
-      "sourcePathExpression": "\"/book/me/commitments/\\(id)\""
+      "sourcePathExpression": "\"/book/me/commitments/\\(id.pathSegment)\""
     },
     {
       "operationId": "commitment.post",
@@ -344,7 +344,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "getconceptgraph",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/books/\\(bookId)/concept-graph\""
+      "sourcePathExpression": "\"/book/books/\\(bookId.pathSegment)/concept-graph\""
     },
     {
       "operationId": "dashboard.get",
@@ -370,7 +370,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "getdepthrecommendation",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/me/books/\\(bookId)/depth-recommendation\""
+      "sourcePathExpression": "\"/book/me/books/\\(bookId.pathSegment)/depth-recommendation\""
     },
     {
       "operationId": "device-register.post",
@@ -422,7 +422,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "joinevent",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/events/\\(eventId)/join\""
+      "sourcePathExpression": "\"/book/me/events/\\(eventId.pathSegment)/join\""
     },
     {
       "operationId": "event-progress.get",
@@ -435,7 +435,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "geteventprogress",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/me/events/\\(eventId)/progress\""
+      "sourcePathExpression": "\"/book/me/events/\\(eventId.pathSegment)/progress\""
     },
     {
       "operationId": "export.get",
@@ -487,7 +487,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "claimgift",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/gifts/\\(code)/claim\""
+      "sourcePathExpression": "\"/book/me/gifts/\\(code.pathSegment)/claim\""
     },
     {
       "operationId": "gift-create.post",
@@ -513,7 +513,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "getgift",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/me/gifts/\\(code)\""
+      "sourcePathExpression": "\"/book/me/gifts/\\(code.pathSegment)\""
     },
     {
       "operationId": "journey-start.post",
@@ -526,7 +526,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "startjourney",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/journeys/\\(id)/start\""
+      "sourcePathExpression": "\"/book/me/journeys/\\(id.pathSegment)/start\""
     },
     {
       "operationId": "journeys.get",
@@ -721,7 +721,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "acceptpairinvite",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/pairs/accept/\\(code)\""
+      "sourcePathExpression": "\"/book/me/pairs/accept/\\(code.pathSegment)\""
     },
     {
       "operationId": "pair-invite.post",
@@ -747,7 +747,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "nudgepartner",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/pairs/\\(partnerId)/nudge\""
+      "sourcePathExpression": "\"/book/me/pairs/\\(partnerId.pathSegment)/nudge\""
     },
     {
       "operationId": "pair.delete",
@@ -760,7 +760,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "deletepair",
       "sourceMethodExpression": "method: .delete",
-      "sourcePathExpression": "\"/book/me/pairs/\\(partnerId)\""
+      "sourcePathExpression": "\"/book/me/pairs/\\(partnerId.pathSegment)\""
     },
     {
       "operationId": "pair.get",
@@ -773,7 +773,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "getpair",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/me/pairs/\\(partnerId)\""
+      "sourcePathExpression": "\"/book/me/pairs/\\(partnerId.pathSegment)\""
     },
     {
       "operationId": "pairs.get",
@@ -812,7 +812,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "getpublicprofile",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/users/\\(userId)/profile\""
+      "sourcePathExpression": "\"/book/users/\\(userId.pathSegment)/profile\""
     },
     {
       "operationId": "quiz-event.post",
@@ -825,7 +825,7 @@
       "producerSourcePath": "Packages/QuizFeature/Sources/QuizFeature/Endpoints+Quiz.swift",
       "stableVariantSuffix": "postquizevent",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/quiz/\\(bookId)/\\(n)/events\""
+      "sourcePathExpression": "\"/book/me/quiz/\\(bookId.pathSegment)/\\(n)/events\""
     },
     {
       "operationId": "quiz-submit.post",
@@ -838,7 +838,7 @@
       "producerSourcePath": "Packages/QuizFeature/Sources/QuizFeature/Endpoints+Quiz.swift",
       "stableVariantSuffix": "submitquiz-online",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/quiz/\\(encodedBook)/\\(n)/submit\""
+      "sourcePathExpression": "\"/book/me/quiz/\\(bookId.pathSegment)/\\(n)/submit\""
     },
     {
       "operationId": "quiz.get",
@@ -851,7 +851,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "getquiz",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/books/\\(bookId)/chapters/\\(n)/quiz\""
+      "sourcePathExpression": "\"/book/books/\\(bookId.pathSegment)/chapters/\\(n)/quiz\""
     },
     {
       "operationId": "quiz.get",
@@ -864,7 +864,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Downloads.swift",
       "stableVariantSuffix": "getquizfordownload",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/books/\\(bookId)/chapters/\\(chapterNumber)/quiz\""
+      "sourcePathExpression": "\"/book/books/\\(bookId.pathSegment)/chapters/\\(chapterNumber)/quiz\""
     },
     {
       "operationId": "reading-session.post",
@@ -929,7 +929,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Reflections.swift",
       "stableVariantSuffix": "requestreflectionfeedback",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/reflections/\\(bookId)/\\(chapterN)/feedback\""
+      "sourcePathExpression": "\"/book/me/reflections/\\(bookId.pathSegment)/\\(chapterN)/feedback\""
     },
     {
       "operationId": "reflection.post",
@@ -942,7 +942,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Reflections.swift",
       "stableVariantSuffix": "postreflection",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/reflections/\\(bookId)/\\(chapterN)\""
+      "sourcePathExpression": "\"/book/me/reflections/\\(bookId.pathSegment)/\\(chapterN)\""
     },
     {
       "operationId": "reflections.get",
@@ -955,7 +955,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint+Reflections.swift",
       "stableVariantSuffix": "getreflections",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/me/reflections/\\(bookId)/\\(chapterN)\""
+      "sourcePathExpression": "\"/book/me/reflections/\\(bookId.pathSegment)/\\(chapterN)\""
     },
     {
       "operationId": "review-grade.post",
@@ -968,7 +968,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "gradereviewcard",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/reviews/\\(encoded)\""
+      "sourcePathExpression": "\"/book/me/reviews/\\(cardId.pathSegment)\""
     },
     {
       "operationId": "reviews.get",
@@ -1033,7 +1033,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoints+Scenarios.swift",
       "stableVariantSuffix": "postscenario",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/books/\\(bookId)/chapters/\\(chapterNumber)/scenarios\""
+      "sourcePathExpression": "\"/book/me/books/\\(bookId.pathSegment)/chapters/\\(chapterNumber)/scenarios\""
     },
     {
       "operationId": "scenario.post",
@@ -1046,7 +1046,7 @@
       "producerSourcePath": "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenarioRepository.swift",
       "stableVariantSuffix": "scenariorepository-syncpendinguploads",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/books/\\(ticket.bookId)/chapters/\\(ticket.chapterNumber)/scenarios\""
+      "sourcePathExpression": "\"/book/me/books/\\(ticket.bookId.pathSegment)/chapters/\\(ticket.chapterNumber)/scenarios\""
     },
     {
       "operationId": "scenarios.get",
@@ -1059,7 +1059,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoints+Scenarios.swift",
       "stableVariantSuffix": "getscenarios",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/me/books/\\(bookId)/chapters/\\(chapterNumber)/scenarios\""
+      "sourcePathExpression": "\"/book/me/books/\\(bookId.pathSegment)/chapters/\\(chapterNumber)/scenarios\""
     },
     {
       "operationId": "search-index.get",
@@ -1176,7 +1176,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "startbook",
       "sourceMethodExpression": "method: .post",
-      "sourcePathExpression": "\"/book/me/books/\\(bookId)/start\""
+      "sourcePathExpression": "\"/book/me/books/\\(bookId.pathSegment)/start\""
     },
     {
       "operationId": "streak.get",
@@ -1215,7 +1215,7 @@
       "producerSourcePath": "Packages/Networking/Sources/Networking/Endpoint.swift",
       "stableVariantSuffix": "getuserjourney",
       "sourceMethodExpression": "method: .get",
-      "sourcePathExpression": "\"/book/me/journeys/\\(id)\""
+      "sourcePathExpression": "\"/book/me/journeys/\\(id.pathSegment)\""
     }
   ]
 }

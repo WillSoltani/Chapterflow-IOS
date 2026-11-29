@@ -154,10 +154,8 @@ extension AppRootView {
             return AnyView(JourneysListView(model: surfaces.journeys, onOpenBook: openBook))
         case .journey(let id):
             return AnyView(JourneyLinkView(model: surfaces.journeys, journeyId: id, onOpenBook: openBook))
-        case .seasonalEvent:
-            return AnyView(SeasonalEventLinkView(model: surfaces.seasonalEvent, onNoneActive: returnToProfile))
-        case .commitments:
-            return AnyView(CommitmentsView(model: surfaces.commitments))
+        case .seasonalEvent, .event, .commitments, .commitment:
+            return EngagementItemLink.destination(route, surfaces: surfaces, returnToProfile: returnToProfile)
         case .streak, .dailyGoal, .partners:
             return nil  // built above
         }

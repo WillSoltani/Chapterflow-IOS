@@ -31,7 +31,21 @@ public final class SyncStatus: @unchecked Sendable {
 
     /// Number of drainable mutations: pending, in flight or failed. Rows held in
     /// quarantine are counted in ``quarantinedCount``, never here.
+    ///
+    /// Read it with ``isPendingCountMeasured``: until the engine publishes a count
+    /// it read from the journal, this 0 is the initial value, not a measurement.
     public var pendingCount: Int = 0
+
+    /// Whether ``pendingCount`` is a count the engine read from the journal (V5-39).
+    ///
+    /// `false` on a fresh status: nothing has been measured, so an empty outbox
+    /// must not be claimed ("All synced") yet. The engine sets it with each counted
+    /// publish (the pass's first count read, the per-row arithmetic on it, the
+    /// end-of-pass counts) and clears it when a pass cannot read its count (V5-38),
+    /// so ``pendingCount`` is then a number nobody measured for this pass and is
+    /// not to be shown. Settable like every field here so previews and tests can
+    /// stand in for the engine.
+    public var isPendingCountMeasured = false
 
     /// Number of mutations held in quarantine: rows the engine will not retry on
     /// its own. Surfaced so the UI can show that writes are held, not lost.

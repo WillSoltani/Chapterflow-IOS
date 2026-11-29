@@ -13,12 +13,9 @@ extension Endpoints {
         responses: [QuizAnswerSubmission],
         timeZone: TimeZone = .current
     ) throws -> Endpoint {
-        let encodedBook = bookId.addingPercentEncoding(
-            withAllowedCharacters: .urlPathAllowed
-        ) ?? bookId
-        return try Endpoint(
+        try Endpoint(
             method: .post,
-            path: "/book/me/quiz/\(encodedBook)/\(n)/submit",
+            path: "/book/me/quiz/\(bookId.pathSegment)/\(n)/submit",
             body: QuizSubmitRequest(
                 attemptNumber: attemptNumber,
                 responses: responses,
@@ -58,7 +55,7 @@ extension Endpoints {
     ) throws -> Endpoint {
         try Endpoint(
             method: .post,
-            path: "/book/me/quiz/\(bookId)/\(n)/events",
+            path: "/book/me/quiz/\(bookId.pathSegment)/\(n)/events",
             body: event
         )
     }

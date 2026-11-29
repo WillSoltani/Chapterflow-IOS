@@ -98,8 +98,13 @@ extension ScenarioStatus: Codable {
 /// and `POST /book/me/books/{bookId}/chapters/{n}/scenarios`.
 public struct UserScenario: Codable, Sendable, Identifiable, Hashable {
     public let id: String
-    public let bookId: String
-    public let chapterNumber: Int
+    /// The book the body named, or `nil` when it named none. The deployed list
+    /// and submit projections never send it (`…/scenarios/route.ts:130-141,
+    /// :428-438` @ f6c776d): the request path implies it, so absent is unknown to
+    /// this value, never "" (V5-01).
+    public let bookId: String?
+    /// The chapter the body named, or `nil` (same projections): never chapter 0.
+    public let chapterNumber: Int?
     public let title: String
     public let scenario: String
     public let whatToDo: String
@@ -112,8 +117,8 @@ public struct UserScenario: Codable, Sendable, Identifiable, Hashable {
 
     public init(
         id: String,
-        bookId: String,
-        chapterNumber: Int,
+        bookId: String?,
+        chapterNumber: Int?,
         title: String,
         scenario: String,
         whatToDo: String,
@@ -137,8 +142,9 @@ public struct UserScenario: Codable, Sendable, Identifiable, Hashable {
     }
 
     // MARK: - Wire-shape tolerance (contract reconciliation)
-    // Deployed submissions are keyed `submissionId` and their list projection
-    // may omit bookId/chapterNumber (implied by the request path) and dates.
+    // Deployed submissions are keyed `submissionId`; their list and submit
+    // projections never send bookId/chapterNumber (implied by the request path),
+    // which therefore decode as `nil`, and may omit dates.
 
     private enum WireKeys: String, CodingKey {
         case id, submissionId
@@ -149,8 +155,8 @@ public struct UserScenario: Codable, Sendable, Identifiable, Hashable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: WireKeys.self)
         id = try c.decodeRequiredFirst(String.self, keys: [.id, .submissionId])
-        bookId = c.decodeFirst(String.self, keys: [.bookId]) ?? ""
-        chapterNumber = c.decodeFirst(Int.self, keys: [.chapterNumber]) ?? 0
+        bookId = c.decodeFirst(String.self, keys: [.bookId])
+        chapterNumber = c.decodeFirst(Int.self, keys: [.chapterNumber])
         title = c.decodeFirst(String.self, keys: [.title]) ?? ""
         scenario = c.decodeFirst(String.self, keys: [.scenario]) ?? ""
         whatToDo = c.decodeFirst(String.self, keys: [.whatToDo]) ?? ""
@@ -164,8 +170,8 @@ public struct UserScenario: Codable, Sendable, Identifiable, Hashable {
     public func encode(to encoder: any Encoder) throws {
         var c = encoder.container(keyedBy: WireKeys.self)
         try c.encode(id, forKey: .id)
-        try c.encode(bookId, forKey: .bookId)
-        try c.encode(chapterNumber, forKey: .chapterNumber)
+        try c.encodeIfPresent(bookId, forKey: .bookId)
+        try c.encodeIfPresent(chapterNumber, forKey: .chapterNumber)
         try c.encode(title, forKey: .title)
         try c.encode(scenario, forKey: .scenario)
         try c.encode(whatToDo, forKey: .whatToDo)
@@ -272,8 +278,9 @@ public struct ScenariosResponse: Codable, Sendable {
         if container.contains(.scenarios) {
             self.scenarios = try container.decodeLossy(UserScenario.self, forKey: .scenarios)
         } else {
-            self.scenarios =
-                (try? container.decodeLossy(UserScenario.self, forKey: .mySubmissions)) ?? []
+            // Always sent by the deployed list (`…/scenarios/route.ts:130` @ f6c776d):
+            // a body without it is not "you submitted nothing" (V5-01).
+            self.scenarios = try container.decodeLossy(UserScenario.self, forKey: .mySubmissions)
         }
         self.community = (try? container.decodeLossy(CommunityScenario.self, forKey: .community))
             ?? (try? container.decodeLossy(CommunityScenario.self, forKey: .approvedScenarios))

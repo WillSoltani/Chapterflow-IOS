@@ -27,7 +27,7 @@ public extension Endpoints {
     /// Re-fetches the book manifest to get the current chapter list.
     /// Called once per `downloadBook` to seed the download plan.
     static func getManifestForDownload(bookId: String) -> Endpoint {
-        Endpoint(method: .get, path: "/book/books/\(bookId)", requiresAuth: false)
+        Endpoint(method: .get, path: "/book/books/\(bookId.pathSegment)", requiresAuth: false)
     }
 
     /// Fetches full chapter content (all depth variants + tones) for offline
@@ -37,7 +37,7 @@ public extension Endpoints {
     static func getChapterForDownload(bookId: String, chapterNumber: Int) -> Endpoint {
         Endpoint(
             method: .get,
-            path: "/book/books/\(bookId)/chapters/\(chapterNumber)",
+            path: "/book/books/\(bookId.pathSegment)/chapters/\(chapterNumber)",
             query: downloadPrefetchQuery,
             requiresAuth: true
         )
@@ -47,7 +47,7 @@ public extension Endpoints {
     static func getQuizForDownload(bookId: String, chapterNumber: Int) -> Endpoint {
         Endpoint(
             method: .get,
-            path: "/book/books/\(bookId)/chapters/\(chapterNumber)/quiz",
+            path: "/book/books/\(bookId.pathSegment)/chapters/\(chapterNumber)/quiz",
             query: downloadPrefetchQuery,
             requiresAuth: true
         )
@@ -69,7 +69,7 @@ public extension Endpoints {
     static func getAudioPlanFreshURLs(bookId: String, chapterNumber: Int) -> Endpoint {
         Endpoint(
             method: .get,
-            path: "/book/books/\(bookId)/chapters/\(chapterNumber)/audio",
+            path: "/book/books/\(bookId.pathSegment)/chapters/\(chapterNumber)/audio",
             query: [URLQueryItem(name: "mode", value: "plan")],
             requiresAuth: true
         )

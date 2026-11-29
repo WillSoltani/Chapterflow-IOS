@@ -448,7 +448,7 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
             old = (
                 "let endpoint = Endpoint(\n"
                 "                method: .post,\n"
-                '                path: "/book/me/books/\\(ticket.bookId)/chapters/'
+                '                path: "/book/me/books/\\(ticket.bookId.pathSegment)/chapters/'
                 '\\(ticket.chapterNumber)/scenarios",\n'
                 "                httpBody: bodyData\n"
                 "            )"
@@ -458,7 +458,7 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
                 "{ ticket, bodyData in\n"
                 "                Endpoint(\n"
                 "                    method: .post,\n"
-                '                    path: "/book/me/books/\\(ticket.bookId)/chapters/'
+                '                    path: "/book/me/books/\\(ticket.bookId.pathSegment)/chapters/'
                 '\\(ticket.chapterNumber)/scenarios",\n'
                 "                    httpBody: bodyData\n"
                 "                )\n"

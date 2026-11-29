@@ -12,7 +12,7 @@ extension SettingsView {
         if let status = syncStatus {
             Section("Sync") {
                 HStack(spacing: .cfSpacing12) {
-                    syncPhaseIcon(status.phase)
+                    syncStatusIcon(status)
                         .foregroundStyle(syncPhaseColor(status.phase))
                         .frame(width: .cfIconSmall, alignment: .center)
                     VStack(alignment: .leading, spacing: .cfSpacing2) {
@@ -26,8 +26,8 @@ extension SettingsView {
                         }
                     }
                     Spacer()
-                    if status.pendingCount > 0 {
-                        Text("\(status.pendingCount)")
+                    if let pending = syncBadgeCount(status) {
+                        Text("\(pending)")
                             .font(.cfCaption2)
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
@@ -61,6 +61,28 @@ extension SettingsView {
         }
     }
 
+    /// The trailing badge's number: a non-zero backlog the engine measured, or
+    /// `nil` (no badge). A count nobody measured is never drawn (V5-38, V5-39).
+    func syncBadgeCount(_ status: SyncStatus) -> Int? {
+        guard let pending = measuredPendingCount(status), pending > 0 else { return nil }
+        return pending
+    }
+
+    /// The backlog the row may show or speak: the engine's measured count, or
+    /// `nil` when this status holds no measurement (V5-38, V5-39).
+    func measuredPendingCount(_ status: SyncStatus) -> Int? {
+        status.isPendingCountMeasured ? status.pendingCount : nil
+    }
+
+    /// The row's icon: an outbox nothing has measured yet is not drawn as synced
+    /// (V5-39), so it gets the plain cloud, never the checkmark.
+    func syncStatusIcon(_ status: SyncStatus) -> Image {
+        if status.phase == .idle, !status.isPendingCountMeasured {
+            return Image(systemName: "icloud")
+        }
+        return syncPhaseIcon(status.phase)
+    }
+
     func syncPhaseColor(_ phase: SyncPhase) -> Color {
         switch phase {
         case .idle:
@@ -79,9 +101,13 @@ extension SettingsView {
     /// A failure shows its sentence, never the engine's code (CL-079): the code
     /// in `lastError` is an internal `sync.failure.*` / `sync.quarantine.*`
     /// value for logs. The sentence is already localized, so it is drawn as is.
+    ///
+    /// "All synced" is said only of an outbox the engine measured empty (V5-39):
+    /// before the first count, the row says the check has not happened yet.
     func syncPhaseLabel(_ status: SyncStatus) -> Text {
         switch status.phase {
         case .idle:
+            guard status.isPendingCountMeasured else { return Text("Not checked yet") }
             return Text("All synced")
         case .syncing:
             return Text("Syncing\u{2026}")
@@ -109,10 +135,15 @@ extension SettingsView {
         let relative = status.lastSyncedDate.map { RelativeDate.string(for: $0) }
         switch status.phase {
         case .idle:
+            guard status.isPendingCountMeasured else { return Text("Sync has not been checked yet") }
             guard let relative else { return Text("Sync is up to date") }
             return Text("Sync is up to date. Last synced \(relative).")
         case .syncing:
-            let pending = status.pendingCount
+            // A count this pass could not read is not spoken (V5-38).
+            guard let pending = measuredPendingCount(status) else {
+                guard let relative else { return Text("Syncing\u{2026}") }
+                return Text("Syncing. Last synced \(relative).")
+            }
             guard let relative else { return Text("Syncing ^[\(pending) item](inflect: true)") }
             return Text("Syncing ^[\(pending) item](inflect: true). Last synced \(relative).")
         case .error:
@@ -212,9 +243,16 @@ private struct SyncHeldWritesRow: View {
     let status = SyncStatus()
     status.phase = .idle
     status.pendingCount = 0
+    status.isPendingCountMeasured = true
     status.lastSyncedDate = Date(timeIntervalSinceNow: -120)
     return NavigationStack {
         Form { SettingsView(syncStatus: status).syncSection }
+    }
+}
+
+#Preview("Sync — not checked yet") {
+    NavigationStack {
+        Form { SettingsView(syncStatus: SyncStatus()).syncSection }
     }
 }
 
@@ -222,6 +260,7 @@ private struct SyncHeldWritesRow: View {
     let status = SyncStatus()
     status.phase = .syncing
     status.pendingCount = 4
+    status.isPendingCountMeasured = true
     return NavigationStack {
         Form { SettingsView(syncStatus: status).syncSection }
     }
@@ -240,6 +279,7 @@ private struct SyncHeldWritesRow: View {
 #Preview("Sync — held writes") {
     let status = SyncStatus()
     status.phase = .idle
+    status.isPendingCountMeasured = true
     status.quarantinedCount = 3
     status.retryableQuarantinedCount = 2
     return NavigationStack {
@@ -252,6 +292,7 @@ private struct SyncHeldWritesRow: View {
 #Preview("Sync — held writes that cannot be sent") {
     let status = SyncStatus()
     status.phase = .idle
+    status.isPendingCountMeasured = true
     status.quarantinedCount = 1
     return NavigationStack {
         Form {
@@ -264,6 +305,7 @@ private struct SyncHeldWritesRow: View {
     let status = SyncStatus()
     status.phase = .syncing
     status.pendingCount = 1
+    status.isPendingCountMeasured = true
     return NavigationStack {
         Form { SettingsView(syncStatus: status).syncSection }
     }
@@ -274,6 +316,7 @@ private struct SyncHeldWritesRow: View {
     let status = SyncStatus()
     status.phase = .idle
     status.pendingCount = 0
+    status.isPendingCountMeasured = true
     status.lastSyncedDate = Date(timeIntervalSinceNow: -60)
     return NavigationStack {
         Form { SettingsView(syncStatus: status).syncSection }

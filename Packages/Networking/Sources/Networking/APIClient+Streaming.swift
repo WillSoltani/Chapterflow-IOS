@@ -90,6 +90,7 @@ extension APIClient {
             observation: APIClientObservationAttempt(number: 1, started: elapsedNow(), context: observationContext),
             policy: endpoint.reliabilityPolicy,
             acceptsJSONReply: endpoint.streamAcceptsJSONReply,
+            requiresAuth: endpoint.requiresAuth,
             progress: EventStreamProgress(started: elapsedNow()),
             continuation: continuation
         )
@@ -203,6 +204,10 @@ extension APIClient {
         let mappedError = ErrorMapper.map(response: response, data: data)
         if case .verifierUnavailable = mappedError {
             await tokenProvider.reportSessionError(mappedError)
+        } else if attempt.requiresAuth, mappedError.isAccountDeletedRefusal {
+            // V5-17: a deleted account ends the session on a streamed refusal too,
+            // exactly as `send` does; the thrown error is unchanged.
+            await tokenProvider.accountDeletedByServer()
         }
         await finish(
             attempt,
@@ -327,6 +332,8 @@ private struct EventStreamAttempt: Sendable {
     let observation: APIClientObservationAttempt
     let policy: EndpointReliabilityPolicy
     let acceptsJSONReply: Bool
+    /// Whether the request carried the account's token (V5-17).
+    let requiresAuth: Bool
     let progress: EventStreamProgress
     let continuation: AsyncThrowingStream<ServerSentEvent, any Error>.Continuation
 }

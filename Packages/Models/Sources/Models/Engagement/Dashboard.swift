@@ -162,9 +162,11 @@ public struct DashboardResponse: Codable, Sendable {
             self.dashboard = wrapped
             return
         }
-        let points = container.decodeFirst(Int.self, keys: [.insightPointsBalance]) ?? 0
-        let started =
-            ((try? container.decodeLossy(ProgressStub.self, forKey: .progress)) ?? []).count
+        // Both are always sent on the route's one success path
+        // (`me/dashboard/route.ts:175, :181` @ f6c776d; a failed progress read is a
+        // 503): a body without them is not a reader with 0 points and 0 books (V5-01).
+        let points = try container.decode(Int.self, forKey: .insightPointsBalance)
+        let started = try container.decodeLossy(ProgressStub.self, forKey: .progress).count
         // A mistyped value is unknown, never a 0 or a zone (CR2-…-05).
         let readerZone = (try? container.decodeIfPresent(String.self, forKey: .readingDayTimezone)) ?? nil
         self.dashboard = Dashboard(

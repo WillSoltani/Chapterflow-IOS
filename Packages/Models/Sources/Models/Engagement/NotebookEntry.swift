@@ -143,7 +143,15 @@ public struct NotebookEntry: Codable, Sendable, Identifiable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: WireKeys.self)
         entryId = try c.decodeRequiredFirst(String.self, keys: [.entryId, .id])
-        bookId = c.decodeFirst(String.self, keys: [.bookId]) ?? ""
+        // The key is always sent; its value is `null` only for an unanchored
+        // capture (`_lib/types.ts:1019-1020` @ f6c776d), which is the confirmed "no
+        // book" this model writes as "". A missing or mistyped key is not a
+        // capture: it fails the entry (V5-01).
+        if try c.decodeNil(forKey: .bookId) {
+            bookId = ""
+        } else {
+            bookId = try c.decode(String.self, forKey: .bookId)
+        }
         chapterId = c.decodeFirst(String.self, keys: [.chapterId])
         type = c.decodeFirst(NotebookEntryType.self, keys: [.type]) ?? .unknown("")
         content = c.decodeFirst(String.self, keys: [.content])

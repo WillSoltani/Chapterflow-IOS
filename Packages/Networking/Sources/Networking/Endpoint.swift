@@ -85,7 +85,7 @@ public enum Endpoints {
 
     /// `GET /book/books/{bookId}` → book detail + manifest.
     public static func getBook(id: String) -> Endpoint {
-        Endpoint(method: .get, path: "/book/books/\(id)", requiresAuth: false)
+        Endpoint(method: .get, path: "/book/books/\(id.pathSegment)", requiresAuth: false)
     }
 
     /// `GET /book/books/{bookId}/chapters/{n}` → `{ chapter, progress }`.
@@ -93,7 +93,7 @@ public enum Endpoints {
     public static func getChapter(bookId: String, n: Int, mode: String? = nil) -> Endpoint {
         Endpoint(
             method: .get,
-            path: "/book/books/\(bookId)/chapters/\(n)",
+            path: "/book/books/\(bookId.pathSegment)/chapters/\(n)",
             query: mode.map { [URLQueryItem(name: "mode", value: $0)] } ?? [],
             requiresAuth: true
         )
@@ -104,7 +104,7 @@ public enum Endpoints {
     public static func getQuiz(bookId: String, n: Int, tone: String? = nil) -> Endpoint {
         Endpoint(
             method: .get,
-            path: "/book/books/\(bookId)/chapters/\(n)/quiz",
+            path: "/book/books/\(bookId.pathSegment)/chapters/\(n)/quiz",
             query: tone.map { [URLQueryItem(name: "tone", value: $0)] } ?? [],
             requiresAuth: true
         )
@@ -133,12 +133,12 @@ public enum Endpoints {
 
     /// `GET /book/me/books/{bookId}/state` → `{ state, applicationStates }`.
     public static func getBookState(bookId: String) -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/books/\(bookId)/state", requiresAuth: true)
+        Endpoint(method: .get, path: "/book/me/books/\(bookId.pathSegment)/state", requiresAuth: true)
     }
 
     /// `POST /book/me/books/{bookId}/start` — start/own a book (consumes a free slot or requires Pro).
     public static func startBook(bookId: String) throws -> Endpoint {
-        try Endpoint(method: .post, path: "/book/me/books/\(bookId)/start", body: EmptyRequestBody())
+        try Endpoint(method: .post, path: "/book/me/books/\(bookId.pathSegment)/start", body: EmptyRequestBody())
     }
 
     // MARK: - Reader
@@ -148,7 +148,7 @@ public enum Endpoints {
     public static func patchBookCursor(bookId: String, chapterId: String) throws -> Endpoint {
         try Endpoint(
             method: .patch,
-            path: "/book/me/books/\(bookId)/state",
+            path: "/book/me/books/\(bookId.pathSegment)/state",
             body: CursorPatchBody(lastReadChapterId: chapterId, currentChapterId: chapterId)
         )
     }
@@ -159,7 +159,7 @@ public enum Endpoints {
     public static func patchBookPreferredVariant(bookId: String, preferredVariant: String) throws -> Endpoint {
         try Endpoint(
             method: .patch,
-            path: "/book/me/books/\(bookId)/state",
+            path: "/book/me/books/\(bookId.pathSegment)/state",
             body: PreferredVariantBody(preferredVariant: preferredVariant)
         )
     }
@@ -221,10 +221,9 @@ public enum Endpoints {
     ///   - cardId: The card being graded.
     ///   - rating: FSRS rating 1=Again, 2=Hard, 3=Good, 4=Easy.
     public static func gradeReviewCard(cardId: String, rating: Int) throws -> Endpoint {
-        let encoded = cardId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? cardId
-        return try Endpoint(
+        try Endpoint(
             method: .post,
-            path: "/book/me/reviews/\(encoded)",
+            path: "/book/me/reviews/\(cardId.pathSegment)",
             body: ReviewGradeBody(rating: rating)
         )
     }
@@ -249,7 +248,7 @@ public enum Endpoints {
     /// show a preview screen before the user commits to claiming.
     /// Throws `.notFound` when the code does not exist.
     public static func getGift(code: String) -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/gifts/\(code)", requiresAuth: true)
+        Endpoint(method: .get, path: "/book/me/gifts/\(code.pathSegment)", requiresAuth: true)
     }
 
     /// `POST /book/me/gifts/{code}/claim` — claim a gift code.
@@ -259,7 +258,7 @@ public enum Endpoints {
     /// Throws `.server(code: "gift_already_claimed", ...)` if redeemed.
     /// Throws `.server(code: "gift_expired", ...)` if the code is expired.
     public static func claimGift(code: String) throws -> Endpoint {
-        try Endpoint(method: .post, path: "/book/me/gifts/\(code)/claim", body: EmptyRequestBody())
+        try Endpoint(method: .post, path: "/book/me/gifts/\(code.pathSegment)/claim", body: EmptyRequestBody())
     }
 
     /// `POST /book/me/gifts` — create a new shareable gift code.
@@ -277,7 +276,7 @@ public enum Endpoints {
 
     /// `GET /book/users/{userId}/profile` → `{ profile: PublicProfile }`.
     public static func getPublicProfile(userId: String) -> Endpoint {
-        Endpoint(method: .get, path: "/book/users/\(userId)/profile", requiresAuth: true)
+        Endpoint(method: .get, path: "/book/users/\(userId.pathSegment)/profile", requiresAuth: true)
     }
     // MARK: - Notebook
 
@@ -405,13 +404,13 @@ public enum Endpoints {
 
     /// `POST /book/me/events/{eventId}/join` → `{ participation, isNew }`.
     public static func joinEvent(eventId: String) throws -> Endpoint {
-        try Endpoint(method: .post, path: "/book/me/events/\(eventId)/join", body: EmptyRequestBody())
+        try Endpoint(method: .post, path: "/book/me/events/\(eventId.pathSegment)/join", body: EmptyRequestBody())
     }
 
     /// `GET /book/me/events/{eventId}/progress` → `{ progress }`; 404 `not_joined`.
     /// The route is GET-only: event progress is recorded by the server (OD-07).
     public static func getEventProgress(eventId: String) -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/events/\(eventId)/progress", requiresAuth: true)
+        Endpoint(method: .get, path: "/book/me/events/\(eventId.pathSegment)/progress", requiresAuth: true)
     }
 
     // MARK: - Journeys
@@ -423,18 +422,18 @@ public enum Endpoints {
 
     /// `GET /book/me/journeys/{id}` → `{ journey }` with nested `progress` (absent = not started).
     public static func getUserJourney(id: String) -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/journeys/\(id)", requiresAuth: true)
+        Endpoint(method: .get, path: "/book/me/journeys/\(id.pathSegment)", requiresAuth: true)
     }
 
     /// `POST /book/me/journeys/{id}/start` → `{ journey: <flat progress item>, started: true }`;
     /// 409 `already_started`, 400 `max_journeys`.
     public static func startJourney(id: String) throws -> Endpoint {
-        try Endpoint(method: .post, path: "/book/me/journeys/\(id)/start", body: EmptyRequestBody())
+        try Endpoint(method: .post, path: "/book/me/journeys/\(id.pathSegment)/start", body: EmptyRequestBody())
     }
 
     /// `GET /book/books/{bookId}/concept-graph` → `{ concepts, edges, chapterIntroduces, chapterRequires }`.
     public static func getConceptGraph(bookId: String) -> Endpoint {
-        Endpoint(method: .get, path: "/book/books/\(bookId)/concept-graph", requiresAuth: true)
+        Endpoint(method: .get, path: "/book/books/\(bookId.pathSegment)/concept-graph", requiresAuth: true)
     }
 
     /// `POST /book/books/{bookId}/ask` — AI Q&A (daily-limited). Answers `200`
@@ -455,7 +454,7 @@ public enum Endpoints {
     ) throws -> Endpoint {
         try Endpoint(
             method: .post,
-            path: "/book/books/\(bookId)/ask",
+            path: "/book/books/\(bookId.pathSegment)/ask",
             body: AskBookBody(question: question, history: conversationHistory, chapterNumber: chapterNumber)
         )
     }
@@ -468,7 +467,7 @@ public enum Endpoints {
     /// Returns an adaptive reading-depth recommendation based on the user's
     /// engagement history. Confidence < 0.7 should be treated as "no suggestion".
     public static func getDepthRecommendation(bookId: String) -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/books/\(bookId)/depth-recommendation", requiresAuth: true)
+        Endpoint(method: .get, path: "/book/me/books/\(bookId.pathSegment)/depth-recommendation", requiresAuth: true)
     }
 
     // MARK: - Audio narration
@@ -481,7 +480,7 @@ public enum Endpoints {
     public static func getAudioPlan(bookId: String, chapterNumber: Int) -> Endpoint {
         Endpoint(
             method: .get,
-            path: "/book/books/\(bookId)/chapters/\(chapterNumber)/audio",
+            path: "/book/books/\(bookId.pathSegment)/chapters/\(chapterNumber)/audio",
             query: [URLQueryItem(name: "mode", value: "plan")],
             requiresAuth: true
         )
@@ -535,7 +534,7 @@ public enum Endpoints {
     ) throws -> Endpoint {
         try Endpoint(
             method: .patch,
-            path: "/book/me/commitments/\(id)",
+            path: "/book/me/commitments/\(id.pathSegment)",
             body: UpdateCommitmentBody(validating: action, reflection: reflection, outcome: outcomeRawValue)
         )
     }
@@ -554,21 +553,21 @@ public enum Endpoints {
 
     /// `POST /book/me/pairs/accept/{code}` → `{ pair }`.
     public static func acceptPairInvite(code: String) throws -> Endpoint {
-        try Endpoint(method: .post, path: "/book/me/pairs/accept/\(code)", body: EmptyRequestBody())
+        try Endpoint(method: .post, path: "/book/me/pairs/accept/\(code.pathSegment)", body: EmptyRequestBody())
     }
 
     /// `GET /book/me/pairs/{partnerId}` → `{ pair }`.
     public static func getPair(partnerId: String) -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/pairs/\(partnerId)", requiresAuth: true)
+        Endpoint(method: .get, path: "/book/me/pairs/\(partnerId.pathSegment)", requiresAuth: true)
     }
 
     /// `DELETE /book/me/pairs/{partnerId}` — end the partnership.
     public static func deletePair(partnerId: String) -> Endpoint {
-        Endpoint(method: .delete, path: "/book/me/pairs/\(partnerId)", requiresAuth: true)
+        Endpoint(method: .delete, path: "/book/me/pairs/\(partnerId.pathSegment)", requiresAuth: true)
     }
 
     /// `POST /book/me/pairs/{partnerId}/nudge` — send a nudge notification.
     public static func nudgePartner(partnerId: String) throws -> Endpoint {
-        try Endpoint(method: .post, path: "/book/me/pairs/\(partnerId)/nudge", body: EmptyRequestBody())
+        try Endpoint(method: .post, path: "/book/me/pairs/\(partnerId.pathSegment)/nudge", body: EmptyRequestBody())
     }
 }

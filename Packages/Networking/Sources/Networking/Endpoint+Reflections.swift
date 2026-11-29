@@ -6,7 +6,7 @@ public extension Endpoints {
 
     /// `GET /book/me/reflections/{bookId}/{n}` → `{ reflections: [...] }`.
     static func getReflections(bookId: String, chapterN: Int) -> Endpoint {
-        Endpoint(method: .get, path: "/book/me/reflections/\(bookId)/\(chapterN)", requiresAuth: true)
+        Endpoint(method: .get, path: "/book/me/reflections/\(bookId.pathSegment)/\(chapterN)", requiresAuth: true)
     }
 
     /// `POST /book/me/reflections/{bookId}/{n}` with exactly
@@ -26,7 +26,7 @@ public extension Endpoints {
         }
         return try Endpoint(
             method: .post,
-            path: "/book/me/reflections/\(bookId)/\(chapterN)",
+            path: "/book/me/reflections/\(bookId.pathSegment)/\(chapterN)",
             body: Body(exampleId: exampleId, reflectionText: text.trimmingCharacters(in: .whitespacesAndNewlines))
         )
     }
@@ -61,7 +61,7 @@ public extension Endpoints {
         }
         return try Endpoint(
             method: .post,
-            path: "/book/me/reflections/\(bookId)/\(chapterN)/feedback",
+            path: "/book/me/reflections/\(bookId.pathSegment)/\(chapterN)/feedback",
             body: Body(
                 exampleId: exampleId,
                 reflectionText: reflectionText.trimmingCharacters(in: .whitespacesAndNewlines),

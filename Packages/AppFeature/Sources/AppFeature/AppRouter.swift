@@ -257,8 +257,8 @@ final class AppRouter {
         authIsSignedOutOrUnknown: Bool
     ) {
         // `nil` names nothing this shell can open — an unknown route, or a
-        // known one carrying an empty value — and navigates nowhere.
-        guard let request = navigationRequest(from: deepLink) else { return }
+        // known one carrying a value `RouteValue` refuses — and navigates nowhere.
+        guard let request = Self.navigationRequest(from: deepLink) else { return }
         route(
             request,
             hasActiveScope: hasActiveScope,
@@ -301,12 +301,16 @@ final class AppRouter {
     }
 
     /// The single body every external request passes through, whatever named it.
-    private func route(
+    /// Its value check is its own: it refuses a bad value whatever produced the
+    /// request (`DeepLinkRouteValueTests` drives it directly).
+    func route(
         _ request: AppNavigationRequest,
         hasActiveScope: Bool,
         currentAccountID: String?,
         authIsSignedOutOrUnknown: Bool
     ) {
+        // A value that fails validation changes nothing: no tab, no push, no pending route.
+        guard Self.carriesValidRouteValues(request) else { return }
         guard request.requiresActiveScope else {
             if !hasActiveScope { isGuestMode = true }
             consumeNavigationRequest(request)
@@ -443,18 +447,20 @@ final class AppRouter {
         }
     }
 
-    private func navigationRequest(from deepLink: DeepLink) -> AppNavigationRequest? {
+    /// The request a deep link names; `nil` for an unknown link or a value
+    /// ``RouteValue`` refuses, so a refused value never becomes a request.
+    static func navigationRequest(from deepLink: DeepLink) -> AppNavigationRequest? {
         switch deepLink {
-        case .book(let id) where Self.isValidRouteValue(id):
+        case .book(let id) where RouteValue.isValid(id, as: .bookId):
             .book(id: id)
         case .chapter(let bookId, let chapter)
-            where Self.isValidRouteValue(bookId) && chapter > 0:
+            where RouteValue.isValid(bookId, as: .bookId) && RouteValue.isValidChapter(chapter):
             .chapter(bookId: bookId, chapter: chapter)
         case .library:
             .library(scope: .browse)
         case .review:
             .review
-        case .pairAccept(let code) where Self.isValidRouteValue(code):
+        case .pairAccept(let code) where RouteValue.isValid(code, as: .pairCode):
             .pairAccept(code: code)
         case .notifications:
             .notifications
@@ -479,16 +485,19 @@ final class AppRouter {
             .profile(.tier)
         case .achievements:
             .profile(.badges)
-        case .journey(let id) where isValidRouteValue(id):
+        case .journey(let id) where RouteValue.isValid(id, as: .journeyId):
             .profile(.journey(id: id))
-        // The only event screen is the running event's; it returns the reader
-        // to Profile when the server says none is running.
-        case .event(let id) where isValidRouteValue(id):
-            .profile(.seasonalEvent)
+        // V2-08: an event link opens the event it names while that event is the
+        // running one, else says it is not running; the hub keeps its screen.
+        case .event(let id) where RouteValue.isValid(id, as: .eventId):
+            .profile(.event(id: id))
         case .events:
             .profile(.seasonalEvent)
-        // Commitment detail is derived from the list (OD-07, CL-065).
-        case .commitments, .commitment:
+        // V2-08: a commitment link opens that commitment's check-in, or says it
+        // was not found; the list keeps its screen.
+        case .commitment(let id) where RouteValue.isValid(id, as: .commitmentId):
+            .profile(.commitment(id: id))
+        case .commitments:
             .profile(.commitments)
         case .partner:
             .profile(.partners)
@@ -501,8 +510,25 @@ final class AppRouter {
         }
     }
 
-    private static func isValidRouteValue(_ value: String) -> Bool {
-        !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    /// CL-061: whether every value `request` carries passes ``RouteValue``.
+    /// `route(_:)` checks it for every entry point, whatever produced the request.
+    static func carriesValidRouteValues(_ request: AppNavigationRequest) -> Bool {
+        switch request {
+        case .book(let id):
+            return RouteValue.isValid(id, as: .bookId)
+        case .chapter(let bookId, let chapter):
+            return RouteValue.isValid(bookId, as: .bookId) && RouteValue.isValidChapter(chapter)
+        case .pairAccept(let code):
+            return RouteValue.isValid(code, as: .pairCode)
+        case .profile(.journey(let id)?):
+            return RouteValue.isValid(id, as: .journeyId)
+        case .profile(.event(let id)?):
+            return RouteValue.isValid(id, as: .eventId)
+        case .profile(.commitment(let id)?):
+            return RouteValue.isValid(id, as: .commitmentId)
+        case .home, .profile, .library, .review, .notifications, .paywall:
+            return true
+        }
     }
 
     // MARK: - Teardown

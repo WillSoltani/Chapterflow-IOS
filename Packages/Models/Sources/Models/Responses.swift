@@ -27,11 +27,17 @@ public struct CatalogResponse: Codable, Sendable {
 public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
     public let bookId: String
     public let currentChapterNumber: Int
+    /// The chapter total this row carried, or `nil` when it carried none. The
+    /// deployed `GET /book/me/progress` rows never send one
+    /// (`me/progress/route.ts:42-52` @ f6c776d), so absent is the normal deployed
+    /// state and it stays absent: it is never stored, cached or re-encoded as a
+    /// measured 0 (V5-01).
+    private let reportedTotalChapters: Int?
     /// 0 when the server omits totals (deployed shape) — join with the
     /// catalog's `chapterCount` for display fractions in that case. 0 means
     /// **unknown**, not "no chapters": display code reads
     /// ``knownTotalChapters`` so an unknown total is never drawn as "of 0".
-    public let totalChapters: Int
+    public var totalChapters: Int { reportedTotalChapters ?? 0 }
     public let completedChapterCount: Int
     /// ISO-8601 timestamp of the user's last reading session for this book.
     public let lastReadAt: String?
@@ -42,7 +48,7 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
     /// `GET /book/me/progress` rows carry no `totalChapters`
     /// (`me/progress/route.ts:40-53`), so unless something filled it in (the
     /// catalog's `chapterCount`) the total is unknown, and unknown is not 0.
-    public var knownTotalChapters: Int? { totalChapters > 0 ? totalChapters : nil }
+    public var knownTotalChapters: Int? { reportedTotalChapters.flatMap { $0 > 0 ? $0 : nil } }
 
     /// ``knownTotalChapters``, else `totalChapterHint` (the catalog's
     /// `chapterCount`) when it is a real count, else `nil`.
@@ -82,7 +88,7 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
     ) {
         self.bookId = bookId
         self.currentChapterNumber = currentChapterNumber
-        self.totalChapters = totalChapters
+        self.reportedTotalChapters = totalChapters
         self.completedChapterCount = completedChapterCount
         self.lastReadAt = lastReadAt
     }
@@ -97,8 +103,11 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: WireKeys.self)
         bookId = try c.decodeRequiredFirst(String.self, keys: [.bookId])
-        currentChapterNumber = c.decodeFirst(Int.self, keys: [.currentChapterNumber]) ?? 1
-        totalChapters = c.decodeFirst(Int.self, keys: [.totalChapters]) ?? 0
+        // Always sent (`me/progress/route.ts:45` @ f6c776d): a row without a
+        // cursor is not "at chapter 1", it fails the row (V5-01).
+        currentChapterNumber = try c.decodeRequiredFirst(Int.self, keys: [.currentChapterNumber])
+        // Never sent by the deployed route: absent or mistyped is unknown (V5-01).
+        reportedTotalChapters = c.decodeFirst(Int.self, keys: [.totalChapters])
         if let count = c.decodeFirst(Int.self, keys: [.completedChapterCount]) {
             completedChapterCount = count
         } else if let completed = c.decodeFirst([Int].self, keys: [.completedChapters]) {
@@ -114,7 +123,7 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
         var c = encoder.container(keyedBy: WireKeys.self)
         try c.encode(bookId, forKey: .bookId)
         try c.encode(currentChapterNumber, forKey: .currentChapterNumber)
-        try c.encode(totalChapters, forKey: .totalChapters)
+        try c.encodeIfPresent(reportedTotalChapters, forKey: .totalChapters)
         try c.encode(completedChapterCount, forKey: .completedChapterCount)
         try c.encodeIfPresent(lastReadAt, forKey: .lastReadAt)
     }

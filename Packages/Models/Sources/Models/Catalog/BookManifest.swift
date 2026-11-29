@@ -112,7 +112,10 @@ public struct BookManifest: Codable, Sendable {
         currentPublishedVersion = c.decodeFirst(
             Int.self, keys: [.currentPublishedVersion, .publishedVersion])
         updatedAt = c.decodeFirst(String.self, keys: [.updatedAt])
-        chapters = (try? c.decodeLossy(BookManifestChapter.self, forKey: .chapters)) ?? []
+        // Load-bearing: the deployed detail always sends the list
+        // (`_lib/library-catalog.ts:179-192` @ f6c776d) and caches always write it.
+        // A missing or mistyped list is not a book with no chapters (V5-01).
+        chapters = try c.decodeLossy(BookManifestChapter.self, forKey: .chapters)
         description = c.decodeFirst(String.self, keys: [.description, .synopsis])
         shortDescription = c.decodeFirst(String.self, keys: [.shortDescription])
         totalReadingTimeMinutes = c.decodeFirst(
@@ -184,7 +187,9 @@ public struct BookManifestChapter: Codable, Sendable, Identifiable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: WireKeys.self)
         chapterId = try c.decodeRequiredFirst(String.self, keys: [.chapterId, .id])
-        number = c.decodeFirst(Int.self, keys: [.number]) ?? 0
+        // Always sent (`_lib/library-catalog.ts:182` @ f6c776d): a chapter with no
+        // number is not chapter 0 (V5-01).
+        number = try c.decodeRequiredFirst(Int.self, keys: [.number])
         title = c.decodeFirst(String.self, keys: [.title]) ?? ""
         readingTimeMinutes = c.decodeFirst(Int.self, keys: [.readingTimeMinutes, .minutes]) ?? 0
         chapterKey = c.decodeFirst(String.self, keys: [.chapterKey])

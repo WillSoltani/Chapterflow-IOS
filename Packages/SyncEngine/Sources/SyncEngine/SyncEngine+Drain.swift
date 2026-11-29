@@ -38,9 +38,10 @@ struct ProcessedRow: Sendable {
 /// What a pass has learned so far.
 private struct DrainPass {
     var blockedStreams: Set<String> = []
-    /// Drainable rows left, by this pass's own arithmetic. A progress hint only:
-    /// the final status reads the journal.
-    var remaining = 0
+    /// Drainable rows left, by this pass's own arithmetic on the count it read at
+    /// the start of the sweep. A progress hint only: the final status reads the
+    /// journal. `nil` when that read failed: unknown, never a page size (V5-38).
+    var remaining: Int?
     var appliedCount = 0
     /// The latest failure that left a row drainable or held.
     var failure: MutationFailureCode?
@@ -99,10 +100,24 @@ extension SyncEngine {
             try Task.checkCancellation()
             guard let last = page.last else { return reachedRows }
             if !reachedRows {
-                let drainable = (try? await store.countDrainableMutations(userId: userId)) ?? page.count
-                pass.remaining = drainable
-                await updateStatus(phase: .syncing, pendingCount: drainable)
-                logger.info("SyncEngine: draining \(drainable) mutation(s)")
+                // A failed count read publishes no count and leaves this pass's
+                // remaining count unknown: the page size, a default or an earlier
+                // pass's number is not a measurement (V5-38). The drain goes on and
+                // ends on the journal's own counts.
+                do {
+                    let drainable = try await readDrainableCount(userId: userId)
+                    pass.remaining = drainable
+                    await updateStatus(phase: .syncing, pendingCount: drainable)
+                    logger.info("SyncEngine: draining \(drainable) mutation(s)")
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch {
+                    pass.remaining = nil
+                    await updateStatus(phase: .syncing, pendingCount: nil, countUnmeasured: true)
+                    logger.error(
+                        "SyncEngine: could not count drainable mutations: \(MutationFailureCode(error: error).rawValue, privacy: .public)"
+                    )
+                }
                 reachedRows = true
             }
             try await process(page, pass: &pass)
@@ -142,7 +157,8 @@ extension SyncEngine {
 
             switch row.outcome {
             case .applied, .alreadyApplied:
-                pass.remaining -= 1
+                // An unknown remaining count stays unknown: nil publishes nothing.
+                pass.remaining = pass.remaining.map { $0 - 1 }
                 pass.appliedCount += 1
                 pass.passWideFailures = 0
                 await updateStatus(phase: .syncing, pendingCount: pass.remaining)
@@ -270,7 +286,9 @@ extension SyncEngine {
         appliedCount: Int
     ) async -> DrainPassEnd {
         guard let counts else {
-            await updateStatus(phase: .error, pendingCount: nil, error: (failure ?? .unknown).rawValue)
+            await updateStatus(
+                phase: .error, pendingCount: nil, countUnmeasured: true, error: (failure ?? .unknown).rawValue
+            )
             logger.error("SyncEngine: could not read the outbox counts")
             return paused ? .paused : .owesRetry
         }
@@ -356,23 +374,52 @@ extension SyncEngine {
     // MARK: - Status update
 
     /// - Parameters:
-    ///   - pendingCount: `nil` leaves the published count alone.
+    ///   - pendingCount: `nil` leaves the published count alone. A count marks the
+    ///     status measured (V5-39): every count passed here was read from the
+    ///     journal or derived from such a read within the pass.
+    ///   - countUnmeasured: the pass could not read its count, so the published
+    ///     count is not this pass's measurement (V5-38).
     ///   - counts: the journal's held counts, published with the phase when read.
     private func updateStatus(
         phase: SyncPhase,
         pendingCount: Int?,
+        countUnmeasured: Bool = false,
         error: String? = nil,
         counts: OutboxCounts? = nil
     ) async {
         let p = phase; let c = pendingCount; let e = error; let held = counts
         await MainActor.run {
             status.phase = p
-            if let c { status.pendingCount = c }
+            if let c {
+                status.pendingCount = c
+                status.isPendingCountMeasured = true
+            } else if countUnmeasured {
+                status.isPendingCountMeasured = false
+            }
             status.lastError = e
             if let held {
                 status.quarantinedCount = held.quarantined
                 status.retryableQuarantinedCount = held.retryExhausted
             }
         }
+    }
+}
+
+// MARK: - Drainable count read (V5-38)
+
+extension SyncEngine {
+    /// Test seam, internal: replaces the sweep's drainable-count read for the
+    /// drain passes started inside `$drainableCountReadOverride.withValue`, so a
+    /// test can make the read fail (`SyncStore` has no failure seam of its own).
+    /// A task-local, because an extension cannot hold a stored property; the
+    /// drain task inherits it. Production never binds it.
+    @TaskLocal static var drainableCountReadOverride: (@Sendable (String) async throws -> Int)?
+
+    /// The count the sweep publishes: the journal's, or the test seam's.
+    fileprivate func readDrainableCount(userId: String) async throws -> Int {
+        if let override = Self.drainableCountReadOverride {
+            return try await override(userId)
+        }
+        return try await store.countDrainableMutations(userId: userId)
     }
 }
