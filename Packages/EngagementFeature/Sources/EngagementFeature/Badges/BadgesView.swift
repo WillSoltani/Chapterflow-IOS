@@ -213,6 +213,7 @@ private struct BadgesSkeletonView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Badges — light") {
     NavigationStack {
         BadgesView(model: .preview)
@@ -238,3 +239,4 @@ private struct BadgesSkeletonView: View {
         BadgesView(model: .previewError)
     }
 }
+#endif

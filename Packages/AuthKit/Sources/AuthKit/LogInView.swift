@@ -61,6 +61,7 @@ public struct LogInView: View {
     }
 }
 
+#if DEBUG
 #Preview("Log In") {
     NavigationStack {
         LogInView(model: previewAuthFlowModel())
@@ -71,4 +72,5 @@ public struct LogInView: View {
         LogInView(model: previewAuthFlowModel(federated: true))
     }
 }
+#endif
 #endif // os(iOS)

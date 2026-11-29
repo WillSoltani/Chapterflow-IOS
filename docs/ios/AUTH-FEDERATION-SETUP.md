@@ -1,13 +1,27 @@
 # Sign in with Apple and Google: owner setup
 
 This is the owner checklist for OD-12 and OD-38. The app code is complete and tested
-against a scripted Cognito client. No build shows Apple or Google yet.
+against a scripted Cognito client. No build shows Apple or Google until the owner sets the
+values below.
 
 ## Status
 
-**The keys below are not wired yet.** `Config/Info.plist` and `Secrets.example.xcconfig` do
-not carry them, so `AppConfig` reads each one as absent and every build is email-only.
-W6-RELEASE-HYGIENE adds the entries in "Build configuration" below.
+**The four hosted-UI keys are wired; their values are not set.** `Config/Info.plist` carries
+`CognitoFederatedProviders`, `CognitoSignInRedirectURI`, `CognitoSignOutRedirectURI` and
+`CognitoOAuthScopes` beside `CognitoDomain`, as `$(COGNITO_FEDERATED_PROVIDERS)`,
+`$(COGNITO_SIGN_IN_REDIRECT_URI)`, `$(COGNITO_SIGN_OUT_REDIRECT_URI)` and `$(COGNITO_OAUTH_SCOPES)`.
+`Secrets.example.xcconfig` declares the four variables empty. The release config writer
+(`scripts/release/write_release_xcconfig.py`) writes each one from its `CF_<KEY>` value when that
+value is set, writes it empty otherwise, and never requires one. `HostedUIKeyTests` in
+`scripts/tests/test_ci_release_lane.py` pins those three facts and that the release verifier stays
+clean with the values empty. `AppConfig` reads a missing key as an empty string, and
+`HostedUIConfigurationSourceTests.absentKeysStayEmailOnly` pins that a configuration without these
+values is email-only, so every build is email-only until the owner sets them.
+
+Owner-only (OD-12): the Cognito setup below, including registering both redirect URIs on the iOS
+app client, and setting the four values in your own `Secrets.xcconfig` (see "Build configuration").
+The release workflow (`.github/workflows/release.yml`) passes no `CF_COGNITO_*` value yet, so a
+release build stays email-only until the four secrets are added there too.
 
 No live federated sign-in has run. It needs the Cognito setup below plus the W9 device pass.
 
@@ -62,9 +76,10 @@ The app uses the pool's hosted-UI domain, `COGNITO_DOMAIN`, which already flows 
 `AppConfig.cognitoDomain`. Both redirect URIs are captured by `ASWebAuthenticationSession`, so
 no new URL type is needed. They must match Cognito's allowed lists character for character.
 
-## Build configuration (for W6-RELEASE-HYGIENE)
+## Build configuration
 
-`Secrets.example.xcconfig` and the real `Secrets.xcconfig`:
+Set the values in your own `Secrets.xcconfig` (gitignored). Never put them in
+`Secrets.example.xcconfig`, which keeps all four empty. For example, the owner's `Secrets.xcconfig`:
 
 ```
 // Cognito hosted UI. Leave a key empty to keep the app email-only.
@@ -74,7 +89,7 @@ COGNITO_SIGN_OUT_REDIRECT_URI = chapterflow:/$()/auth/signout
 COGNITO_OAUTH_SCOPES = openid email profile
 ```
 
-`Config/Info.plist`, beside `CognitoDomain`:
+`Config/Info.plist` already carries, beside `CognitoDomain`:
 
 ```xml
 <key>CognitoFederatedProviders</key>
@@ -113,7 +128,8 @@ because the session does not share Safari's cookies.
 
 ## After setup
 
-1. W6-RELEASE-HYGIENE wires the keys above.
+1. The owner sets the four values (see "Build configuration") and registers both redirect URIs
+   (steps 4 and 5 of "Cognito: iOS app client").
 2. The W9 device pass signs in with Apple and with Google, relaunches, signs out, and confirms
    each provider lands in the same account as the web (the same Cognito `sub`).
 3. W7-APPSTORE-PACKAGE records in the review notes which case shipped.

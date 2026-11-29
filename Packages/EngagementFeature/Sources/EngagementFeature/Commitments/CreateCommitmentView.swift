@@ -189,6 +189,7 @@ public struct CreateCommitmentView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Create sheet — light") {
     CreateCommitmentView(
         model: CommitmentsModel.preview,
@@ -211,3 +212,4 @@ public struct CreateCommitmentView: View {
     )
     .dynamicTypeSize(.accessibility2)
 }
+#endif

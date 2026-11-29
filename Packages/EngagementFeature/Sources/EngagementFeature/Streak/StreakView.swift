@@ -446,6 +446,7 @@ private struct StreakSkeletonView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Streak — light") {
     let presenter = CelebrationPresenter()
     let model = StreakModel(repository: .preview, celebrationPresenter: presenter)
@@ -488,7 +489,6 @@ private struct StreakSkeletonView: View {
     }
 }
 
-#if DEBUG
 #Preview("Streak — cached answer") {
     let model = StreakModel(repository: .preview, celebrationPresenter: CelebrationPresenter())
     return NavigationStack {

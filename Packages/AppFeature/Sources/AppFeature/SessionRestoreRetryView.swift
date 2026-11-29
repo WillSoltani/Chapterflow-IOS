@@ -85,6 +85,8 @@ struct SessionRestoreRetryView: View {
     }
 }
 
+#if DEBUG
 #Preview("Restore retry") {
     SessionRestoreRetryView(session: SessionManager(tokenStore: InMemoryTokenStore()))
 }
+#endif

@@ -34,6 +34,7 @@ func previewFederatedAuthService() -> AuthService {
     ))
 }
 
+#if DEBUG
 @MainActor
 func previewAuthFlowModel(pendingUsername: String? = nil, federated: Bool = false) -> AuthFlowModel {
     let service = federated ? previewFederatedAuthService() : previewAuthService()
@@ -54,3 +55,4 @@ private struct PreviewPendingVerificationStore: PendingVerificationStoring {
     func save(username: String) {}
     func clear() {}
 }
+#endif

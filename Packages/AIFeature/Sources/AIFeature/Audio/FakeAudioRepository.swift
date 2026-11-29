@@ -2,6 +2,7 @@ import Foundation
 import Models
 import Networking
 
+#if DEBUG
 /// In-memory ``AudioRepository`` for SwiftUI `#Preview`s and unit tests.
 ///
 /// Configure ``planToReturn`` for the happy path, ``errorToThrow`` to simulate
@@ -158,6 +159,7 @@ public actor FakeAudioRepository: AudioRepository {
         return true
     }
 }
+#endif
 
 // MARK: - AudioNarrationPlan fake factory
 

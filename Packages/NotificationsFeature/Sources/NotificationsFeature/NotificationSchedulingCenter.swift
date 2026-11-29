@@ -56,6 +56,7 @@ public struct SystemNotificationSchedulingCenter: NotificationSchedulingCenter {
     }
 }
 
+#if DEBUG
 // MARK: - Spy (for tests and previews)
 
 /// Records all scheduling operations. Every member reads and writes one
@@ -156,3 +157,4 @@ public final class SpyNotificationCenter: NotificationSchedulingCenter, Sendable
         }
     }
 }
+#endif

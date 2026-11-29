@@ -3,6 +3,7 @@ import StoreKit
 import Networking
 import DesignSystem
 
+#if DEBUG
 // MARK: - Previews
 
 #Preview("Default — not subscribed", traits: .sizeThatFitsLayout) {
@@ -169,6 +170,7 @@ import DesignSystem
     PaywallView(model: previewPaywallModel(status: .notSubscribed, products: previewSampleProducts))
         .dynamicTypeSize(.accessibility3)
 }
+#endif
 
 // MARK: - Preview helpers
 
@@ -213,6 +215,7 @@ let previewSampleProducts: [StoreProductInfo] = [
     ),
 ]
 
+#if DEBUG
 private actor PaywallPreviewStoreKitService: StoreKitServicing {
     nonisolated let entitlementChanges: AsyncStream<Void> = AsyncStream { _ in }
     func loadProducts() async throws -> [Product] { [] }
@@ -303,3 +306,4 @@ func previewPaywallModelWithNotices(
     )
     return model
 }
+#endif

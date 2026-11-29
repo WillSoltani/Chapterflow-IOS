@@ -74,9 +74,11 @@ public struct SignUpView: View {
     }
 }
 
+#if DEBUG
 #Preview("Sign Up") {
     NavigationStack {
         SignUpView(model: previewAuthFlowModel())
     }
 }
+#endif
 #endif // os(iOS)

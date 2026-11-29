@@ -83,6 +83,7 @@ extension NotebookEntry {
     ]
 }
 
+#if DEBUG
 // MARK: - NotebookModel preview
 
 extension NotebookModel {
@@ -262,3 +263,4 @@ private final class NotebookPreviewAPIClient: APIClientProtocol, @unchecked Send
         }
     }
 }
+#endif

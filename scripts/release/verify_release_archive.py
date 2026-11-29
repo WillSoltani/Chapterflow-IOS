@@ -38,6 +38,25 @@ Contents/Resources/DWARF/ (`dsym-uuid-mismatch`). Other dSYMs in the directory
 checked. An executable whose LC_UUID cannot be read, or a missing directory,
 exits 2. dSYM rules are never allowlistable.
 
+Always on, never allowlistable (CR1-release-binary-hygiene-05, invariant 3):
+- `test-double-type`: the app executable and every PlugIns/*.appex executable
+  hold no Swift type named Fake*, Mock*, Spy*, Stub* or Preview*, nor
+  InMemoryTokenStore, InMemoryKeychain, InMemoryAccountPersistenceLoader or
+  InMemoryReviewPromptVersionStore (`DOUBLE_TYPE_NAME`). It reads both sources
+  of a Swift type name in a Mach-O: the type-name strings the Swift runtime
+  keeps for every type in `__TEXT,__swift5_types` (they survive symbol
+  stripping, so an archive is covered), and, when the executable still has a
+  symbol table, the defined nominal type descriptor symbols from `nm -U`,
+  demangled by `swift-demangle`. Only types declared in this repository's own
+  modules count (`own_modules`: Packages/*/Sources/* and the app's
+  and extensions' modules), so a third-party type such as the Sentry SDK's
+  private `PreviewRenderer` does not; a type whose module cannot be read counts
+  (fail closed). A type the linker dead-stripped is in neither source and is
+  not in the binary. A file that is not a Mach-O holds no Swift type and gives
+  nothing to read; an unreadable Mach-O or a failed probe exits 2.
+- `debug-artefact`: the bundle holds no `*.storekit`, `__preview.dylib` or
+  `*.debug.dylib` file.
+
 `--test-linkage-map` is a test-only seam: it replaces the otool probe with a JSON
 map of bundle-relative Mach-O path -> linked install names, and says so on
 stderr. The release workflow never passes it.
@@ -97,6 +116,20 @@ THIN_MACHO = {
 # Fat (universal) magic -> fat_arch entry layout (always big-endian).
 FAT_MACHO = {bytes.fromhex("cafebabe"): ">iiIII", bytes.fromhex("cafebabf"): ">iiQQII"}
 MAX_FAT_SLICES = 32
+
+# Invariant 1 type names of CR1-release-binary-hygiene-05 (scripts/tests/test_ci_test_double_gating.py).
+DOUBLE_TYPE_NAME = re.compile(
+    r"(?:Fake|Mock|Spy|Stub|Preview)[A-Za-z0-9]*"
+    r"|InMemory(?:TokenStore|Keychain|AccountPersistenceLoader|ReviewPromptVersionStore)"
+)
+DEBUG_ARTEFACTS = re.compile(r".*\.storekit|__preview\.dylib|.*\.debug\.dylib")
+LC_SEGMENT_64 = 0x19
+LC_SYMTAB = 0x2
+SWIFT_TYPES_SECTION = b"__swift5_types"
+MAX_TYPE_NAME = 1024
+MAX_CONTEXT_DEPTH = 32
+REPO_ROOT = Path(__file__).resolve().parents[2]
+NOMINAL_DESCRIPTOR = "nominal type descriptor for "
 
 Violation = Tuple[str, str, str]
 
@@ -310,6 +343,222 @@ def check_dsyms(app: Path, app_plist: dict, appexes: List[Path], dsyms: Path) ->
     return found, len(bundles) - 1
 
 
+def macho_slices(data: bytes, label: str) -> List[Tuple[int, str, int]]:
+    """(offset, struct byte order, header size) of every 64-bit slice; [] for a file that is not a Mach-O."""
+    magic = data[:4]
+    if magic in FAT_MACHO:
+        entry = struct.Struct(FAT_MACHO[magic])
+        count = struct.unpack(">I", data[4:8])[0] if len(data) >= 8 else 0
+        if not 0 < count <= MAX_FAT_SLICES or len(data) < 8 + count * entry.size:
+            raise Unreadable(f"{label} has an unreadable fat header")
+        offsets = [entry.unpack_from(data, 8 + index * entry.size)[2] for index in range(count)]
+        slices = []
+        for offset in offsets:
+            slices += [(offset + inner, order, size) for inner, order, size in macho_slices(data[offset:], label)]
+        return slices
+    if magic in (bytes.fromhex("feedfacf"), bytes.fromhex("cffaedfe")):
+        order, size = THIN_MACHO[magic]
+        return [(0, order, size)]
+    if magic in THIN_MACHO:
+        raise Unreadable(f"{label} is a 32-bit Mach-O; its Swift types are unknown")
+    return []
+
+
+def load_commands(data: bytes, offset: int, order: str, header_size: int, label: str) -> List[Tuple[int, bytes]]:
+    if len(data) < offset + header_size:
+        raise Unreadable(f"{label} has a truncated Mach-O header")
+    ncmds, sizeofcmds = struct.unpack_from(order + "II", data, offset + 16)
+    start = offset + header_size
+    if len(data) < start + sizeofcmds:
+        raise Unreadable(f"{label} has truncated load commands")
+    commands, position = [], start
+    for _ in range(ncmds):
+        if position + 8 > start + sizeofcmds:
+            raise Unreadable(f"{label} has truncated load commands")
+        command, size = struct.unpack_from(order + "II", data, position)
+        if size < 8 or position + size > start + sizeofcmds:
+            raise Unreadable(f"{label} has a malformed load command")
+        commands.append((command, data[position:position + size]))
+        position += size
+    return commands
+
+
+def swift_types(data: bytes, label: str) -> Set[Tuple[str, Optional[str]]]:
+    """(type name, module name) for every entry of each slice's __swift5_types.
+
+    Each entry is a direct relative pointer to a type context descriptor (flags,
+    parent, name). The module is found by following the parent pointers to the
+    module context (kind 0); it is None when a parent is indirect (in another
+    image) or the chain does not end in a module, so the caller can fail closed.
+    """
+    found: Set[Tuple[str, Optional[str]]] = set()
+    for offset, order, header_size in macho_slices(data, label):
+        segments, types = [], None
+        for command, body in load_commands(data, offset, order, header_size, label):
+            if command != LC_SEGMENT_64:
+                continue
+            if len(body) < 72:
+                raise Unreadable(f"{label} has a malformed segment")
+            vmaddr, _, fileoff, filesize, _, _, nsects, _ = struct.unpack_from(order + "QQQQiiII", body, 24)
+            segments.append((vmaddr, fileoff, filesize))
+            if len(body) < 72 + nsects * 80:
+                raise Unreadable(f"{label} has a malformed segment")
+            for index in range(nsects):
+                sectname = body[72 + index * 80:72 + index * 80 + 16].rstrip(b"\0")
+                if sectname == SWIFT_TYPES_SECTION:
+                    types = struct.unpack_from(order + "QQI", body, 72 + index * 80 + 32)
+
+        def file_offset(address: int) -> int:
+            for vmaddr, fileoff, filesize in segments:
+                if vmaddr <= address < vmaddr + filesize:
+                    return offset + fileoff + (address - vmaddr)
+            raise Unreadable(f"{label} has a Swift type pointer outside its segments")
+
+        def int32(address: int) -> int:
+            position = file_offset(address)
+            if position + 4 > len(data):
+                raise Unreadable(f"{label} has a truncated Swift type descriptor")
+            return struct.unpack_from(order + "i", data, position)[0]
+
+        def name_of(descriptor: int) -> str:
+            start = file_offset(descriptor + 8 + int32(descriptor + 8))
+            end = data.find(b"\0", start, start + MAX_TYPE_NAME)
+            if end < 0:
+                raise Unreadable(f"{label} has an unterminated Swift type name")
+            return data[start:end].decode("utf-8", "replace")
+
+        def module_of(descriptor: int) -> Optional[str]:
+            for _ in range(MAX_CONTEXT_DEPTH):
+                parent = int32(descriptor + 4)
+                if parent == 0 or parent & 1:
+                    return None  # no parent, or one in another image: unknown
+                descriptor = descriptor + 4 + parent
+                if int32(descriptor) & 0x1F == 0:  # ContextDescriptorKind.module
+                    return name_of(descriptor)
+            return None
+
+        if types is None:
+            continue
+        address, size, _ = types
+        for entry in range(address, address + size - size % 4, 4):
+            relative = int32(entry)
+            if relative & 3:
+                raise Unreadable(f"{label} has an indirect __swift5_types entry; its type name is unknown")
+            descriptor = entry + relative
+            name = name_of(descriptor)
+            found.add((name, module_of(descriptor) if DOUBLE_TYPE_NAME.fullmatch(name) else None))
+    return found
+
+
+def swift_type_names(data: bytes, label: str) -> Set[str]:
+    """Every type name in each slice's __swift5_types."""
+    return {name for name, _ in swift_types(data, label)}
+
+
+def own_modules(executables: Iterable[str] = ()) -> Set[str]:
+    """This repository's Swift modules: every Packages/*/Sources/* target, plus the app's and extensions'
+    own modules, named after their executables (SharedExtensionKit's files compile into the extensions).
+    A third-party type, such as a private `PreviewRenderer` inside the Sentry SDK, is not one of ours
+    and is not a test double of this app."""
+    modules = {path.name for path in REPO_ROOT.glob("Packages/*/Sources/*") if path.is_dir()}
+    if not modules:
+        raise Unreadable("no Swift module found under the repository; the app's own types are unknown")
+    return modules | set(executables)
+
+
+def has_symbol_table(data: bytes, label: str) -> bool:
+    for offset, order, header_size in macho_slices(data, label):
+        for command, body in load_commands(data, offset, order, header_size, label):
+            if command == LC_SYMTAB and len(body) >= 24 and struct.unpack_from(order + "I", body, 12)[0] > 0:
+                return True
+    return False
+
+
+def double_types_in_nm_listing(lines: Iterable[str], modules: Optional[Set[str]] = None) -> Set[str]:
+    """Double type names among the nominal type descriptors of a demangled `nm -U` listing, counting
+    only types declared in one of `modules` (default: this repository's own modules)."""
+    modules = own_modules() if modules is None else modules
+    found: Set[str] = set()
+    for line in lines:
+        if NOMINAL_DESCRIPTOR not in line:
+            continue
+        entity = line.split(NOMINAL_DESCRIPTOR, 1)[1].strip()
+        if "macro expansion" in entity or "unique name" in entity:
+            continue  # a #Preview registry the compiler generated, never a declared type
+        owner = re.match(r"(?:\(extension in ([A-Za-z_][A-Za-z0-9_]*)\):)?([A-Za-z_][A-Za-z0-9_]*)", entity)
+        if owner is None or (owner.group(1) or owner.group(2)) not in modules:
+            continue
+        # Each component after the module: `.Name`, or `(Name in _HASH)` for a private type.
+        for name in re.findall(r"[.(]([A-Za-z_][A-Za-z0-9_]*)", entity):
+            if DOUBLE_TYPE_NAME.fullmatch(name):
+                found.add(name)
+    return found
+
+
+def tool(name: str) -> List[str]:
+    found = shutil.which(name)
+    if found:
+        return [found]
+    xcrun = shutil.which("xcrun")
+    if xcrun:
+        return [xcrun, name]
+    raise Unreadable(f"{name} not found on PATH; the symbol table cannot be read")
+
+
+def nm_double_types(path: Path, label: str, modules: Set[str]) -> Set[str]:
+    """The double type names among the executable's defined, demangled nominal type descriptors."""
+    try:
+        listing = subprocess.run(tool("nm") + ["-U", str(path)], capture_output=True, text=True, timeout=600, check=False)
+        if listing.returncode != 0:
+            raise Unreadable(f"nm -U exited {listing.returncode} on {label}")
+        mangled = [line.split()[-1] for line in listing.stdout.splitlines() if line.strip().endswith("Mn")]
+        if not mangled:
+            return set()
+        demangled = subprocess.run(
+            tool("swift-demangle"), input="\n".join(mangled) + "\n", capture_output=True, text=True, timeout=600, check=False
+        )
+        if demangled.returncode != 0:
+            raise Unreadable(f"swift-demangle exited {demangled.returncode} on {label}")
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Unreadable(f"the symbol probe failed on {label}: {type(error).__name__}") from None
+    return double_types_in_nm_listing(demangled.stdout.splitlines(), modules)
+
+
+def check_test_doubles(app: Path, app_plist: dict, appexes: List[Path]) -> List[Violation]:
+    """Invariant 3: no double type in the app or extension executables; no debug artefact in the bundle."""
+    found: List[Violation] = []
+    bundles = [(app, app_plist, "Info.plist")] + [
+        (appex, load_plist(appex / "Info.plist", f"{bundle_rel(app, appex)}/Info.plist"), f"{bundle_rel(app, appex)}/Info.plist")
+        for appex in appexes
+    ]
+    executables = []
+    for _, plist, plist_label in bundles:
+        executable = plist.get("CFBundleExecutable")
+        if not isinstance(executable, str) or not executable.strip() or "/" in executable:
+            raise Unreadable(f"{plist_label} has no usable CFBundleExecutable")
+        executables.append(executable)
+    modules = own_modules(executables)
+    for (bundle, _, _), executable in zip(bundles, executables):
+        binary = bundle / executable
+        rel = bundle_rel(app, binary)
+        try:
+            data = binary.read_bytes()
+        except OSError as error:
+            raise Unreadable(f"cannot read {rel}: {type(error).__name__}") from None
+        # A double declared in one of our modules, or one whose module cannot be read (fail closed).
+        names = {
+            name for name, module in swift_types(data, rel)
+            if DOUBLE_TYPE_NAME.fullmatch(name) and (module is None or module in modules)
+        }
+        if has_symbol_table(data, rel):
+            names |= nm_double_types(binary, rel, modules)
+        found += [("test-double-type", rel, name) for name in sorted(names)]
+    for path in sorted(app.rglob("*")):
+        if DEBUG_ARTEFACTS.fullmatch(path.name):
+            found.append(("debug-artefact", bundle_rel(app, path), path.name))
+    return found
+
+
 def embedded_frameworks(app: Path) -> List[Path]:
     containers = [app] + sorted(p for p in (app / "PlugIns").glob("*.appex") if p.is_dir())
     found: List[Path] = []
@@ -435,6 +684,7 @@ def run(args: argparse.Namespace) -> int:
         dsym_violations, dsym_appexes = check_dsyms(app, app_plist, appexes, Path(args.dsyms))
         violations += dsym_violations
         dsym_note = f"dSYMs checked for app + {dsym_appexes} appex"
+    violations += check_test_doubles(app, app_plist, appexes)
 
     failing, allowed, used = split_allowlisted(violations, entries)
     for rule, rel, field in allowed:

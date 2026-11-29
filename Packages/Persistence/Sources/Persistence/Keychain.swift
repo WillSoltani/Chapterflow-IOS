@@ -142,6 +142,7 @@ struct SystemKeychain: KeychainStoring, Sendable {
     }
 }
 
+#if DEBUG
 /// An in-memory ``KeychainStoring`` fake for tests and previews.
 ///
 /// Mutations are protected by an `NSLock` so this can be used from any thread
@@ -163,3 +164,4 @@ final class InMemoryKeychain: KeychainStoring, @unchecked Sendable {
         lock.withLock { storage[account] = nil }
     }
 }
+#endif

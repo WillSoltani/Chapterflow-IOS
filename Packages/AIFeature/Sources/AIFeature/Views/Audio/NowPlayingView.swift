@@ -400,6 +400,7 @@ private extension Color {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Now Playing — loading") {
     let model = AudioPlayerModel(
         player: AudioPlayer(repository: FakeAudioRepository()),
@@ -418,3 +419,4 @@ private extension Color {
         .environment(model)
         .preferredColorScheme(.dark)
 }
+#endif

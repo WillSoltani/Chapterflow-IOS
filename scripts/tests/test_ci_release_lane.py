@@ -55,13 +55,24 @@ EXAMPLE_KEYS = (
     "COGNITO_USER_POOL_ID",
     "COGNITO_CLIENT_ID",
     "COGNITO_DOMAIN",
+    "COGNITO_FEDERATED_PROVIDERS",
+    "COGNITO_SIGN_IN_REDIRECT_URI",
+    "COGNITO_SIGN_OUT_REDIRECT_URI",
+    "COGNITO_OAUTH_SCOPES",
     "SENTRY_DSN",
     "SK_MONTHLY_PRODUCT_ID",
     "SK_ANNUAL_PRODUCT_ID",
     "SK_ANNUAL_UPFRONT_PRODUCT_ID",
 )
+# Optional Cognito hosted-UI keys (V5-03): passed through only when set, never required.
+HOSTED_UI_PLIST_KEY = {
+    "COGNITO_FEDERATED_PROVIDERS": "CognitoFederatedProviders",
+    "COGNITO_SIGN_IN_REDIRECT_URI": "CognitoSignInRedirectURI",
+    "COGNITO_SIGN_OUT_REDIRECT_URI": "CognitoSignOutRedirectURI",
+    "COGNITO_OAUTH_SCOPES": "CognitoOAuthScopes",
+}
 # Keys the writer reads from a CF_<KEY> secret (the upfront id is written empty, OD-05).
-SECRET_KEYS = EXAMPLE_KEYS[:-1]
+SECRET_KEYS = tuple(k for k in EXAMPLE_KEYS if k != "SK_ANNUAL_UPFRONT_PRODUCT_ID" and k not in HOSTED_UI_PLIST_KEY)
 
 # Synthetic, valid values (the brief's Lanes step 3d set). Never real secrets.
 SYNTHETIC_ENV = {
@@ -82,6 +93,7 @@ PLIST_KEY = {
     "COGNITO_USER_POOL_ID": "CognitoUserPoolID",
     "COGNITO_CLIENT_ID": "CognitoClientID",
     "COGNITO_DOMAIN": "CognitoDomain",
+    **HOSTED_UI_PLIST_KEY,
     "SENTRY_DSN": "SentryDSN",
     "SK_MONTHLY_PRODUCT_ID": "SKMonthlyProductID",
     "SK_ANNUAL_PRODUCT_ID": "SKAnnualProductID",
@@ -1463,6 +1475,108 @@ class ReleaseHygienePlistTests(unittest.TestCase):
         self.assertIn("OD-23", source[comment_at:key_at], "the declaration cites its owner decision")
         # One source of truth: a literal key, no build-setting twin (this package never edits the project).
         self.assertNotIn("INFOPLIST_KEY_ITSAppUsesNonExemptEncryption", PBXPROJ.read_text())
+
+
+class HostedUIKeyTests(unittest.TestCase):
+    """V5-03 (red-team target F): the four Cognito hosted-UI keys reach the app from xcconfig.
+
+    Config/Info.plist maps each key to its `$(COGNITO_*)` variable; the example
+    leaves all four empty; the release writer passes a `CF_COGNITO_*` value
+    through only when it is set and never requires one; and with the values
+    unset the written keys are empty and the release verifier stays clean. That
+    an empty or absent key keeps the app email-only is pinned on the Swift side
+    by `HostedUIConfigurationSourceTests.absentKeysStayEmailOnly` (AuthKit).
+    """
+
+    SET = {
+        "CF_COGNITO_FEDERATED_PROVIDERS": "SignInWithApple Google",
+        "CF_COGNITO_SIGN_IN_REDIRECT_URI": "chapterflow://auth/callback",
+        "CF_COGNITO_SIGN_OUT_REDIRECT_URI": "chapterflow://auth/signout",
+        "CF_COGNITO_OAUTH_SCOPES": "openid email profile",
+    }
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="cf-hosted-ui-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def write(self, env: Dict[str, str]) -> tuple:
+        out = self.tmp / f"Secrets-{len(list(self.tmp.iterdir()))}.xcconfig"
+        result = subprocess.run(
+            [sys.executable, str(WRITER), "--out", str(out)],
+            env=clean_env(env), capture_output=True, text=True, timeout=60, check=False,
+        )
+        return result, (parse_xcconfig(out.read_text()) if out.exists() else None)
+
+    def test_info_plist_maps_each_key_to_its_xcconfig_variable(self) -> None:
+        with INFO_PLIST.open("rb") as handle:
+            payload = plistlib.load(handle)
+        for variable, key in HOSTED_UI_PLIST_KEY.items():
+            with self.subTest(key=key):
+                self.assertEqual(payload.get(key), f"$({variable})")
+
+    def test_example_declares_every_key_empty(self) -> None:
+        values = parse_xcconfig(EXAMPLE.read_text())
+        for variable in HOSTED_UI_PLIST_KEY:
+            with self.subTest(variable=variable):
+                self.assertIn(variable, values)
+                self.assertEqual(values[variable], "", "never a real hosted-UI value in a committed file")
+
+    def test_writer_passes_each_key_through_only_when_set(self) -> None:
+        # Unset: written, empty, and never refused (email-only, OD-38).
+        result, written = self.write(SYNTHETIC_ENV)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for variable in HOSTED_UI_PLIST_KEY:
+            self.assertEqual(written[variable], "", variable)
+        # All set: each value written, `//` escaped, nothing printed.
+        result, written = self.write(dict(SYNTHETIC_ENV, **self.SET))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for variable in HOSTED_UI_PLIST_KEY:
+            with self.subTest(variable=variable):
+                self.assertNotIn("//", written[variable])
+                self.assertEqual(xcconfig_expand(written[variable]), self.SET[f"CF_{variable}"])
+        self.assertEqual(written["COGNITO_SIGN_IN_REDIRECT_URI"], "chapterflow:/$()/auth/callback")
+        for value in self.SET.values():
+            self.assertNotIn(value, result.stdout + result.stderr, "the writer printed a value")
+        # One set, the rest unset or blank: only that one is written.
+        result, written = self.write(
+            dict(SYNTHETIC_ENV, CF_COGNITO_FEDERATED_PROVIDERS="SignInWithApple", CF_COGNITO_OAUTH_SCOPES="   ")
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(written["COGNITO_FEDERATED_PROVIDERS"], "SignInWithApple")
+        for variable in ("COGNITO_SIGN_IN_REDIRECT_URI", "COGNITO_SIGN_OUT_REDIRECT_URI", "COGNITO_OAUTH_SCOPES"):
+            self.assertEqual(written[variable], "", variable)
+        # A set value xcconfig would reinterpret is refused, like a secret.
+        result, written = self.write(dict(SYNTHETIC_ENV, CF_COGNITO_OAUTH_SCOPES="openid $(HOME)"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIsNone(written)
+        self.assertEqual(
+            {(m.group(1), m.group(3)) for m in REFUSED_LINE.finditer(result.stderr)},
+            {("COGNITO_OAUTH_SCOPES", "xcconfig-unsafe")},
+        )
+
+    def test_keys_are_never_required(self) -> None:
+        sys.path.insert(0, str(RELEASE))
+        try:
+            import write_release_xcconfig as writer  # noqa: WPS433
+        finally:
+            sys.path.remove(str(RELEASE))
+        self.assertEqual(writer.SECRET_KEYS, SECRET_KEYS, "the eight required keys are unchanged")
+        self.assertEqual(writer.FEDERATION_KEYS, tuple(HOSTED_UI_PLIST_KEY))
+        self.assertFalse(set(writer.FEDERATION_KEYS) & set(writer.SECRET_KEYS))
+        self.assertEqual(writer.config_issues({k: SYNTHETIC_ENV[f"CF_{k}"] for k in SECRET_KEYS}), [])
+
+    def test_unset_keys_keep_the_release_verifier_clean(self) -> None:
+        bundle = SyntheticApp(self.tmp / "Products")
+        bundle.app_plist.update({key: "" for key in HOSTED_UI_PLIST_KEY.values()})
+        app = bundle.materialize()
+        linkage = self.tmp / "linkage.json"
+        linkage.write_text(json.dumps(bundle.linkage))
+        result = subprocess.run(
+            [sys.executable, str(VERIFIER), "--app", str(app), "--expect-version", "9.8.7", "--expect-build", "4242",
+             "--config-check", "--test-linkage-map", str(linkage)],
+            env=clean_env({}), capture_output=True, text=True, timeout=60, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 STOREKIT = ROOT / "Config/StoreKit/ChapterFlow.storekit"

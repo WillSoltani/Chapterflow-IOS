@@ -156,6 +156,7 @@ public struct WelcomeView: View {
     }
 }
 
+#if DEBUG
 #Preview("Welcome") {
     WelcomeView(model: previewAuthFlowModel())
 }
@@ -167,4 +168,5 @@ public struct WelcomeView: View {
 #Preview("Welcome, verification pending") {
     WelcomeView(model: previewAuthFlowModel(pendingUsername: "you@example.com"))
 }
+#endif
 #endif // os(iOS)

@@ -280,6 +280,7 @@ private func notebookPreview(_ model: NotebookModel) -> some View {
     }
 }
 
+#if DEBUG
 #Preview("Notebook — Light") {
     notebookPreview(.preview)
 }
@@ -321,3 +322,4 @@ private func notebookPreview(_ model: NotebookModel) -> some View {
 #Preview("Notebook — Offline Over Notes") {
     notebookPreview(.previewRefreshOffline)
 }
+#endif

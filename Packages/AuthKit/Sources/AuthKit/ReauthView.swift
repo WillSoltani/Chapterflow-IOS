@@ -199,6 +199,7 @@ extension AuthProvider {
     }
 }
 
+#if DEBUG
 #Preview("ReauthView") {
     ReauthView(
         sessionManager: SessionManager(tokenStore: InMemoryTokenStore()),
@@ -211,3 +212,4 @@ extension AuthProvider {
     StepUpReauthenticationForm(sessionManager: SessionManager(tokenStore: InMemoryTokenStore()))
         .padding()
 }
+#endif

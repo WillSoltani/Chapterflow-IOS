@@ -287,6 +287,7 @@ private struct OutcomeButton: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Reflection — light") {
     CommitmentReflectionView(
         commitment: Commitment.preview,
@@ -309,3 +310,4 @@ private struct OutcomeButton: View {
     )
     .dynamicTypeSize(.accessibility2)
 }
+#endif

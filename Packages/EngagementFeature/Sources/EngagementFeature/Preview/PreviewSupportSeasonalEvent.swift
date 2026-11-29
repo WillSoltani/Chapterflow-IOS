@@ -52,6 +52,7 @@ extension EventProgress {
     )
 }
 
+#if DEBUG
 // MARK: - Preview SeasonalEventRepository
 
 extension SeasonalEventRepository {
@@ -132,3 +133,4 @@ extension SeasonalEventModel {
         )
     }
 }
+#endif

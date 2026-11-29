@@ -258,6 +258,7 @@ private extension Color {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Mini player — playing") {
     let model = AudioPlayerModel(
         player: AudioPlayer(repository: FakeAudioRepository()),
@@ -284,3 +285,4 @@ private extension Color {
     .background(Color.cfBackground)
     .preferredColorScheme(.dark)
 }
+#endif

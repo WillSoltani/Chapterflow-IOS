@@ -4,6 +4,7 @@ import Models
 import Networking
 import Persistence
 
+#if DEBUG
 // MARK: - Preview helpers
 
 private actor PreviewSKService: StoreKitServicing {
@@ -57,12 +58,14 @@ private func previewModel(
     model.inject(detailState: state, transactionID: transactionID)
     return model
 }
+#endif
 
 private let futureDate = "2025-12-31T00:00:00Z"
 private let pastDate = "2024-01-01T00:00:00Z"
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Apple — Active") {
     SubscriptionManagementView(
         model: previewModel(
@@ -235,3 +238,4 @@ private let pastDate = "2024-01-01T00:00:00Z"
         )
     )
 }
+#endif
