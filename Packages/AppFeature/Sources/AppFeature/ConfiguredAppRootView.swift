@@ -514,14 +514,11 @@ struct InvalidDevelopmentConfigurationView: View {
     }
 
     private var guidance: String {
-        if isDebugBuild {
-            return "Copy Secrets.example.xcconfig to Secrets.xcconfig, replace every example API and Cognito value with your authorized development configuration, then rebuild the app."
-        }
-        return "Contact ChapterFlow support and include the support code below."
+        InvalidConfigurationGuidance.guidance(for: diagnostic.buildConfiguration)
     }
 
     private var supportCode: some View {
-        Text("Support code: \(diagnostic.supportCode)")
+        Text(InvalidConfigurationGuidance.supportCodeLine(diagnostic.supportCode))
             .font(.cfFootnote.monospaced())
             .foregroundStyle(Color.cfSecondaryLabel)
             .textSelection(.enabled)

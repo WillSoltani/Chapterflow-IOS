@@ -252,7 +252,7 @@ struct AppConfigValidationTests {
             "liveServicesConstructed",
         ])
         #expect(invalidRecord.supportCode == "CF-DEV-CFG-001")
-        #expect(validRecord.supportCode == "CF-DEV-CFG-001")
+        #expect(validRecord.supportCode == "CF-CFG-001")
         #expect(!reflected.contains("https://"))
         #expect(!reflected.contains("PrivatePoolIdentifier"))
     }
