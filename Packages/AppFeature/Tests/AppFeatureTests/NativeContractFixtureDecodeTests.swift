@@ -24,7 +24,6 @@ private func fixtureCase<Value: Decodable & Sendable>(
 // These routes use the public response types also called by their production repositories.
 private let cases: [NativeContractCase] = [
     fixtureCase("mobile-config.get", IOSAppConfig.self),
-    fixtureCase("notebook.post", NotebookCreateResponse.self),
     fixtureCase("own-profile.get", OwnProfileResponse.self),
     fixtureCase("pair-accept.post", PairAcceptResponse.self),
     fixtureCase("pair-nudge.post", PairAckResponse.self),

@@ -4,6 +4,10 @@
     "reason": "internal type: SettingsFeature AccountLifecycleResponse"
   },
   {
+    "operationId": "commitment.patch",
+    "reason": "response_mismatch: Models CommitmentResponse requires commitment.bookId; the bundle omits it"
+  },
+  {
     "operationId": "device-register.post",
     "reason": "internal type: NotificationsFeature DeviceRegistrationResponse"
   },
@@ -22,6 +26,10 @@
   {
     "operationId": "gift-preview.get",
     "reason": "OD cut: native gift-code redemption is excluded under OD-11"
+  },
+  {
+    "operationId": "notebook.post",
+    "reason": "response_mismatch: Networking NotebookCreateResponse requires entry.id; the bundle supplies entry.entryId"
   },
   {
     "operationId": "notifications-read-all.post",

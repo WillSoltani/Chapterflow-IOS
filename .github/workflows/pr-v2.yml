@@ -1130,10 +1130,9 @@ jobs:
           scripts/storekit-config-guard.sh "$APP_BUNDLE"
 
       # W4-WIDGETS-INTENTS (CL-104, CL-106, CR1-release-binary-hygiene-02): the
-      # App Intents metadata Xcode extracted into the built Release products
-      # checks the shortcut count and provider name, plus the absence of forbidden
-      # or inert intent metadata and Focus filters. A missing
-      # bundle or metadata file fails; the script never passes on nothing.
+      # guard checks the shortcut count and provider name, plus the absence of
+      # forbidden or inert intent metadata and Focus filters, in the built
+      # Release products. A missing bundle or metadata file fails the guard.
       - name: Check the Release App Intents metadata
         id: app-intents-metadata
         shell: bash
