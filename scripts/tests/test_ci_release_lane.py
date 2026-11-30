@@ -1185,7 +1185,11 @@ class ReleaseWorkflowTests(unittest.TestCase):
         runs = "".join(step.run for step in self.steps)
         for forbidden in ("project.pbxproj", "agvtool", "PlistBuddy"):
             self.assertNotIn(forbidden, runs)
-        self.assertEqual(PBXPROJ.read_text().count("MARKETING_VERSION = 1.0;"), 14)
+        project = PBXPROJ.read_text()
+        for key, expected in (("MARKETING_VERSION", "1.0"), ("CURRENT_PROJECT_VERSION", "1")):
+            values = re.findall(rf"(?m)^\s*{key}\s*=\s*([^;]+);", project)
+            self.assertTrue(values, key)
+            self.assertEqual({value.strip() for value in values}, {expected}, key)
 
     # -- F --------------------------------------------------------------
     def test_every_step_output_and_input_is_consumed(self) -> None:

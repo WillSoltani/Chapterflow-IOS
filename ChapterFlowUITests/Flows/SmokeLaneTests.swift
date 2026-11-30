@@ -64,16 +64,21 @@ final class SmokeLaneTests: XCTestCase {
         let libraryTab = app.tabBars.buttons.matching(
             NSPredicate(format: "label CONTAINS[c] 'librar'")
         ).firstMatch
-        if libraryTab.waitForExistence(timeout: 5) {
-            // As in GuestBrowsingFlowTests: the guest account affordance covers
-            // the upper part of the iOS 26 tab-bar hit region, so a plain tap
-            // can open the account sheet instead; tap the exposed lower part.
-            libraryTab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        guard libraryTab.waitForExistence(timeout: 5) else {
+            XCTFail("Real API smoke: Library tab must be available")
+            return
         }
+        // As in GuestBrowsingFlowTests, the guest account affordance covers
+        // the upper part of the iOS 26 tab-bar hit region.
+        libraryTab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
 
-        let cell = app.cells.firstMatch
-        XCTAssert(cell.waitForExistence(timeout: 30),
-                  "Real API smoke: library catalog should load at least one book")
+        let catalogRow = app.buttons.matching(
+            NSPredicate(format: "label MATCHES %@", ".+, by .+")
+        ).firstMatch
+        XCTAssertTrue(
+            catalogRow.waitForExistence(timeout: 30),
+            "Real API smoke: Library should load a book row with a title and author"
+        )
     }
 
     private func enterGuestMode(in app: XCUIApplication) {

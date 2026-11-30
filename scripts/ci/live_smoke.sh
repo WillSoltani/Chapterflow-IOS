@@ -31,7 +31,8 @@
 #
 # Exit codes: 0 smoke passed; 1 the smoke ran and did not pass (a failure, a
 # skip or a missing test); 2 refused (usage or configuration); 3 the internal
-# bound fired; 4 the environment could not run it (git, simulator, xcresult).
+# bound fired; 4 the environment could not run it (git, simulator, xcresult);
+# 5 APP_GROUP_ENTITLEMENT_MISSING in the signed build.
 #
 # Environment (all optional):
 #   CF_LIVE_SMOKE_SCRATCH        scratch root (default ~/cf-wt/_scratch/W4-CI-LANES/live-smoke)
@@ -314,20 +315,72 @@ bounded 120 xcrun simctl uninstall "$UDID" com.chapterflow.ios.uitests.xctrunner
 # 4. Build and test, bounded. TEST_RUNNER_-prefixed variables are the ones
 #    xcodebuild forwards to the UI-test runner (without the prefix).
 # ---------------------------------------------------------------------------
-log "running $SMOKE_SUITE (xcodebuild output in $XCODEBUILD_LOG)"
+require_app_group_entitlement() {
+  xcrun otool -s __TEXT __entitlements "$1" | python3 -c '
+import plistlib
+import re
+import sys
+
+words = []
+for line in sys.stdin:
+    columns = line.split()
+    if len(columns) > 1 and re.fullmatch(r"[0-9a-fA-F]{8,16}", columns[0]):
+        words.extend(columns[1:])
+try:
+    plist = plistlib.loads(bytes.fromhex("".join(words)).rstrip(b"\x00"))
+    groups = plist.get("com.apple.security.application-groups", [])
+except (ValueError, AttributeError, plistlib.InvalidFileException):
+    sys.exit(1)
+if not isinstance(groups, list) or "group.com.chapterflow" not in groups:
+    sys.exit(1)
+print("com.apple.security.application-groups: group.com.chapterflow")
+'
+}
+
 left="$(remaining)" || exit 3
 cd "$WORKTREE" || exit 4
-run_bounded "$left" env TEST_RUNNER_CF_REAL_API=1 xcodebuild test \
-  -project ChapterFlow.xcodeproj \
-  -scheme ChapterFlow \
-  -configuration Debug \
-  -destination "platform=iOS Simulator,id=$UDID" \
-  -derivedDataPath "$DERIVED_DATA" \
+build_arguments=(
+  -project ChapterFlow.xcodeproj
+  -scheme ChapterFlow
+  -configuration Debug
+  -destination "platform=iOS Simulator,id=$UDID"
+  -derivedDataPath "$DERIVED_DATA"
+  -skipPackagePluginValidation -skipMacroValidation
+)
+log "building $SMOKE_SUITE (xcodebuild output in $XCODEBUILD_LOG)"
+run_bounded "$left" xcodebuild build-for-testing "${build_arguments[@]}" \
+  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES > "$XCODEBUILD_LOG" 2>&1
+build_rc=$?
+if [[ $build_rc -eq 124 ]]; then
+  log "the ${BOUND_SECONDS}s bound fired during xcodebuild; its process group was killed"
+  exit 3
+fi
+if [[ $build_rc -ne 0 ]]; then
+  log "FAILED: signed build-for-testing exited $build_rc"
+  exit 1
+fi
+
+left="$(remaining)" || exit 3
+bounded "$left" bash -o pipefail -c "$(declare -f require_app_group_entitlement)
+require_app_group_entitlement \"\$1\"" _ \
+  "$DERIVED_DATA/Build/Products/Debug-iphonesimulator/ChapterFlow.app/ChapterFlow"
+entitlement_rc=$?
+if [[ $entitlement_rc -eq 124 ]]; then
+  log "the ${BOUND_SECONDS}s bound fired during the App Group entitlement check"
+  exit 3
+fi
+if [[ $entitlement_rc -ne 0 ]]; then
+  log "APP_GROUP_ENTITLEMENT_MISSING: signed build lacks group.com.chapterflow in __TEXT,__entitlements"
+  exit 5
+fi
+
+log "running $SMOKE_SUITE"
+left="$(remaining)" || exit 3
+run_bounded "$left" env TEST_RUNNER_CF_REAL_API=1 xcodebuild test-without-building \
+  "${build_arguments[@]}" \
   -resultBundlePath "$RESULT_BUNDLE" \
   -only-testing:"ChapterFlowUITests/$SMOKE_SUITE" \
-  -parallel-testing-enabled NO \
-  CODE_SIGN_IDENTITY='' CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
-  -skipPackagePluginValidation -skipMacroValidation > "$XCODEBUILD_LOG" 2>&1
+  -parallel-testing-enabled NO >> "$XCODEBUILD_LOG" 2>&1
 xcodebuild_rc=$?
 cd "$RUN_DIR" || exit 4
 if [[ $xcodebuild_rc -eq 124 ]]; then

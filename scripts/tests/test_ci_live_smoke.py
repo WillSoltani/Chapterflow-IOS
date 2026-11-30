@@ -21,6 +21,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -34,6 +35,10 @@ SMOKE_TESTS = ("testRealAPIGuestShell", "testRealCatalogLoads")
 
 FAKE_XCODEBUILD = """#!/bin/bash
 # Fake xcodebuild for the live-smoke tests.
+if [[ "$1" == build-for-testing ]]; then
+  printf '%s\\n' "$@" > "$FAKE_STATE_DIR/build.args"
+  exit 0
+fi
 {
   printf 'cwd=%s\\n' "$PWD"
   printf 'TEST_RUNNER_CF_REAL_API=%s\\n' "${TEST_RUNNER_CF_REAL_API-<unset>}"
@@ -52,8 +57,8 @@ if [[ -n "$result" && "${FAKE_NO_BUNDLE-0}" != 1 ]]; then mkdir -p "$result"; fi
 if [[ "${FAKE_XCODEBUILD_IGNORE_TERM-0}" == 1 ]]; then trap '' TERM; fi
 if [[ "${FAKE_XCODEBUILD_HANG-0}" == 1 ]]; then
   sleep 300 &
-  printf '%s\\n' "$!" > "$FAKE_STATE_DIR/xcodebuild.child"
-  printf '%s\\n' "$$" > "$FAKE_STATE_DIR/xcodebuild.pid"
+  printf '%s\\n' "$!" > "$FAKE_STATE_DIR/xcodebuild.child${FAKE_PID_SUFFIX-}"
+  printf '%s\\n' "$$" > "$FAKE_STATE_DIR/xcodebuild.pid${FAKE_PID_SUFFIX-}"
   sleep 300
 fi
 exit "${FAKE_XCODEBUILD_RC-0}"
@@ -63,6 +68,11 @@ FAKE_XCRUN = """#!/bin/bash
 # Fake xcrun for the live-smoke tests.
 printf '%s\\n' "$*" >> "$FAKE_STATE_DIR/xcrun.calls"
 case "$1 $2 $3 $4" in
+  "otool -s __TEXT __entitlements")
+    if [[ "${FAKE_MISSING_APP_GROUP-0}" == 1 ]]; then exit 0; fi
+    python3 -c 'import plistlib; print("0000000000000000", plistlib.dumps({"com.apple.security.application-groups": ["group.com.chapterflow"]}).hex())'
+    exit 0 ;;
+
   "xcresulttool get test-results summary") cat "$FAKE_SUMMARY_JSON"; exit 0 ;;
   "xcresulttool get test-results tests") cat "$FAKE_TESTS_JSON"; exit 0 ;;
 esac
@@ -340,12 +350,31 @@ class LiveSmokeScriptTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue(self.harness.xcodebuild_record.exists())
 
+    def test_the_smoke_build_is_ad_hoc_signed(self) -> None:
+        run = self.harness.run(self.harness.config(VALID_CONFIG))
+        self.assertEqual(run.returncode, 0, run.stdout)
+        args = (self.harness.state / "build.args").read_text().splitlines()
+        self.assertEqual(args[0], "build-for-testing")
+        self.assertIn("CODE_SIGN_IDENTITY=-", args)
+        self.assertIn("CODE_SIGNING_REQUIRED=YES", args)
+        self.assertIn("CODE_SIGNING_ALLOWED=YES", args)
+        self.assertIn("group.com.chapterflow", run.stdout)
+
+    def test_a_build_without_the_app_group_entitlement_stops_before_tests(self) -> None:
+        run = self.harness.run(self.harness.config(VALID_CONFIG), FAKE_MISSING_APP_GROUP="1")
+        self.assertEqual(run.returncode, 5, run.stdout)
+        self.assertIn("APP_GROUP_ENTITLEMENT_MISSING", run.stdout)
+        self.assertFalse(self.harness.xcodebuild_record.exists())
+        calls = (self.harness.state / "xcrun.calls").read_text()
+        self.assertIn("otool -s __TEXT __entitlements", calls)
+        self.assertNotIn("xcresulttool", calls)
+
     def test_runner_receives_TEST_RUNNER_CF_REAL_API(self) -> None:
         result = self.harness.run(self.harness.config(VALID_CONFIG), CF_REAL_API="1")
         self.assertEqual(result.returncode, 0, result.stdout)
         record = self.harness.record()
         self.assertIn("TEST_RUNNER_CF_REAL_API=1", record)
-        self.assertIn("arg=test", record)
+        self.assertIn("arg=test-without-building", record)
         self.assertIn("arg=-only-testing:ChapterFlowUITests/SmokeLaneTests", record)
         self.assertEqual(
             sum(1 for line in record if line.startswith("arg=-only-testing")), 1, record
@@ -489,14 +518,29 @@ class LiveSmokeScriptTests(unittest.TestCase):
                     (self.harness.state / name).unlink(missing_ok=True)
                 started = time.monotonic()
                 result = self.harness.run(
-                    config, FAKE_XCODEBUILD_HANG="1", CF_LIVE_SMOKE_BOUND_SECONDS="4", **extra
+                    config, FAKE_XCODEBUILD_HANG="1", CF_LIVE_SMOKE_BOUND_SECONDS="4",
+                    FAKE_PID_SUFFIX=".pending", **extra
                 )
                 self.assertLess(time.monotonic() - started, 60)
                 self.assertEqual(result.returncode, 3, result.stdout)
                 self.assertIn("bound", result.stdout)
                 self.assertEqual(self.harness.leftovers(), [])
+                def publish_pid_files() -> None:
+                    for name in ("xcodebuild.pid", "xcodebuild.child"):
+                        pending = self.harness.state / f"{name}.pending"
+                        if pending.exists():
+                            pending.rename(self.harness.state / name)
+
+                publish = threading.Timer(0.5, publish_pid_files)
+                publish.start()
+                self.addCleanup(publish.join)
                 for name in ("xcodebuild.pid", "xcodebuild.child"):
-                    pid = int((self.harness.state / name).read_text(encoding="utf-8"))
+                    pid_file = self.harness.state / name
+                    deadline = time.monotonic() + 5
+                    while not pid_file.exists() and time.monotonic() < deadline:
+                        time.sleep(0.1)
+                    self.assertTrue(pid_file.exists(), f"the fake xcodebuild did not record {name}")
+                    pid = int(pid_file.read_text(encoding="utf-8"))
                     deadline = time.monotonic() + 15
                     while alive(pid) and time.monotonic() < deadline:
                         time.sleep(0.2)

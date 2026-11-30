@@ -76,7 +76,8 @@ The build/test/lint workflow requires no secrets. It uses placeholder values fro
 only through that step's `env:`, and no step prints a value. `ReleaseWorkflowTests.test_every_secret_the_workflow_reads_is_documented`
 in `scripts/tests/test_ci_release_lane.py` fails when `release.yml` reads a `secrets.<NAME>` that has no row here,
 or when a row names a secret `release.yml` does not read. That module runs in the "Run planner and
-repository-check unit tests" step of CI — Required (`pr-v2.yml`), on every run of that workflow.
+repository-check unit tests" step when `pr-v2.yml` runs. CI — Required enforcement on GitHub
+requires RP-01, the owner-authorized enable step at W8-PUSH-CI.
 
 | Secret | Read by (step) | Where it comes from, and the rule the lane applies |
 |---|---|---|
@@ -110,7 +111,8 @@ their own, except `APPLE_TEAM_ID` through the verifier's `teamID` check.
 `.github/workflows/contract-drift.yml` reads no repository secret and calls no live API (see
 [Contract-drift monitoring](#contract-drift-monitoring)). The names `CF_CI_TOKEN`, `CF_TEST_BOOK_ID` and
 `CF_TEST_CHAPTER_N` belonged to a retired live-token drift check, and no workflow or script reads them.
-`CF_API_BASE_URL` is a release secret only (table above).
+Live Smoke — Manual uses the same seven API, Cognito and StoreKit `CF_*` secrets as the release workflow.
+Both workflows write the corresponding unprefixed xcconfig keys. The release workflow also reads `CF_SENTRY_DSN`.
 
 ---
 

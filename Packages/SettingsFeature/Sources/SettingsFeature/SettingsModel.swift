@@ -150,11 +150,9 @@ public final class SettingsModel {
     ///
     /// The byte is deleted rather than left inert for two reasons. It records a
     /// consent the app never honoured, so it is evidence of nothing and must not
-    /// be inherited by a future feature as if it were a decision. And
-    /// `AuthKit.AppLockManager` — never instantiated, routed for removal in §9 —
-    /// still reads this exact key: a stale `true` plus any future wiring of that
-    /// class is a lock nobody can turn off, because the control that set it is
-    /// gone.
+    /// be inherited by a future feature as if it were a decision.
+    /// Wave 5 removed AppLockManager. The purge removes the legacy preference
+    /// that earlier versions may still leave in durable storage.
     ///
     /// Called from `init`, which the composition root runs once per authenticated
     /// session scope, so this is a live production path and not a migration API

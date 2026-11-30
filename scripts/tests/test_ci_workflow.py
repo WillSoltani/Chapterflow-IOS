@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -862,18 +863,39 @@ class ReleaseGateTests(unittest.TestCase):
 
 LIVE_SMOKE_WORKFLOW_PATH = ROOT / ".github/workflows/live-smoke.yml"
 LIVE_SMOKE_SCRIPT_PATH = ROOT / "scripts/ci/live_smoke.sh"
-LIVE_SMOKE_SECRETS = (
-    "API_BASE_URL",
-    "COGNITO_REGION",
-    "COGNITO_USER_POOL_ID",
-    "COGNITO_CLIENT_ID",
-    "COGNITO_DOMAIN",
-    "SK_MONTHLY_PRODUCT_ID",
-    "SK_ANNUAL_PRODUCT_ID",
-)
+def release_shared_secrets() -> tuple[str, ...]:
+    release = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+    return tuple(sorted(set(re.findall(r"secrets\.(CF_(?:API_BASE_URL|COGNITO_\w+|SK_\w+))\b", release))))
+
 
 
 class LiveSmokeWorkflowTests(unittest.TestCase):
+    def test_live_smoke_and_release_read_one_secret_set(self) -> None:
+        source = LIVE_SMOKE_WORKFLOW_PATH.read_text(encoding="utf-8")
+        reads = set(re.findall(r"secrets\.(\w+)", source))
+        self.assertEqual(reads, set(release_shared_secrets()))
+        self.assertTrue(reads)
+
+    def test_package_shards_build_before_the_test_bound(self) -> None:
+        job = job_block("package-tests", "app-and-ui")
+        shard = step_block(job, "Run requested package shard")
+        self.assertIn('python3 scripts/ci/run_package_shard.py "${args[@]}"', shard)
+        self.assertIn("--budget-seconds 2700", shard)
+        self.assertNotIn("swift test", shard)
+
+    def test_lane_comments_claim_only_what_is_enforced(self) -> None:
+        workflow = workflow_text()
+        self.assertIn("source-prescan checks run over the checkout", workflow)
+        self.assertIn("checks the shortcut count and provider name", workflow)
+        self.assertNotIn("three source ratchets", workflow)
+        self.assertNotIn("lists exactly the three App Shortcuts", workflow)
+
+    def test_agents_md_forbids_cookie_auth_and_names_cf_device(self) -> None:
+        section = (ROOT / "AGENTS.md").read_text().split("## 10.", 1)[1].split("## 11.", 1)[0]
+        self.assertIn("Browser cookies are forbidden for authentication", section)
+        self.assertIn("`cf_device` anti-abuse cookie", section)
+        self.assertNotIn("Never use browser cookies.", section)
+
     def test_live_smoke_workflow_is_dispatch_only_not_required_and_fails_without_secrets(self) -> None:
         # NL-runtime-probe-05: the real-API smoke runs on manual dispatch only,
         # is never part of "CI — Required", and fails (never skips) when a
@@ -923,7 +945,7 @@ class LiveSmokeWorkflowTests(unittest.TestCase):
 
         config_step = step("Write the production configuration from repository secrets")
         self.assertNotRegex(config_step, r"(?m)^        if:")
-        for name in LIVE_SMOKE_SECRETS:
+        for name in release_shared_secrets():
             self.assertIn(f"{name}: ${{{{ secrets.{name} }}}}", config_step)
         smoke_step = step("Run the live smoke")
         self.assertNotRegex(smoke_step, r"(?m)^        if:")
@@ -950,12 +972,14 @@ class LiveSmokeWorkflowTests(unittest.TestCase):
             "SK_MONTHLY_PRODUCT_ID": "com.chapterflow.pro.monthly",
             "SK_ANNUAL_PRODUCT_ID": "com.chapterflow.pro.annual",
         }
-        self.assertEqual(sorted(values), sorted(LIVE_SMOKE_SECRETS))
-        cases = {"no secret": [], "one missing": [n for n in LIVE_SMOKE_SECRETS if n != "COGNITO_CLIENT_ID"], "all": list(LIVE_SMOKE_SECRETS)}
+        values = {f"CF_{key}": value for key, value in values.items()}
+        secrets = release_shared_secrets()
+        self.assertEqual(sorted(values), list(secrets))
+        cases = {"no secret": [], "one missing": [n for n in secrets if n != "CF_COGNITO_CLIENT_ID"], "all": list(secrets)}
         for label, present in cases.items():
             with self.subTest(label), tempfile.TemporaryDirectory() as directory:
                 config = Path(directory) / "live-smoke-config" / "Secrets.production.xcconfig"
-                environment = {key: value for key, value in os.environ.items() if key not in LIVE_SMOKE_SECRETS}
+                environment = {key: value for key, value in os.environ.items() if key not in secrets}
                 environment["LIVE_SMOKE_CONFIG"] = str(config)
                 for name in present:
                     environment[name] = values[name]
@@ -963,14 +987,14 @@ class LiveSmokeWorkflowTests(unittest.TestCase):
                     ["bash", "-c", script], cwd=ROOT, check=False, text=True,
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environment, timeout=60,
                 )
-                missing = [name for name in LIVE_SMOKE_SECRETS if name not in present]
+                missing = [name for name in secrets if name not in present]
                 for value in values.values():
                     if value not in ("us-east-1",):
                         self.assertNotIn(value, result.stdout)
                 if missing:
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertIn("::error::", result.stdout)
-                    self.assertIn(" ".join(missing), result.stdout)
+                    self.assertEqual(set(re.findall(r"\bCF_[A-Z_]+\b", result.stdout)), set(missing))
                     self.assertFalse(config.exists())
                 else:
                     self.assertEqual(result.returncode, 0, result.stdout)

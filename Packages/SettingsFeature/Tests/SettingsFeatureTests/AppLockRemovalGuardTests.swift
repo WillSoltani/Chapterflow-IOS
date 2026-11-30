@@ -209,9 +209,9 @@ struct AppLockRemovalGuardTests {
 
     /// A reader of the shipped build may hold `appLockEnabled = true`. The
     /// decision it records was made about a protection that never ran, so it is
-    /// deleted rather than kept: see `SettingsModel.purgeLegacyAppLockPreference`
-    /// for why inert is not good enough while `AuthKit.AppLockManager` still
-    /// reads the same key.
+    /// deleted by `SettingsModel.purgeLegacyAppLockPreference`. Wave 5 removed
+    /// AppLockManager. The purge prevents the legacy flag carrying a choice
+    /// forward to a future App Lock feature.
     @Test("the purge deletes the flag a shipped build left behind")
     @MainActor
     func purgeDeletesTheLegacyFlag() throws {

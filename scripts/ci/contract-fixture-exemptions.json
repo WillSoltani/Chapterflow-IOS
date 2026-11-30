@@ -1,0 +1,58 @@
+[
+  {
+    "operationId": "account-deactivate.post",
+    "reason": "internal type: SettingsFeature AccountLifecycleResponse"
+  },
+  {
+    "operationId": "device-register.post",
+    "reason": "internal type: NotificationsFeature DeviceRegistrationResponse"
+  },
+  {
+    "operationId": "device-unregister.post",
+    "reason": "internal type: NotificationsFeature DeviceUnregistrationResponse"
+  },
+  {
+    "operationId": "export.get",
+    "reason": "binary: account export ZIP is consumed as bytes"
+  },
+  {
+    "operationId": "gift-claim.post",
+    "reason": "OD cut: native gift-code redemption is excluded under OD-11"
+  },
+  {
+    "operationId": "gift-preview.get",
+    "reason": "OD cut: native gift-code redemption is excluded under OD-11"
+  },
+  {
+    "operationId": "notifications-read-all.post",
+    "reason": "body ignored: NotificationInboxRepository discards the response body"
+  },
+  {
+    "operationId": "onboarding-complete.post",
+    "reason": "internal type: OnboardingFeature OnboardingAckResponse"
+  },
+  {
+    "operationId": "onboarding-progress.get",
+    "reason": "internal type: OnboardingFeature OnboardingGetProgressResponse"
+  },
+  {
+    "operationId": "onboarding-progress.post",
+    "reason": "internal type: OnboardingFeature OnboardingAckResponse"
+  },
+  {
+    "operationId": "pair-invite.post",
+    "reason": "response_mismatch: SocialFeature expects inviteCode and inviteUrl at the root"
+  },
+  {
+    "operationId": "quiz-event.post",
+    "reason": "no production consumer: the compatibility endpoint factory has no automatic caller"
+  },
+  {
+    "operationId": "settings.get",
+    "reason": "internal type: SettingsFeature SettingsDocumentResponse"
+  },
+  {
+    "operationId": "settings.patch",
+    "reason": "internal type: SettingsFeature SettingsDocumentResponse"
+  }
+]

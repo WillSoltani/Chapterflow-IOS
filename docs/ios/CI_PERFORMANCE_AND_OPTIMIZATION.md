@@ -323,26 +323,20 @@ must prove whether two shards remain the optimum.
 
 ### 6.1 Per-package bound in the shard runner
 
-`scripts/ci/run_package_shard.py` gives every package it runs a finite
-wall-clock bound: `max(FLOOR_SECONDS, MULTIPLIER × base)`, where `base` is the
-package's `p50_seconds` in `scripts/ci/package-durations.json`, or
-`unmeasured_default_seconds` (60s) for the packages listed in
-`unmeasured_packages` (AppFeature, SyncEngine). `MULTIPLIER` is 3.0 and
-`FLOOR_SECONDS` is 600s, both named constants in the runner. The floor covers
-one package's cold build on the shared scratch path: the largest measured p50,
-AuthKit at 241.1s (p90 280.6s), already includes its Amplify/AWS graph build.
-At the committed durations the bounds are 723.3s for AuthKit, 619.2s for
-SettingsFeature and the 600s floor for the other 17 packages. A package the
-durations file does not name has no bound, and the shard refuses to start
-(exit 2). The same bound covers a package's coverage run (§11): measured
-locally on cold scratch paths, `--enable-code-coverage` took Networking from
-33s to 33s (build 31.0s to 31.2s) and SyncEngine from 41s to 43s (build 35.0s
-to 36.6s), about +0% and +5%, plus about 2s per package for
-`swift test --show-codecov-path`. Only those two packages were measured, and not
-on GitHub; at the committed multiplier a package's coverage run would have to
-take more than three times its p50 (and more than the 600s floor) to time out.
+`scripts/ci/run_package_shard.py` first runs `swift build --build-tests` on
+the shard scratch path. This phase has a separate finite bound. The bound
+uses the largest cold-run lower bound in `scripts/ci/package-durations.json`
+with headroom. A build timeout reports `phase: build` and
+`timeout_reason: build_bound`, with tests unreported.
 
-`swift test` starts in its own session. When a bound expires, the runner sends
+`swift test --skip-build` then runs the compiled tests on the same path.
+It uses the existing CL-154 policy, `max(FLOOR_SECONDS, MULTIPLIER × base)`,
+where the measured package p50 or the committed unmeasured default supplies
+the base. The multiplier is 3.0 and the floor is 600 seconds. Coverage
+is enabled in both phases when selected. The shard's 2,700-second budget
+clamps both phases.
+
+Each Swift command starts in its own session. When a bound expires, the runner sends
 SIGTERM to the package's whole process group, then SIGKILL after a 10-second
 grace (`KILL_GRACE_SECONDS`), so `swift-build` and `xctest` do not outlive it.
 The output is read on a separate thread, so a silent hung child cannot block the
@@ -591,6 +585,11 @@ Manual full/benchmark/clean and scheduled contexts are named
 uses `CI Advisory / Required` and therefore cannot substitute for a protected
 full or release gate.
 
+The standalone `nightly-device-lanes.yml` workflow runs the iPad journeys
+and both accessibility matrix modes on a nightly schedule or manual
+dispatch. It has its own jobs and artifacts. The required PR aggregator
+has no dependency on those jobs.
+
 ### 11.1 Package code coverage (informational, OD-28)
 
 The package job (`package-tests` in `pr-v2.yml`) sets `PACKAGE_COVERAGE` to
@@ -663,7 +662,8 @@ it (OD-02); it was checked locally with actionlint, zizmor and
 `scripts/tests/test_ci_workflow.py`.
 
 The job writes the OD-03 production values from these repository secrets into a
-runner-temp xcconfig (mode 600): `API_BASE_URL` (the plain URL
+runner-temp xcconfig (mode 600) under unprefixed keys. The repository secret names
+use the same `CF_*` prefix as the release workflow. The keys are `API_BASE_URL` (the plain URL
 `https://app.chapterflow.ca/app/api`; the job writes its `//` as `/$()/`),
 `COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_DOMAIN`,
 `SK_MONTHLY_PRODUCT_ID` and `SK_ANNUAL_PRODUCT_ID`

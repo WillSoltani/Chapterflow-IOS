@@ -422,7 +422,7 @@ install.
 
 ### What guards the harness after this package
 
-The committed CI lane, and nothing here. The "Run UI tests without rebuilding" step of the
+For iPhone, the "Run UI tests without rebuilding" step of the
 App & UI job in `.github/workflows/pr-v2.yml` (CI — Required) runs exactly this selection on an
 iPhone simulator whenever the plan selects UI tests, and any change under `ChapterFlowUITests/`
 selects them, so a later edit to `JourneyRobot` that breaks an iPhone journey turns that step red.
@@ -433,15 +433,15 @@ dispatches it by hand.) Two bounds on that, both worth knowing before relying on
   guards `scripts/ipad-ui-lane.sh` grew (§2, §3). It runs on a fresh runner
   image, which is why the first has not bitten there; the second means a CI run
   in which everything skipped would still be green.
-- It is an **iPhone** lane. Nothing in CI runs the iPad journeys, which is the
-  whole reason `scripts/ipad-ui-lane.sh` exists and is run by hand.
+- The standalone nightly device workflow runs the iPad journeys on a selected iPad
+  simulator, on schedule and manual dispatch.
 
 ## The lane
 
 `scripts/ipad-ui-lane.sh` — an iPad destination for
 `ChapterFlowUITests/IPadContextJourneyTests`. The committed CI XCUITest lane
 (`pr-v2.yml`, and the manual-only legacy fallback `pr.yml`) runs on an **iPhone** simulator, so
-nothing in CI exercises the iPad claim; this script is where it is exercised.
+the standalone `nightly-device-lanes.yml` workflow runs this script for the iPad checks.
 
 A lane is itself a claim, and it has to be unable to lie in the four ways a
 lane can: by hanging instead of failing, by exiting 0 having certified nothing,
