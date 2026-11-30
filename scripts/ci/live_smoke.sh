@@ -316,7 +316,9 @@ bounded 120 xcrun simctl uninstall "$UDID" com.chapterflow.ios.uitests.xctrunner
 #    xcodebuild forwards to the UI-test runner (without the prefix).
 # ---------------------------------------------------------------------------
 require_app_group_entitlement() {
-  xcrun otool -s __TEXT __entitlements "$1" | python3 -c '
+  local arch
+  arch="$(uname -m)" || return 1
+  xcrun otool -s __TEXT __entitlements -arch "$arch" "$1" | python3 -c '
 import plistlib
 import re
 import sys
@@ -327,14 +329,19 @@ for line in sys.stdin:
     if len(columns) > 1 and re.fullmatch(r"[0-9a-fA-F]{8,16}", columns[0]):
         words.extend(columns[1:])
 try:
-    plist = plistlib.loads(bytes.fromhex("".join(words)).rstrip(b"\x00"))
+    decoded = [bytes.fromhex(word) for word in words]
+    # otool displays arm64 data as little-endian words. Its x86_64 display
+    # already uses individual bytes in file order.
+    if sys.argv[1] == "arm64":
+        decoded = [word[::-1] for word in decoded]
+    plist = plistlib.loads(b"".join(decoded).rstrip(b"\x00"))
     groups = plist.get("com.apple.security.application-groups", [])
 except (ValueError, AttributeError, plistlib.InvalidFileException):
     sys.exit(1)
 if not isinstance(groups, list) or "group.com.chapterflow" not in groups:
     sys.exit(1)
 print("com.apple.security.application-groups: group.com.chapterflow")
-'
+' "$arch"
 }
 
 left="$(remaining)" || exit 3

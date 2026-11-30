@@ -69,9 +69,22 @@ FAKE_XCRUN = """#!/bin/bash
 printf '%s\\n' "$*" >> "$FAKE_STATE_DIR/xcrun.calls"
 case "$1 $2 $3 $4" in
   "otool -s __TEXT __entitlements")
-    if [[ "${FAKE_MISSING_APP_GROUP-0}" == 1 ]]; then exit 0; fi
-    python3 -c 'import plistlib; print("0000000000000000", plistlib.dumps({"com.apple.security.application-groups": ["group.com.chapterflow"]}).hex())'
-    exit 0 ;;
+    [[ "$5" == -arch && "$6" == "$(uname -m)" ]] || exit 64
+    python3 -c '
+import os
+import plistlib
+import sys
+
+group = "group.com.other" if os.environ.get("FAKE_MISSING_APP_GROUP") == "1" else "group.com.chapterflow"
+payload = plistlib.dumps({"com.apple.security.application-groups": [group]})
+width = 4 if sys.argv[1] == "arm64" else 1
+print("Contents of (__TEXT,__entitlements) section")
+for offset in range(0, len(payload), 16):
+    line = payload[offset:offset + 16]
+    words = (line[i:i + width][::-1].hex() for i in range(0, len(line), width))
+    print(f"{offset:016x}", " ".join(words))
+' "$6"
+    exit $? ;;
 
   "xcresulttool get test-results summary") cat "$FAKE_SUMMARY_JSON"; exit 0 ;;
   "xcresulttool get test-results tests") cat "$FAKE_TESTS_JSON"; exit 0 ;;
