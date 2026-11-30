@@ -285,8 +285,9 @@ class ReportRun:
 
 
 FAKE_SWIFT = """#!/bin/bash
-# Fake `swift test` for the coverage pass-through tests: records its arguments,
-# answers --show-codecov-path, and writes a codecov JSON when coverage is on.
+# Fake Swift for the coverage pass-through tests. Build succeeds without
+# exporting coverage; the test invocation writes its codecov JSON.
+action="$1"
 args="$*"
 package=""
 scratch=""
@@ -299,6 +300,7 @@ while [[ $# -gt 0 ]]; do
 done
 codecov="$scratch/arm64-apple-macosx/debug/codecov/$package.json"
 printf '%s\\n' "$args" >> "$FAKE_SWIFT_STATE_DIR/$package.calls"
+if [[ "$action" == build ]]; then exit 0; fi
 case " $args " in
   *" --show-codecov-path "*) echo "$codecov"; exit 0 ;;
 esac
@@ -531,11 +533,19 @@ class CoverageLaneTests(unittest.TestCase):
             self.assertEqual(results["Models"]["status"], "passed")
             for package in ("Networking", "Models"):
                 calls = (directory / "state" / f"{package}.calls").read_text(encoding="utf-8")
-                test_call, path_call = calls.splitlines()
+                build_call, test_call, path_call = calls.splitlines()
+                self.assertEqual(build_call.split()[0], "build")
+                self.assertIn("--build-tests", build_call.split())
+                self.assertIn("--enable-code-coverage", build_call.split())
+                self.assertEqual(test_call.split()[0], "test")
+                self.assertIn("--skip-build", test_call.split())
                 self.assertIn("--enable-code-coverage", test_call.split())
                 self.assertIn("--parallel", test_call.split())
+                self.assertEqual(path_call.split()[0], "test")
+                self.assertIn("--enable-code-coverage", path_call.split())
                 self.assertIn("--show-codecov-path", path_call.split())
-                self.assertIn(f"--scratch-path {directory / 'spm'}", path_call)
+                for call in (build_call, test_call, path_call):
+                    self.assertIn(f"--scratch-path {directory / 'spm'}", call)
             self.assertTrue((coverage_dir / "Networking.codecov.json").stat().st_size > 0)
             self.assertFalse((coverage_dir / "Models.codecov.json").exists())
             self.assertIsNone(results["Networking"]["coverage"]["error"])
@@ -548,7 +558,12 @@ class CoverageLaneTests(unittest.TestCase):
             metrics = json.loads((directory / "metrics.json").read_text(encoding="utf-8"))
             self.assertEqual(metrics["coverage"]["enabled"], False)
             calls = (directory / "state" / "Networking.calls").read_text(encoding="utf-8")
-            self.assertEqual(len(calls.splitlines()), 1, calls)
+            self.assertEqual(len(calls.splitlines()), 2, calls)
+            build_call, test_call = calls.splitlines()
+            self.assertEqual(build_call.split()[0], "build")
+            self.assertIn("--build-tests", build_call.split())
+            self.assertEqual(test_call.split()[0], "test")
+            self.assertIn("--skip-build", test_call.split())
             self.assertNotIn("--enable-code-coverage", calls)
 
         with tempfile.TemporaryDirectory() as raw:
@@ -845,7 +860,11 @@ class CoverageLaneTests(unittest.TestCase):
         ]
         self.assertEqual(
             sorted(path for path in ci_paths if re.search(r"(?i)cover|codecov", path)),
-            ["scripts/ci/coverage_report.py", "scripts/tests/test_ci_coverage.py"],
+            [
+                "scripts/ci/coverage_report.py",
+                "scripts/tests/test_ci_contract_fixture_coverage.py",
+                "scripts/tests/test_ci_coverage.py",
+            ],
         )
 
 
