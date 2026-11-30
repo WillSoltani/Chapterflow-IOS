@@ -1008,10 +1008,18 @@ class GuardInventoryTests(unittest.TestCase):
         for listed in [*manual, *indirect]:
             self.assertIn(listed, scripts, f"inventory lists a missing script: {listed}")
 
+        nightly = [
+            workflow for workflow in self.gating
+            if workflow.path == ".github/workflows/nightly-device-lanes.yml"
+            and workflow.on_schedule
+        ]
         for lane in ("scripts/ipad-ui-lane.sh", "scripts/accessibility-matrix.sh"):
-            self.assertIn(lane, manual)
-            self.assertIn("CL-071", manual[lane]["owner"])
-            self.assertIn("W7-CI-QUALITY", manual[lane]["owner"])
+            with self.subTest(lane=lane):
+                self.assertNotIn(lane, manual)
+                self.assertTrue(
+                    script_invocations(lane, nightly),
+                    f"{lane} must run in the scheduled nightly device workflow",
+                )
 
     def test_cheap_ratchets_are_required_steps(self) -> None:
         plan_job = self.required.jobs["plan"]
