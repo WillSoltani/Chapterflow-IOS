@@ -341,17 +341,18 @@ def run(check: bool, scope_only: bool = False) -> int:
         if not SCOPE_PATH.is_file() or SCOPE_PATH.read_text(encoding="utf-8") != scope:
             print("contract-drift-scope.json is missing or stale; re-run with --scope-only", file=sys.stderr)
             return 1
-        if not REPORT_PATH.is_file():
-            print(f"missing committed drift report: {REPORT_PATH}", file=sys.stderr)
-            return 1
-        committed = REPORT_PATH.read_text(encoding="utf-8")
-        if committed != rendered:
-            print(
-                "native-contract-drift-report.json is stale; re-run the "
-                "comparison lane to regenerate it",
-                file=sys.stderr,
-            )
-            return 1
+        if not scope_only:
+            if not REPORT_PATH.is_file():
+                print(f"missing committed drift report: {REPORT_PATH}", file=sys.stderr)
+                return 1
+            committed = REPORT_PATH.read_text(encoding="utf-8")
+            if committed != rendered:
+                print(
+                    "native-contract-drift-report.json is stale; re-run the "
+                    "comparison lane to regenerate it",
+                    file=sys.stderr,
+                )
+                return 1
 
     else:
         SCOPE_PATH.write_text(scope, encoding="utf-8")
@@ -374,10 +375,8 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Verify the committed drift report matches a fresh comparison.",
     )
-    parser.add_argument("--scope-only", action="store_true", help="Write only the generated scope inventory.")
+    parser.add_argument("--scope-only", action="store_true", help="Write or verify only the generated scope inventory.")
     args = parser.parse_args(argv)
-    if args.check and args.scope_only:
-        parser.error("--check and --scope-only are mutually exclusive")
     try:
         return run(check=args.check, scope_only=args.scope_only)
     except ComparisonError as error:

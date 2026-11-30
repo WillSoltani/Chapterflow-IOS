@@ -8,7 +8,7 @@ private struct NativeContractCase: Sendable, CustomTestStringConvertible {
     let operationID: String
     let decode: @Sendable (Data) throws -> Void
 
-    var description: String { operationID }
+    var testDescription: String { operationID }
 }
 
 private func fixtureCase<Value: Decodable & Sendable>(

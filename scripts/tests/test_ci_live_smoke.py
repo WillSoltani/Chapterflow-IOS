@@ -37,7 +37,7 @@ FAKE_XCODEBUILD = """#!/bin/bash
 # Fake xcodebuild for the live-smoke tests.
 if [[ "$1" == build-for-testing ]]; then
   printf '%s\\n' "$@" > "$FAKE_STATE_DIR/build.args"
-  exit 0
+  [[ "$FAKE_XCODEBUILD_HANG_IN_BUILD" == 1 ]] || exit 0
 fi
 {
   printf 'cwd=%s\\n' "$PWD"
@@ -519,7 +519,7 @@ class LiveSmokeScriptTests(unittest.TestCase):
                 started = time.monotonic()
                 result = self.harness.run(
                     config, FAKE_XCODEBUILD_HANG="1", CF_LIVE_SMOKE_BOUND_SECONDS="4",
-                    FAKE_PID_SUFFIX=".pending", **extra
+                    FAKE_PID_SUFFIX=".pending", FAKE_XCODEBUILD_HANG_IN_BUILD="1", **extra
                 )
                 self.assertLess(time.monotonic() - started, 60)
                 self.assertEqual(result.returncode, 3, result.stdout)

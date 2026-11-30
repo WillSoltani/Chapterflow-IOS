@@ -159,6 +159,7 @@ class ComparisonSemantics(unittest.TestCase):
         ids = {row["id"] for row in bundle["operations"]}
         self.assertEqual(set(scope["compared"]) | {row["operationId"] for row in scope["uncovered"]}, ids)
         self.assertNotIn(retired_id, scope["compared"])
+        self.assertIn(operation, scope["compared"])
         self.assertEqual([row["operationId"] for row in report["undocumentedDrifts"]], [operation])
 
     def test_resolved_drift_is_surfaced_not_fatal(self) -> None:
@@ -253,6 +254,7 @@ class ComparisonCLI(unittest.TestCase):
         self.assertIn(operation, stderr.getvalue())
 
     def test_scope_check_fails_when_stale(self) -> None:
+        self.assertEqual(cmp.main(["--check", "--scope-only"]), 0)
         scope = json.loads(cmp.SCOPE_PATH.read_text())
         for mutation in ("remove operation", "remove reason"):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as scratch:
@@ -264,7 +266,7 @@ class ComparisonCLI(unittest.TestCase):
                 path = Path(scratch) / "scope.json"
                 path.write_text(cmp._canonical_json(damaged))
                 with mock.patch.object(cmp, "SCOPE_PATH", path), contextlib.redirect_stderr(io.StringIO()) as stderr:
-                    self.assertEqual(cmp.main(["--check"]), 1)
+                    self.assertEqual(cmp.main(["--check", "--scope-only"]), 1)
                 self.assertIn("contract-drift-scope.json is missing or stale", stderr.getvalue())
 
 
