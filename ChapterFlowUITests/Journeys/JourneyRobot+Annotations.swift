@@ -44,6 +44,37 @@ extension JourneyRobot {
         block.press(forDuration: 1.3)
     }
 
+    func selectReaderTone(_ title: String, file: StaticString = #filePath, line: UInt = #line) {
+        let tone = app.buttons["\(title) tone"]
+        tap(tone, "the \(title) tone button", file: file, line: line)
+        waitUntil("the \(title) tone to be selected", file: file, line: line) {
+            tone.exists && tone.isSelected
+        }
+    }
+
+    func highlightReaderParagraph(file: StaticString = #filePath, line: UInt = #line) {
+        longPressReaderParagraph(file: file, line: line)
+        waitUntil("the block context menu to offer Highlight", file: file, line: line) {
+            self.contextAction("Highlight").exists && self.contextAction("Highlight").isHittable
+        }
+        contextAction("Highlight").tap()
+        waitUntil("the highlight colours to be visible", file: file, line: line) {
+            self.contextAction("Yellow").exists && self.contextAction("Yellow").isHittable
+        }
+        contextAction("Yellow").tap()
+        waitUntil("the highlight menu to close", file: file, line: line) {
+            !self.contextAction("Yellow").exists && !self.contextAction("Highlight").exists
+        }
+    }
+
+    func highlightBadge(originalTone: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@ AND label CONTAINS %@",
+            "1 highlight in ",
+            ", \(originalTone). Tap to switch."
+        )).firstMatch
+    }
+
     /// Writes a durable note on a real paragraph — the reader action the exact
     /// resume journey later proves survived a relaunch.
     ///
