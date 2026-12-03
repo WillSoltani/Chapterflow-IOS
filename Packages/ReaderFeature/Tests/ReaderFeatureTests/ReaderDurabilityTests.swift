@@ -23,7 +23,7 @@ struct ReaderDurabilityTests {
 
     private func makeModel(
         chapterNumber: Int = 1,
-        repo: FakeReaderRepository,
+        repo: any ReaderRepository,
         permit: SessionWorkPermit = SessionWorkPermit()
     ) -> ReaderModel {
         let prefs = AppPreferences(
@@ -322,11 +322,12 @@ struct ReaderDurabilityTests {
         #expect(fake.totalReportedMs == whileIdle + 2_000)
     }
 
-    @Test("closing the reader posts its teardown writes even if the screen is released")
+    @Test("closing the reader posts its teardown writes even if the screen is released", .timeLimit(.minutes(1)))
     func teardownWritesSurviveRelease() async throws {
-        let fake = FakeReaderRepository()
+        let repository = TeardownRecordingRepository()
+        let fake = repository.fake
         let clock = TestClock()
-        var model: ReaderModel? = makeModel(chapterNumber: 2, repo: fake)
+        var model: ReaderModel? = makeModel(chapterNumber: 2, repo: repository)
         model?.readingClock = clock.read
         model?.load()
         await waitForLoaded(try #require(model))
@@ -338,7 +339,7 @@ struct ReaderDurabilityTests {
         model?.onDisappear()
         model = nil
 
-        try await Task.sleep(for: .milliseconds(300))
+        await repository.waitForTeardownWrites()
         #expect(fake.readingTimeReports.count == 1)
         #expect(fake.totalReportedMs == 3_000)
         #expect(fake.patchCursorCalls.count == 1)
