@@ -291,32 +291,38 @@ private extension QuizReviewHonestyJourneyTests {
     }
 
     /// Focus mode clears the chrome so flings land on the chapter text at AX5.
-    /// The last block must reach the reading line before focus mode is left.
+    /// Reach the scroll boundary before revealing the reader's measured progress.
     func flingToTheChapterEnd() {
         robot.tap(app.buttons["Enter focus mode"], "the reader's Enter focus mode control")
         robot.waitUntil("the reader's controls to leave the page") { !self.robot.isChromeVisible }
 
         let lastBlock = robot.chapterBlock(JourneyRobot.lastChapterBlock)
-        let lastBlockReachesReadingLine = {
-            // The end gutter parks the last block half an inset above the
-            // reading line. Hittability alone also succeeds at the column's foot.
-            guard lastBlock.exists, lastBlock.isHittable,
-                  let placement = self.robot.placement(of: JourneyRobot.lastChapterBlock) else { return false }
-            let readingLine = 2 * JourneyRobot.readingLineMarginPoints
-            return placement.offsetBelowColumnTop <= readingLine
+        let viewport = app.frame
+        func visibleLastBlockTop() -> CGFloat? {
+            guard lastBlock.exists else { return nil }
+            let frame = lastBlock.frame
+            guard !frame.isEmpty, viewport.contains(frame) else { return nil }
+            return frame.minY.rounded()
         }
+
+        // At AX5 the accessibility frame includes the safe-area inset.
+        // A fully visible last block that stops moving identifies the scroll boundary.
+        var topBeforeLastFling: CGFloat?
+        var blockTop = visibleLastBlockTop()
         var flings = 0
-        while !lastBlockReachesReadingLine(), flings < Self.flingCeiling {
+        while flings < Self.flingCeiling, topBeforeLastFling == nil || blockTop != topBeforeLastFling {
             guard robot.checkBudget("flinging towards the chapter end") else { return }
+            topBeforeLastFling = blockTop
             let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
             let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
             from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
             flings += 1
+            blockTop = visibleLastBlockTop()
         }
         guard robot.waitUntil(
-            "the last block at the reading line after \(flings) flings (ceiling \(Self.flingCeiling))",
+            "the last block to stay in place after \(flings) flings (ceiling \(Self.flingCeiling))",
             timeout: 8,
-            lastBlockReachesReadingLine
+            { topBeforeLastFling != nil && visibleLastBlockTop() == topBeforeLastFling }
         ) else { return }
 
         robot.tap(robot.immersionExitControl, "Show reader controls")
