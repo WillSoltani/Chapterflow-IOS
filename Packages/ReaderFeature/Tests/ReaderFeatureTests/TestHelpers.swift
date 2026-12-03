@@ -2,6 +2,7 @@ import Testing
 import Foundation
 import os
 import Models
+import Networking
 @testable import ReaderFeature
 
 /// A controllable wall clock for reading-time accounting tests.
