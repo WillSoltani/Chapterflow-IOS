@@ -351,8 +351,14 @@ struct SyncEngineConflictTests {
         /// When set, the first call throws this error; subsequent calls succeed.
         var firstCallError: Error?
         private var callCount = 0
+        private let responseDelay: Duration?
+
+        init(responseDelay: Duration? = nil) {
+            self.responseDelay = responseDelay
+        }
 
         func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+            if let responseDelay { try await Task.sleep(for: responseDelay) }
             calls.append(Call(method: endpoint.method.rawValue, path: endpoint.path))
             callCount += 1
             if let firstError = firstCallError, callCount == 1 {
@@ -428,13 +434,11 @@ struct SyncEngineConflictTests {
         ))
         try ctx.save()
 
-        let mock = MockClient()
-        // Use a non-retryable error (invalidInput has isRetryable == false)
-        // so the drain fails immediately without backoff delays.
+        let mock = MockClient(responseDelay: .milliseconds(800))
+        // Use a non-retryable error so this test exercises one pass without backoff.
         mock.stubbedError = AppError.invalidInput("server rejected")
         let engine = SyncEngine(apiClient: mock, container: container)
-        await engine.triggerDrain(userId: "u-retry")
-        try await Task.sleep(for: .milliseconds(300))
+        await engine.drainAndWait(userId: "u-retry")
 
         // Both mutations still in the outbox with failed status.
         let failed = try ctx.fetch(FetchDescriptor<PendingMutation>(
@@ -450,25 +454,28 @@ struct SyncEngineConflictTests {
     @Test("auth failure stops drain and leaves mutations intact")
     @MainActor
     func authFailureStopsDrain() async throws {
-        let ctx = try freshContext()
+        let (container, ctx) = try makeBudgetContext()
         for i in 0..<3 {
             ctx.insert(PendingMutation(
                 mutationId: "m-auth-\(i)",
                 userId: "u-auth",
                 kindRaw: MutationKind.progressCursor.rawValue,
-                payloadJSON: "{\"bookId\":\"b-1\",\"chapterId\":\"ch-\(i + 1)\"}"
+                payloadJSON: "{\"bookId\":\"b-\(i)\",\"chapterId\":\"ch-\(i + 1)\"}"
             ))
         }
         try ctx.save()
 
-        let mock = MockClient()
+        let mock = MockClient(responseDelay: .milliseconds(800))
         mock.stubbedError = AppError.unauthenticated
-        let engine = SyncEngine(apiClient: mock, container: sharedContainer)
-        await engine.triggerDrain(userId: "u-auth")
-        try await Task.sleep(for: .milliseconds(400))
+        let engine = SyncEngine(apiClient: mock, container: container)
+        await engine.drainAndWait(userId: "u-auth")
 
         // Drain stops after the first auth failure — not all 3 are attempted.
         #expect(mock.calls.count <= 3)
+        let rows = try ModelContext(container).fetch(FetchDescriptor<PendingMutation>())
+        #expect(rows.count == 3)
+        #expect(rows.filter { $0.status == .failed }.count == 1, "only the first stream paused")
+        #expect(rows.filter { $0.status == .pending }.count == 2, "other streams stayed untouched")
 
         let status = await MainActor.run { engine.status.phase }
         #expect(status == .error)
@@ -482,8 +489,7 @@ struct SyncEngineConflictTests {
 
         let mock = MockClient()
         let engine = SyncEngine(apiClient: mock, container: sharedContainer)
-        await engine.triggerDrain(userId: "u-empty")
-        try await Task.sleep(for: .milliseconds(100))
+        await engine.drainAndWait(userId: "u-empty")
 
         let phase = await MainActor.run { engine.status.phase }
         #expect(phase == .idle)

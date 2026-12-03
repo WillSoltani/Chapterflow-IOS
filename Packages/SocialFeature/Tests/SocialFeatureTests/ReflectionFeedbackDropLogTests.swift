@@ -57,11 +57,13 @@ struct ReflectionFeedbackDropLogTests {
         // whole log, about two seconds under load), in case the entries
         // surface a moment later.
         let expected = Self.reasons.map { "ReflectionFeedback: dropped an event (\($0))" }
+        let expectedCounts = Dictionary(grouping: expected, by: { $0 }).mapValues(\.count)
         var lines: [OSLogEntryLog] = []
         for read in 0..<10 {
             if read > 0 { try await Task.sleep(for: .milliseconds(200)) }
             lines = try Self.loggedLines(since: start)
-            if lines.count >= expected.count { break }
+            let found = Dictionary(grouping: lines, by: \.composedMessage).mapValues(\.count)
+            if expectedCounts.allSatisfy({ found[$0.key, default: 0] >= $0.value }) { break }
         }
         let messages = lines.map(\.composedMessage)
         // At least the drops of this stream: nothing else in this process
