@@ -50,6 +50,7 @@ enum AccessibilityLedger {
     static let routed: [AXRoutedDefect] = libraryFilterChips
         + bookDetailDownload
         + accountSurfaceFindings
+        + notificationSurfaceFindings
 
     // MARK: - Packages/LibraryFeature — the catalog filter chips
 
@@ -229,6 +230,95 @@ enum AccessibilityLedger {
             element: "label:Continue browsing without creating an account",
             owner: "AuthKit — WelcomeView",
             expectation: "The control measures at least 44×44 pt."
+        ),
+    ]
+
+    // Exact elements from the notification discovery capture. The scope includes the
+    // surrounding form and inbox rows that share the three measured controls.
+    private static let notificationSurfaceFindings: [AXRoutedDefect] = notificationGroups.flatMap { group in
+        group.elements.map { element in
+            AXRoutedDefect(
+                surface: group.surface,
+                rule: group.rule,
+                element: element,
+                owner: group.owner,
+                expectation: group.rule == .undersizedTarget
+                    ? "The control measures at least 44×44 pt."
+                    : "The row presents its relevant contents in reading order."
+            )
+        }
+    }
+
+    private struct NotificationFindingGroup {
+        let surface: String
+        let rule: AXRule
+        let owner: String
+        let elements: [String]
+    }
+
+    private static let notificationGroups: [NotificationFindingGroup] = [
+        NotificationFindingGroup(
+            surface: "Notifications — inbox with Load More",
+            rule: .focusOrderInversion,
+            owner: "NotificationsFeature — NotificationInboxView and its notification rows",
+            elements: [
+                "label:Streak milestone. Three days in a row.. 2 mos ago",
+                "label:Unread. Badge earned. You finished your first chapter.. 2 mos ago",
+            ]
+        ),
+        NotificationFindingGroup(
+            surface: "Notifications — not-yet-synced notice with Retry",
+            rule: .focusOrderInversion,
+            owner: "NotificationsFeature — NotificationSettingsView",
+            elements: [
+                "label:Daily reading reminder on",
+                "label:Email notifications off",
+                "label:Push notifications on",
+                "label:Review reminders on this device on",
+                "label:Streak reminder on",
+            ]
+        ),
+        NotificationFindingGroup(
+            surface: "Notifications — not-yet-synced notice with Retry",
+            rule: .undersizedTarget,
+            owner: "NotificationsFeature — NotificationSettingsView",
+            elements: [
+                "label:Time Picker",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.11.1.0.0.0.1",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.12.1.0.0.0.1",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.17.1.0.0.0.1",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.20.1.0.0.0.1",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.22.1.0.0.0.3",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.8.1.0.0.0.1",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.9.1.0.0.0.1",
+            ]
+        ),
+        NotificationFindingGroup(
+            surface: "Notifications — settings with Announcement pushes",
+            rule: .focusOrderInversion,
+            owner: "NotificationsFeature — NotificationSettingsView",
+            elements: [
+                "label:Announcement pushes off",
+                "label:Celebration emails on",
+                "label:Quiet hours on",
+                "label:Review reminders on this device on",
+                "label:Weekly digest off",
+            ]
+        ),
+        NotificationFindingGroup(
+            surface: "Notifications — settings with Announcement pushes",
+            rule: .undersizedTarget,
+            owner: "NotificationsFeature — NotificationSettingsView",
+            elements: [
+                "label:Time Picker in \"Quiet hours end time\"",
+                "label:Time Picker in \"Quiet hours start time\"",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.1.1.0.0.0.3",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.15.1.0.0.0.1",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.19.1.0.0.0.1",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.22.1.0.0.0.1",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.5.1.0.0.0.1",
+                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.7.1.0.0.0.1",
+            ]
         ),
     ]
 
