@@ -91,7 +91,18 @@ final class AccessibilityNotificationsMatrixTests: AccessibilityMatrixTestCase {
                 robot.waitForShell()
                 robot.openNotificationPreferences()
                 let announcements = robot.preferenceSwitch("Announcement pushes off")
-                robot.scrollUntilHittable(announcements, "the Announcement pushes switch")
+                let footer = app.staticTexts[
+                    "Covers announcement pushes only, such as news about ChapterFlow. Off unless you turn it on."
+                ]
+                robot.scrollUntilHittable(footer, "the last section's footer")
+                app.swipeUp()
+                var previous = CGRect.null
+                robot.waitUntil("the Announcement pushes section to settle") {
+                    guard announcements.exists, announcements.isHittable, footer.exists else { return false }
+                    let frame = footer.frame
+                    defer { previous = frame }
+                    return !frame.isEmpty && frame == previous
+                }
                 certify("Notifications — settings with Announcement pushes")
             }
         }
