@@ -67,7 +67,12 @@ final class AccessibilityNotificationsMatrixTests: AccessibilityMatrixTestCase {
                 let loadMore = robot.inboxLoadMore
                 robot.scrollUntilHittable(loadMore, "the Load More control")
                 certify("Notifications — inbox with Load More")
+            }
 
+            // The inbox is a sheet over the tab shell. Launch into the shell
+            // again to reach the Settings path independently.
+            pass(size) {
+                robot.waitForShell()
                 robot.openNotificationPreferences()
                 let announcements = robot.preferenceSwitch("Announcement pushes off")
                 robot.scrollUntilHittable(announcements, "the Announcement pushes switch")

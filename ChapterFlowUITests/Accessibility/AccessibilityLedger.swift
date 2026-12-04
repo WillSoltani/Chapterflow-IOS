@@ -49,6 +49,7 @@ enum AccessibilityLedger {
     /// that stops reproducing fails the matrix.
     static let routed: [AXRoutedDefect] = libraryFilterChips
         + bookDetailDownload
+        + accountSurfaceFindings
 
     // MARK: - Packages/LibraryFeature — the catalog filter chips
 
@@ -91,6 +92,115 @@ enum AccessibilityLedger {
             The download control measures at least 44 pt tall. Measured 20.0 pt, \
             which is a row of text with a tap handler rather than a button.
             """
+        ),
+    ]
+
+    // Outside the H2 view hunks. Each row names a finding from matrix discovery.
+    private static let accountSurfaceFindings: [AXRoutedDefect] = [
+        AXRoutedDefect(
+            surface: "Settings",
+            rule: .undersizedTarget,
+            element: "label:System in \"App appearance\"",
+            owner: "SettingsFeature — SettingsView+AppearanceSection",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Settings",
+            rule: .undersizedTarget,
+            element: "label:Light",
+            owner: "SettingsFeature — SettingsView+AppearanceSection",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Settings",
+            rule: .undersizedTarget,
+            element: "label:Dark",
+            owner: "SettingsFeature — SettingsView+AppearanceSection",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Settings",
+            rule: .undersizedTarget,
+            element: "label:Depth, Default reading depth",
+            owner: "SettingsFeature — SettingsView",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Settings",
+            rule: .undersizedTarget,
+            element: "label:Tone, Teaching tone",
+            owner: "SettingsFeature — SettingsView",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Settings",
+            rule: .undersizedTarget,
+            element: "label:Reader Theme, Reader visual theme",
+            owner: "SettingsFeature — SettingsView",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Paywall",
+            rule: .undersizedTarget,
+            element: "label:Terms of Service",
+            owner: "W7-SCREENSHOTS-EULA — PaywallView footer links",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Paywall",
+            rule: .undersizedTarget,
+            element: "label:Privacy Policy",
+            owner: "W7-SCREENSHOTS-EULA — PaywallView footer links",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Social — pairing consent and Code of Conduct",
+            rule: .undersizedTarget,
+            element: "label:Decline",
+            owner: "SocialFeature — PairingConsentView",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Auth — Log In",
+            rule: .undersizedTarget,
+            element: "id:eye",
+            owner: "AuthKit — AuthComponents password visibility control",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Auth — Log In",
+            rule: .undersizedTarget,
+            element: "label:Forgot password?",
+            owner: "AuthKit — LogInView",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Auth — Verify email",
+            rule: .undersizedTarget,
+            element: "label:Resend code",
+            owner: "AuthKit — VerifyEmailView",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Auth — Verify email",
+            rule: .unlabelledControl,
+            element: "textField@0.0.0.0.0.0.1.0.0.0.0.2.2.0",
+            owner: "AuthKit — AuthComponents verification code input",
+            expectation: "The verification code input exposes a name or value when focused."
+        ),
+        AXRoutedDefect(
+            surface: "Auth — Welcome",
+            rule: .undersizedTarget,
+            element: "label:Already have an account? Log in",
+            owner: "AuthKit — WelcomeView",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Auth — Welcome",
+            rule: .undersizedTarget,
+            element: "label:Continue browsing without creating an account",
+            owner: "AuthKit — WelcomeView",
+            expectation: "The control measures at least 44×44 pt."
         ),
     ]
 
