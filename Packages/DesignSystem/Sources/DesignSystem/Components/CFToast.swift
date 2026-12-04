@@ -76,15 +76,14 @@ public extension View {
         announcesPresentation: Bool = false
     ) -> some View {
         modifier(CFToastOverlay(
-            message: message, systemImage: systemImage,
+            toast: CFToast(message, systemImage: systemImage),
             isPresented: isPresented, announcesPresentation: announcesPresentation
         ))
     }
 }
 
 private struct CFToastOverlay: ViewModifier {
-    let message: String
-    let systemImage: String?
+    let toast: CFToast
     let isPresented: Bool
     let announcesPresentation: Bool
 
@@ -93,12 +92,12 @@ private struct CFToastOverlay: ViewModifier {
     func body(content: Content) -> some View {
         content.overlay(alignment: .top) {
             if isPresented {
-                CFToast(message, systemImage: systemImage)
+                toast
                     .padding(.top, .cfSpacing8)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
-        .cfAnnouncement(isPresented && announcesPresentation ? message : nil)
+        .cfAnnouncement(isPresented && announcesPresentation ? toast.message : nil)
         .cfAnimation(Motion.standard, value: isPresented, reduceMotion: reduceMotion)
     }
 }

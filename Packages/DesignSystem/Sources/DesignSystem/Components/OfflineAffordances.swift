@@ -132,7 +132,7 @@ public struct OfflineQueuedToastModifier: ViewModifier {
     public func body(content: Content) -> some View {
         content
             .cfToast(
-                String(localized: "Saved offline — will sync when reconnected"),
+                "Saved offline — will sync when reconnected",
                 systemImage: "arrow.up.circle.dotted",
                 isPresented: isPresented,
                 announcesPresentation: true

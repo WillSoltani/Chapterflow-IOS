@@ -69,11 +69,17 @@ struct QuizPassButtonLabelTests {
         #expect(quizVisible == "Continue")
         let spokenStart = try #require(quiz.range(of: "private var submitAccessibilityLabel: String {"))
         let spokenCase = try #require(quiz.range(of: "case .continueUnlocked:", range: spokenStart.upperBound..<quiz.endIndex))
-        let quizSpoken = try Self.literal(after: "return", in: quiz[spokenCase.upperBound...])
+        let nextCase = try #require(quiz.range(of: "case .refresh:", range: spokenCase.upperBound..<quiz.endIndex))
+        let continueCase = quiz[spokenCase.upperBound..<nextCase.lowerBound]
+        #expect(continueCase.contains("return Self.continueUnlockedAccessibilityLabel(unlocked: unlocked)"))
+        let unlocked = try Self.literal(after: "String(localized:", in: continueCase)
+        let quizSpoken = QuizView.continueUnlockedAccessibilityLabel(unlocked: unlocked)
         #expect(
             Self.beginsWithVisibleText(quizSpoken, quizVisible),
             "QuizView shows \"\(quizVisible)\" but speaks \"\(quizSpoken)\""
         )
         #expect(quizSpoken.count > quizVisible.count + 2, "the state sentence after the visible text is gone")
+        #expect(quizSpoken.contains("The server has already recorded a passing attempt for this chapter."))
+        #expect(quizSpoken.contains("Next chapter unlocked!"))
     }
 }
