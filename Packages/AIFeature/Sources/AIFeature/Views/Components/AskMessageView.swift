@@ -255,3 +255,19 @@ private extension String {
 private extension CGFloat {
     static let cfSpacing6: CGFloat = 6
 }
+
+#Preview("Ask — save failed") {
+    AskMessageView(
+        message: AskMessage(
+            question: "What is the habit loop?",
+            selectionContext: nil,
+            answer: "A cue prompts a routine, followed by a reward.",
+            citations: [1],
+            isOnDeviceAnswer: false
+        ),
+        onJumpToChapter: { _ in },
+        onSaveToNotebook: { _ in },
+        saveFailed: true
+    )
+    .padding(.cfSpacing16)
+}

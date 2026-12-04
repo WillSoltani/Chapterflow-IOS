@@ -431,7 +431,7 @@ public struct QuizView: View {
     private var submitAccessibilityLabel: String {
         switch primaryAction {
         case .continueUnlocked:
-            return "Continue. The server has recorded a passing attempt and unlocked the next chapter"
+            return String(localized: "Continue. The server has recorded a passing attempt and unlocked the next chapter")
         case .refresh:
             return Self.refreshAccessibilityLabel(isOnline: model.isOnline)
         case .saveDraft:
