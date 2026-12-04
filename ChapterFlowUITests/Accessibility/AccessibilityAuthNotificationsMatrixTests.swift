@@ -70,22 +70,29 @@ final class AccessibilityNotificationsMatrixTests: AccessibilityMatrixTestCase {
                 certify("Notifications — inbox with Load More")
             }
 
-            // The inbox is a sheet over the tab shell. Launch into the shell
-            // again to reach the Settings path independently.
+            // Each check starts from the shell. The first stubbed settings write
+            // fails regardless of the preference, so exercise Retry with the
+            // email switch near the top of the form.
+            pass(size) {
+                robot.waitForShell()
+                robot.openNotificationPreferences()
+                let email = robot.preferenceSwitch("Email notifications off")
+                robot.scrollUntilHittable(email, "the email switch")
+                robot.flip(email, "the email switch")
+                robot.waitUntil("the email switch to read on", timeout: 30) {
+                    self.robot.preferenceSwitch("Email notifications on").exists
+                }
+                let retry = app.buttons["Retry syncing notification settings"]
+                robot.scrollDownUntilHittable(retry, "the not-yet-synced notice's Retry")
+                certify("Notifications — not-yet-synced notice with Retry")
+            }
+
             pass(size) {
                 robot.waitForShell()
                 robot.openNotificationPreferences()
                 let announcements = robot.preferenceSwitch("Announcement pushes off")
                 robot.scrollUntilHittable(announcements, "the Announcement pushes switch")
                 certify("Notifications — settings with Announcement pushes")
-
-                robot.flip(announcements, "the Announcement pushes switch")
-                robot.waitUntil("the Announcement pushes switch to read on", timeout: 30) {
-                    self.robot.preferenceSwitch("Announcement pushes on").exists
-                }
-                let retry = app.buttons["Retry syncing notification settings"]
-                robot.scrollDownUntilHittable(retry, "the not-yet-synced notice's Retry")
-                certify("Notifications — not-yet-synced notice with Retry")
             }
         }
         certifyAcrossTypeSizes()

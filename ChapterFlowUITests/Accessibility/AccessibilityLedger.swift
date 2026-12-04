@@ -272,7 +272,7 @@ enum AccessibilityLedger {
             owner: "NotificationsFeature — NotificationSettingsView",
             elements: [
                 "label:Daily reading reminder on",
-                "label:Email notifications off",
+                "label:Email notifications on",
                 "label:Push notifications on",
                 "label:Review reminders on this device on",
                 "label:Streak reminder on",
