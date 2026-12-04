@@ -298,6 +298,11 @@ MATRIX_TESTS=(
   ChapterFlowUITests/AccessibilityReadingMatrixTests
   ChapterFlowUITests/AccessibilityReviewMatrixTests
   ChapterFlowUITests/AccessibilityAudioMatrixTests
+  ChapterFlowUITests/AccessibilityAccountMatrixTests
+  ChapterFlowUITests/AccessibilitySignedOutMatrixTests
+  ChapterFlowUITests/AccessibilityFirstRunMatrixTests
+  ChapterFlowUITests/AccessibilityVerifyMatrixTests
+  ChapterFlowUITests/AccessibilityNotificationsMatrixTests
 )
 ONLY_TESTING=()
 for test in "${MATRIX_TESTS[@]}"; do
@@ -306,9 +311,12 @@ done
 
 # One certificate per certifying test class: catalog, reading, review and audio
 # (the audio surfaces gained their in-app entry point with the wave-1 CL-021
-# wiring, closing AX-02-F2's cause); the rule self-tests certify the rules rather
+# wiring, closing AX-02-F2's cause), then account (Settings, Paywall, Profile,
+# pairing consent), signed-out (Welcome, Log In), first run (Onboarding's first
+# screen, the agreement, the interests step), verify and notifications
+# (W7-A11Y-REACH, CL-060 and V5-30); the rule self-tests certify the rules rather
 # than a surface.
-EXPECTED_CERTIFICATES=4
+EXPECTED_CERTIFICATES=9
 
 # Build once, then run the lane from the built products. Repeats are then
 # measuring the app's accessibility rather than re-measuring the compiler, and a
