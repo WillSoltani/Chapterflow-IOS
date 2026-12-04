@@ -18,6 +18,21 @@ private final class ReceiptProbe {
     var posted: [CFAnnouncement] = []
 }
 
+// Evaluate the overlay inside an observed body, as AppRootView does.
+private struct CaptureReceiptHost: View {
+    let model: AppModel
+    let probe: ReceiptProbe
+
+    var body: some View {
+        Color.clear
+            .frame(width: 390, height: 400)
+            .capturesSurface(model: model)
+            .environment(\.cfAnnouncer, CFAnnouncer { probe.posted.append($0) })
+            .transaction { $0.disablesAnimations = true }
+            .onAppear { probe.hostAppeared = true }
+    }
+}
+
 @MainActor
 @Suite("CL-059 — the capture receipt is announced")
 struct TransientMessageAnnouncementTests {
@@ -34,13 +49,7 @@ struct TransientMessageAnnouncementTests {
         _ = NSApplication.shared
         let model = makeTestAppModel()
         let probe = ReceiptProbe()
-        let view = Color.clear
-            .frame(width: 390, height: 400)
-            .capturesSurface(model: model)
-            .environment(\.cfAnnouncer, CFAnnouncer { probe.posted.append($0) })
-            .transaction { $0.disablesAnimations = true }
-            .onAppear { probe.hostAppeared = true }
-        let host = NSHostingView(rootView: view)
+        let host = NSHostingView(rootView: CaptureReceiptHost(model: model, probe: probe))
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 390, height: 844), styleMask: [.titled], backing: .buffered, defer: false
         )
@@ -53,11 +62,7 @@ struct TransientMessageAnnouncementTests {
         }
         func driveLayout(maxPasses: Int, until observed: () -> Bool = { false }) async throws {
             for _ in 0..<maxPasses {
-                // Pull the SwiftUI graph through layout even when AppKit has
-                // not scheduled this window for display on the shared run loop.
-                _ = host.fittingSize
                 host.layoutSubtreeIfNeeded()
-                window.displayIfNeeded()
                 if observed() { return }
                 try await Task.sleep(for: .milliseconds(10))
             }
