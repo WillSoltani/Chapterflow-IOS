@@ -1,4 +1,6 @@
 #if os(iOS)
+import DesignSystem
+
 import SwiftUI
 
 // MARK: - AuthTextField
