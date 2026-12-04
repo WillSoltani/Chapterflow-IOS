@@ -96,9 +96,9 @@ private struct CFToastOverlay: ViewModifier {
                 CFToast(message, systemImage: systemImage)
                     .padding(.top, .cfSpacing8)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                    .cfAnnouncement(announcesPresentation ? message : nil)
             }
         }
+        .cfAnnouncement(isPresented && announcesPresentation ? message : nil)
         .cfAnimation(Motion.standard, value: isPresented, reduceMotion: reduceMotion)
     }
 }

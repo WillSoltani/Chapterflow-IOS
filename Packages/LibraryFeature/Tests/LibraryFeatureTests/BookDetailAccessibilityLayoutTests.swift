@@ -47,7 +47,7 @@ struct BookDetailAccessibilityLayoutTests {
             "statsSection draws the fixed 32 pt divider at every type size"
         )
         #expect(
-            stats.contains("BookDetailStatsRow("),
+            stats.contains("BookDetailStatsRow {"),
             "statsSection does not lay out through the type-size-aware BookDetailStatsRow"
         )
         let row = try #require(source.range(of: "struct BookDetailStatsRow"), "no BookDetailStatsRow")
