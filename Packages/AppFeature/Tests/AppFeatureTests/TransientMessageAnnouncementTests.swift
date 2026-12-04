@@ -48,25 +48,29 @@ struct TransientMessageAnnouncementTests {
             window.orderOut(nil)
             window.contentView = nil
         }
-        func settle() async throws {
-            for _ in 0..<25 {
+        func driveLayout(maxPasses: Int, until observed: () -> Bool = { false }) async throws {
+            for _ in 0..<maxPasses {
                 host.layoutSubtreeIfNeeded()
+                if observed() { return }
                 try await Task.sleep(for: .milliseconds(10))
             }
         }
 
-        try await settle()
+        try await driveLayout(maxPasses: 25)
         #expect(probe.posted.isEmpty, "no banner is up, so nothing may be announced")
 
         model.captureImport = summary(imported: 2)
         model.showCaptureBanner = true
-        try await settle()
-        try await settle()
+        // Ask the host to evaluate the new model state without waiting for its
+        // next scheduled update while other AppFeature tests use the main actor.
+        host.rootView = view
+        try await driveLayout(maxPasses: 50) { !probe.posted.isEmpty }
         #expect(probe.posted == [CFAnnouncement("2 captures saved to ChapterFlow")])
 
         // Re-rendering the banner does not announce it again.
         model.captureImport = summary(imported: 2)
-        try await settle()
+        host.rootView = view
+        try await driveLayout(maxPasses: 25)
         #expect(probe.posted.count == 1)
     }
 
