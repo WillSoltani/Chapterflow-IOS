@@ -64,6 +64,7 @@ public struct ReviewsView: View {
             #endif
             .background(Color.cfGroupedBackground.ignoresSafeArea())
             .refreshable { await model.refresh() }
+            .accessibilityAction(named: Text("Refresh")) { Task { await model.refresh() } }
             .task { model.load() }
             #if os(iOS)
             .fullScreenCover(isPresented: $showingSession) {
