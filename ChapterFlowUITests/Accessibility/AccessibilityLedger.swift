@@ -202,6 +202,34 @@ enum AccessibilityLedger {
             owner: "AuthKit — WelcomeView",
             expectation: "The control measures at least 44×44 pt."
         ),
+        AXRoutedDefect(
+            surface: "Auth — Welcome with pending verification",
+            rule: .undersizedTarget,
+            element: "label:Verify your email",
+            owner: "AuthKit — WelcomeView verification reminder",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Auth — Welcome with pending verification",
+            rule: .undersizedTarget,
+            element: "label:Dismiss the email verification reminder",
+            owner: "AuthKit — WelcomeView verification reminder",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Auth — Welcome with pending verification",
+            rule: .undersizedTarget,
+            element: "label:Already have an account? Log in",
+            owner: "AuthKit — WelcomeView",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
+            surface: "Auth — Welcome with pending verification",
+            rule: .undersizedTarget,
+            element: "label:Continue browsing without creating an account",
+            owner: "AuthKit — WelcomeView",
+            expectation: "The control measures at least 44×44 pt."
+        ),
     ]
 
     static func routed(for surface: String) -> [AXRoutedDefect] {

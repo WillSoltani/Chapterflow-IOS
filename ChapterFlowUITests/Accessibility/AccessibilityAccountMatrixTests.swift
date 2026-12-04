@@ -77,6 +77,12 @@ final class AccessibilitySignedOutMatrixTests: AccessibilityMatrixTestCase {
             pass(size) {
                 let createAccount = app.buttons["Create an account"]
                 robot.waitUntil("Welcome", timeout: 30) { createAccount.exists }
+                let dismissReminder = app.buttons["Dismiss the email verification reminder"]
+                if dismissReminder.exists {
+                    robot.reveal(dismissReminder, "the verification reminder's Dismiss control")
+                    robot.tap(dismissReminder, "the verification reminder's Dismiss control")
+                    robot.waitUntil("the verification reminder to close") { !dismissReminder.exists }
+                }
                 certify("Auth — Welcome")
 
                 let logIn = app.buttons["Already have an account? Log in"]

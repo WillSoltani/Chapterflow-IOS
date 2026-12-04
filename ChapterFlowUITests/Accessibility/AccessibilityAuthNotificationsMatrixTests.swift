@@ -22,6 +22,7 @@ final class AccessibilityVerifyMatrixTests: AccessibilityMatrixTestCase {
             pass(size) {
                 let entry = app.buttons["Verify your email"]
                 robot.waitUntil("Welcome's Verify your email entry", timeout: 30) { entry.exists }
+                certify("Auth — Welcome with pending verification")
                 robot.reveal(entry, "Welcome's Verify your email entry")
                 robot.tap(entry, "Welcome's Verify your email entry")
                 robot.waitUntil("the code screen", timeout: 20) {
@@ -79,8 +80,10 @@ final class AccessibilityNotificationsMatrixTests: AccessibilityMatrixTestCase {
                 certify("Notifications — settings with Announcement pushes")
 
                 robot.flip(announcements, "the Announcement pushes switch")
+                robot.waitUntil("the Announcement pushes switch to read on", timeout: 30) {
+                    self.robot.preferenceSwitch("Announcement pushes on").exists
+                }
                 let retry = app.buttons["Retry syncing notification settings"]
-                robot.waitUntil("the failed write's Retry", timeout: 30) { retry.exists }
                 robot.scrollDownUntilHittable(retry, "the not-yet-synced notice's Retry")
                 certify("Notifications — not-yet-synced notice with Retry")
             }
