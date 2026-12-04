@@ -47,10 +47,9 @@ final class AccessibilityVerifyMatrixTests: AccessibilityMatrixTestCase {
 }
 
 /// W7-A11Y-REACH (V5-30) — the notification controls, reached as
-/// `NotificationsJourneyTests` reaches them: Notification Settings with its
-/// Announcement pushes switch, the not-yet-synced notice with Retry (the stub
-/// fails the first settings write), and the inbox with Load More (the stub
-/// serves two pages).
+/// `NotificationsJourneyTests` reaches them: the not-yet-synced notice with
+/// Retry (the stub fails the first settings write) and the inbox with Load More
+/// (the stub serves two pages). Discovery found blockers for Announcement pushes.
 final class AccessibilityNotificationsMatrixTests: AccessibilityMatrixTestCase {
 
     override var journeyLaunchEnvironment: [String: String] {
@@ -86,31 +85,17 @@ final class AccessibilityNotificationsMatrixTests: AccessibilityMatrixTestCase {
                 robot.scrollDownUntilHittable(retry, "the not-yet-synced notice's Retry")
                 certify("Notifications — not-yet-synced notice with Retry")
             }
-
-            pass(size) {
-                robot.waitForShell()
-                robot.openNotificationPreferences()
-                let announcements = robot.preferenceSwitch("Announcement pushes off")
-                let footer = app.staticTexts[
-                    "Covers announcement pushes only, such as news about ChapterFlow. Off unless you turn it on."
-                ]
-                robot.scrollUntilHittable(footer, "the last section's footer")
-                app.swipeUp()
-                var previous = CGRect.null
-                robot.waitUntil("the Announcement pushes section to settle") {
-                    guard announcements.exists, announcements.isHittable, footer.exists else { return false }
-                    let frame = footer.frame
-                    defer { previous = frame }
-                    return !frame.isEmpty && frame == previous
-                }
-                certify("Notifications — Announcement pushes switch", of: announcements)
-            }
         }
+        recordNotCertified(
+            "Notifications — Announcement pushes switch",
+            reason: "the switch measured 63×28 pt at standard and AX5 sizes. The focus-order rule reported "
+                + "the switch before the megaphone image, which is visually to the left at standard and above at AX5. "
+                + "NotificationSettingsView owns the control. W9 checks hit region and VoiceOver focus order at both sizes."
+        )
         recordNotCertified(
             "Notifications — settings with Announcement pushes",
             reason: "the full scrolled form varied its unrelated AX5 switch keys across repeated captures. "
-                + "The Announcement pushes switch is measured separately at both sizes. "
-                + "W9 checklist: inspect focus order and reachability across the whole preferences form."
+                + "W9 checks focus order and reachability across the whole preferences form."
         )
         certifyAcrossTypeSizes()
     }

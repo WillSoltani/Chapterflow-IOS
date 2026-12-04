@@ -233,8 +233,7 @@ enum AccessibilityLedger {
         ),
     ]
 
-    // Exact elements from the notification discovery capture. The scope includes the
-    // surrounding form and inbox rows that share the three measured controls.
+    // Exact elements from the inbox Load More and settings Retry discovery captures.
     private static let notificationSurfaceFindings: [AXRoutedDefect] = notificationGroups.flatMap { group in
         group.elements.map { element in
             AXRoutedDefect(
@@ -291,36 +290,6 @@ enum AccessibilityLedger {
                 "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.22.1.0.0.0.3",
                 "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.8.1.0.0.0.1",
                 "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.9.1.0.0.0.1",
-            ]
-        ),
-        NotificationFindingGroup(
-            surface: "Notifications — settings with Announcement pushes",
-            rule: .focusOrderInversion,
-            owner: "NotificationsFeature — NotificationSettingsView",
-            elements: [
-                "label:Announcement pushes off",
-                "label:Celebration emails on",
-                "label:Quiet hours on",
-                "label:Review reminders on this device on",
-                "label:Weekly digest off",
-            ]
-        ),
-        NotificationFindingGroup(
-            surface: "Notifications — settings with Announcement pushes",
-            rule: .undersizedTarget,
-            owner: "NotificationsFeature — NotificationSettingsView",
-            elements: [
-                "label:Time Picker in \"Quiet hours end time\"",
-                "label:Time Picker in \"Quiet hours start time\"",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.1.1.0.0.0.3",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.15.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.19.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.22.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.1.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.6.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.7.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.4.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.5.1.0.0.0.1",
             ]
         ),
     ]
