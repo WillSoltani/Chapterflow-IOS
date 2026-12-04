@@ -14,6 +14,7 @@ import AppKit
 
 @MainActor
 private final class ReceiptProbe {
+    var hostAppeared = false
     var posted: [CFAnnouncement] = []
 }
 
@@ -37,6 +38,8 @@ struct TransientMessageAnnouncementTests {
             .frame(width: 390, height: 400)
             .capturesSurface(model: model)
             .environment(\.cfAnnouncer, CFAnnouncer { probe.posted.append($0) })
+            .transaction { $0.disablesAnimations = true }
+            .onAppear { probe.hostAppeared = true }
         let host = NSHostingView(rootView: view)
         let window = NSWindow(
             contentRect: CGRect(x: 0, y: 0, width: 390, height: 844), styleMask: [.titled], backing: .buffered, defer: false
@@ -50,26 +53,28 @@ struct TransientMessageAnnouncementTests {
         }
         func driveLayout(maxPasses: Int, until observed: () -> Bool = { false }) async throws {
             for _ in 0..<maxPasses {
+                // Pull the SwiftUI graph through layout even when AppKit has
+                // not scheduled this window for display on the shared run loop.
+                _ = host.fittingSize
                 host.layoutSubtreeIfNeeded()
+                window.displayIfNeeded()
                 if observed() { return }
                 try await Task.sleep(for: .milliseconds(10))
             }
         }
 
-        try await driveLayout(maxPasses: 25)
+        try await driveLayout(maxPasses: 25) { probe.hostAppeared }
+        try #require(probe.hostAppeared, "the idle host has to appear before the receipt is shown")
         #expect(probe.posted.isEmpty, "no banner is up, so nothing may be announced")
 
         model.captureImport = summary(imported: 2)
         model.showCaptureBanner = true
-        // Ask the host to evaluate the new model state without waiting for its
-        // next scheduled update while other AppFeature tests use the main actor.
-        host.rootView = view
         try await driveLayout(maxPasses: 50) { !probe.posted.isEmpty }
+        #expect(model.showCaptureBanner, "the receipt must still be presented")
         #expect(probe.posted == [CFAnnouncement("2 captures saved to ChapterFlow")])
 
         // Re-rendering the banner does not announce it again.
         model.captureImport = summary(imported: 2)
-        host.rootView = view
         try await driveLayout(maxPasses: 25)
         #expect(probe.posted.count == 1)
     }
