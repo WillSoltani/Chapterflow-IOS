@@ -311,7 +311,7 @@ private struct CFToastModifier: ViewModifier {
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .cfAnimation(.standard, value: presenter.displayed, reduceMotion: reduceMotion)
+        .cfAnimation(Motion.standard, value: presenter.displayed, reduceMotion: reduceMotion)
         .onChange(of: sourceMessage, initial: true) { _, newMessage in
             if let announcement = presenter.sourceChanged(to: newMessage, voiceOverRunning: voiceOverRunning) {
                 announcer.post(announcement)

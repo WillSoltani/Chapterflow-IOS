@@ -99,7 +99,7 @@ private struct CFToastOverlay: ViewModifier {
                     .cfAnnouncement(announcesPresentation ? message : nil)
             }
         }
-        .cfAnimation(.standard, value: isPresented, reduceMotion: reduceMotion)
+        .cfAnimation(Motion.standard, value: isPresented, reduceMotion: reduceMotion)
     }
 }
 

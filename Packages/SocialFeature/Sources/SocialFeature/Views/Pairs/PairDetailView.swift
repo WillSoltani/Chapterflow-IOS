@@ -153,10 +153,10 @@ public struct PairDetailView: View {
         }
         .onChange(of: model.lastNudgedPartnerId) { _, newValue in
             guard newValue == currentPair.partnerId else { return }
-            withAnimation(Motion.resolved(.standard, reduceMotion: reduceMotion)) { nudgeSuccessVisible = true }
+            withAnimation(Motion.resolved(Motion.standard, reduceMotion: reduceMotion)) { nudgeSuccessVisible = true }
             Task {
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
-                withAnimation(Motion.resolved(.standard, reduceMotion: reduceMotion)) { nudgeSuccessVisible = false }
+                withAnimation(Motion.resolved(Motion.standard, reduceMotion: reduceMotion)) { nudgeSuccessVisible = false }
             }
         }
         .alert("Error", isPresented: operationErrorBinding) {
