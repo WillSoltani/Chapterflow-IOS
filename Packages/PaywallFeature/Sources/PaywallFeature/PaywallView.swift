@@ -88,6 +88,9 @@ public struct PaywallView: View {
                 }
             }
         }
+        .cfAnnouncement(
+            showSuccessOverlay ? String(localized: "Purchase successful. You're now a Pro member.") : nil
+        )
         #if os(iOS)
         .offerCodeRedemption(isPresented: Bindable(model).showOfferCodeRedemption) { _ in
             // Resulting transaction flows through Transaction.updates in StoreKitService,
@@ -307,6 +310,7 @@ public struct PaywallView: View {
                     Text(model.purchaseState == .restoring ? "Restoring…" : "Restore Purchases")
                         .font(.cfFootnote)
                         .foregroundStyle(Color.cfAccent)
+                        .cfTapTarget()
                 }
                 .disabled(model.purchaseState.isInProgress)
                 .accessibilityLabel("Restore previous purchases")
@@ -317,6 +321,7 @@ public struct PaywallView: View {
                     Text("Redeem Offer Code")
                         .font(.cfFootnote)
                         .foregroundStyle(Color.cfAccent)
+                        .cfTapTarget()
                 }
                 .accessibilityLabel("Redeem a promotional offer code")
             }

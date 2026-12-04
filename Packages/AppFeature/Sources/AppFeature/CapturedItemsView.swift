@@ -340,6 +340,13 @@ struct CapturedItemsView: View {
             ? "Some saved items can't be read"
             : "^[\(summary.quarantinedRowCount) saved item](inflect: true) can't be read"
     }
+
+    /// The sentence from the timed receipt. Attention banners stay on screen.
+    static func receiptAnnouncement(for summary: CaptureImportSummary) -> String? {
+        guard !summary.needsAttention, summary.importedCount > 0 else { return nil }
+        let text = AttributedString(localized: "^[\(summary.importedCount) capture](inflect: true) saved to ChapterFlow")
+        return String(text.characters)
+    }
 }
 
 // MARK: - CapturedItemRow
@@ -545,11 +552,8 @@ struct HeldCaptureGroup: Identifiable {
 
 extension View {
 
-    /// Mounts the captures banner and the screen it opens.
-    ///
-    /// Lives here rather than inline in `AppRootView` because that file is at
-    /// the 600-line ceiling — the rule is to extract, never to raise it — and
-    /// because the banner and the screen it leads to are one surface.
+    /// Mounts the captures banner and the screen it opens. Lives here, not in
+    /// `AppRootView` (at its 600-line ceiling): banner and screen are one surface.
     @MainActor
     func capturesSurface(model: AppModel) -> some View {
         overlay(alignment: .top) {
@@ -558,6 +562,7 @@ extension View {
                     model.showCaptureBanner = false
                     model.showCapturedItems = true
                 }
+                .cfAnnouncement(CapturedItemsView.receiptAnnouncement(for: summary))
                 .padding(.top, .cfSpacing8)
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .task {

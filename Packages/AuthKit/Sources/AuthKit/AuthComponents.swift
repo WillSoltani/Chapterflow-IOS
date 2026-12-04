@@ -240,13 +240,29 @@ public struct VerificationCodeField: View {
 public struct CFToast: View {
     let message: String
     let isError: Bool
+    private let onDismiss: (() -> Void)?
 
     public init(_ message: String, isError: Bool = false) {
+        self.init(message, isError: isError, onDismiss: nil)
+    }
+
+    init(_ message: String, isError: Bool, onDismiss: (() -> Void)?) {
         self.message = message
         self.isError = isError
+        self.onDismiss = onDismiss
     }
 
     public var body: some View {
+        VStack(spacing: .cfSpacing4) {
+            messageBanner
+            if let onDismiss {
+                Button(action: onDismiss) { Text("Dismiss").cfTapTarget() }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private var messageBanner: some View {
         Text(message)
             .font(.subheadline)
             .foregroundStyle(isError ? .white : Color.primary)
@@ -258,7 +274,11 @@ public struct CFToast: View {
                     .fill(isError ? Color.red : Color(uiColor: .secondarySystemBackground))
                     .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
             )
-            .accessibilityLabel(isError ? "Error: \(message)" : message)
+            .accessibilityLabel(Self.spokenText(message, isError: isError))
+    }
+
+    static func spokenText(_ message: String, isError: Bool) -> String {
+        isError ? String(localized: "Error: \(message)") : message
     }
 }
 
@@ -266,17 +286,37 @@ private struct CFToastModifier: ViewModifier {
     let message: String?
     let isError: Bool
 
+    @Environment(\.cfAnnouncer) private var announcer
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var presenter = CFMessagePresenter()
+
+    private var sourceMessage: CFTransientMessage? {
+        message.map { text in
+            CFTransientMessage(text: text, isError: isError, spokenText: CFToast.spokenText(text, isError: isError))
+        }
+    }
+
     func body(content: Content) -> some View {
         ZStack(alignment: .bottom) {
             content
-            if let message {
-                CFToast(message, isError: isError)
-                    .padding(.bottom, 24)
-                    .padding(.horizontal, 24)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            if let displayed = presenter.displayed {
+                CFToast(
+                    displayed.text,
+                    isError: displayed.isError,
+                    onDismiss: presenter.offersDismiss ? { presenter.dismiss() } : nil
+                )
+                .padding(.bottom, .cfSpacing24)
+                .padding(.horizontal, .cfSpacing24)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.4), value: message)
+        .cfAnimation(.standard, value: presenter.displayed, reduceMotion: reduceMotion)
+        .onChange(of: sourceMessage, initial: true) { _, newMessage in
+            if let announcement = presenter.sourceChanged(to: newMessage, voiceOverRunning: voiceOverRunning) {
+                announcer.post(announcement)
+            }
+        }
     }
 }
 

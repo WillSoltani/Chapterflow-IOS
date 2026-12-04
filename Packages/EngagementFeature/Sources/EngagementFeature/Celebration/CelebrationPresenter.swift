@@ -1,3 +1,4 @@
+import DesignSystem
 import Foundation
 import Observation
 
@@ -40,10 +41,14 @@ public final class CelebrationPresenter {
 
     private var queue: [CelebrationEvent] = []
     private var autoAdvanceTask: Task<Void, Never>?
+    /// Speaks each celebration as it becomes current (CL-059).
+    private let announcer: CFAnnouncer
 
     // MARK: Init
 
-    public init() {}
+    public init(announcer: CFAnnouncer = .system) {
+        self.announcer = announcer
+    }
 
     // MARK: - Public API
 
@@ -82,9 +87,14 @@ public final class CelebrationPresenter {
         if queue.isEmpty {
             currentEvent = nil
         } else {
-            currentEvent = queue.removeFirst()
+            let event = queue.removeFirst()
+            currentEvent = event
             celebrationTick &+= 1
-            scheduleAutoAdvance(after: currentEvent?.autoAdvanceDuration ?? 2.5)
+            let label = [event.headline, event.subheadline, "Tap anywhere to continue"]
+                .compactMap { $0 }
+                .joined(separator: ". ")
+            scheduleAutoAdvance(after: event.autoAdvanceDuration)
+            announcer.announce(label)
         }
     }
 
