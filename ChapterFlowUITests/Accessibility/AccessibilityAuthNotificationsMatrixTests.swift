@@ -103,9 +103,15 @@ final class AccessibilityNotificationsMatrixTests: AccessibilityMatrixTestCase {
                     defer { previous = frame }
                     return !frame.isEmpty && frame == previous
                 }
-                certify("Notifications — settings with Announcement pushes")
+                certify("Notifications — Announcement pushes switch", of: announcements)
             }
         }
+        recordNotCertified(
+            "Notifications — settings with Announcement pushes",
+            reason: "the full scrolled form varied its unrelated AX5 switch keys across repeated captures. "
+                + "The Announcement pushes switch is measured separately at both sizes. "
+                + "W9 checklist: inspect focus order and reachability across the whole preferences form."
+        )
         certifyAcrossTypeSizes()
     }
 }
