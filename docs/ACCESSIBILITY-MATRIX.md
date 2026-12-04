@@ -427,7 +427,7 @@ the file they describe:
 
 <!-- BEGIN GENERATED: inventory yield by mechanism -->
 ```text
-accessibility_action rows=2 sites=3
+accessibility_action rows=5 sites=6
 context_menu rows=4 sites=4
 drag_and_drop rows=2 sites=3
 list_edit_action rows=0 sites=0
@@ -438,7 +438,7 @@ pull_to_refresh rows=16 sites=16
 raw_gesture rows=0 sites=0
 swipe_actions rows=2 sites=4
 uikit_interaction rows=0 sites=0
-TOTAL rows=26 sites=30
+TOTAL rows=29 sites=33
 ```
 <!-- END GENERATED -->
 
@@ -499,7 +499,7 @@ half.
 
 | Site | Mechanism | Offers | Reaches a certified surface |
 |---|---|---|---|
-| `LibraryFeature` — `BookCardView.swift:88` | `contextMenu` | Open Book, Save/Remove, **Share**, **Copy Title** | Yes — measured: the card's save control is routed on both Discover surfaces |
+| `LibraryFeature` — `BookCardView.swift:88` | `contextMenu` | Open Book, Save/Remove, **Share**, **Copy Title** | Yes — the card is measured on both Discover surfaces |
 | `LibraryFeature` — `BookCardView.swift:93-94` | `draggable`, `dropDestination` | drag the book URL out; drop a book URL to save | Yes, same card |
 | `LibraryFeature` — `BookCardView.swift:101` | `accessibilityActions` (×1, one named action) | **Save book** / **Remove from saved** on the card's open element — the named equivalent of the bookmark, calling the same `onSave`, offered only when the card has `onSave` (`saveActionTitle(isSaved:offersSave:)`). Added by W4-DESIGN-COPY (NL-codex-reconcile-10); `BookCardAccessibilityTests` pins the title, its absence without `onSave` and that the open element and the save control read the same decision, and nothing on any lane has driven it through VoiceOver | **Yes** — same card, on both certified Discover surfaces. Not hand-verified yet: the rotor check below is owed |
 | `LibraryFeature` — `ShelfCoverCard.swift:62, :80` | `contextMenu`, `draggable` | Open Book, Save/Remove, **Share** | No — its only caller is `BookShelfView`, whose only caller is `DiscoverView`, which production never presents (AX-02-F1) |
@@ -508,9 +508,9 @@ half.
 | `ReaderFeature` — `AnnotationsListView.swift:85, :159, :193` | `swipeActions` (×3) | **Delete** — destructive, and swipe-only | No — presented by the `isShowingAnnotationsList` sheet (`ReaderControlSurface.swift:127-140`), which no certified journey opens |
 | `AIFeature` — `AskMessageView.swift:105` | `contextMenu` | Copy Answer, Share with Attribution (Save to Notebook only for a caller that passes it; the production sheet and Ask history do not — CL-055) | No — the matrix certifies Ask's opening state, which has no messages. The answered state and History are driven by `CentralLoopJourneyTests.testAskStreamsAnAnswerAfterConsent`, a journey, not a certificate |
 | `EngagementFeature` — `NotebookView.swift:171` | `swipeActions` | **Delete** — destructive, full-swipe, and swipe-only | No — the notebook is not a certified surface |
-| `LibraryFeature` — `HomeView.swift:142` | `refreshable` | pull to re-fetch the catalog | **Yes** — Discover — Home is certified |
-| `LibraryFeature` — `LibraryView.swift:204` | `refreshable` | pull to re-fetch the catalog | **Yes** — Discover — Library catalog is certified |
-| `EngagementFeature` — `ReviewsView.swift` | `refreshable` | pull to re-fetch the review deck | **Yes** — `AppRootView.swift:535` builds it for the Reviews tab, which is the certified Review — hub |
+| `LibraryFeature` — `HomeView.swift:148` | `refreshable`, named accessibility action | pull or choose **Refresh** to re-fetch the catalog | **Yes** — Discover — Home is certified |
+| `LibraryFeature` — `LibraryView.swift:204` | `refreshable`, named accessibility action | pull or choose **Refresh** to re-fetch the catalog | **Yes** — Discover — Library catalog is certified |
+| `EngagementFeature` — `ReviewsView.swift:66` | `refreshable`, named accessibility action | pull or choose **Refresh** to re-fetch the review deck | **Yes** — `AppRootView.swift:535` builds it for the Reviews tab, which is the certified Review — hub |
 | `LibraryFeature` — `DiscoverView.swift:114` | `refreshable` | pull to re-fetch | No — `DiscoverView` is never presented (AX-02-F1) |
 | `EngagementFeature` — `NotebookView.swift` | `refreshable` | pull to re-fetch the notebook | No — not a certified surface |
 | `EngagementFeature` — `BadgesView`, `CommitmentsView`, `DailyGoalView`, `DashboardView`, `FlowPointsView`, `JourneyDetailView`, `JourneysListView`, `ScenariosView`, `SeasonalEventView`, `StreakView`, `TierView` | `refreshable` (one each, 11 rows) | pull to re-fetch that screen | No — none is a certified surface. Listed because the gate records them and the worklist must equal the record |
@@ -538,8 +538,9 @@ is on any lane; the revision it was last done at belongs in this section.
    certified surfaces): a pull is a gesture, not a tap. Under VoiceOver the
    refresh must be reachable — as an action on the scroll view or by an
    equivalent control — and under Switch Control it must be performable without
-   holding a drag. **None of the sixteen has been checked**; they entered this
-   list at `bb6a9ec`, when the derivation widened enough to see them.
+   holding a drag. Home, the Library catalog and the Review hub each expose
+   **Refresh**. The W9 checklist covers all sixteen sites and records which
+   actions each assistive technology can invoke.
 6. **Inside each mechanism, not just at it.** The gate records that
    `LibraryView.swift:305` declares a context menu; it says nothing about how
    many items that menu holds or what they do. Re-read the items at each site
@@ -548,6 +549,8 @@ is on any lane; the revision it was last done at belongs in this section.
 ---
 
 ## Certified surfaces
+
+This table describes the earlier audit. Wave 7 coverage and results appear below.
 
 | Surface | Reached by | States certified |
 |---|---|---|
@@ -1092,17 +1095,47 @@ stated after them with a measurement of its own.
 
 ### Routed rule findings
 
-Every row below is an exact `AccessibilityLedger` entry: the matrix reproduces
-it on every run, and would fail if it stopped reproducing. All of them are
-`undersized-target` or `focus-order-inversion`, and none is fixed here.
+Each row names an exact `AccessibilityLedger` entry. The matrix fails if a finding on a surface measured by that run stops reproducing. W7-A11Y-REACH removes the book-card save and
+reader Contents entries alongside the enlarged controls.
 
 | Surface(s) | Control | Measured | Owner |
 |---|---|---|---|
-| Discover — Home, Discover — Library catalog | book-card save control, **one row per card**: `id:bookmark in "Atomic Habits, by James Clear"` and `id:bookmark in "Deep Work, by Cal Newport"` on each surface | 11.3×18.0 pt at default, 35.0×55.7 pt at AX5 | `Packages/LibraryFeature` — `BookCardView.swift:61-68` |
 | Discover — Library catalog | filter chips `label:All`, `label:Saved in "ChapterFlow"`, `label:Productivity in "ChapterFlow"` | 39.0×32.3, 88.3×32.3 and 94.3×32.3 pt at default (they do pass at AX5) | `Packages/LibraryFeature` — `LibraryView.swift:332-350` |
 | Book Detail | `Download book for offline reading` | 195.3×20.0 pt | `Packages/LibraryFeature` — `BookDownloadButton.swift` |
-| Reader — scroll / paginated / chapter end | `Table of Contents` | 96.0×32.3 pt | `Packages/ReaderFeature` — `ReaderToolbar.swift:165-182` |
-| Discover — Home, Discover — Library catalog | book card focus order | the save control is laid out above the title/author/category and announced after them, at both type sizes | `Packages/LibraryFeature` — `BookCardView` layout order |
+| Auth — Log In | `id:eye` (`undersized-target`) | a button measures 24.0×24.0 pt, below the 44×44 minimum [ax5] / a button measures 24.0×24.0 pt, below the 44×44 minimum [standard] | AuthKit — AuthComponents password visibility control |
+| Auth — Log In | `label:Forgot password?` (`undersized-target`) | a button measures 122.3×20.0 pt, below the 44×44 minimum [standard] | AuthKit — LogInView |
+| Auth — Verify email | `label:Resend code` (`undersized-target`) | a button measures 89.3×20.0 pt, below the 44×44 minimum [standard] | AuthKit — VerifyEmailView |
+| Auth — Verify email | `textField@0.0.0.0.0.0.1.0.0.0.0.2.2.0` (`unlabelled-control`) | an enabled textField at (201, 320, 1×24) has no label, value or placeholder, and nothing underneath it does either — VoiceOver announces nothing [standard] / an enabled textField at (201, 688, 1×71) has no label, value or placeholder, and nothing underneath it does either — VoiceOver announces nothing [ax5] | AuthKit — AuthComponents verification code input |
+| Auth — Welcome | `label:Already have an account? Log in` (`undersized-target`) | a button measures 221.0×20.0 pt, below the 44×44 minimum [standard] | AuthKit — WelcomeView |
+| Auth — Welcome | `label:Continue browsing without creating an account` (`undersized-target`) | a button measures 164.7×20.0 pt, below the 44×44 minimum [standard] | AuthKit — WelcomeView |
+| Auth — Welcome with pending verification | `label:Already have an account? Log in` (`undersized-target`) | a button measures 221.0×20.0 pt, below the 44×44 minimum | AuthKit — WelcomeView |
+| Auth — Welcome with pending verification | `label:Continue browsing without creating an account` (`undersized-target`) | a button measures 164.7×20.0 pt, below the 44×44 minimum | AuthKit — WelcomeView |
+| Auth — Welcome with pending verification | `label:Dismiss the email verification reminder` (`undersized-target`) | a button measures 49.7×17.7 pt, below the 44×44 minimum | AuthKit — WelcomeView verification reminder |
+| Auth — Welcome with pending verification | `label:Verify your email` (`undersized-target`) | a button measures 114.0×20.0 pt, below the 44×44 minimum | AuthKit — WelcomeView verification reminder |
+| Notifications — inbox with Load More | `label:Streak milestone. Three days in a row.. 2 mos ago` (`focus-order-inversion`) | Accessibility traversal visits staticText label:Three days in a row. at (72, 288, 120×18) before staticText label:2 mos ago in "Streak milestone. Three days in a row.. 2 mos ago" at (326, 264, 60×16), which is entirely above it [standard] / Accessibility traversal visits staticText label:Three days in a row. at (72, 496, 135×116) before staticText label:2 mos ago in "Streak milestone. Three days in a row.. 2 mos ago" at (243, 428, 143×58), which is entirely above it [ax5] | NotificationsFeature — NotificationInboxView and its notification rows |
+| Notifications — inbox with Load More | `label:Unread. Badge earned. You finished your first chapter.. 2 mos ago` (`focus-order-inversion`) | Accessibility traversal visits staticText label:You finished your first chapter. at (72, 220, 185×18) before staticText label:2 mos ago in "Unread. Badge earned. You finished your first chapter.. 2 mos ago" at (326, 196, 60×16), which is entirely above it [standard] / Accessibility traversal visits staticText label:You finished your first chapter. at (72, 288, 128×116) before staticText label:2 mos ago in "Unread. Badge earned. You finished your first chapter.. 2 mos ago" at (243, 219, 143×58), which is entirely above it [ax5] | NotificationsFeature — NotificationInboxView and its notification rows |
+| Notifications — not-yet-synced notice with Retry | `label:Daily reading reminder on` (`focus-order-inversion`) | Accessibility traversal visits switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.17.1.0.0.0.1 at (309, 616, 63×28) before image id:book.fill at (32, 620, 24×19), which is entirely to the left of it [standard] | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `label:Email notifications on` (`focus-order-inversion`) | Accessibility traversal visits switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.12.1.0.0.0.1 at (309, 498, 63×28) before image id:envelope.fill at (31, 503, 26×18), which is entirely to the left of it | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `label:Push notifications on` (`focus-order-inversion`) | Accessibility traversal visits switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.11.1.0.0.0.1 at (309, 399, 63×28) before image id:bell.fill at (34, 402, 20×22), which is entirely to the left of it [standard] / Accessibility traversal visits switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.8.1.0.0.0.1 at (309, 450, 63×28) before image id:bell.fill at (47, 373, 39×43), which is entirely above it [ax5] | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `label:Review reminders on this device on` (`focus-order-inversion`) | Accessibility traversal visits staticText label:On this device only at (32, 842, 108×16) before switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.22.1.0.0.0.3 at (309, 812, 63×28), which is entirely above it [standard] | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `label:Streak reminder on` (`focus-order-inversion`) | Accessibility traversal visits switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.20.1.0.0.0.1 at (309, 738, 63×28) before image id:flame.fill at (35, 740, 18×23), which is entirely to the left of it [standard] | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `label:Time Picker` (`undersized-target`) | a button measures 86.3×38.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.11.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.12.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.17.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.20.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.22.1.0.0.0.3` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.8.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [ax5] | NotificationsFeature — NotificationSettingsView |
+| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.9.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [ax5] | NotificationsFeature — NotificationSettingsView |
+| Paywall | `label:Privacy Policy` (`undersized-target`) | a button measures 80.7×16.3 pt, below the 44×44 minimum [standard] | W7-SCREENSHOTS-EULA — PaywallView footer links |
+| Paywall | `label:Terms of Service` (`undersized-target`) | a button measures 97.3×16.3 pt, below the 44×44 minimum [standard] | W7-SCREENSHOTS-EULA — PaywallView footer links |
+| Settings | `label:Dark` (`undersized-target`) | a button measures 113.0×32.0 pt, below the 44×44 minimum [standard] | SettingsFeature — SettingsView+AppearanceSection |
+| Settings | `label:Depth, Default reading depth` (`undersized-target`) | a button measures 338.0×38.3 pt, below the 44×44 minimum [standard] | SettingsFeature — SettingsView |
+| Settings | `label:Light` (`undersized-target`) | a button measures 113.0×32.0 pt, below the 44×44 minimum [standard] | SettingsFeature — SettingsView+AppearanceSection |
+| Settings | `label:Reader Theme, Reader visual theme` (`undersized-target`) | a button measures 338.0×38.3 pt, below the 44×44 minimum [standard] | SettingsFeature — SettingsView |
+| Settings | `label:System in "App appearance"` (`undersized-target`) | a button measures 112.0×32.0 pt, below the 44×44 minimum [standard] | SettingsFeature — SettingsView+AppearanceSection |
+| Settings | `label:Tone, Teaching tone` (`undersized-target`) | a button measures 338.0×38.3 pt, below the 44×44 minimum [standard] | SettingsFeature — SettingsView |
+| Social — pairing consent and Code of Conduct | `label:Decline` (`undersized-target`) | a button measures 57.0×22.3 pt, below the 44×44 minimum [standard] | SocialFeature — PairingConsentView |
 
 **Fixed, and out of the ledger (W3-READER-LOOP, NL-codex-reconcile-14).** The
 reader's depth and tone chips measured 110.0×36.0 pt and were routed on all
@@ -1124,7 +1157,109 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ---
 
+## Wave 7 matrix coverage
+
+The Wave 7 matrix certified the clean product revision `bed599d4d44833d5526a8f954f6154f8f137ab4f`.
+Any later product change voids a certificate for the earlier revision.
+
+| Mode | Exit | Runs emitted | Certificate blocks | Tests passed / failed / skipped per run |
+|---|---:|---:|---:|---|
+| `--repeat 3` | 0 | 3/3 | 27 | 52 / 0 / 0, 52 / 0 / 0, 52 / 0 / 0 |
+| `--reduced` | 0 | 1/1 | 9 | 52 / 0 / 0 |
+
+| Matrix class | Surfaces measured in all four runs | Emitted verdict |
+|---|---|---|
+| `AccessibilityAccountMatrixTests` | Settings, Paywall, Profile, Social — pairing consent and Code of Conduct | `CERTIFIED_WITH_ROUTED_DEFECTS` |
+| `AccessibilityAudioMatrixTests` | Audio — reader transport, Audio — Now Playing, Audio — sleep timer, Audio — playback speed | `CERTIFIED` |
+| `AccessibilityCatalogMatrixTests` | Discover — Home, Discover — Library catalog, Book Detail, Ask | `CERTIFIED_WITH_ROUTED_DEFECTS` |
+| `AccessibilityFirstRunMatrixTests` | Onboarding — first screen, Onboarding — Terms and Code of Conduct agreement, Onboarding — interests step with Back | `CERTIFIED` |
+| `AccessibilityNotificationsMatrixTests` | Notifications — inbox with Load More, Notifications — not-yet-synced notice with Retry | `CERTIFIED_WITH_ROUTED_DEFECTS` |
+| `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode | `CERTIFIED` |
+| `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` |
+| `AccessibilitySignedOutMatrixTests` | Auth — Welcome, Auth — Log In | `CERTIFIED_WITH_ROUTED_DEFECTS` |
+| `AccessibilityVerifyMatrixTests` | Auth — Welcome with pending verification, Auth — Verify email | `CERTIFIED_WITH_ROUTED_DEFECTS` |
+
+The emitted Wave 7 evidence recorded these exclusions.
+
+- **Auth — Reauth** — no hermetic launch seam puts the session into .reauthRequired (ReauthView); the seams live in ChapterFlow/TestSupport, read-only for this package. W9 checklist
+- **Auth — local auth degraded** — no hermetic launch seam produces LocalAuthDegradedView (CF_SESSION_DAMAGED_ACCOUNT_STORE drives the account-store recovery, not this screen); the seams live in ChapterFlow/TestSupport, read-only for this package. W9 checklist
+- **Auth — provider-button line** — the hermetic configuration has no hosted UI, so Welcome and Log In draw no provider button by design (SignInFlowTests.testWelcomeOffersNoFederatedProviderUnderHermeticConfig); it needs a build with the Cognito hosted-UI values (wave-8 owner checklist). W9 checklist
+- **Engagement — scenario consent and Code of Conduct steps** — reached only from a chapter's end (Reflect → Apply this chapter → submit a scenario); this matrix reaches the chapter end only by paging, which does not reach it at AX5 (AX-02-F4), so the steps cannot be captured at both type sizes here. W9 checklist
+- **Notifications — Announcement pushes switch** — the switch measured 63×28 pt at standard and AX5 sizes. The focus-order rule reported the switch before the megaphone image, which is visually to the left at standard and above at AX5. NotificationSettingsView owns the control. W9 checks hit region and VoiceOver focus order at both sizes.
+- **Notifications — settings with Announcement pushes** — the full scrolled form varied its unrelated AX5 switch keys across repeated captures. W9 checks focus order and reachability across the whole preferences form.
+- **Quiz — answered** — reached only through the chapter-end CTA — the chapter end was not reached by paging: 6 forward turns (ceiling 50, stopped after 6 with no change), each swiped on the reading column at (0, 141, 402×733) and given 8 s to commit. The reader reports page 1 of 5 and "4 percent read". ChapterEndCTA is gated on readPercent ≥ 0.85 (ReaderModel.quizCTAThreshold), so the chapter-end surface and every surface behind it were not reachable on this pass. This is the bounded observation, not a diagnosis — see AX-02-F4
+- **Quiz — server-graded result** — reached only through the chapter-end CTA — the chapter end was not reached by paging: 6 forward turns (ceiling 50, stopped after 6 with no change), each swiped on the reading column at (0, 141, 402×733) and given 8 s to commit. The reader reports page 1 of 5 and "4 percent read". ChapterEndCTA is gated on readPercent ≥ 0.85 (ReaderModel.quizCTAThreshold), so the chapter-end surface and every surface behind it were not reachable on this pass. This is the bounded observation, not a diagnosis — see AX-02-F4
+- **Quiz — unanswered** — reached only through the chapter-end CTA — the chapter end was not reached by paging: 6 forward turns (ceiling 50, stopped after 6 with no change), each swiped on the reading column at (0, 141, 402×733) and given 8 s to commit. The reader reports page 1 of 5 and "4 percent read". ChapterEndCTA is gated on readPercent ≥ 0.85 (ReaderModel.quizCTAThreshold), so the chapter-end surface and every surface behind it were not reachable on this pass. This is the bounded observation, not a diagnosis — see AX-02-F4
+- **Reader — chapter end** — the chapter end was not reached by paging: 6 forward turns (ceiling 50, stopped after 6 with no change), each swiped on the reading column at (0, 141, 402×733) and given 8 s to commit. The reader reports page 1 of 5 and "4 percent read". ChapterEndCTA is gated on readPercent ≥ 0.85 (ReaderModel.quizCTAThreshold), so the chapter-end surface and every surface behind it were not reachable on this pass. This is the bounded observation, not a diagnosis — see AX-02-F4
+
+The table below records the audit paths declared in source.
+
+<!-- BEGIN SURFACES: every certify and recordNotCertified call in the matrix source -->
+| Surface | Matrix class | Source outcome |
+|---|---|---|
+| `Paywall` | `AccessibilityAccountMatrixTests` | certified |
+| `Profile` | `AccessibilityAccountMatrixTests` | certified |
+| `Settings` | `AccessibilityAccountMatrixTests` | certified |
+| `Social — pairing consent and Code of Conduct` | `AccessibilityAccountMatrixTests` | certified |
+| `Audio — Now Playing` | `AccessibilityAudioMatrixTests` | certified |
+| `Audio — playback speed` | `AccessibilityAudioMatrixTests` | certified |
+| `Audio — reader transport` | `AccessibilityAudioMatrixTests` | certified |
+| `Audio — sleep timer` | `AccessibilityAudioMatrixTests` | certified |
+| `Ask` | `AccessibilityCatalogMatrixTests` | certified or recorded not certified |
+| `Book Detail` | `AccessibilityCatalogMatrixTests` | certified |
+| `Discover — Home` | `AccessibilityCatalogMatrixTests` | certified |
+| `Discover — Library catalog` | `AccessibilityCatalogMatrixTests` | certified |
+| `Engagement — scenario consent and Code of Conduct steps` | `AccessibilityFirstRunMatrixTests` | not certified |
+| `Onboarding — Terms and Code of Conduct agreement` | `AccessibilityFirstRunMatrixTests` | certified |
+| `Onboarding — first screen` | `AccessibilityFirstRunMatrixTests` | certified |
+| `Onboarding — interests step with Back` | `AccessibilityFirstRunMatrixTests` | certified |
+| `Notifications — Announcement pushes switch` | `AccessibilityNotificationsMatrixTests` | not certified |
+| `Notifications — inbox with Load More` | `AccessibilityNotificationsMatrixTests` | certified |
+| `Notifications — not-yet-synced notice with Retry` | `AccessibilityNotificationsMatrixTests` | certified |
+| `Notifications — settings with Announcement pushes` | `AccessibilityNotificationsMatrixTests` | not certified |
+| `Quiz — answered` | `AccessibilityReadingMatrixTests` | certified or recorded not certified |
+| `Quiz — server-graded result` | `AccessibilityReadingMatrixTests` | certified or recorded not certified |
+| `Quiz — unanswered` | `AccessibilityReadingMatrixTests` | certified or recorded not certified |
+| `Reader — chapter end` | `AccessibilityReadingMatrixTests` | certified or recorded not certified |
+| `Reader — paginated mode` | `AccessibilityReadingMatrixTests` | certified |
+| `Reader — scroll mode` | `AccessibilityReadingMatrixTests` | certified |
+| `Review — hub` | `AccessibilityReviewMatrixTests` | certified |
+| `Review — question face` | `AccessibilityReviewMatrixTests` | certified |
+| `Review — revealed face` | `AccessibilityReviewMatrixTests` | certified |
+| `Auth — Log In` | `AccessibilitySignedOutMatrixTests` | certified |
+| `Auth — Welcome` | `AccessibilitySignedOutMatrixTests` | certified |
+| `Auth — provider-button line` | `AccessibilitySignedOutMatrixTests` | not certified |
+| `Auth — Reauth` | `AccessibilityVerifyMatrixTests` | not certified |
+| `Auth — Verify email` | `AccessibilityVerifyMatrixTests` | certified |
+| `Auth — Welcome with pending verification` | `AccessibilityVerifyMatrixTests` | certified |
+| `Auth — local auth degraded` | `AccessibilityVerifyMatrixTests` | not certified |
+<!-- END SURFACES -->
+
+### W9 device checklist
+
+- On Home, the Library catalog and the Review hub, run **Refresh** from
+  VoiceOver's Actions rotor and Switch Control. Confirm each uses the same
+  refresh behaviour as pulling. Check the other thirteen pull sites listed
+  in the worklist and record the available equivalent or the blocker.
+- Hear the sign-in error, queued change, capture receipt, purchase success,
+  nudge confirmation and milestones once each. Confirm a sign-in error stays
+  visible under VoiceOver until **Dismiss** or replacement.
+- Hear reflection feedback arriving once, then hear an interrupted stream
+  once. Confirm completion adds no announcement and **Try again** activates
+  the retry under Voice Control.
+- Measure Reauth, degraded local auth and the provider buttons with the
+  corresponding signed-device state. Measure the scenario consent and
+  Conduct steps after reaching the chapter-end scenario entry.
+- At AX5, page to the reader's chapter end and check the chapter-end control
+  and the unanswered, answered and server-graded quiz states it opens.
+- On Notification Settings at standard and AX5 sizes, measure the
+  **Announcement pushes** switch against the 44×44 pt minimum and check its
+  focus order with VoiceOver. With Switch Control, traverse the full form from
+  the first row to the footer.
+
 ## Result at the certified revision
+
+This section records the earlier certificate and its protocol evidence.
 
 Certified at **`cceb4f21ccdc0373f6794f88a7ab26c30ba86111`** — the revision all
 four certificates name, with no `-dirty` suffix on any of them. Both passes ran
@@ -1136,9 +1271,8 @@ later one, because a results section can only be committed after the runs it
 reports, and a documentation commit cannot certify itself without a further
 commit to report that — which does not terminate. So the certified revision is
 `cceb4f2` and the page says so instead of implying its own sha was certified.
-What connects them is checkable in one command: `git diff cceb4f2..HEAD --stat`
-touches `docs/ACCESSIBILITY-MATRIX.md` and nothing else, and **the matrix lane
-reads no documentation** — not the app, not the test bundle, not
+The documentation commit that first recorded these runs changed only this
+page relative to `cceb4f2`. **The matrix lane reads no documentation** — not the app, not the test bundle, not
 `scripts/accessibility-matrix.sh`, not `scripts/lib/lane-guards.sh`, not the
 inventory. The lanes that *do* read this file —
 `scripts/tests/test_ci_accessibility_lane.py`, `scripts/design-lint.sh` and
