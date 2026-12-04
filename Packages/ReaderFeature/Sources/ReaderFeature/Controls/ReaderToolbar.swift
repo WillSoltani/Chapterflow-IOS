@@ -174,6 +174,7 @@ public struct ReaderToolbar: View {
             .foregroundStyle(nav.canGoPrevious ? Color.cfLabel : Color.cfTertiaryLabel)
             .padding(.horizontal, .cfSpacing12)
             .padding(.vertical, .cfSpacing8)
+            .cfTapTarget()
             .background(Color.cfSecondaryFill, in: RoundedRectangle(cornerRadius: .cfRadius8))
         }
         .buttonStyle(.plain)
@@ -204,6 +205,7 @@ public struct ReaderToolbar: View {
             .foregroundStyle(Color.cfAccent)
             .padding(.horizontal, .cfSpacing12)
             .padding(.vertical, .cfSpacing8)
+            .cfTapTarget()
             .background(Color.cfAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: .cfRadius8))
         }
         .buttonStyle(.plain)
@@ -226,6 +228,7 @@ public struct ReaderToolbar: View {
             .foregroundStyle(nav.canGoNext ? Color.cfLabel : Color.cfTertiaryLabel)
             .padding(.horizontal, .cfSpacing12)
             .padding(.vertical, .cfSpacing8)
+            .cfTapTarget()
             .background(Color.cfSecondaryFill, in: RoundedRectangle(cornerRadius: .cfRadius8))
         }
         .buttonStyle(.plain)

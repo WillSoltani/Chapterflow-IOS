@@ -42,41 +42,13 @@ enum AccessibilityLedger {
     /// Empty means the certified surfaces are clean at the certified revision —
     /// which is a claim the lane has to earn on every run, because the matrix
     /// fails on any finding that is not listed here.
-    static let routed: [AXRoutedDefect] = bookCardSaveControl
-        + libraryFilterChips
-        + bookDetailDownload
-        + readerControlChips
-
-    // MARK: - Packages/LibraryFeature — BookCardView's save control
-
-    /// `BookCardView.swift:61-68`: the save affordance is a bare
-    /// `Image(systemName:).font(.body)` inside a `.plain` button, so its hit
-    /// region is the glyph. Measured at 11.3×18.0 pt at the default type size
-    /// and 35.0×55.7 pt at AX5 — under the minimum in both, and under it in the
-    /// width axis even at the largest type size iOS offers.
     ///
-    /// **One row per card, not one row per surface.** Every card's save control
-    /// carries the identifier `bookmark`, so before ``AXNode/key`` was made
-    /// unique inside a capture a single row absorbed both cards and a third card
-    /// with the same defect would have been routed in silence. Each row now
-    /// names the card that contains the control it is about.
-    private static let bookCardSaveControl: [AXRoutedDefect] = [
-        "Discover — Home", "Discover — Library catalog",
-    ].flatMap { surface in
-        ["Atomic Habits, by James Clear", "Deep Work, by Cal Newport"].map { card in
-            AXRoutedDefect(
-                surface: surface,
-                rule: .undersizedTarget,
-                element: "id:bookmark in \"\(card)\"",
-                owner: "Packages/LibraryFeature — BookCardView save control",
-                expectation: """
-                A control a user taps measures at least 44×44 pt (AGENTS §14). The \
-                glyph may stay small; the button needs a frame or contentShape that \
-                does not.
-                """
-            )
-        }
-    }
+    /// The book card's save control (4 rows) and the reader's Contents chip
+    /// (3 rows) left this ledger with their fix: W7-A11Y-REACH (CL-133) gave
+    /// both a 44x44 pt hit region through `cfTapTarget()`, and a routed row
+    /// that stops reproducing fails the matrix.
+    static let routed: [AXRoutedDefect] = libraryFilterChips
+        + bookDetailDownload
 
     // MARK: - Packages/LibraryFeature — the catalog filter chips
 
@@ -121,41 +93,6 @@ enum AccessibilityLedger {
             """
         ),
     ]
-
-    // MARK: - Packages/ReaderFeature — the reader's control surface
-
-    /// `ReaderToolbar.swift`: the Contents chip is a `.cfCaption` label with
-    /// 8 pt vertical padding (96.0×32.3 pt measured). It is the reader's own
-    /// control, in content, not a system bar item — and one a reader uses
-    /// mid-chapter, which is when precision is worst.
-    ///
-    /// The depth and tone chips that shared this row (110.0×36.0 pt) were raised
-    /// to `ReaderToolbar.chipMinHeight` (44 pt) by W3-READER-LOOP
-    /// (NL-codex-reconcile-14), so their rows are gone: a routed row that stops
-    /// reproducing fails the matrix.
-    ///
-    /// Present on every reader surface because the control surface is, so the
-    /// rows are generated across the three rather than written out: a row per
-    /// (surface, control) is still one exact row per measured defect.
-    private static let readerControlChipKeys = ["label:Table of Contents"]
-
-    private static let readerControlChips: [AXRoutedDefect] = AccessibilitySelectionGroups
-        .readerSurfaces
-        .flatMap { surface in
-            readerControlChipKeys.map { control in
-                AXRoutedDefect(
-                    surface: surface,
-                    rule: .undersizedTarget,
-                    element: control,
-                    owner: "Packages/ReaderFeature — ReaderToolbar contents chip",
-                    expectation: """
-                    A reader control measures at least 44 pt in the axis a finger \
-                    has to hit. Measured 32.3 pt (contents) tall at the default \
-                    type size.
-                    """
-                )
-            }
-        }
 
     static func routed(for surface: String) -> [AXRoutedDefect] {
         routed.filter { $0.surface == surface }
