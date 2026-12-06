@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 
+@MainActor
 struct ScreenshotRobot {
     let app: XCUIApplication
     let journey: JourneyRobot
