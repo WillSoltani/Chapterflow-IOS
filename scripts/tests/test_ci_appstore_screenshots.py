@@ -168,7 +168,7 @@ class VerifyScreenshotsTests(unittest.TestCase):
                 self.verify(exit_code=1, message="label")
 
     def test_offline_reading_action_is_allowed(self):
-        labels = ["Download book for offline reading"]
+        labels = ["Download for offline use", "Download book for offline reading"]
         self.write_set(changed=(png(*SETS["iphone-6.9"]), {"labels": labels}))
         self.verify()
 

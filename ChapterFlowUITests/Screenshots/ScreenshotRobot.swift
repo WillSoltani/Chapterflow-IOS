@@ -25,13 +25,13 @@ struct ScreenshotRobot {
             .sorted()
         XCTAssertTrue(progress.isEmpty, "\(slug) shows a progress indicator")
         XCTAssertFalse(labels.isEmpty, "\(slug) did not report any visible labels")
-        // This download control names a feature that works offline.
-        for label in labels where label != "Download book for offline reading" {
-            XCTAssertNil(
-                label.range(of: Self.forbiddenLabel, options: .regularExpression),
-                "\(slug) has a loading, error or fixture label: \(label)"
-            )
+        // The download control exposes both visible copy and a VoiceOver label.
+        let downloadLabels = ["Download for offline use", "Download book for offline reading"]
+        let rejected = labels.filter { label in
+            !downloadLabels.contains(label)
+                && label.range(of: Self.forbiddenLabel, options: .regularExpression) != nil
         }
+        XCTAssertTrue(rejected.isEmpty, "\(slug) has loading, error or fixture labels: \(rejected)")
 
         let image = XCTAttachment(screenshot: screen.screenshot())
         image.name = slug
