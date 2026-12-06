@@ -12240,6 +12240,16 @@
         }
       }
     },
+    "Terms of Use (EULA)" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Terms of Use (EULA)"
+          }
+        }
+      }
+    },
     "Tests your understanding of %@" : {
       "localizations" : {
         "en" : {
