@@ -167,5 +167,10 @@ class VerifyScreenshotsTests(unittest.TestCase):
                 self.write_set(changed=(png(*SETS["iphone-6.9"]), {"labels": [label]}))
                 self.verify(exit_code=1, message="label")
 
+    def test_offline_reading_action_is_allowed(self):
+        labels = ["Download book for offline reading"]
+        self.write_set(changed=(png(*SETS["iphone-6.9"]), {"labels": labels}))
+        self.verify()
+
     def test_zero_screenshots_where_required_fails(self):
         self.verify(exit_code=1, message="iphone-6.9")

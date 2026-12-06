@@ -178,18 +178,27 @@ needed = set(slugs) | {f"{slug}-labels" for slug in slugs}
 matches = {}
 for test in json.loads((export / "manifest.json").read_text()):
     for entry in test["attachments"]:
-        name = Path(entry["suggestedHumanReadableName"]).stem
+        # xcresulttool appends the attachment index and an activity UUID.
+        # Plan slugs contain hyphens, so the first underscore starts that suffix.
+        name = Path(entry["suggestedHumanReadableName"]).stem.partition("_")[0]
         if name not in needed:
             continue
         path = export / entry["exportedFileName"]
-        if name in matches or entry["isAssociatedWithFailure"] or path.parent != export:
+        suffix = ".png" if name in slugs else ".json"
+        if (
+            name in matches or entry["isAssociatedWithFailure"]
+            or path.parent != export or path.suffix != suffix
+        ):
             sys.exit(f"Ambiguous or failed attachment for {name}")
         matches[name] = path
 if set(matches) != needed:
     sys.exit(f"Missing capture attachments: {sorted(needed - matches.keys())}")
+labels = {}
 for slug in slugs:
-    check_labels(json.loads(matches[f"{slug}-labels"].read_text()))
+    labels[slug] = json.loads(matches[f"{slug}-labels"].read_text())
+    check_labels(labels[slug])
     print(f"{matches[slug]}\t{run / 'set' / (slug + '.png')}")
+(run / "screen-labels.json").write_text(json.dumps(labels, ensure_ascii=False))
 PY
 
 # Draw the full-resolution screenshot over an opaque backdrop. ImageIO encodes an RGB
@@ -247,12 +256,7 @@ from verify_screenshots import RIGHTS_PENDING, SCREENSHOT_ROOT, SIZES, load_plan
 
 root = repo / SCREENSHOT_ROOT
 stage = run / "set"
-export = run / "export"
-labels = {
-    Path(item["suggestedHumanReadableName"]).stem: export / item["exportedFileName"]
-    for test in json.loads((export / "manifest.json").read_text())
-    for item in test["attachments"]
-}
+labels = json.loads((run / "screen-labels.json").read_text())
 slugs = load_plan(root)
 screens = []
 for slug in slugs:
@@ -261,7 +265,7 @@ for slug in slugs:
         "slug": slug,
         "filename": name,
         "sha256": hashlib.sha256((stage / name).read_bytes()).hexdigest(),
-        "labels": json.loads(labels[f"{slug}-labels"].read_text()),
+        "labels": labels[slug],
     })
 width, height = SIZES[set_name]
 manifest = {

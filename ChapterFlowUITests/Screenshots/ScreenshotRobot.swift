@@ -25,7 +25,8 @@ struct ScreenshotRobot {
             .sorted()
         XCTAssertTrue(progress.isEmpty, "\(slug) shows a progress indicator")
         XCTAssertFalse(labels.isEmpty, "\(slug) did not report any visible labels")
-        for label in labels {
+        // This download control names a feature that works offline.
+        for label in labels where label != "Download book for offline reading" {
             XCTAssertNil(
                 label.range(of: Self.forbiddenLabel, options: .regularExpression),
                 "\(slug) has a loading, error or fixture label: \(label)"

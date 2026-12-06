@@ -78,6 +78,8 @@ def check_labels(labels):
     if not isinstance(labels, list) or not labels:
         raise ValueError("screen labels are missing")
     for label in labels:
+        if label == "Download book for offline reading":
+            continue
         if not isinstance(label, str) or not label.strip() or FORBIDDEN_LABEL.search(label):
             raise ValueError(f"forbidden or invalid screen label: {label!r}")
 
