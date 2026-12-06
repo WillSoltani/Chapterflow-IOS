@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import PaywallFeature
 
 struct PaywallEULALinkTests {
     @Test
@@ -9,10 +10,9 @@ struct PaywallEULALinkTests {
     }
 
     @Test
-    func appleStandardEULAIsApplesURL() throws {
-        let links = try source("PaywallView+Sections.swift")
-        let declaration = #"static let appleStandardEULA = URL(string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")"#
-        #expect(links.contains(declaration))
+    func appleStandardEULAIsApplesURL() {
+        #expect(PaywallFooterLinks.appleStandardEULA.absoluteString
+            == "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/")
     }
 
     @Test

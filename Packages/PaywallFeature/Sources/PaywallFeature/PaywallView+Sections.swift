@@ -293,11 +293,13 @@ enum ProBenefit: CaseIterable {
 
 // MARK: - Copy and links resolved through shared constants
 
-/// The paywall footer's legal links (OD-21), resolved through the shared
-/// ``ChapterFlowWebLinks`` constants, never inline literals.
+/// The paywall footer's legal links (OD-21).
 enum PaywallFooterLinks {
     static let terms = ChapterFlowWebLinks.terms
     static let privacy = ChapterFlowWebLinks.privacy
+    static let appleStandardEULA = URL(
+        string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
+    )!
 }
 
 /// Copy of the already-Pro section for a non-Apple source. It names the source and
