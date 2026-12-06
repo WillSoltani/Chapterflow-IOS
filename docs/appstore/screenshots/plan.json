@@ -2,7 +2,6 @@
   "slugs": [
     "01-home",
     "02-book-detail",
-    "04-quiz",
     "05-review"
   ]
 }

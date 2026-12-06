@@ -28,17 +28,6 @@ final class AppStoreScreenshotTests: JourneyTestCase {
         try screenshot.capture("02-book-detail", anchoredBy: robot.detailPrimaryAction)
     }
 
-    func testQuiz() throws {
-        openBookDetail()
-        robot.startReading()
-        let quizButton = app.buttons["Take the quiz for this chapter"]
-        robot.readForward(until: "the chapter-end quiz action") {
-            quizButton.exists && quizButton.isHittable
-        }
-        robot.tap(quizButton, "the chapter-end quiz action")
-        try screenshot.capture("04-quiz", anchoredBy: app.buttons["You become approximately 37× better"])
-    }
-
     func testReview() throws {
         robot.waitForShell()
         robot.tap(robot.primaryTabControl("Reviews"), "the Reviews tab")
