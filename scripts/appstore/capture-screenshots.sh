@@ -29,7 +29,7 @@ scratch="$(cd "$scratch" && pwd -P)"
 derived="$(python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$derived")"
 case "$derived" in "$scratch/"*) ;; *) fail "DerivedData must be under scratch" ;; esac
 run="$(mktemp -d "$scratch/capture-$set_name.XXXXXX")"
-mkdir "$run/tmp"
+mkdir -p "$run/tmp" "$scratch/package-cache"
 export TMPDIR="$run/tmp" PYTHONDONTWRITEBYTECODE=1
 echo "Capture evidence: $run"
 
@@ -130,7 +130,7 @@ done
 
 bounded 120 "override status bar" xcrun simctl status_bar "$udid" override \
     --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 \
-    --cellularMode active --cellularBars 4 --batteryState unplugged --batteryLevel 100
+    --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
 
 result="$run/capture.xcresult"
 test_exit=0
@@ -140,7 +140,7 @@ bounded 3600 "App Store capture tests" env -u CF_REAL_API -u TEST_RUNNER_CF_REAL
     -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" \
     -resultBundlePath "$result" -parallel-testing-enabled NO -test-timeouts-enabled YES \
     -only-testing:ChapterFlowUITests/AppStoreScreenshotTests \
-    -disablePackageRepositoryCache -onlyUsePackageVersionsFromResolvedFile \
+    -packageCachePath "$scratch/package-cache" -skipPackageUpdates -onlyUsePackageVersionsFromResolvedFile \
     -skipPackagePluginValidation -skipMacroValidation \
     CODE_SIGN_IDENTITY='' CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
     > "$run/xcodebuild.log" 2>&1 || test_exit=$?
