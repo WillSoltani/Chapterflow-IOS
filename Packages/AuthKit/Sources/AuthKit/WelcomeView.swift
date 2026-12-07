@@ -9,6 +9,7 @@ import SwiftUI
 /// screen. Every path commits through the one `SessionManager`.
 public struct WelcomeView: View {
     @Bindable var model: AuthFlowModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The terminal state of the account-deletion and deactivation flows: signed
     /// out, back at the entry surface, told plainly what happened.
@@ -136,7 +137,11 @@ public struct WelcomeView: View {
                 .disabled(model.isLoading)
 
                 Button {
-                    model.navigate(to: .logIn)
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = reduceMotion
+                    withTransaction(transaction) {
+                        model.navigate(to: .logIn)
+                    }
                 } label: {
                     Text("Already have an account? Log in")
                         .font(.subheadline)

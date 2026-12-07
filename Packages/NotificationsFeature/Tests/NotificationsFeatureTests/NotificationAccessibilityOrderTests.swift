@@ -63,9 +63,9 @@ struct NotificationAccessibilityOrderTests {
         try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
     }
 
-    private static func segment(in source: String, from start: String, to end: String) throws -> Substring {
+    private static func segment(in source: String, from start: String, to end: String) throws -> String {
         let first = try #require(source.range(of: start))
         let last = try #require(source.range(of: end, range: first.upperBound..<source.endIndex))
-        return source[first.lowerBound..<last.lowerBound]
+        return String(source[first.lowerBound..<last.lowerBound])
     }
 }

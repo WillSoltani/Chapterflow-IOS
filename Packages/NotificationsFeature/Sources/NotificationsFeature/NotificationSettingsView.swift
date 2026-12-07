@@ -454,6 +454,14 @@ private struct NotificationSwitchRowStyle: ToggleStyle {
                 .cfTapTarget()
         }
         .buttonStyle(.plain)
+        // The label already lays out the full tap target. Keep the Form's
+        // extra padding compact so the row does not grow twice.
+        .listRowInsets(EdgeInsets(
+            top: .cfSpacing8,
+            leading: .cfSpacing16,
+            bottom: .cfSpacing8,
+            trailing: .cfSpacing16
+        ))
         .accessibilityRepresentation {
             Button {
                 configuration.isOn.toggle()
