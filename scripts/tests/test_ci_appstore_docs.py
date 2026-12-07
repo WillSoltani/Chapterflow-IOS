@@ -1,0 +1,408 @@
+"""Offline behavioral tests for the App Store draft verifier."""
+
+import copy
+import importlib.util
+import json
+import plistlib
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[2]
+VERIFIER = ROOT / "scripts/appstore/verify_appstore_docs.py"
+PACKAGE = Path("docs/appstore/appstore-package.json")
+HOST = "app.chapterflow.ca"
+HOOK_INPUT = "CF_COGNITO_FEDERATED_PROVIDERS"
+
+
+def verifier_module():
+    spec = importlib.util.spec_from_file_location("appstore_docs", VERIFIER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class VerifyAppStoreDocsTests(unittest.TestCase):
+    def run_verifier(self, root, *options):
+        return subprocess.run(
+            [sys.executable, str(VERIFIER), "--repo", str(root), *options],
+            capture_output=True, text=True, check=False, timeout=30,
+        )
+
+    def test_repository_docs_pass_at_head(self):
+        self.assertTrue((ROOT / PACKAGE).is_file(), "missing App Store draft package")
+        result = self.run_verifier(ROOT)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def fixture(self):
+        """Copy the draft schema and use synthetic, minimal source evidence."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.backend = self.root / "backend"
+        self.backend.mkdir()
+        self.v = verifier_module()
+        self.data = json.loads((ROOT / PACKAGE).read_text(encoding="utf-8"))
+        self.data["review"]["flows"]["audio"]["sources"] = ["Config/Info.plist"]
+        self.data["age_rating"]["Unrestricted web access"]["source"] = self.v.ROUTING + "ChapterFlowWebLinks.swift"
+        shutil.copytree(ROOT / "docs/appstore", self.root / "docs/appstore", ignore=shutil.ignore_patterns("screenshots"))
+        for relative in sorted({
+            path for paths in (self.data["copy_sources"].values(), self.data["keyword_sources"].values(),
+                               (self.data["demo_accounts"]["source"],),
+                               (row["source"] for row in self.data["age_rating"].values() if "source" in row),
+                               (path for flow in self.data["review"]["flows"].values() for path in flow["sources"]))
+            for path in paths
+        }):
+            source = relative.split(":")[0]
+            self.write(source, "\n" * 100)
+        self.write(self.v.ROUTING + "DeepLink.swift", f'static let webAppDomain = "{HOST}"\n')
+        self.write(self.v.ROUTING + "ChapterFlowWebLinks.swift",
+                   'static let privacy = page("/privacy")\nstatic let support = page("/support")\n')
+        main = self.data["checklist"]["bundles"]["com.chapterflow.ios"]
+        self.data["checklist"]["bundles"] = {"com.chapterflow.ios": main}
+        self.plist(main["source"], main["capabilities"])
+        self.write(self.v.PROJECT, "buildSettings = {\n"
+                   f"CODE_SIGN_ENTITLEMENTS = {main['source']};\n"
+                   'TARGETED_DEVICE_FAMILY = "1,2";\n'
+                   "PRODUCT_BUNDLE_IDENTIFIER = com.chapterflow.ios;\n};\n")
+        self.info = {"UIBackgroundModes": ["audio"]}
+        self.plist("Config/Info.plist", self.info)
+
+        self.data["checklist"]["release_secrets"] = {"ASC_KEY_ID": self.v.TODO}
+        self.workflow = "env:\n  ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}\n"
+        self.write(self.v.WORKFLOW, self.workflow)
+        groups = [{
+            "id": "22211821",
+            "name": "ChapterFlow Pro",
+            "subscriptions": [{
+                "productID": row["product_id"], "displayPrice": row["asc_us_price"],
+                "recurringSubscriptionPeriod": row["period"], "familyShareable": False,
+            } for row in self.data["subscriptions"]],
+        }]
+        self.storekit = {"subscriptionGroups": groups}
+        self.write_json(self.v.STOREKIT, self.storekit)
+        for path in self.v.LOCAL_CATALOGS:
+            self.write_json(path, {"books": [{"title": "Fixture title", "author": "Fixture author"}]})
+        comment = "pending owner approval (OD-20)"
+        keys = self.data["checklist"]["tasks"]["od20_catalog"]["keys"]
+        self.write_json(self.v.CATALOG, {"sourceLanguage": "en", "strings": {
+            key: {"comment": comment} for key in keys
+        }})
+        self.write_json("scripts/l10n-comments.json", dict.fromkeys(keys, comment))
+        self.backend_file("lib/legal-urls.ts", 'path: "/privacy",\npath: "/support",\n')
+        entity = self.data["listing"]["copyright"].split(" ", 2)[2]
+        self.backend_file("lib/legal-entity.ts", f'export const LEGAL_ENTITY_NAME = "{entity}";\n')
+        for relative, names in self.v.BACKEND_NAMES.items():
+            self.backend_file(relative, "\n".join(sorted(names)))
+        self.backend_file(self.v.ASSN_ROUTE, "export async function POST(request) {}\n")
+        self.backend_file("docs/ENVIRONMENT.md",
+                          f"https://<prod-apex>{self.v.ASSN_PATH}\nhttps://<staging-host>{self.v.ASSN_PATH}\n")
+        self.backend_file("next.config.ts", "export default {};\n")
+        self.sync()
+
+    def write(self, relative, text):
+        target = self.root / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def write_json(self, relative, data):
+        self.write(relative, json.dumps(data, ensure_ascii=False))
+
+    def plist(self, relative, data):
+        self.write(relative, plistlib.dumps(data).decode("utf-8"))
+
+    def backend_file(self, relative, text):
+        self.write(self.backend / relative.replace("/", "--"), text)
+
+    def sync(self):
+        self.write_json(PACKAGE, self.data)
+        for name, contents in self.v.render_docs(self.data).items():
+            self.write(PACKAGE.parent / name, contents)
+
+    def sign_in(self, case, statements):
+        self.data["review"]["sign_in"] = {"case": case, "statements": statements}
+        self.data["review"]["paste_block"] = self.v.review_paste(self.data["review"])
+        self.sync()
+
+    def check(self, rule=None, *, backend=False, upload=False, finding=None):
+        options = []
+        if backend:
+            options.extend(["--backend-dir", str(self.backend)])
+        if upload:
+            options.append("--for-upload")
+        result = self.run_verifier(self.root, *options)
+        output = result.stdout + result.stderr
+        if rule:
+            self.assertEqual(result.returncode, 1, output)
+            self.assertIn(f": {rule}:", output)
+        else:
+            self.assertEqual(result.returncode, 0, output)
+            self.assertIn("PASS: App Store ", output)
+        if finding:
+            self.assertIn(finding, output)
+        return output
+
+    def change_listing(self, key, value):
+        self.data["listing"][key] = value
+        self.sync()
+
+    def test_minimal_fixture_passes_in_each_mode(self):
+        self.fixture()
+        self.check(finding="NOT EVALUATED: ASSN V2 route")
+        self.check(backend=True, finding="EVALUATED: legal URL paths")
+        self.check(backend=True, upload=True)
+
+    def test_subtitle_over_30_fails(self):
+        self.fixture()
+        self.change_listing("subtitle", "a" * 31)
+        self.check("listing-subtitle-length")
+
+    def test_keywords_over_100_bytes_fails(self):
+        self.fixture()
+        self.change_listing("keywords", "é" * 51)
+        self.check("listing-keywords-length")
+
+    def test_promotional_text_over_170_fails(self):
+        self.fixture()
+        self.change_listing("promotional_text", "a" * 171)
+        self.check("listing-promotional_text-length")
+
+    def test_privacy_url_differs_from_app_source_fails(self):
+        self.fixture()
+        self.change_listing("privacy_url", f"https://{HOST}/other")
+        self.check("legal-url")
+
+    def test_deferred_feature_mentioned_fails(self):
+        self.fixture()
+        for claim in ("CarPlay", "offline Ask", "on-device AI", "Concept Graph", "smart highlights",
+                      "referrals", "gifts", "gift codes", "Family Sharing", "annual-upfront"):
+            with self.subTest(claim=claim):
+                self.change_listing("promotional_text", f"Explore {claim} today.")
+                self.check("deferred-feature")
+
+    def test_web_purchase_steering_fails(self):
+        self.fixture()
+        for claim in ("Subscribe on our website.", "Get Pro at chapterflow.ca.", "Use Stripe.", "It is cheaper."):
+            with self.subTest(claim=claim):
+                self.change_listing("description", claim)
+                self.check("web-steering")
+
+    def test_unsourced_science_claim_fails(self):
+        self.fixture()
+        self.change_listing("description", "Scientifically proven to improve your recall.")
+        self.check("science-claim")
+
+    def test_eula_not_standard_fails(self):
+        self.fixture()
+        self.change_listing("eula", "Custom terms")
+        self.check("standard-eula")
+
+    def test_missing_draft_banner_fails(self):
+        self.fixture()
+        path = self.root / "docs/appstore/README.md"
+        baseline = path.read_text(encoding="utf-8")
+        path.write_text(baseline.replace(self.v.BANNER, "Release copy"), encoding="utf-8")
+        self.check("draft-banner")
+
+    def test_review_notes_missing_required_flow_fails(self):
+        self.fixture()
+        original = copy.deepcopy(self.data["review"]["flows"])
+        for missing in original:
+            with self.subTest(missing=missing):
+                self.data["review"]["flows"] = {key: flow for key, flow in original.items() if key != missing}
+                self.sync()
+                self.check("review-flow")
+
+    def test_review_notes_cited_path_missing_fails(self):
+        self.fixture()
+        self.data["review"]["flows"]["audio"]["sources"] = ["Sources/Missing.swift"]
+        self.sync()
+        self.check("citation")
+
+    def test_review_notes_paste_block_over_4000_fails(self):
+        self.fixture()
+        self.data["review"]["flows"]["audio"]["instructions"] = "a" * 4001
+        self.data["review"]["paste_block"] = self.v.review_paste(self.data["review"])
+        self.sync()
+        self.check("review-length")
+
+    def test_demo_account_spec_missing_free_or_pro_fails(self):
+        self.fixture()
+        accounts = dict(self.data["demo_accounts"]["accounts"])
+        for missing in ("Free", "Pro"):
+            with self.subTest(missing=missing):
+                self.data["demo_accounts"]["accounts"] = {key: row for key, row in accounts.items() if key != missing}
+                self.sync()
+                self.check("demo-plans")
+
+    def test_password_shaped_value_anywhere_fails(self):
+        self.fixture()
+        label, example = "Password", "fixture-only-value"
+        for name in self.v.DOCS:
+            with self.subTest(name=name):
+                file = self.root / PACKAGE.parent / name
+                original = file.read_text(encoding="utf-8")
+                file.write_text(f"{original}\n{label}: {example}\n", encoding="utf-8")
+                self.assertNotIn(example, self.check("credential"))
+                file.write_text(original, encoding="utf-8")
+        self.data["demo_accounts"]["accounts"]["Free"]["password"] = example
+        self.write_json(PACKAGE, self.data)
+        self.assertNotIn(example, self.check("credential"))
+
+    def test_age_rating_item_without_answer_fails(self):
+        self.fixture()
+        del self.data["age_rating"]["User-generated content"]["answer"]
+        self.sync()
+        self.check("age-answer-required")
+
+    def test_age_rating_answer_outside_allowed_set_fails(self):
+        self.fixture()
+        self.data["age_rating"]["User-generated content"]["answer"] = "Frequent"
+        self.sync()
+        self.check("age-answer")
+
+    def test_age_rating_citation_missing_fails(self):
+        self.fixture()
+        self.data["age_rating"]["User-generated content"]["source"] = "Sources/Missing.swift"
+        self.sync()
+        self.check("citation")
+
+    def test_checklist_missing_bundle_id_fails(self):
+        self.fixture()
+        self.data["checklist"]["bundles"].clear()
+        self.sync()
+        self.check("bundle-id")
+
+    def test_checklist_missing_capability_fails(self):
+        self.fixture()
+        caps = self.data["checklist"]["bundles"]["com.chapterflow.ios"]["capabilities"]
+        del caps["com.apple.developer.associated-domains"]
+        self.sync()
+        self.check("bundle-capability")
+
+    def test_checklist_missing_release_secret_fails(self):
+        self.fixture()
+        self.data["checklist"]["release_secrets"].clear()
+        self.sync()
+        self.check("release-secret")
+
+    def test_checklist_unknown_product_id_fails(self):
+        self.fixture()
+        self.data["subscriptions"][0]["product_id"] = "com.example.unknown"
+        self.sync()
+        self.check("product-id")
+
+    def test_checklist_missing_backend_env_name_fails(self):
+        self.fixture()
+        del self.data["checklist"]["backend_env"]["IOS_APP_TEAM_ID"]
+        self.sync()
+        self.check("backend-env", backend=True)
+
+    def test_backend_source_missing_env_name_fails(self):
+        self.fixture()
+        self.backend_file("app/.well-known/apple-app-site-association/route.ts", "export const fixture = {};\n")
+        self.check("backend-env-source", backend=True)
+
+    def test_checklist_item_marked_done_fails(self):
+        self.fixture()
+        self.data["checklist"]["tasks"]["asc_api_key"]["status"] = "DONE"
+        self.sync()
+        self.check("owner-status")
+
+    def test_zero_bundle_ids_found_fails(self):
+        self.fixture()
+        self.write(self.v.PROJECT, "buildSettings = {\n};\n")
+        self.check("zero-bundle-ids")
+
+    def test_for_upload_fails_when_backend_not_evaluated(self):
+        self.fixture()
+        self.check("backend-required", upload=True, finding="NOT EVALUATED: OD-04 environment names")
+
+    def test_storekit_price_mismatch_is_a_finding_and_fails_for_upload(self):
+        self.fixture()
+        self.storekit["subscriptionGroups"][0]["subscriptions"][0]["displayPrice"] = "0.11"
+        self.write_json(self.v.STOREKIT, self.storekit)
+        self.check(backend=True, finding="FINDING: OD-36: W5-RELEASE-LANE")
+        self.check("storekit-price", backend=True, upload=True, finding="FINDING: OD-36")
+
+    def enable_hosted_ui(self):
+        self.info.update(dict.fromkeys(self.v.HOSTED_KEYS, "fixture-mapping"))
+        self.plist("Config/Info.plist", self.info)
+        self.write(self.v.WORKFLOW, self.workflow + "".join(
+            f"  {name}: fixture-mapping\n" for name in self.v.HOSTED_KEYS.values()
+        ))
+
+    def test_sign_in_case_disagrees_with_info_plist_fails(self):
+        self.fixture()
+        self.sign_in("federated", [self.v.FEDERATED])
+        self.check("sign-in-case")
+        self.enable_hosted_ui()
+        self.check(backend=True, upload=True)
+        self.sign_in("email-only", [self.v.EMAIL_ONLY])
+        self.check("sign-in-case")
+        self.write(self.v.WORKFLOW, self.workflow + f'  {HOOK_INPUT}: ""\n')
+        self.check()
+        self.write(self.v.WORKFLOW, self.workflow + f"  {HOOK_INPUT}: # name without a value\n")
+        self.check()
+
+    def test_google_without_apple_fails(self):
+        self.fixture()
+        self.enable_hosted_ui()
+        self.sign_in("federated", ["Sign in with Google (Cognito hosted UI)."])
+        self.check("google-without-apple")
+
+    def test_applesignin_entitlement_fails(self):
+        self.fixture()
+        app = self.data["checklist"]["bundles"]["com.chapterflow.ios"]
+        app["capabilities"]["com.apple.developer.applesignin"] = ["Default"]
+        self.plist(app["source"], app["capabilities"])
+        self.sync()
+        self.check("applesignin-entitlement")
+
+    def test_conditional_sign_in_case_fails_for_upload_until_one_sentence_remains(self):
+        self.fixture()
+        self.enable_hosted_ui()
+        self.sign_in("federated", [
+            f"{self.v.FEDERATED} {self.v.SIGN_IN_CONFIRM}",
+            f"{self.v.FALLBACK} {self.v.SIGN_IN_CONFIRM}",
+        ])
+        self.check(backend=True)
+        self.check("conditional-sign-in", backend=True, upload=True)
+        self.sign_in("federated", [self.v.FEDERATED])
+        self.check(backend=True, upload=True)
+
+    def test_markdown_copy_drift_fails(self):
+        self.fixture()
+        file = self.root / PACKAGE.parent / "listing.md"
+        contents = file.read_text(encoding="utf-8")
+        file.write_text(contents.replace(self.data["listing"]["subtitle"], "Read a book"), encoding="utf-8")
+        self.check("document-parity")
+
+    def test_unknown_marketing_keyword_fails(self):
+        self.fixture()
+        for keyword in ("blinkist", "Fixture title", "fixture author"):
+            with self.subTest(keyword=keyword):
+                self.change_listing("keywords", f"{keyword},reader")
+                self.check("keyword-brand")
+
+    def test_missing_project_entitlement_mapping_fails(self):
+        self.fixture()
+        project = self.root / self.v.PROJECT
+        self.write(self.v.PROJECT, re.sub(r"(?m)^CODE_SIGN_ENTITLEMENTS.*\n", "",
+                                         project.read_text(encoding="utf-8")))
+        self.check("entitlements-file")
+
+    def test_zero_storekit_products_fails(self):
+        self.fixture()
+        self.storekit["subscriptionGroups"][0]["subscriptions"].clear()
+        self.write_json(self.v.STOREKIT, self.storekit)
+        self.check("product-id")
+
+
+if __name__ == "__main__":
+    unittest.main()

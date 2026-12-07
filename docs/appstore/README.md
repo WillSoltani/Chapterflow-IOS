@@ -1,0 +1,22 @@
+# App Store submission drafts
+
+DRAFT — PENDING OWNER APPROVAL
+
+Use these English (U.S.) drafts for the owner’s W9 submission. The app project targets iPhone and iPad.
+
+| Draft | App Store Connect destination and owner action |
+|---|---|
+| [Listing and subscription copy](listing.md) | Enter the name, subtitle, categories, copyright and license agreement in App Information. Enter the description, promotional text, keywords, support URL and owner-confirmed marketing URL on the iOS version page. Use the privacy policy URL in App Privacy. Enter each display name and description under Subscriptions. |
+| [App Review notes](review-notes.md) | In the version’s App Review Information, confirm the sign-in statement against the submission build, paste the review block, and supply the contact details. |
+| [Demo accounts](demo-accounts.md) | After the W8 backend deploy, seed the Free and Pro accounts. Verify both on the W9 TestFlight build and supply access details through the owner-managed App Review fields. |
+| [Age rating](age-rating.md) | Open App Information → Age Rating. Confirm the launch catalog, enabled features, question wording and every answer before submitting. |
+| [Setup checklist](asc-setup-checklist.md) | Complete the owner actions for W8 TestFlight and W9 submission. W7-SCREENSHOTS-EULA supplies listing screenshots separately. |
+| [App Store package](appstore-package.json) | Use this as the editable source for all values mirrored in the drafts. |
+
+## Offline verification
+
+Run `python3 scripts/appstore/verify_appstore_docs.py --repo .` from the iOS worktree. It validates the draft fields and their Markdown mirrors, checks the listing’s local legal-link sources, the release workflow, the project’s shipping bundles and entitlements, StoreKit, reviewer citations, and the marked localization keys.
+
+Add `--backend-dir PATH` with the wave-pinned backend sources extracted locally. Use file names with each slash replaced by `--`. The verifier reads `lib/legal-urls.ts`, `lib/legal-entity.ts`, `app/app/api/_lib/boot-env-core.ts`, `app/app/api/book/_lib/push-service.ts`, `app/.well-known/apple-app-site-association/route.ts`, `app/app/api/book/me/billing/apple/notifications/route.ts`, `docs/ENVIRONMENT.md`, and `next.config.ts`. This adds the backend legal paths, copyright entity, production environment names and notification-route checks.
+
+Use `--for-upload` with this backend evidence in W9. This mode requires the backend checks, rejects conflicting StoreKit prices, and requires a single sign-in statement derived from the release inputs. App Store Connect entry, contact details, launch storefronts, hosted-UI behavior and device flows require owner verification.
