@@ -94,6 +94,7 @@ public struct AuthSecureField: View {
                     Image(systemName: isVisible ? "eye.slash" : "eye")
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
+                        .cfTapTarget()
                 }
                 .accessibilityLabel(isVisible ? "Hide password" : "Show password")
             }
@@ -203,6 +204,8 @@ public struct VerificationCodeField: View {
                 .opacity(0)
                 .frame(width: 1, height: 1)
                 .focused($isFocused)
+                .accessibilityLabel("Verification code")
+                .accessibilityValue(Text(verbatim: code.map(String.init).joined(separator: " ")))
                 .onChange(of: code) {
                     code = String(code.filter(\.isNumber).prefix(6))
                 }
@@ -229,9 +232,8 @@ public struct VerificationCodeField: View {
                 }
             }
             .onTapGesture { isFocused = true }
+            .accessibilityHidden(true)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Verification code, \(code.count) of 6 digits entered")
         .onAppear { isFocused = true }
     }
 }

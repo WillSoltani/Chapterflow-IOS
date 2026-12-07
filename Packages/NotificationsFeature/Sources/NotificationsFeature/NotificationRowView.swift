@@ -12,11 +12,7 @@ struct NotificationRowView: View {
     let onTap: (URL) -> Void
 
     var body: some View {
-        Button {
-            if let url = NotificationInboxModel.routingURL(for: notification) {
-                onTap(url)
-            }
-        } label: {
+        Button(action: openNotification) {
             HStack(alignment: .top, spacing: .cfSpacing12) {
                 iconView
                 textStack
@@ -27,9 +23,18 @@ struct NotificationRowView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(accessibilityLabel)
-        .accessibilityHint(notification.isRead ? "" : "Unread")
+        .accessibilityRepresentation {
+            Button(action: openNotification) {
+                Text(verbatim: accessibilityLabel)
+            }
+            .accessibilityHint(notification.isRead ? "" : "Unread")
+        }
+    }
+
+    private func openNotification() {
+        if let url = NotificationInboxModel.routingURL(for: notification) {
+            onTap(url)
+        }
     }
 
     // MARK: - Sub-views
@@ -129,6 +134,6 @@ struct NotificationRowView: View {
 
     private var accessibilityLabel: String {
         let status = notification.isRead ? "" : "Unread. "
-        return "\(status)\(notification.title). \(notification.body). \(relativeTime)"
+        return "\(status)\(notification.title). \(relativeTime). \(notification.body)"
     }
 }

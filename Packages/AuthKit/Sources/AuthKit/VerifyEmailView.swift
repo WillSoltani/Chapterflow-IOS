@@ -1,4 +1,5 @@
 #if os(iOS)
+import DesignSystem
 import SwiftUI
 
 public struct VerifyEmailView: View {
@@ -37,8 +38,12 @@ public struct VerifyEmailView: View {
                     Text("Didn't receive a code?")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    CFTextButton("Resend code") {
+                    Button {
                         model.performResendCode()
+                    } label: {
+                        Text("Resend code")
+                            .font(.subheadline)
+                            .cfTapTarget()
                     }
                     .disabled(model.isLoading)
                 }

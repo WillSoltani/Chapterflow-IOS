@@ -161,76 +161,6 @@ enum AccessibilityLedger {
             owner: "SocialFeature — PairingConsentView",
             expectation: "The control measures at least 44×44 pt."
         ),
-        AXRoutedDefect(
-            surface: "Auth — Log In",
-            rule: .undersizedTarget,
-            element: "id:eye",
-            owner: "AuthKit — AuthComponents password visibility control",
-            expectation: "The control measures at least 44×44 pt."
-        ),
-        AXRoutedDefect(
-            surface: "Auth — Log In",
-            rule: .undersizedTarget,
-            element: "label:Forgot password?",
-            owner: "AuthKit — LogInView",
-            expectation: "The control measures at least 44×44 pt."
-        ),
-        AXRoutedDefect(
-            surface: "Auth — Verify email",
-            rule: .undersizedTarget,
-            element: "label:Resend code",
-            owner: "AuthKit — VerifyEmailView",
-            expectation: "The control measures at least 44×44 pt."
-        ),
-        AXRoutedDefect(
-            surface: "Auth — Verify email",
-            rule: .unlabelledControl,
-            element: "textField@0.0.0.0.0.0.1.0.0.0.0.2.2.0",
-            owner: "AuthKit — AuthComponents verification code input",
-            expectation: "The verification code input exposes a name or value when focused."
-        ),
-        AXRoutedDefect(
-            surface: "Auth — Welcome",
-            rule: .undersizedTarget,
-            element: "label:Already have an account? Log in",
-            owner: "AuthKit — WelcomeView",
-            expectation: "The control measures at least 44×44 pt."
-        ),
-        AXRoutedDefect(
-            surface: "Auth — Welcome",
-            rule: .undersizedTarget,
-            element: "label:Continue browsing without creating an account",
-            owner: "AuthKit — WelcomeView",
-            expectation: "The control measures at least 44×44 pt."
-        ),
-        AXRoutedDefect(
-            surface: "Auth — Welcome with pending verification",
-            rule: .undersizedTarget,
-            element: "label:Verify your email",
-            owner: "AuthKit — WelcomeView verification reminder",
-            expectation: "The control measures at least 44×44 pt."
-        ),
-        AXRoutedDefect(
-            surface: "Auth — Welcome with pending verification",
-            rule: .undersizedTarget,
-            element: "label:Dismiss the email verification reminder",
-            owner: "AuthKit — WelcomeView verification reminder",
-            expectation: "The control measures at least 44×44 pt."
-        ),
-        AXRoutedDefect(
-            surface: "Auth — Welcome with pending verification",
-            rule: .undersizedTarget,
-            element: "label:Already have an account? Log in",
-            owner: "AuthKit — WelcomeView",
-            expectation: "The control measures at least 44×44 pt."
-        ),
-        AXRoutedDefect(
-            surface: "Auth — Welcome with pending verification",
-            rule: .undersizedTarget,
-            element: "label:Continue browsing without creating an account",
-            owner: "AuthKit — WelcomeView",
-            expectation: "The control measures at least 44×44 pt."
-        ),
     ]
 
     // Exact elements from the inbox Load More and settings Retry discovery captures.
@@ -257,39 +187,11 @@ enum AccessibilityLedger {
 
     private static let notificationGroups: [NotificationFindingGroup] = [
         NotificationFindingGroup(
-            surface: "Notifications — inbox with Load More",
-            rule: .focusOrderInversion,
-            owner: "NotificationsFeature — NotificationInboxView and its notification rows",
-            elements: [
-                "label:Streak milestone. Three days in a row.. 2 mos ago",
-                "label:Unread. Badge earned. You finished your first chapter.. 2 mos ago",
-            ]
-        ),
-        NotificationFindingGroup(
-            surface: "Notifications — not-yet-synced notice with Retry",
-            rule: .focusOrderInversion,
-            owner: "NotificationsFeature — NotificationSettingsView",
-            elements: [
-                "label:Daily reading reminder on",
-                "label:Email notifications on",
-                "label:Push notifications on",
-                "label:Review reminders on this device on",
-                "label:Streak reminder on",
-            ]
-        ),
-        NotificationFindingGroup(
             surface: "Notifications — not-yet-synced notice with Retry",
             rule: .undersizedTarget,
             owner: "NotificationsFeature — NotificationSettingsView",
             elements: [
                 "label:Time Picker",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.11.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.12.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.17.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.20.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.22.1.0.0.0.3",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.8.1.0.0.0.1",
-                "switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.9.1.0.0.0.1",
             ]
         ),
     ]

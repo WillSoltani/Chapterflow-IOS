@@ -203,6 +203,7 @@ public struct NotificationSettingsView: View {
             )) {
                 Label("Push Notifications", systemImage: "bell.fill")
             }
+            .toggleStyle(NotificationSwitchRowStyle())
             .accessibilityLabel("Push notifications \(prefs.channels.push ? "on" : "off")")
 
             Toggle(isOn: Binding(
@@ -211,6 +212,7 @@ public struct NotificationSettingsView: View {
             )) {
                 Label("Email Notifications", systemImage: "envelope.fill")
             }
+            .toggleStyle(NotificationSwitchRowStyle())
             .accessibilityLabel("Email notifications \(prefs.channels.email ? "on" : "off")")
         } header: {
             Text("Delivery Channels")
@@ -231,6 +233,7 @@ public struct NotificationSettingsView: View {
             )) {
                 Label("Daily Reading Reminder", systemImage: "book.fill")
             }
+            .toggleStyle(NotificationSwitchRowStyle())
             .accessibilityLabel("Daily reading reminder \(prefs.readingReminderEnabled ? "on" : "off")")
 
             if prefs.readingReminderEnabled {
@@ -243,6 +246,7 @@ public struct NotificationSettingsView: View {
             )) {
                 Label("Streak At-Risk Reminder", systemImage: "flame.fill")
             }
+            .toggleStyle(NotificationSwitchRowStyle())
             .accessibilityLabel("Streak reminder \(prefs.streakReminderEnabled ? "on" : "off")")
 
             Toggle(isOn: Binding(
@@ -256,6 +260,7 @@ public struct NotificationSettingsView: View {
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
             }
+            .toggleStyle(NotificationSwitchRowStyle())
             .accessibilityLabel("Review reminders on this device \(prefs.reviewReminderEnabled ? "on" : "off")")
         } header: {
             Text("Reminders")
@@ -342,6 +347,7 @@ public struct NotificationSettingsView: View {
             )) {
                 Label("Celebration Emails", systemImage: "star.fill")
             }
+            .toggleStyle(NotificationSwitchRowStyle())
             .accessibilityLabel("Celebration emails \(prefs.celebrationEmailsEnabled ? "on" : "off")")
         } header: {
             Text("Achievements")
@@ -362,6 +368,7 @@ public struct NotificationSettingsView: View {
             )) {
                 Label("Weekly Reading Digest", systemImage: "chart.bar.fill")
             }
+            .toggleStyle(NotificationSwitchRowStyle())
             .accessibilityLabel("Weekly digest \(prefs.weeklyDigestEnabled ? "on" : "off")")
         }
     }
@@ -430,6 +437,35 @@ public struct NotificationSettingsView: View {
         let h = comps.hour ?? 20
         let m = comps.minute ?? 0
         return String(format: "%02d:%02d", h, m)
+    }
+}
+
+/// Keeps the native switch layout and gives the preference a single, full-row
+/// control. The inner switch supplies the appearance; the row owns activation.
+private struct NotificationSwitchRowStyle: ToggleStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        Button {
+            configuration.isOn.toggle()
+        } label: {
+            Toggle(isOn: .constant(configuration.isOn)) { configuration.label }
+                .toggleStyle(.switch)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+                .cfTapTarget()
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation {
+            Button {
+                configuration.isOn.toggle()
+            } label: {
+                configuration.label
+                    .accessibilityElement(children: .combine)
+                    .cfTapTarget()
+            }
+            .accessibilityRemoveTraits(.isButton)
+            .accessibilityAddTraits(.isToggle)
+            .accessibilityValue(configuration.isOn ? Text("On") : Text("Off"))
+        }
     }
 }
 
