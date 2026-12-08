@@ -1135,7 +1135,7 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ## Wave 7 matrix coverage
 
-The Wave 7 matrix certified the clean product revision `c6ea13814c68fcff0217c45792937a53fb09dcff`.
+The Wave 7 matrix certified the clean product revision `928f5a13895b060567e31266ae03a62126442665`.
 Any later product change voids a certificate for the earlier revision.
 
 | Mode | Exit | Runs emitted | Certificate blocks | Tests passed / failed / skipped per run |
