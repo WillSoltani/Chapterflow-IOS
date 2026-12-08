@@ -38,12 +38,8 @@ public struct VerifyEmailView: View {
                     Text("Didn't receive a code?")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
-                    Button {
+                    CFTextButton(String(localized: "Resend code")) {
                         model.performResendCode()
-                    } label: {
-                        Text("Resend code")
-                            .font(.subheadline)
-                            .cfTapTarget()
                     }
                     .disabled(model.isLoading)
                 }

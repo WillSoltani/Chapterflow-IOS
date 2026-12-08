@@ -179,7 +179,9 @@ public struct CFTextButton: View {
 
     public var body: some View {
         Button(action: action) {
-            Text(title).font(.subheadline)
+            Text(title)
+                .font(.subheadline)
+                .cfTapTarget()
         }
         .accessibilityLabel(title)
     }

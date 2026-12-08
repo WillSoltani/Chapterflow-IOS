@@ -48,12 +48,8 @@ public struct WelcomeView: View {
     /// entered their code. They would otherwise be locked out of a new account.
     private var pendingVerificationEntry: some View {
         VStack(spacing: 4) {
-            Button {
+            CFTextButton(String(localized: "Verify your email")) {
                 model.openPendingVerification()
-            } label: {
-                Text("Verify your email")
-                    .font(.subheadline)
-                    .cfTapTarget()
             }
             .disabled(model.isLoading)
             .accessibilityValue(model.pendingUsername)
@@ -136,16 +132,12 @@ public struct WelcomeView: View {
                 }
                 .disabled(model.isLoading)
 
-                Button {
+                CFTextButton(String(localized: "Already have an account? Log in")) {
                     var transaction = Transaction()
                     transaction.disablesAnimations = reduceMotion
                     withTransaction(transaction) {
                         model.navigate(to: .logIn)
                     }
-                } label: {
-                    Text("Already have an account? Log in")
-                        .font(.subheadline)
-                        .cfTapTarget()
                 }
                 .disabled(model.isLoading)
             }
@@ -158,12 +150,8 @@ public struct WelcomeView: View {
             // "Browse without account" — only shown on the initial welcome screen,
             // not when invoked from an auth gate (where the guest is already browsing).
             if let browse = model.onBrowseAsGuest, model.gateContext == nil {
-                Button {
+                CFTextButton(String(localized: "Browse without account")) {
                     browse()
-                } label: {
-                    Text("Browse without account")
-                        .font(.subheadline)
-                        .cfTapTarget()
                 }
                 .disabled(model.isLoading)
                 .padding(.top, 8)

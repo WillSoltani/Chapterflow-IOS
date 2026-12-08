@@ -43,12 +43,8 @@ public struct LogInView: View {
                         || model.isLoading
                 )
 
-                Button {
+                CFTextButton(String(localized: "Forgot password?")) {
                     model.navigate(to: .forgotPassword)
-                } label: {
-                    Text("Forgot password?")
-                        .font(.subheadline)
-                        .cfTapTarget()
                 }
                 .disabled(model.isLoading)
 

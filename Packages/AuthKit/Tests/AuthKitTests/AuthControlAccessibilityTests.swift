@@ -9,17 +9,19 @@ struct AuthControlAccessibilityTests {
         .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         .appendingPathComponent("Sources/AuthKit")
 
-    @Test(arguments: [
-        ("AuthComponents.swift", "Image(systemName: isVisible ?", ".accessibilityLabel(isVisible"),
-        ("LogInView.swift", "\"Forgot password?\"", ".disabled(model.isLoading)"),
-    ])
-    func logInControlsMeetTheTouchMinimum(file: String, start: String, end: String) throws {
-        try Self.expectTarget(in: file, from: start, to: end)
+    @Test
+    func logInControlsMeetTheTouchMinimum() throws {
+        try Self.expectTarget(
+            in: "AuthComponents.swift",
+            from: "Image(systemName: isVisible ?",
+            to: ".accessibilityLabel(isVisible"
+        )
+        try Self.expectTextButtonTarget(in: "LogInView.swift", title: "Forgot password?")
     }
 
     @Test
     func resendCodeMeetsTheTouchMinimum() throws {
-        try Self.expectTarget(in: "VerifyEmailView.swift", from: "\"Resend code\"", to: ".disabled(model.isLoading)")
+        try Self.expectTextButtonTarget(in: "VerifyEmailView.swift", title: "Resend code")
     }
 
     @Test
@@ -34,21 +36,32 @@ struct AuthControlAccessibilityTests {
     }
 
     @Test(arguments: [
-        "\"Already have an account? Log in\"",
-        "\"Browse without account\"",
+        "Already have an account? Log in",
+        "Browse without account",
     ])
     func welcomeLinksMeetTheTouchMinimumInBothStates(title: String) throws {
         // The links are shared by both states; only the verification reminder
         // is conditional on hasPendingVerification.
-        try Self.expectTarget(in: "WelcomeView.swift", from: title, to: ".disabled(model.isLoading)")
+        try Self.expectTextButtonTarget(in: "WelcomeView.swift", title: title)
     }
 
-    @Test(arguments: [
-        "\"Verify your email\"",
-        "\"Dismiss\"",
-    ])
-    func verificationReminderControlsMeetTheTouchMinimum(title: String) throws {
-        try Self.expectTarget(in: "WelcomeView.swift", from: title, to: ".disabled(model.isLoading)")
+    @Test
+    func verificationReminderControlsMeetTheTouchMinimum() throws {
+        try Self.expectTarget(in: "WelcomeView.swift", from: "\"Dismiss\"", to: ".disabled(model.isLoading)")
+        try Self.expectTextButtonTarget(in: "WelcomeView.swift", title: "Verify your email")
+    }
+
+    private static func expectTextButtonTarget(in file: String, title: String) throws {
+        let call = "CFTextButton(String(localized: \"\(title)\"))"
+        _ = try segment(in: file, from: call, to: ".disabled(model.isLoading)")
+        let component = try segment(
+            in: "AuthComponents.swift",
+            from: "struct CFTextButton:",
+            to: "// MARK: - VerificationCodeField"
+        )
+        let text = try #require(component.range(of: "Text(title)"))
+        let buttonLabel = component[text.upperBound...].prefix(while: { $0 != "}" })
+        #expect(buttonLabel.contains(".cfTapTarget()"), "\(title) in \(file) needs the CFTextButton hit region")
     }
 
     private static func expectTarget(in file: String, from start: String, to end: String) throws {
