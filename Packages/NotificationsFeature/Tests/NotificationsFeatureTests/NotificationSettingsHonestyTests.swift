@@ -11,7 +11,10 @@ import Testing
 /// window whose start equals its end is empty on the device and on the server
 /// (`QuietHoursWindow`, `push-fanout-core.ts:102-112`), so the footer claims
 /// nothing about it. Part 3: a change the server permanently rejected is not
-/// re-sent by every later edit; only the keys the user edits again go out.
+/// re-sent by every later edit; only the keys the user edits again go out. The
+/// refused keys are never dropped either: they stay shown and held for Send
+/// Again or Discard (the doctrine: a claimed unit of user work is never
+/// silently dropped).
 @Suite("Notification settings honesty")
 @MainActor
 struct NotificationSettingsHonestyTests {
@@ -66,8 +69,9 @@ struct NotificationSettingsHonestyTests {
     /// Red-team I.
     @Test("after a permanent rejection, a later edit sends only its own keys; a rejected key goes again only when edited")
     func laterEditAfterPermanentRejectionSendsOnlyItsOwnKeys() async throws {
+        let store = makeStore()
         let repository = RecordingPreferencesRepository(preferences: .fixtureDefault)
-        let model = makeModel(repository: repository)
+        let model = makeModel(repository: repository, store: store)
         await model.onAppear()
 
         // The server does not know this key yet (W1 keys before the W8 deploy).
@@ -85,22 +89,103 @@ struct NotificationSettingsHonestyTests {
         await model.waitForPendingSave()
         #expect(repository.bodies.count == 2)
         #expect(repository.bodies.last == ["weeklyDigestEnabled"], "the rejected key rode along: \(repository.bodies)")
-        #expect(model.syncState == .synced)
-        // The dropped rejected key shows what the server confirmed, never the
-        // value it refused.
-        #expect(model.preferences?.marketingPush == false)
+        // The refused change is held, not dropped: still shown, still rejected.
+        guard case .rejected = model.syncState else {
+            Issue.record("the rejected change vanished after an unrelated edit: \(model.syncState)")
+            return
+        }
+        #expect(model.preferences?.marketingPush == true)
         #expect(model.preferences?.weeklyDigestEnabled == true)
 
-        // Nothing re-sends it on its own: foreground, Retry and a later launch.
+        // Nothing re-sends it on its own: foreground, and a later launch.
         await model.onForeground()
-        await model.retry()
         await model.waitForPendingSave()
+        let relaunched = makeModel(repository: repository, store: store)
+        await relaunched.onAppear()
+        await relaunched.waitForPendingSave()
         #expect(repository.bodies.count == 2)
 
-        // The user edits the rejected key again: now, and only now, it goes.
-        model.update { $0.marketingPush = true }
+        // The user edits the rejected key: now, and only now, it goes.
+        model.update { $0.marketingPush = false }
         await model.waitForPendingSave()
         #expect(repository.bodies.last == ["marketingPush"])
+        #expect(model.syncState == .synced)
+    }
+
+    /// The reviewer's V5-29 (3) finding: an unrelated edit after a permanent
+    /// rejection must not throw the refused change away. Send Again still sends
+    /// it; Discard drops only it and keeps what the server confirmed.
+    @Test("an unrelated edit keeps the rejected change for Send Again and Discard")
+    func rejectedChangeSurvivesAnUnrelatedEditUntilSendAgainOrDiscard() async throws {
+        let store = makeStore()
+        let repository = RecordingPreferencesRepository(preferences: .fixtureDefault)
+        let model = makeModel(repository: repository, store: store)
+        await model.onAppear()
+        repository.rejectNext = true
+        model.update { $0.marketingPush = true }
+        await model.waitForPendingSave()
+        guard case .rejected(let failure) = model.syncState else {
+            Issue.record("expected a rejection, got \(model.syncState)")
+            return
+        }
+        model.update { $0.weeklyDigestEnabled = true }
+        await model.waitForPendingSave()
+        #expect(model.syncState == .rejected(failure))
+        #expect(model.preferences?.marketingPush == true, "the refused value was dropped silently")
+        #expect(model.hasUnsyncedChanges)
+
+        // A later launch of the same account still shows it as rejected.
+        let relaunched = makeModel(repository: repository, store: store)
+        await relaunched.onAppear()
+        #expect(relaunched.syncState == .rejected(failure))
+        #expect(relaunched.preferences?.marketingPush == true)
+        #expect(relaunched.preferences?.weeklyDigestEnabled == true)
+
+        // Send Again: the refused key goes, on the user's explicit attempt.
+        await model.retry()
+        #expect(repository.bodies == [["marketingPush"], ["weeklyDigestEnabled"], ["marketingPush"]])
+        #expect(model.syncState == .synced)
+        #expect(model.preferences?.marketingPush == true)
+
+        // Discard after an unrelated edit drops only the refused key.
+        repository.rejectNext = true
+        model.update { $0.streakReminderEnabled = false }
+        await model.waitForPendingSave()
+        model.update { $0.badgeCelebrationEnabled = false }
+        await model.waitForPendingSave()
+        await model.discardPendingChanges()
+        await model.waitForPendingSave()
+        #expect(model.syncState == .synced)
+        #expect(model.preferences?.streakReminderEnabled == true, "Discard kept the refused value")
+        #expect(model.preferences?.badgeCelebrationEnabled == false, "Discard dropped a confirmed edit")
+        #expect(repository.bodies.count == 5)
+        #expect(model.hasUnsyncedChanges == false)
+    }
+
+    /// An edit made while the refused PATCH was in flight was never sent, so it
+    /// was never refused: it is sent next, never swept into the rejection.
+    @Test("an edit made while a refused PATCH was in flight is sent, not dropped")
+    func editInFlightDuringARejectionIsSentNext() async throws {
+        let repository = RecordingPreferencesRepository(preferences: .fixtureDefault)
+        let model = makeModel(repository: repository)
+        await model.onAppear()
+
+        repository.rejectNext = true
+        repository.holdNext()
+        model.update { $0.marketingPush = true }
+        await repository.waitForHeldRequest()
+        model.update { $0.weeklyDigestEnabled = true }
+        repository.releaseHeldRequest()
+        await model.waitForPendingSave()
+
+        #expect(repository.bodies == [["marketingPush"], ["weeklyDigestEnabled"]], "the in-flight edit was dropped")
+        guard case .rejected = model.syncState else {
+            Issue.record("expected the refused key to stay rejected, got \(model.syncState)")
+            return
+        }
+        #expect(model.confirmedPreferences?.weeklyDigestEnabled == true)
+        #expect(model.preferences?.marketingPush == true)
+        #expect(model.preferences?.weeklyDigestEnabled == true)
     }
 
     /// S11 item 1 stays: a change that failed transiently is retained and rides
@@ -132,16 +217,37 @@ struct NotificationSettingsHonestyTests {
 /// Records the `notifications` keys of every PATCH body it is asked to send
 /// (accepted, rejected or failed), encoded exactly as the wire body is
 /// (``NotificationSettingsUpdate``). It can refuse the next PATCH permanently
-/// (400 `invalid_notification_prefs`) or fail it transiently (offline).
+/// (400 `invalid_notification_prefs`), fail it transiently (offline), or hold
+/// the next PATCH unanswered until the test releases it.
 final class RecordingPreferencesRepository: NotificationPreferencesRepository, @unchecked Sendable {
     private let lock = OSAllocatedUnfairLock()
     private var server: NotificationPreferences
     private var recorded: [[String]] = []
     var rejectNext = false
     var failNextTransiently = false
+    private var holding = false
+    private var held: CheckedContinuation<Void, Never>?
+    private let arrivals: AsyncStream<Void>
+    private let arrived: AsyncStream<Void>.Continuation
 
     init(preferences: NotificationPreferences) {
         server = preferences
+        (arrivals, arrived) = AsyncStream.makeStream(of: Void.self)
+    }
+
+    /// The next PATCH is recorded, then waits for ``releaseHeldRequest()``.
+    func holdNext() { lock.withLock { holding = true } }
+
+    /// Returns once the held PATCH has arrived.
+    func waitForHeldRequest() async {
+        for await _ in arrivals { return }
+    }
+
+    func releaseHeldRequest() {
+        lock.withLock { () -> CheckedContinuation<Void, Never>? in
+            defer { held = nil }
+            return held
+        }?.resume()
     }
 
     /// The sorted `notifications` keys of each body, in order.
@@ -156,6 +262,12 @@ final class RecordingPreferencesRepository: NotificationPreferencesRepository, @
         let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         let keys = ((object?["notifications"] as? [String: Any])?.keys).map { $0.sorted() } ?? []
         lock.withLock { recorded.append(keys) }
+        if lock.withLock({ () -> Bool in defer { holding = false }; return holding }) {
+            await withCheckedContinuation { continuation in
+                lock.withLock { held = continuation }
+                arrived.yield()
+            }
+        }
         if rejectNext {
             rejectNext = false
             throw AppError.invalidInput(

@@ -26,7 +26,8 @@ import UIKit
 ///   account) and on ``onForeground()``. A permanent rejection (400
 ///   `invalid_notification_prefs` / `invalid_settings_key`, 413
 ///   `payload_too_large`) stops automatic re-sends and is reported as rejected,
-///   with ``retry()`` and ``discardPendingChanges()``.
+///   with ``retry()`` and ``discardPendingChanges()``. The refused keys stay
+///   held, shown and unsent beside later edits until then (V5-29 (3)).
 /// - ``NotificationPreferences/reviewReminderEnabled`` has no server key; it is
 ///   stored on this device in the same account-namespaced store.
 @Observable
@@ -212,8 +213,8 @@ public final class NotificationSettingsModel {
             await loadTask?.value
         case .loaded:
             guard var change = pendingChange() else { return }
-            if change.rejection != nil {
-                change.rejection = nil
+            if case .rejected = syncState, let held = change.held { // Send Again: the refused keys go with any later edit.
+                (change.patch, change.held, change.rejection) = (held.merging(change.patch), nil, nil)
                 guard store(change) else { return }
             }
             startSaveWorkerIfNeeded(generation: generation)
@@ -221,8 +222,8 @@ public final class NotificationSettingsModel {
         }
     }
 
-    /// Drops the retained change (after a rejection, or at the user's request)
-    /// and reloads the server's values. Nothing is dropped without this call.
+    /// Discard: drops the change the server refused and reloads the server's values. A retained change
+    /// it did not refuse is kept and re-sent. Nothing the server refused is dropped without this call.
     public func discardPendingChanges() async {
         lifecycleGeneration &+= 1
         let generation = lifecycleGeneration
@@ -230,7 +231,12 @@ public final class NotificationSettingsModel {
         task?.cancel()
         await task?.value
         saveTask = nil
-        pendingStore.removeValue(forKey: Self.pendingChangeKey)
+        if var kept = pendingChange(), !kept.patch.isEmpty {
+            (kept.held, kept.rejection) = (nil, nil)
+            _ = store(kept)
+        } else {
+            pendingStore.removeValue(forKey: Self.pendingChangeKey)
+        }
         preferences = nil
         confirmedPreferences = nil
         loadState = .notLoaded
@@ -273,18 +279,14 @@ public final class NotificationSettingsModel {
             confirmedPreferences = fetched
             loadState = .loaded
             let change = pendingChange()
-            preferences = presented(confirmed: fetched, patch: change?.patch)
-            if let change {
-                if let rejection = change.rejection {
-                    syncState = .rejected(rejection)
-                } else {
-                    syncState = .pendingRetry(nil)
-                    // Re-send on the next load: this covers a change retained by an
-                    // earlier launch of the same account.
-                    startSaveWorkerIfNeeded(generation: generation)
-                }
+            preferences = presented(confirmed: fetched, patch: change?.shown)
+            if let change, !change.patch.isEmpty {
+                syncState = .pendingRetry(nil)
+                // Re-send on the next load: this covers a change retained by an
+                // earlier launch of the same account.
+                startSaveWorkerIfNeeded(generation: generation)
             } else {
-                syncState = .synced
+                syncState = change?.rejection.map(SyncState.rejected) ?? .synced
             }
         } catch {
             guard lifecycleGeneration == generation, !Task.isCancelled, !(error is CancellationError) else {
@@ -324,17 +326,12 @@ public final class NotificationSettingsModel {
             preferences = next
             return
         }
-        let (merged, droppedRejected) = retainedChange(adding: delta)
-        guard store(merged) else {
+        guard store(retainedChange(adding: delta)) else {
             syncState = .notStored(Failure(
                 code: "local_store_unavailable",
                 message: String(localized: "This change couldn't be saved on this device.")
             ))
             return
-        }
-        // A dropped rejected key shows the server's confirmed value again, never a value nothing will send.
-        if droppedRejected, let confirmed = confirmedPreferences {
-            next = presented(confirmed: confirmed, patch: merged.patch)
         }
         preferences = delta.applied(to: next)
         if saveTask == nil { syncState = .pendingRetry(nil) }
@@ -358,7 +355,7 @@ public final class NotificationSettingsModel {
         let answer = NotificationPreferencesPatch(
             readingReminderEnabled: enabled, reminderTimeLocal: reminderTimeLocal, reminderTimezone: deviceTimeZone()
         )
-        guard store(retainedChange(adding: answer).change) else {
+        guard store(retainedChange(adding: answer)) else {
             log.error("Failed to retain the onboarding reminder answer")
             syncState = .notStored(Failure(
                 code: "local_store_unavailable",
@@ -381,22 +378,21 @@ public final class NotificationSettingsModel {
         }
     }
 
-    /// The change to retain after a user's edit `delta` (V5-29 (3)). A retained change the server has
-    /// not refused rides along (S11 item 1). One it permanently refused (the record holds one rejection
-    /// for its whole patch) is dropped: only this edit's keys go out, and a refused key is sent again
-    /// only when the user edits it. `droppedRejected` says whether keys were dropped.
-    private func retainedChange(
-        adding delta: NotificationPreferencesPatch
-    ) -> (change: PendingPreferenceChange, droppedRejected: Bool) {
-        guard let retained = pendingChange() else { return (PendingPreferenceChange(patch: delta, rejection: nil), false) }
-        guard retained.rejection == nil else { return (PendingPreferenceChange(patch: delta, rejection: nil), true) }
-        return (PendingPreferenceChange(patch: retained.patch.merging(delta), rejection: nil), false)
+    /// The record after a user's edit `delta` (V5-29 (3)). A retained change the server has not refused
+    /// rides along (S11 item 1). Keys it refused stay held: shown, unsent, never dropped, until Send Again
+    /// or Discard; a refused key goes out again only when this edit carries it (the edit replaces it).
+    private func retainedChange(adding delta: NotificationPreferencesPatch) -> PendingPreferenceChange {
+        var change = pendingChange() ?? PendingPreferenceChange(patch: NotificationPreferencesPatch())
+        change.patch = change.patch.merging(delta)
+        change.held = change.held.map { $0.merging(delta).removingConfirmed(delta) } // without delta's keys
+        if change.held?.isEmpty != false { (change.held, change.rejection) = (nil, nil) }
+        return change
     }
 
     // MARK: - Save
 
     private func resendRetainedChangeIfAllowed(generation: Int) {
-        guard loadState == .loaded, let change = pendingChange(), change.rejection == nil else { return }
+        guard loadState == .loaded, pendingChange()?.patch.isEmpty == false else { return }
         startSaveWorkerIfNeeded(generation: generation)
     }
 
@@ -416,7 +412,7 @@ public final class NotificationSettingsModel {
             if lifecycleGeneration == generation { saveTask = nil }
         }
         while lifecycleGeneration == generation, !Task.isCancelled,
-              let change = pendingChange(), change.rejection == nil {
+              let change = pendingChange(), !change.patch.isEmpty {
             let sent = change.patch
             syncState = .sending
             let server: NotificationPreferences
@@ -425,18 +421,21 @@ public final class NotificationSettingsModel {
             } catch {
                 guard lifecycleGeneration == generation, !Task.isCancelled, !(error is CancellationError) else { return }
                 let failure = Self.failure(from: error)
-                if Self.isPermanentRejection(error) {
-                    log.error("Notification preference change rejected by the server")
-                    if var current = pendingChange() {
-                        current.rejection = failure
-                        _ = store(current)
-                    }
-                    syncState = .rejected(failure)
-                } else {
+                guard Self.isPermanentRejection(error) else {
                     log.error("Failed to save notification preferences")
                     syncState = .pendingRetry(failure)
+                    return
                 }
-                return
+                log.error("Notification preference change rejected by the server")
+                // Only what was sent is refused and held (V5-29 (3)); an edit made while it was in flight is sent next.
+                var current = pendingChange() ?? change
+                let unsent = current.patch.removingConfirmed(sent)
+                let refused = sent.merging(unsent).removingConfirmed(unsent) // `sent` without the keys edited since
+                (current.patch, current.rejection) = (unsent, failure)
+                current.held = (current.held ?? NotificationPreferencesPatch()).merging(refused)
+                syncState = .rejected(failure)
+                guard store(current), !unsent.isEmpty else { return }
+                continue
             }
             guard lifecycleGeneration == generation, !Task.isCancelled else { return }
 
@@ -450,15 +449,15 @@ public final class NotificationSettingsModel {
                 return
             }
             confirmedPreferences = server
-            let remaining = (pendingChange()?.patch ?? NotificationPreferencesPatch()).removingConfirmed(sent)
-            if remaining.isEmpty {
+            var current = pendingChange() ?? PendingPreferenceChange(patch: NotificationPreferencesPatch())
+            current.patch = current.patch.removingConfirmed(sent)
+            if current.patch.isEmpty, current.held == nil {
                 pendingStore.removeValue(forKey: Self.pendingChangeKey)
-                preferences = presented(confirmed: server, patch: nil)
-                syncState = .synced
             } else {
-                _ = store(PendingPreferenceChange(patch: remaining, rejection: nil))
-                preferences = presented(confirmed: server, patch: remaining)
+                _ = store(current)
             }
+            preferences = presented(confirmed: server, patch: current.shown)
+            if current.patch.isEmpty { syncState = current.rejection.map(SyncState.rejected) ?? .synced }
         }
     }
 
@@ -498,9 +497,9 @@ public final class NotificationSettingsModel {
     // MARK: - Storage
 
     private func pendingChange() -> PendingPreferenceChange? {
-        guard let change = pendingStore.value(PendingPreferenceChange.self, forKey: Self.pendingChangeKey),
-              !change.patch.isEmpty else { return nil }
-        return change
+        guard var change = pendingStore.value(PendingPreferenceChange.self, forKey: Self.pendingChangeKey) else { return nil }
+        if change.rejection != nil, change.held == nil { (change.held, change.patch) = (change.patch, .init()) } // older record
+        return change.patch.isEmpty && change.held?.isEmpty != false ? nil : change
     }
 
     private func store(_ change: PendingPreferenceChange) -> Bool {
@@ -578,12 +577,15 @@ public final class NotificationSettingsModel {
 
 // MARK: - Retained change record
 
-/// The durable record of a change the server has not confirmed: the changed
-/// server keys, and the server's permanent rejection of them when there was one
-/// (which stops automatic re-sends across launches).
+/// The durable record of a change the server has not confirmed: the changed server keys to send, and the
+/// keys the server permanently refused (``held``, with its ``rejection``), which stay shown and unsent across
+/// launches. A record an earlier build wrote with a rejection and no `held` holds its whole patch refused.
 struct PendingPreferenceChange: Codable, Equatable {
     var patch: NotificationPreferencesPatch
     var rejection: NotificationSettingsModel.Failure?
+    var held: NotificationPreferencesPatch?
+    /// What the screen lays over the confirmed values: a later edit wins over a refused value.
+    var shown: NotificationPreferencesPatch { (held ?? NotificationPreferencesPatch()).merging(patch) }
 }
 
 extension NotificationSettingsModel.Failure: Codable {}
