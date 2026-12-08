@@ -210,6 +210,101 @@ struct NotificationSettingsHonestyTests {
         #expect(model.syncState == .synced)
         #expect(model.preferences?.marketingPush == true)
     }
+
+    /// Round-2 pin (red-team N4a): Discard drops only what the server refused.
+    /// A retained edit it never refused (here one whose PATCH failed
+    /// transiently) is kept: shown over the reloaded server values and re-sent.
+    @Test("Discard keeps a retained edit the server did not refuse: it is still shown and re-sent")
+    func discardKeepsARetainedEditTheServerDidNotRefuse() async throws {
+        let repository = RecordingPreferencesRepository(preferences: .fixtureDefault)
+        let model = makeModel(repository: repository)
+        await model.onAppear()
+        repository.rejectNext = true
+        model.update { $0.marketingPush = true }
+        await model.waitForPendingSave()
+        guard case .rejected = model.syncState else {
+            Issue.record("expected a rejection, got \(model.syncState)")
+            return
+        }
+
+        // An unrelated edit whose PATCH fails transiently: retained, never refused.
+        repository.failNextTransiently = true
+        model.update { $0.weeklyDigestEnabled = true }
+        await model.waitForPendingSave()
+        #expect(repository.bodies == [["marketingPush"], ["weeklyDigestEnabled"]])
+        #expect(model.confirmedPreferences?.weeklyDigestEnabled == false, "the fixture confirmed the edit")
+        #expect(model.hasUnsyncedChanges)
+
+        await model.discardPendingChanges()
+        #expect(model.preferences?.weeklyDigestEnabled == true, "Discard dropped an edit the server never refused")
+        #expect(model.preferences?.marketingPush == false, "Discard kept the refused value")
+        await model.waitForPendingSave()
+        #expect(
+            repository.bodies == [["marketingPush"], ["weeklyDigestEnabled"], ["weeklyDigestEnabled"]],
+            "Discard did not re-send the unrefused edit, or re-sent the refused key: \(repository.bodies)"
+        )
+        #expect(model.confirmedPreferences?.weeklyDigestEnabled == true)
+        #expect(model.confirmedPreferences?.marketingPush == false)
+        #expect(model.syncState == .synced)
+        #expect(model.hasUnsyncedChanges == false)
+    }
+
+    /// Round-2 pin (red-team N5): a record an earlier build wrote (a rejection
+    /// and no `held`, the b6b6408 format) holds its whole patch refused after
+    /// the upgrade: shown, never re-sent by a load, foreground or a later
+    /// edit, until Send Again sends it or Discard drops it.
+    @Test("an older stored record with a rejection and no held keys stays held, shown and unsent until Send Again or Discard")
+    func olderRejectedRecordWithoutHeldKeysStaysHeld() async throws {
+        let refused = NotificationSettingsModel.Failure(
+            code: "invalid_notification_prefs", message: "Unknown notification preference key"
+        )
+        let older = OlderPendingPreferenceRecord(patch: NotificationPreferencesPatch(marketingPush: true), rejection: refused)
+
+        // Send Again.
+        let store = makeStore()
+        try store.set(older, forKey: NotificationSettingsModel.pendingChangeKey)
+        let repository = RecordingPreferencesRepository(preferences: .fixtureDefault)
+        let model = makeModel(repository: repository, store: store)
+        await model.onAppear()
+        await model.waitForPendingSave()
+        #expect(model.syncState == .rejected(refused), "the older record's rejection was lost: \(model.syncState)")
+        #expect(model.preferences?.marketingPush == true, "the held value is not shown")
+        #expect(model.hasUnsyncedChanges)
+        await model.onForeground()
+        await model.waitForPendingSave()
+        model.update { $0.weeklyDigestEnabled = true }
+        await model.waitForPendingSave()
+        #expect(repository.bodies == [["weeklyDigestEnabled"]], "the refused key went without Send Again: \(repository.bodies)")
+        #expect(model.syncState == .rejected(refused))
+        #expect(model.preferences?.marketingPush == true)
+        await model.retry()
+        #expect(repository.bodies == [["weeklyDigestEnabled"], ["marketingPush"]])
+        #expect(model.syncState == .synced)
+        #expect(model.hasUnsyncedChanges == false)
+
+        // Discard.
+        let otherStore = makeStore()
+        try otherStore.set(older, forKey: NotificationSettingsModel.pendingChangeKey)
+        let discarding = RecordingPreferencesRepository(preferences: .fixtureDefault)
+        let discardModel = makeModel(repository: discarding, store: otherStore)
+        await discardModel.onAppear()
+        await discardModel.waitForPendingSave()
+        #expect(discarding.bodies.isEmpty, "a load re-sent the refused key: \(discarding.bodies)")
+        #expect(discardModel.preferences?.marketingPush == true)
+        await discardModel.discardPendingChanges()
+        await discardModel.waitForPendingSave()
+        #expect(discarding.bodies.isEmpty, "Discard sent the refused key: \(discarding.bodies)")
+        #expect(discardModel.preferences?.marketingPush == false)
+        #expect(discardModel.syncState == .synced)
+        #expect(discardModel.hasUnsyncedChanges == false)
+    }
+}
+
+/// The retained-change record exactly as b6b6408 stored it: a patch and a
+/// rejection, with no `held` key.
+private struct OlderPendingPreferenceRecord: Encodable {
+    let patch: NotificationPreferencesPatch
+    let rejection: NotificationSettingsModel.Failure
 }
 
 // MARK: - A repository that records every PATCH body
