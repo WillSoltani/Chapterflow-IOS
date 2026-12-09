@@ -22,8 +22,8 @@ Free reviewer account → Settings → Upgrade to ChapterFlow Pro.
 Open the paywall, choose Monthly or Annual and complete an Apple sandbox purchase. Restore Purchases is on the paywall. The in-app link to the standard EULA is pending the screenshot and EULA package.
 
 Profiles, reflections and moderation
-Open a book → open a chapter → Reflections → tap an author to view their public profile.
-Open the reflection or profile menu to Report or Block. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action. Confirm moderation delivery and the 24-hour response target at W9.
+Profile → Reading Partners → open the pair → View profile. For other readers’ scenarios: open a chapter → Reflect at the chapter end → Scenarios from other readers.
+Reflections are private to each account, so no other reader sees them. On the pair or the public profile, open the More actions menu to Report or Block; a pair row also offers both by swipe or long press. Each scenario from another reader has a Report button; Scenarios from other readers appears only when the chapter has approved scenarios. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action. Confirm moderation delivery and the 24-hour response target at W9.
 
 Reading pairs
 Profile → Reading Partners → open the existing pair.
@@ -54,7 +54,7 @@ The app honors the server-confirmed entitlement. Manage on the Web opens account
 
 - Sign-in — `Packages/AuthKit/Sources/AuthKit/AuthFlowView.swift`, `Packages/AuthKit/Sources/AuthKit/LogInView.swift`
 - Pro and in-app purchase — `Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+SubscriptionSection.swift`, `Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift`
-- Profiles, reflections and moderation — `Packages/SocialFeature/Sources/SocialFeature/Views/Reflections/ReflectionsView.swift`, `Packages/SocialFeature/Sources/SocialFeature/Views/PublicProfileView.swift`, `Packages/OnboardingFeature/Sources/OnboardingFeature/TermsAgreementView.swift`, `Packages/SocialFeature/Sources/SocialFeature/Views/Safety/ReportView.swift`
+- Profiles, reflections and moderation — `Packages/SocialFeature/Sources/SocialFeature/Views/ProfileView.swift`, `Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift`, `Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairDetailView.swift`, `Packages/SocialFeature/Sources/SocialFeature/Views/PublicProfileView.swift`, `Packages/SocialFeature/Sources/SocialFeature/Views/Safety/SafetyMenuButton.swift`, `Packages/SocialFeature/Sources/SocialFeature/Views/Safety/ReportView.swift`, `Packages/ReaderFeature/Sources/ReaderFeature/Views/ChapterEndCTA.swift`, `Packages/EngagementFeature/Sources/EngagementFeature/ChapterApply/ChapterApplySheet.swift`, `Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift`, `Packages/SocialFeature/Sources/SocialFeature/Views/Reflections/ReflectionsView.swift`, `Packages/OnboardingFeature/Sources/OnboardingFeature/TermsAgreementView.swift`
 - Reading pairs — `Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift`, `Packages/SocialFeature/Sources/SocialFeature/Views/Safety/PairingConsentView.swift`
 - Ask the Book — `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`, `Packages/AIFeature/Sources/AIFeature/Views/AskTheBookSheet.swift`, `Packages/DesignSystem/Sources/DesignSystem/Components/AIProcessingDisclosureView.swift`
 - Background audio — `Packages/AppFeature/Sources/AppFeature/ReadingFlowView.swift`, `Config/Info.plist:77`, `Packages/AIFeature/Sources/AIFeature/Audio/AudioSessionController.swift`

@@ -18,6 +18,19 @@ VERIFIER = ROOT / "scripts/appstore/verify_appstore_docs.py"
 PACKAGE = Path("docs/appstore/appstore-package.json")
 HOST = "app.chapterflow.ca"
 HOOK_INPUT = "CF_COGNITO_FEDERATED_PROVIDERS"
+SOCIAL = "Packages/SocialFeature/Sources/SocialFeature/Views/"
+REFLECTIONS = SOCIAL + "Reflections/ReflectionsView.swift"
+# The controls the social reviewer path names, and the source drawing each one
+# (read at the package head, PublicProfileView.swift:394 "View profile").
+SOCIAL_LABELS = {
+    "Reading Partners": SOCIAL + "ProfileView.swift",
+    "View profile": SOCIAL + "PublicProfileView.swift",
+    "More actions": SOCIAL + "Safety/SafetyMenuButton.swift",
+    "Reflect": "Packages/ReaderFeature/Sources/ReaderFeature/Views/ChapterEndCTA.swift",
+    "Scenarios from other readers": "Packages/EngagementFeature/Sources/EngagementFeature/ChapterApply/ChapterApplySheet.swift",
+    "Report": "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift",
+}
+ASSN_FILES = ("app/app/api/book/me/billing/apple/notifications/route.ts", "docs/ENVIRONMENT.md", "next.config.ts")
 
 
 def verifier_module():
@@ -61,6 +74,9 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
             source = relative.split(":")[0]
             self.write(source, "\n" * 100)
         self.write(self.v.ROUTING + "DeepLink.swift", f'static let webAppDomain = "{HOST}"\n')
+        self.write(REFLECTIONS, 'Text("Reflections are private to your account.")\n' + "\n" * 100)
+        for label, source in SOCIAL_LABELS.items():
+            self.write(source, f'Text("{label}")\n' + "\n" * 100)
         self.write(self.v.ROUTING + "ChapterFlowWebLinks.swift",
                    'static let privacy = page("/privacy")\nstatic let support = page("/support")\n')
         main = self.data["checklist"]["bundles"]["com.chapterflow.ios"]
@@ -402,6 +418,89 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         self.storekit["subscriptionGroups"][0]["subscriptions"].clear()
         self.write_json(self.v.STOREKIT, self.storekit)
         self.check("product-id")
+
+    # Gate round 1 (reviewer): reflections are private at HEAD, so no draft may
+    # route a profile, Report or Block through a reflection or call one public.
+    def test_reflection_shown_to_others_fails_while_reflections_are_private(self):
+        self.fixture()
+        original = copy.deepcopy(self.data)
+        claims = {
+            ("age_rating", "User-generated content", "reason"): "Readers can publish reflections visible to others.",
+            ("review", "flows", "social", "navigation"):
+                "Open a book → open a chapter → Reflections → tap an author to view their public profile.",
+            ("review", "flows", "social", "instructions"): "Open the reflection or profile menu to Report or Block.",
+        }
+        for path, claim in claims.items():
+            with self.subTest(path=path):
+                self.data = copy.deepcopy(original)
+                node = self.data
+                for key in path[:-1]:
+                    node = node[key]
+                node[path[-1]] = f"{claim} {node[path[-1]]}"
+                self.data["review"]["paste_block"] = self.v.review_paste(self.data["review"])
+                self.sync()
+                self.check("reflection-privacy")
+
+    def test_reflection_claim_is_checked_against_the_app_source(self):
+        self.fixture()
+        self.data["age_rating"]["User-generated content"]["reason"] = "Readers can publish reflections visible to others."
+        self.sync()
+        self.check("reflection-privacy")
+        self.write(REFLECTIONS, 'Text("Reflections are shared with your partner.")\n' + "\n" * 100)
+        self.check()
+
+    def test_social_path_control_not_named_cited_or_drawn_fails(self):
+        self.fixture()
+        original = copy.deepcopy(self.data)
+        flow = original["review"]["flows"]["social"]
+        for label, source in SOCIAL_LABELS.items():
+            self.assertRegex(flow["navigation"] + "\n" + flow["instructions"], rf"\b{re.escape(label)}\b")
+            self.assertIn(source, flow["sources"])
+        for label, source in SOCIAL_LABELS.items():
+            with self.subTest(label=label, broken="text"):
+                self.data = copy.deepcopy(original)
+                social = self.data["review"]["flows"]["social"]
+                for field in ("navigation", "instructions"):
+                    social[field] = re.sub(rf"\b{re.escape(label)}\b", "it", social[field])
+                self.data["review"]["paste_block"] = self.v.review_paste(self.data["review"])
+                self.sync()
+                self.check("social-path")
+            with self.subTest(label=label, broken="citation"):
+                self.data = copy.deepcopy(original)
+                self.data["review"]["flows"]["social"]["sources"].remove(source)
+                self.sync()
+                self.check("social-path")
+            with self.subTest(label=label, broken="source"):
+                self.data = copy.deepcopy(original)
+                self.sync()
+                self.write(source, "\n" * 100)
+                self.check("social-path")
+                self.write(source, f'Text("{label}")\n' + "\n" * 100)
+
+    # Gate round 1 (tester and reviewer): the brief's lane extracts five backend
+    # files; a check whose files are absent is NOT EVALUATED, never passed.
+    def test_backend_check_without_its_files_is_not_evaluated(self):
+        self.fixture()
+        for relative in ASSN_FILES:
+            (self.backend / relative.replace("/", "--")).unlink()
+        output = self.check(backend=True, finding="NOT EVALUATED: ASSN V2 route")
+        self.assertIn("EVALUATED: legal URL paths, copyright entity, OD-04 environment names", output)
+        for relative in ASSN_FILES:
+            self.assertIn(relative, output)
+        self.check("backend-required", backend=True, upload=True, finding="NOT EVALUATED: ASSN V2 route")
+        self.backend_file(ASSN_FILES[0], "export async function POST(request) {}\n")
+        self.check("backend-required", backend=True, upload=True, finding="next.config.ts")
+        self.backend_file(ASSN_FILES[1], "no notification URLs\n")
+        self.backend_file(ASSN_FILES[2], "export default {};\n")
+        self.check("backend-assn", backend=True)
+
+    def test_backend_dir_without_any_backend_source_fails(self):
+        self.fixture()
+        shutil.rmtree(self.backend)
+        self.backend.mkdir()
+        self.check("backend-empty", backend=True)
+        self.backend.rmdir()
+        self.check("backend-dir", backend=True)
 
 
 if __name__ == "__main__":

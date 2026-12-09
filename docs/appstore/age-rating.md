@@ -26,9 +26,9 @@ Source: `Packages/CoreKit/Sources/CoreKit/Routing/ChapterFlowWebLinks.swift:21`
 
 Yes
 
-Readers can publish reflections visible to others.
+Other readers’ approved scenarios appear with a Report button and, when set, the author’s name; reading partners see each other’s display names. Reflections stay private.
 
-Source: `Packages/SocialFeature/Sources/SocialFeature/Views/Reflections/ReflectionsView.swift`
+Source: `Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift`
 
 ## Messaging and chat
 

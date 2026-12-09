@@ -62,6 +62,26 @@ REVIEW_FLOWS = {
     "delete-export": "Account deletion and data export",
     "web-entitlement": "Existing web entitlements",
 }
+SOCIAL = "Packages/SocialFeature/Sources/SocialFeature/Views/"
+REFLECTIONS = SOCIAL + "Reflections/ReflectionsView.swift"
+REFLECTIONS_PRIVATE = "Reflections are private to your account."
+# A claim that a reflection reaches another reader: visible, shared or
+# published, or a reflection author or menu to act on.
+REFLECTION_SHARED = re.compile(
+    r"\breflections?\b[^.\n]{0,60}\b(?:visible to (?:others|other readers|everyone)|public(?:ly)?|shared with)\b|"
+    r"\b(?:publish|share|post)\w*\s+(?:(?:a|an|their|your|his|her)\s+)?reflections?\b|"
+    r"\breflections?\b[^.\n]{0,40}\b(?:authors?|menu)\b",
+    re.I,
+)
+# Each UI label the social reviewer path names, and the source that draws it.
+SOCIAL_PATH = {
+    "Reading Partners": SOCIAL + "ProfileView.swift",
+    "View profile": SOCIAL + "PublicProfileView.swift",
+    "More actions": SOCIAL + "Safety/SafetyMenuButton.swift",
+    "Reflect": "Packages/ReaderFeature/Sources/ReaderFeature/Views/ChapterEndCTA.swift",
+    "Scenarios from other readers": "Packages/EngagementFeature/Sources/EngagementFeature/ChapterApply/ChapterApplySheet.swift",
+    "Report": "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift",
+}
 YES_NO = ("Yes", "No")
 FREQUENCY = ("None", "Infrequent", "Frequent")
 AGE_ITEMS = {
@@ -333,6 +353,12 @@ def review_rules(repo, data, workflow, upload):
         "OD-38 requires Apple wherever Google is offered")
     require(not re.search(STEERING, review["paste_block"], re.I), "review", "web-steering",
             "reviewer notes must not direct a purchase off the app")
+    social = flows["social"]
+    social_text = f"{social['navigation']}\n{social['instructions']}"
+    for label, source in SOCIAL_PATH.items():
+        require(re.search(rf"\b{re.escape(label)}\b", social_text) and source in social["sources"]
+                and f'"{label}"' in read(repo, source), "review.flows.social", "social-path",
+                "each named control must be cited and drawn by its source at HEAD")
 
     info = read_plist(repo, "Config/Info.plist")
     # Only inspect whether the workflow mapping has a value. Never echo or
@@ -362,6 +388,26 @@ def review_paste(review):
         flow = review["flows"][name]
         parts.append(f"{title}\n{flow['navigation']}\n{flow['instructions']}")
     return "\n\n".join(parts)
+
+
+def reflection_rules(repo, data):
+    """Reflections the app keeps private are never described as reaching others."""
+    if REFLECTIONS_PRIVATE not in read(repo, REFLECTIONS):
+        return
+
+    def strings(value, location):
+        if isinstance(value, dict):
+            for key, child in value.items():
+                yield from strings(child, f"{location}.{key}")
+        elif isinstance(value, list):
+            for child in value:
+                yield from strings(child, location)
+        elif isinstance(value, str):
+            yield location, value
+
+    for location, value in strings(data, "appstore-package"):
+        require(not REFLECTION_SHARED.search(value), location, "reflection-privacy",
+                "reflections are private at HEAD; no draft may show them to other readers")
 
 
 def demo_rules(repo, data):
@@ -521,37 +567,64 @@ def checklist_rules(repo, data, project, workflow, upload, host):
 
 
 def backend_rules(backend, data, host, paths, upload):
-    checks = ("legal URL paths", "copyright entity", "OD-04 environment names", "ASSN V2 route")
+    checks = {
+        "legal URL paths": ("lib/legal-urls.ts",),
+        "copyright entity": ("lib/legal-entity.ts",),
+        "OD-04 environment names": tuple(BACKEND_NAMES),
+        "ASSN V2 route": (ASSN_ROUTE, "docs/ENVIRONMENT.md", "next.config.ts"),
+    }
     if backend is None:
         for check in checks:
             print(f"NOT EVALUATED: {check}")
         require(not upload, "backend", "backend-required", "--for-upload requires backend source evidence")
         return
+    require(backend.is_dir(), "--backend-dir", "backend-dir", "expected a directory of extracted backend files")
+
+    def name(relative):
+        return relative.replace("/", "--")
 
     def source(relative):
-        return read(backend, relative.replace("/", "--"))
+        return read(backend, name(relative))
 
-    legal = source("lib/legal-urls.ts")
-    for path in paths.values():
-        require(re.search(rf'\bpath\s*:\s*"{re.escape(path)}"', legal),
-                "backend/lib/legal-urls.ts", "backend-legal-url", "legal path is missing")
-    entity = re.search(r'\bLEGAL_ENTITY_NAME\s*=\s*"([^"]+)"', source("lib/legal-entity.ts"))
-    require(entity and re.fullmatch(rf"© \d{{4}} {re.escape(entity[1])}", data["listing"]["copyright"]),
-            "listing.copyright", "backend-entity", "copyright must name the backend legal entity")
-    for relative, names in BACKEND_NAMES.items():
-        code = source(relative)
-        for name in sorted(names):
-            require(re.search(rf"\b{re.escape(name)}\b", code), f"checklist.backend_env.{name}",
-                    "backend-env-source", "OD-04 variable name is missing from its backend source")
-    route = source(ASSN_ROUTE)
-    guide = source("docs/ENVIRONMENT.md")
-    config = source("next.config.ts")
-    require(re.search(r"\bexport\s+(?:async\s+)?function\s+POST\b", route)
-            and f"https://<prod-apex>{ASSN_PATH}" in guide
-            and f"https://<staging-host>{ASSN_PATH}" in guide
-            and not re.search(r"(?m)^\s*basePath\s*:", config),
-            "checklist.assn", "backend-assn", "expected POST route and matching environment instructions")
-    print("EVALUATED: " + ", ".join(checks))
+    # A check runs only when every file it reads was extracted; otherwise it is
+    # reported NOT EVALUATED with the missing files named, never passed.
+    evaluated, skipped = [], []
+    for check, files in checks.items():
+        missing = [relative for relative in files if not (backend / name(relative)).exists()]
+        if missing:
+            print(f"NOT EVALUATED: {check} (missing from --backend-dir: {', '.join(missing)})")
+            skipped.append(check)
+        else:
+            evaluated.append(check)
+    require(evaluated, "--backend-dir", "backend-empty", "the directory holds none of the backend sources")
+
+    if "legal URL paths" in evaluated:
+        legal = source("lib/legal-urls.ts")
+        for path in paths.values():
+            require(re.search(rf'\bpath\s*:\s*"{re.escape(path)}"', legal),
+                    "backend/lib/legal-urls.ts", "backend-legal-url", "legal path is missing")
+    if "copyright entity" in evaluated:
+        entity = re.search(r'\bLEGAL_ENTITY_NAME\s*=\s*"([^"]+)"', source("lib/legal-entity.ts"))
+        require(entity and re.fullmatch(rf"© \d{{4}} {re.escape(entity[1])}", data["listing"]["copyright"]),
+                "listing.copyright", "backend-entity", "copyright must name the backend legal entity")
+    if "OD-04 environment names" in evaluated:
+        for relative, names in BACKEND_NAMES.items():
+            code = source(relative)
+            for env in sorted(names):
+                require(re.search(rf"\b{re.escape(env)}\b", code), f"checklist.backend_env.{env}",
+                        "backend-env-source", "OD-04 variable name is missing from its backend source")
+    if "ASSN V2 route" in evaluated:
+        route = source(ASSN_ROUTE)
+        guide = source("docs/ENVIRONMENT.md")
+        config = source("next.config.ts")
+        require(re.search(r"\bexport\s+(?:async\s+)?function\s+POST\b", route)
+                and f"https://<prod-apex>{ASSN_PATH}" in guide
+                and f"https://<staging-host>{ASSN_PATH}" in guide
+                and not re.search(r"(?m)^\s*basePath\s*:", config),
+                "checklist.assn", "backend-assn", "expected POST route and matching environment instructions")
+    print("EVALUATED: " + ", ".join(evaluated))
+    require(not (upload and skipped), "backend", "backend-required",
+            "--for-upload requires every backend check to be evaluated")
 
 
 def block(value):
@@ -658,6 +731,7 @@ def verify(repo, backend, upload):
     project = read(repo, PROJECT)
     host, paths = listing_rules(repo, data)
     review_rules(repo, data, workflow, upload)
+    reflection_rules(repo, data)
     demo_rules(repo, data)
     age_rules(repo, data)
     checklist_rules(repo, data, project, workflow, upload, host)

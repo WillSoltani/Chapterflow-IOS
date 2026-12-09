@@ -90,13 +90,20 @@
         ]
       },
       "social": {
-        "navigation": "Open a book → open a chapter → Reflections → tap an author to view their public profile.",
-        "instructions": "Open the reflection or profile menu to Report or Block. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action. Confirm moderation delivery and the 24-hour response target at W9.",
+        "navigation": "Profile → Reading Partners → open the pair → View profile. For other readers’ scenarios: open a chapter → Reflect at the chapter end → Scenarios from other readers.",
+        "instructions": "Reflections are private to each account, so no other reader sees them. On the pair or the public profile, open the More actions menu to Report or Block; a pair row also offers both by swipe or long press. Each scenario from another reader has a Report button; Scenarios from other readers appears only when the chapter has approved scenarios. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action. Confirm moderation delivery and the 24-hour response target at W9.",
         "sources": [
-          "Packages/SocialFeature/Sources/SocialFeature/Views/Reflections/ReflectionsView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/ProfileView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairDetailView.swift",
           "Packages/SocialFeature/Sources/SocialFeature/Views/PublicProfileView.swift",
-          "Packages/OnboardingFeature/Sources/OnboardingFeature/TermsAgreementView.swift",
-          "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/ReportView.swift"
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/SafetyMenuButton.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/ReportView.swift",
+          "Packages/ReaderFeature/Sources/ReaderFeature/Views/ChapterEndCTA.swift",
+          "Packages/EngagementFeature/Sources/EngagementFeature/ChapterApply/ChapterApplySheet.swift",
+          "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Reflections/ReflectionsView.swift",
+          "Packages/OnboardingFeature/Sources/OnboardingFeature/TermsAgreementView.swift"
         ]
       },
       "pairing": {
@@ -151,7 +158,7 @@
         ]
       }
     },
-    "paste_block": "This build uses email sign-in only.\n\nSign-in\nWelcome → Log In.\nUse the Free or Pro reviewer credentials supplied in App Review Information.\n\nPro and in-app purchase\nFree reviewer account → Settings → Upgrade to ChapterFlow Pro.\nOpen the paywall, choose Monthly or Annual and complete an Apple sandbox purchase. Restore Purchases is on the paywall. The in-app link to the standard EULA is pending the screenshot and EULA package.\n\nProfiles, reflections and moderation\nOpen a book → open a chapter → Reflections → tap an author to view their public profile.\nOpen the reflection or profile menu to Report or Block. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action. Confirm moderation delivery and the 24-hour response target at W9.\n\nReading pairs\nProfile → Reading Partners → open the existing pair.\nTo test invitation, use Invite a Partner on one demo account and Enter Invite Code on the other after the owner resets the seeded pair. Confirm agreement if asked. Restore the seeded pair after testing.\n\nAsk the Book\nPro reviewer account → open a book → Ask.\nOn first use, review the AI processing disclosure and grant consent to send a question. Anthropic processes the request. Choose Not Now to leave processing off.\n\nBackground audio\nPro reviewer account → open a chapter with narration → Listen.\nStart playback and background the app or lock the device to check continued playback.\n\nNotifications\nSettings → Notifications.\nGrant permission on the review device to test a local reading reminder. Quiet hours apply to server pushes when enabled. Promotional pushes require separate opt-in.\n\nAccount deletion and data export\nSettings → Export My Data or Delete Account.\nRe-enter your email-account password inside the app when prompted. Export first, and test deletion last on an expendable reviewer account or after the owner has arranged to recreate it.\n\nExisting web entitlements\nWith an existing web-issued entitlement, open Settings → Manage Subscription.\nThe app honors the server-confirmed entitlement. Manage on the Web opens account billing for the existing subscription. The two supplied reviewer accounts cover Free and admin-granted Pro."
+    "paste_block": "This build uses email sign-in only.\n\nSign-in\nWelcome → Log In.\nUse the Free or Pro reviewer credentials supplied in App Review Information.\n\nPro and in-app purchase\nFree reviewer account → Settings → Upgrade to ChapterFlow Pro.\nOpen the paywall, choose Monthly or Annual and complete an Apple sandbox purchase. Restore Purchases is on the paywall. The in-app link to the standard EULA is pending the screenshot and EULA package.\n\nProfiles, reflections and moderation\nProfile → Reading Partners → open the pair → View profile. For other readers’ scenarios: open a chapter → Reflect at the chapter end → Scenarios from other readers.\nReflections are private to each account, so no other reader sees them. On the pair or the public profile, open the More actions menu to Report or Block; a pair row also offers both by swipe or long press. Each scenario from another reader has a Report button; Scenarios from other readers appears only when the chapter has approved scenarios. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action. Confirm moderation delivery and the 24-hour response target at W9.\n\nReading pairs\nProfile → Reading Partners → open the existing pair.\nTo test invitation, use Invite a Partner on one demo account and Enter Invite Code on the other after the owner resets the seeded pair. Confirm agreement if asked. Restore the seeded pair after testing.\n\nAsk the Book\nPro reviewer account → open a book → Ask.\nOn first use, review the AI processing disclosure and grant consent to send a question. Anthropic processes the request. Choose Not Now to leave processing off.\n\nBackground audio\nPro reviewer account → open a chapter with narration → Listen.\nStart playback and background the app or lock the device to check continued playback.\n\nNotifications\nSettings → Notifications.\nGrant permission on the review device to test a local reading reminder. Quiet hours apply to server pushes when enabled. Promotional pushes require separate opt-in.\n\nAccount deletion and data export\nSettings → Export My Data or Delete Account.\nRe-enter your email-account password inside the app when prompted. Export first, and test deletion last on an expendable reviewer account or after the owner has arranged to recreate it.\n\nExisting web entitlements\nWith an existing web-issued entitlement, open Settings → Manage Subscription.\nThe app honors the server-confirmed entitlement. Manage on the Web opens account billing for the existing subscription. The two supplied reviewer accounts cover Free and admin-granted Pro."
   },
   "demo_accounts": {
     "creator": "Owner",
@@ -193,8 +200,8 @@
     },
     "User-generated content": {
       "answer": "Yes",
-      "reason": "Readers can publish reflections visible to others.",
-      "source": "Packages/SocialFeature/Sources/SocialFeature/Views/Reflections/ReflectionsView.swift"
+      "reason": "Other readers’ approved scenarios appear with a Report button and, when set, the author’s name; reading partners see each other’s display names. Reflections stay private.",
+      "source": "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift"
     },
     "Messaging and chat": {
       "answer": "CONFIRM IN ASC (W9)",
