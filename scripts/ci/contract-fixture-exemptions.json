@@ -4,6 +4,10 @@
     "reason": "internal type: SettingsFeature AccountLifecycleResponse"
   },
   {
+    "operationId": "apple-verify.post",
+    "reason": "response_mismatch: PaywallFeature AppleVerifyReply requires transactionState; the bundle omits it"
+  },
+  {
     "operationId": "commitment.patch",
     "reason": "response_mismatch: Models CommitmentResponse requires commitment.bookId; the bundle omits it"
   },
@@ -48,8 +52,20 @@
     "reason": "internal type: OnboardingFeature OnboardingAckResponse"
   },
   {
+    "operationId": "pair-accept.post",
+    "reason": "body ignored: LiveSocialRepository discards the reply"
+  },
+  {
     "operationId": "pair-invite.post",
     "reason": "response_mismatch: SocialFeature expects inviteCode and inviteUrl at the root"
+  },
+  {
+    "operationId": "pair-nudge.post",
+    "reason": "body ignored: LiveSocialRepository discards the reply"
+  },
+  {
+    "operationId": "pair.delete",
+    "reason": "body ignored: LiveSocialRepository discards the reply"
   },
   {
     "operationId": "quiz-event.post",
@@ -62,5 +78,9 @@
   {
     "operationId": "settings.patch",
     "reason": "internal type: SettingsFeature SettingsDocumentResponse"
+  },
+  {
+    "operationId": "share-event.post",
+    "reason": "body ignored: LiveSocialRepository discards the reply"
   }
 ]

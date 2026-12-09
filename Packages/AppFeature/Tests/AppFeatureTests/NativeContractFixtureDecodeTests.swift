@@ -25,13 +25,9 @@ private func fixtureCase<Value: Decodable & Sendable>(
 private let cases: [NativeContractCase] = [
     fixtureCase("mobile-config.get", IOSAppConfig.self),
     fixtureCase("own-profile.get", OwnProfileResponse.self),
-    fixtureCase("pair-accept.post", PairAcceptResponse.self),
-    fixtureCase("pair-nudge.post", PairAckResponse.self),
-    fixtureCase("pair.delete", PairAckResponse.self),
     fixtureCase("pairs.get", PairsListResponse.self),
     fixtureCase("reading-session.post", ReadingSessionAcceptedResponse.self),
-    fixtureCase("reflection.post", PostReflectionResponse.self),
-    fixtureCase("share-event.post", ShareEventResponse.self)
+    fixtureCase("reflection.post", PostReflectionResponse.self)
 ]
 
 @Suite("Production responses outside Models decode native contract fixtures")

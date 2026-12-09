@@ -43,7 +43,6 @@ let backendOwnedModelCases: [ModelContractCase] = [
     modelCase("shop.get", ShopResponse.self),
     modelCase("streak.get", StreakResponse.self),
     modelCase("tier.post", TierResponse.self),
-    modelCase("apple-verify.post", EntitlementResponse.self),
     modelCase("book-state.patch", BookStateResponse.self),
     modelCase("commitment.post", CommitmentResponse.self),
     modelCase("depth-recommendation.get", DepthRecommendation.self),
