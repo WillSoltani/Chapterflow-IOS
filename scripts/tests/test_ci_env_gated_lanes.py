@@ -19,6 +19,13 @@ TOKENS = re.compile(
 )
 SKIPS = {"XCTSkip", "XCTSkipUnless", "XCTSkipIf"}
 TYPES = {"class", "struct", "enum", "extension", "actor"}
+# A literal xcodebuild whose arguments on the same logical command include the
+# test or test-without-building action, or an xcrun simctl launch.
+APP_LAUNCH = re.compile(
+    r"\bxcodebuild\b[^\n;|&]*?(?<![\w$./-])(?:test|test-without-building)(?![\w-])"
+    r"|\bsimctl\s+launch\b"
+)
+AD_HOC = "CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES"
 
 
 def skip_sites(source):
@@ -40,6 +47,28 @@ def skip_sites(source):
         elif token in SKIPS and following == "(":
             context = {kind: name for scope in scopes if scope for kind, name in [scope]}
             yield context.get("type", ""), context.get("function", "")
+
+
+def commands(script):
+    """Drop comment lines and join backslash continuations into logical lines."""
+    kept = [line for line in script.splitlines() if not line.lstrip().startswith("#")]
+    return re.sub(r"\\\n", " ", "\n".join(kept))
+
+
+def app_launching_lanes(root):
+    """Every file under scripts/, scripts/tests/ excepted, whose commands launch the app."""
+    lanes = set()
+    for path in (root / "scripts").rglob("*"):
+        relative = path.relative_to(root)
+        if not path.is_file() or relative.parts[1] == "tests":
+            continue
+        try:
+            script = path.read_text()
+        except UnicodeDecodeError:
+            continue
+        if APP_LAUNCH.search(commands(script)):
+            lanes.add(relative.as_posix())
+    return lanes
 
 
 def job(workflow, name):
@@ -150,20 +179,15 @@ class EnvGatedLanesTests(unittest.TestCase):
 
     def test_every_app_launching_lane_signs_or_is_declared_hermetic(self):
         inventory = json.loads(INVENTORY.read_text())["appLaunchingLanes"]
-        expected = set()
-        for path in (ROOT / "scripts").rglob("*.sh"):
-            script = path.read_text()
-            if re.search(r"(?m)^\s*(?:.*xcodebuild (?:test|test-without-building)\b|xcrun simctl launch\b)", script):
-                name = path.relative_to(ROOT).as_posix()
-                # H3 covers the standalone device and smoke lanes.
-                if name in {"scripts/ci/live_smoke.sh", "scripts/ipad-ui-lane.sh",
-                            "scripts/l10n-pseudo-run.sh", "scripts/accessibility-matrix.sh"}:
-                    expected.add(name)
-        self.assertEqual({row["file"] for row in inventory}, expected)
+        files = [row["file"] for row in inventory]
+        self.assertEqual(len(files), len(set(files)), files)
+        # Every detected lane needs a row, with no allowlist in between.
+        self.assertEqual(set(files), app_launching_lanes(ROOT))
         for row in inventory:
-            script = (ROOT / row["file"]).read_text()
+            script = commands((ROOT / row["file"]).read_text())
             if row["signing"] == "ad-hoc":
-                self.assertIn("CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES", script)
+                self.assertIn(AD_HOC, script, row["file"])
+                self.assertNotIn("CODE_SIGNING_ALLOWED=NO", script, row["file"])
             else:
                 self.assertEqual(row["signing"], "hermetic")
                 self.assertTrue(row["reason"].strip())
@@ -173,6 +197,34 @@ class EnvGatedLanesTests(unittest.TestCase):
         self.assertNotIn("cells.firstMatch", catalog)
         self.assertIn("label MATCHES", catalog)
         self.assertIn("catalogRow.waitForExistence", catalog)
+
+    def test_the_lane_scan_has_no_allowlist(self):
+        # An unsigned lane outside the four known scripts (the shape of the
+        # wave-7 screenshot lane) is found; comments, build-only commands and
+        # the test modules themselves are not.
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            files = {
+                "scripts/appstore/capture-screenshots.sh": """\
+                    #!/bin/bash
+                    TEST_RUNNER_CF_APPSTORE_SCREENSHOTS=1 xcodebuild \\
+                        -project ChapterFlow.xcodeproj -scheme ChapterFlow test \\
+                        CODE_SIGN_IDENTITY='' CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+                    """,
+                "scripts/other/launch.sh": "xcrun simctl launch booted com.chapterflow.ios\n",
+                "scripts/build-only.sh": """\
+                    # xcodebuild test is not run here
+                    xcodebuild build-for-testing -scheme ChapterFlow || test -f x
+                    """,
+                "scripts/tests/test_fixture.py": 'SOURCE = "xcodebuild test"\n',
+            }
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(textwrap.dedent(text))
+            self.assertEqual(
+                app_launching_lanes(root),
+                {"scripts/appstore/capture-screenshots.sh", "scripts/other/launch.sh"},
+            )
 
 
 if __name__ == "__main__":
