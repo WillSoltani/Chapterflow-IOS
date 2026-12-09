@@ -692,20 +692,37 @@ smoke, locally or in that job. In order, it:
    `SENTRY_DSN` blanked (the smoke never contacts Sentry), and installs a trap
    that deletes the copy, the worktree and the DerivedData on every exit path;
 3. uninstalls the app and runner from the simulator (a signed-out first launch),
-   then runs `xcodebuild test -only-testing:ChapterFlowUITests/SmokeLaneTests`
-   with `TEST_RUNNER_CF_REAL_API=1`, the form xcodebuild forwards to the UI-test
+   then builds with `xcodebuild build-for-testing`, signed ad hoc with
+   `CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES` (no
+   team, no profile), so the app carries its `group.com.chapterflow` App Group
+   entitlement; a failed build is exit 1;
+4. before any test runs, reads the built app's `__TEXT,__entitlements` section
+   with `xcrun otool -s __TEXT __entitlements` (never `codesign -d
+   --entitlements`, which is empty for a simulator build) and stops with exit 5,
+   `APP_GROUP_ENTITLEMENT_MISSING`, unless it lists `group.com.chapterflow`;
+5. runs `xcodebuild test-without-building
+   -only-testing:ChapterFlowUITests/SmokeLaneTests` on that build with
+   `TEST_RUNNER_CF_REAL_API=1`, the form xcodebuild forwards to the UI-test
    runner (a bare `CF_REAL_API=1` does not reach it, and both tests then skip);
-4. reads the counts with `xcrun xcresulttool get test-results summary` and
+6. reads the counts with `xcrun xcresulttool get test-results summary` and
    `... tests`, and passes (exit 0) only when both `SmokeLaneTests` tests
    (`testRealAPIGuestShell`, `testRealCatalogLoads`) executed and passed with
-   0 failed, 0 skipped and xcodebuild exit 0. Anything else is exit 1.
+   0 failed, 0 skipped and xcodebuild exit 0. Any other test outcome, a missing
+   result bundle or an unreadable one is exit 1.
 
-The whole run is bounded by `CF_LIVE_SMOKE_BOUND_SECONDS` (default 3000); when the
-bound fires the xcodebuild process group is killed and the script exits 3.
+The other exits: 2 is a refusal (step 1, or a usage error); 3 is the whole-run
+bound `CF_LIVE_SMOKE_BOUND_SECONDS` (default 3000) firing, and when it fires
+during xcodebuild the xcodebuild process group is killed; 4 is an environment
+that cannot run the smoke (for example no repository or revision, no scratch
+directory or worktree, no available iPhone simulator, or a simulator that does
+not boot); 5 is the entitlement gate in step 4. INT, TERM and HUP end it with
+130, 143 and 129.
 `scripts/tests/test_ci_live_smoke.py` pins the refusals (each key with each
 category it can fail on: exit 2, no `xcodebuild` or `xcrun` call, only that key
-and category printed, no value), the counts rule, the cleanup (on failure and on
-SIGTERM) and the bound with a fake toolchain.
+and category printed, no value), the ad hoc signing flags of the
+`build-for-testing` call, the entitlement gate (exit 5, read with `otool`, no
+test run), the counts rule, the cleanup (on failure and on SIGTERM) and the
+bound with a fake toolchain.
 
 The guest launch sends only unauthenticated GETs (listed with their route files
 in the W4-CI-LANES report). The smoke has not been run against production: the

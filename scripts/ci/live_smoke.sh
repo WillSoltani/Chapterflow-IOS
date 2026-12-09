@@ -29,9 +29,10 @@
 # The whole run is bounded by CF_LIVE_SMOKE_BOUND_SECONDS (default 3000); when
 # the bound fires the xcodebuild process group is killed and the script exits 3.
 #
-# Exit codes: 0 smoke passed; 1 the smoke ran and did not pass (a failure, a
-# skip or a missing test); 2 refused (usage or configuration); 3 the internal
-# bound fired; 4 the environment could not run it (git, simulator, xcresult);
+# Exit codes: 0 smoke passed; 1 the signed build failed, or the smoke ran and
+# did not pass (a failure, a skip, a missing test, or no readable result
+# bundle); 2 refused (usage or configuration); 3 the internal bound fired;
+# 4 the environment could not run it (git, scratch, simulator);
 # 5 APP_GROUP_ENTITLEMENT_MISSING in the signed build.
 #
 # Environment (all optional):

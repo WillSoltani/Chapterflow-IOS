@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -381,6 +382,31 @@ class LiveSmokeScriptTests(unittest.TestCase):
         calls = (self.harness.state / "xcrun.calls").read_text()
         self.assertIn("otool -s __TEXT __entitlements", calls)
         self.assertNotIn("xcresulttool", calls)
+
+    def test_the_ci_doc_describes_the_signed_smoke_and_every_exit(self) -> None:
+        # docs/ios/CI_PERFORMANCE_AND_OPTIMIZATION.md section 11.2 claims what
+        # the script does, in the script's order, and names every exit code.
+        doc = (ROOT / "docs/ios/CI_PERFORMANCE_AND_OPTIMIZATION.md").read_text()
+        prose = " ".join(doc.split("### 11.2 ", 1)[1].split("\n## ", 1)[0].split())
+        script = SCRIPT.read_text()
+        steps = (
+            "xcodebuild build-for-testing",
+            "CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES",
+            "__TEXT __entitlements",
+            "APP_GROUP_ENTITLEMENT_MISSING",
+            "xcodebuild test-without-building",
+        )
+        # The fake-toolchain tests above pin that the script runs them in this order.
+        positions = [prose.find(step) for step in steps]
+        self.assertNotIn(-1, positions, list(zip(steps, positions)))
+        self.assertEqual(positions, sorted(positions), list(zip(steps, positions)))
+        self.assertIsNone(re.search(r"xcodebuild test(?!-)", prose))
+        self.assertIn("__TEXT,__entitlements", prose)
+        self.assertIn("never `codesign -d --entitlements`", prose)
+        codes = set(re.findall(r"(?m)^[^#\n]*\bexit ([0-9])\b", script))
+        self.assertTrue({"1", "2", "3", "4", "5"} <= codes, codes)
+        for code in sorted(codes):
+            self.assertRegex(prose, rf"\bexit {code}\b|\b{code} is (?:a|an|the)\b", code)
 
     def test_runner_receives_TEST_RUNNER_CF_REAL_API(self) -> None:
         result = self.harness.run(self.harness.config(VALID_CONFIG), CF_REAL_API="1")
