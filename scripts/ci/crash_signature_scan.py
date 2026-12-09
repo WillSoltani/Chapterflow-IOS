@@ -36,6 +36,10 @@ def app_or_package_image(image):
     name = image.get("name", "")
     if path.startswith(("/System/", "/usr/lib/", "/Library/Developer/")):
         return False
+    # Xcode's developer directory (Testing.framework, XCTest.framework) and any toolchain
+    # (the swiftpm-testing-helper itself) are developer frameworks, like /Library/Developer/.
+    if ".app/Contents/Developer/" in path or any(part.endswith(".xctoolchain") for part in Path(path).parts):
+        return False
     return (
         any(part.endswith((".app", ".xctest")) for part in Path(path).parts)
         or "/.build/" in path

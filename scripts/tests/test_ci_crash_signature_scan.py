@@ -27,17 +27,19 @@ class CrashSignatureScanTests(unittest.TestCase):
 
     def report(self, filename, *, symbol="swift::runJobInEstablishedExecutorContext",
                process="swiftpm-testing-helper", signal="SIGBUS", kind="EXC_BAD_ACCESS",
-               image="/usr/lib/swift/libswift_Concurrency.dylib", directory=None):
+               image="/usr/lib/swift/libswift_Concurrency.dylib", images=None, directory=None):
         path = (directory or self.user) / filename
+        images = images or (image,)
         body = {
             "procName": process,
             "exception": {"type": kind, "signal": signal},
             "faultingThread": 1,
             "threads": [
                 {"frames": [{"imageIndex": 0, "symbol": "background"}]},
-                {"triggered": True, "frames": [{"imageIndex": 0, "symbol": symbol}]},
+                {"triggered": True, "frames": [{"imageIndex": index, "symbol": symbol}
+                                               for index in range(len(images))]},
             ],
-            "usedImages": [{"path": image, "name": Path(image).name}],
+            "usedImages": [{"path": path, "name": Path(path).name} for path in images],
         }
         path.write_text(json.dumps({"bug_type": "309"}) + "\n" + json.dumps(body), encoding="utf-8")
         return path
@@ -59,9 +61,19 @@ class CrashSignatureScanTests(unittest.TestCase):
         self.report("executor.ips", signal="SIGABRT", kind="EXC_CRASH")
         self.report("no-app-frame.ips", symbol="swift_release", process="AppFeaturePackageTests",
                     directory=self.system / "Retired")
+        # Xcode's developer frameworks and toolchain are not app frames: real helper reports
+        # on this Mac load Testing from Xcode.app and the helper from its toolchain.
+        xcode = "/Applications/Xcode.app/Contents/Developer"
+        frameworks = f"{xcode}/Platforms/MacOSX.platform/Developer/Library/Frameworks"
+        self.report("xcode-frameworks.ips", symbol="swift_release", images=(
+            "/usr/lib/swift/libswift_Concurrency.dylib",
+            f"{frameworks}/Testing.framework/Versions/A/Testing",
+            f"{frameworks}/XCTest.framework/Versions/A/XCTest",
+            f"{xcode}/Toolchains/XcodeDefault.xctoolchain/usr/libexec/swift/pm/swiftpm-testing-helper",
+        ))
         status, output = self.run_scan()
         self.assertEqual(status, 1)
-        for name in ("executor.ips", "no-app-frame.ips"):
+        for name in ("executor.ips", "no-app-frame.ips", "xcode-frameworks.ips"):
             self.assertRegex(output, r"o6.1-match\s+.*" + name)
         self.assertIn("OWNER_DECISIONS §O O6.1 addendum", output)
 
@@ -82,11 +94,18 @@ class CrashSignatureScanTests(unittest.TestCase):
     def test_a_crash_with_test_frames_is_listed_not_matched(self):
         self.report("test-frame.ips", symbol="AppFeatureTests.testCrashed()",
                     image="/test/AppFeaturePackageTests.xctest/Contents/MacOS/AppFeaturePackageTests")
+        # A redacted package-tests image beside Xcode's Testing.framework is still a test frame.
+        self.report("mixed-frame.ips", symbol="AppFeatureTests.testCrashed()", images=(
+            "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/Library/"
+            "Frameworks/Testing.framework/Versions/A/Testing",
+            "/Users/USER/*/AppFeaturePackageTests",
+        ))
         self.report("unrelated.ips", process="OtherApp")
         self.report("other-trap.ips", symbol="assertionFailure", signal="SIGTRAP", kind="EXC_BREAKPOINT")
         status, output = self.run_scan()
         self.assertEqual(status, 0)
         self.assertRegex(output, r"other-package-crash\s+.*test-frame.ips")
+        self.assertRegex(output, r"other-package-crash\s+.*mixed-frame.ips")
         self.assertRegex(output, r"other-package-crash\s+.*other-trap.ips")
         self.assertRegex(output, r"other-process\s+.*unrelated.ips")
 
