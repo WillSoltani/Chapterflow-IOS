@@ -177,6 +177,101 @@ class EnvGatedLanesTests(unittest.TestCase):
         for reference in re.findall(r"(?m)^\s*uses: ([^\s]+)", source):
             self.assertTrue(reference.startswith("./") or re.search(r"@[0-9a-f]{40}$", reference), reference)
 
+    def test_ax_matrix_doc_states_exactly_what_the_nightly_job_runs(self):
+        # docs/ACCESSIBILITY-MATRIX.md "How to run it" says what CI runs. A
+        # document may claim exactly what a lane enforces and no more, so every
+        # fact in that paragraph is read back from the workflow here.
+        doc = (ROOT / "docs/ACCESSIBILITY-MATRIX.md").read_text()
+        how = doc.split("\n## How to run it\n", 1)
+        self.assertEqual(len(how), 2, "docs/ACCESSIBILITY-MATRIX.md lost 'How to run it'")
+        claim = re.search(
+            r"<!-- BEGIN CI LANE: nightly-device-lanes\.yml accessibility-matrix -->\n"
+            r"(?P<body>.+?)<!-- END CI LANE -->",
+            how[1].split("\n## ", 1)[0],
+            re.DOTALL,
+        )
+        self.assertIsNotNone(claim, "'How to run it' no longer states what CI runs")
+        claim = re.sub(r"\s+", " ", claim.group("body"))
+
+        source = NIGHTLY.read_text()
+        triggers = re.search(r"(?ms)^on:\n(.+?)^\S", source).group(1)
+        events = set(re.findall(r"(?m)^  ([a-z_]+):", triggers))
+        self.assertEqual(
+            set(re.findall(r"`(schedule|workflow_dispatch|workflow_run|workflow_call|push|pull_request\w*|merge_group)`", claim)),
+            events,
+        )
+        self.assertIn("only", claim)
+        self.assertTrue(events.isdisjoint({"pull_request", "pull_request_target", "merge_group", "push"}), events)
+        for cron in re.findall(r'(?m)^\s*- cron: "([^"]+)"$', triggers):
+            self.assertIn(f"cron `{cron}`", claim)
+
+        matrix = job(source.split("\njobs:\n")[1], "accessibility-matrix")
+        timeout = re.search(r"(?m)^    timeout-minutes: (\d+)$", matrix).group(1)
+        self.assertIn(f"{timeout}-minute job timeout", claim)
+
+        steps = {
+            block.split("\n", 1)[0]: block
+            for block in matrix.split("\n      - name: ")[1:]
+        }
+        invoked = [
+            command
+            for block in steps.values()
+            for command in re.findall(r"scripts/[\w./-]+(?: --[\w-]+)*", block)
+        ]
+        stated = [
+            command
+            for command in re.findall(r"`(scripts/[\w./-]+(?: --[\w-]+)*)`", claim)
+            if not command.startswith("scripts/tests/")
+        ]
+        self.assertEqual(
+            [command.split()[0] for command in stated],
+            [command.split()[0] for command in invoked],
+            "the paragraph and the job name different scripts",
+        )
+        self.assertEqual(
+            [command for command in stated if "accessibility-matrix" in command],
+            [command for command in invoked if "accessibility-matrix" in command],
+            "the paragraph and the job run the matrix with different flags",
+        )
+        self.assertNotIn("--repeat", matrix)
+        self.assertIn("does **not** run `--repeat`", claim)
+
+        standard = steps["Run standard accessibility matrix"]
+        reduced = steps["Run reduced accessibility matrix"]
+        self.assertNotRegex(standard, r"(?m)^        if:")
+        uploads = steps["Upload accessibility certificates and result bundles"]
+        for step in (reduced, uploads):
+            condition = re.search(r"(?m)^        if: (.+)$", step)
+            self.assertIsNotNone(condition, "the paragraph states a step condition the job lost")
+            self.assertIn(f"`if: {condition.group(1)}`", claim)
+        self.assertIn("\x24{{ always() }}", uploads)
+        self.assertIn("certificates and `.xcresult` bundles", claim)
+        self.assertIn("\x24{{ failure() || cancelled() }}", steps["Upload accessibility diagnostics"])
+        self.assertIn("logs on failure or cancellation", claim)
+
+        workflows = ROOT / ".github/workflows"
+        self.assertEqual(
+            sorted(
+                path.name
+                for path in workflows.glob("*.y*ml")
+                if "accessibility-matrix.sh" in path.read_text()
+            ),
+            [NIGHTLY.name],
+            "a second workflow runs the matrix; the paragraph says only the nightly one does",
+        )
+        required = (workflows / "pr-v2.yml").read_text()
+        self.assertRegex(required, r"\Aname: CI — Required\n")
+        self.assertNotIn("ipad-ui-lane.sh", required)
+        self.assertIn("not** part of the pull-request required check", claim)
+        self.assertIn("`CI — Required` (`.github/workflows/pr-v2.yml`)", claim)
+        # AGENTS.md summarises the same job; it may not drift from the paragraph.
+        agents = re.sub(r"\s+", " ", (ROOT / "AGENTS.md").read_text())
+        self.assertIn(
+            "`accessibility-matrix.sh` (default, then `--reduced`; no `--repeat`) on schedule "
+            "and manual dispatch only; neither job is part of `CI — Required`",
+            agents,
+        )
+
     def test_every_app_launching_lane_signs_or_is_declared_hermetic(self):
         inventory = json.loads(INVENTORY.read_text())["appLaunchingLanes"]
         files = [row["file"] for row in inventory]

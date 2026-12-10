@@ -22,6 +22,22 @@ scripts/accessibility-custom-actions.sh        # the worklist gate, run first by
 scripts/accessibility-custom-actions.sh --patterns   # print the derivation it uses
 ```
 
+<!-- BEGIN CI LANE: nightly-device-lanes.yml accessibility-matrix -->
+**In CI.** Job `accessibility-matrix` in `.github/workflows/nightly-device-lanes.yml`
+runs on `schedule` (cron `41 6 * * *`) and `workflow_dispatch` only, under a
+240-minute job timeout. It runs `scripts/accessibility-matrix.sh`, then
+`scripts/accessibility-matrix.sh --reduced` (`if: ${{ !cancelled() }}`, so the
+reduced pass runs after a failed standard pass), each with `CF_AX_OUTPUT_DIR`
+under the runner's temp directory, then `scripts/ci/crash_signature_scan.py` over
+the job's window. It uploads the certificates and `.xcresult` bundles as an
+artifact on every run (`if: ${{ always() }}`) and the logs on failure or
+cancellation. It does **not** run `--repeat`: the stability pass is local only.
+The matrix is **not** part of the pull-request required check: no job in
+`CI — Required` (`.github/workflows/pr-v2.yml`) runs it, and the nightly
+workflow has no pull-request trigger. `scripts/tests/test_ci_env_gated_lanes.py`
+fails if this paragraph and the workflow disagree.
+<!-- END CI LANE -->
+
 Certificates, logs and derived data are written **outside the checkout** (default
 `../<checkout>-lane/accessibility-matrix`), so running the matrix never dirties
 the working tree.

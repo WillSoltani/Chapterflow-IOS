@@ -683,7 +683,9 @@ way to run `ChapterFlowUITests/SmokeLaneTests` against the real API: it refuses 
 smoke tests executed and passed with 0 skipped (`docs/ios/CI_PERFORMANCE_AND_OPTIMIZATION.md` §11.2).
 
 `.github/workflows/nightly-device-lanes.yml` runs `ipad-ui-lane.sh` and
-`accessibility-matrix.sh` on schedule and manual dispatch. The manual-only lane list in
+`accessibility-matrix.sh` (default, then `--reduced`; no `--repeat`) on schedule and manual
+dispatch only; neither job is part of `CI — Required` (`docs/ACCESSIBILITY-MATRIX.md`, "How to
+run it", states the matrix job exactly). The manual-only lane list in
 `scripts/ci/guard-inventory.json` includes `l10n-pseudo-run.sh` (interactive) and
 `verify-wp-id-01a-identity-boundaries.sh`.
 `scripts/tests/test_ci_guard_inventory.py` fails when a `scripts/*.sh` is neither wired nor listed,
