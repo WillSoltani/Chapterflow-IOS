@@ -1,0 +1,469 @@
+{
+  "status": "DRAFT — PENDING OWNER APPROVAL",
+  "listing": {
+    "locale": "en-US",
+    "name": "ChapterFlow",
+    "subtitle": "Read, Listen, and Review",
+    "promotional_text": "Read a chapter, pick up where you left off, and revisit your notes in your notebook.",
+    "description": "Explore the ChapterFlow library and read one chapter at a time.\n\nHighlight a passage or add a note as you read. Return to your notes and highlights in your notebook.\n\nTry a chapter quiz or work through your review cards.\n\nWith ChapterFlow Pro, listen to available narrated chapters. Use Ask the Book to ask a question about the chapter and read an AI-generated answer.",
+    "keywords": "books,chapters,quiz,notebook,highlights,bookmark,narration",
+    "support_url": "https://app.chapterflow.ca/support",
+    "marketing_url": "<OWNER: marketing URL>",
+    "privacy_url": "https://app.chapterflow.ca/privacy",
+    "copyright": "© 2026 SiliconX Software Solutions",
+    "primary_category": "Education",
+    "secondary_category": "Books",
+    "eula": "Apple’s Standard Licensed Application End User License Agreement"
+  },
+  "copy_sources": {
+    "ChapterFlow": "ChapterFlow.xcodeproj/project.pbxproj",
+    "Read, Listen, and Review": "Packages/AppFeature/Sources/AppFeature/ReadingFlowView.swift",
+    "Read a chapter, pick up where you left off, and revisit your notes in your notebook.": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift",
+    "Explore the ChapterFlow library and read one chapter at a time.": "Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift",
+    "Highlight a passage or add a note as you read. Return to your notes and highlights in your notebook.": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift",
+    "Try a chapter quiz or work through your review cards.": "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsView.swift",
+    "With ChapterFlow Pro, listen to available narrated chapters. Use Ask the Book to ask a question about the chapter and read an AI-generated answer.": "Packages/AppFeature/Sources/AppFeature/ReadingFlowView.swift",
+    "ChapterFlow Pro Monthly": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift",
+    "Pro access with a monthly subscription.": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift",
+    "ChapterFlow Pro Annual": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift",
+    "Pro access with an annual subscription.": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift"
+  },
+  "keyword_sources": {
+    "books": "Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift",
+    "chapters": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift",
+    "quiz": "Packages/QuizFeature/Sources/QuizFeature/Views/QuizView.swift",
+    "notebook": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift",
+    "highlights": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift",
+    "bookmark": "Packages/ReaderFeature/Sources/ReaderFeature/Views/ReaderView.swift",
+    "narration": "Packages/AppFeature/Sources/AppFeature/ReadingFlowView.swift"
+  },
+  "science_sources": {},
+  "subscriptions": [
+    {
+      "product_id": "com.chapterflow.pro.monthly",
+      "apple_id": "6789951571",
+      "asc_us_price": "7.99",
+      "period": "P1M",
+      "asc_record_state": "Missing Metadata",
+      "status": "TODO (owner)",
+      "display_name": "ChapterFlow Pro Monthly",
+      "description": "Pro access with a monthly subscription."
+    },
+    {
+      "product_id": "com.chapterflow.pro.annual",
+      "apple_id": "6787866553",
+      "asc_us_price": "44.99",
+      "period": "P1Y",
+      "asc_record_state": "Missing Metadata",
+      "status": "TODO (owner)",
+      "display_name": "ChapterFlow Pro Annual",
+      "description": "Pro access with an annual subscription."
+    }
+  ],
+  "review": {
+    "contact": {
+      "name": "<OWNER: App Review contact name>",
+      "email": "<OWNER: App Review contact email>",
+      "telephone": "<OWNER: App Review contact phone>"
+    },
+    "sign_in": {
+      "case": "email-only",
+      "statements": [
+        "This build uses email sign-in only."
+      ]
+    },
+    "flows": {
+      "sign-in": {
+        "navigation": "Welcome → Log In.",
+        "instructions": "Use the Free or Pro reviewer credentials supplied in App Review Information.",
+        "sources": [
+          "Packages/AuthKit/Sources/AuthKit/AuthFlowView.swift",
+          "Packages/AuthKit/Sources/AuthKit/LogInView.swift"
+        ]
+      },
+      "pro-iap": {
+        "navigation": "Free reviewer account → Settings → Upgrade to ChapterFlow Pro.",
+        "instructions": "Open the paywall, choose Monthly or Annual and complete an Apple sandbox purchase. Restore Purchases is on the paywall. The in-app link to the standard EULA is pending the screenshot and EULA package.",
+        "sources": [
+          "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+SubscriptionSection.swift",
+          "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift"
+        ]
+      },
+      "social": {
+        "navigation": "Profile → Reading Partners → open the pair → View profile. For other readers’ scenarios: open a chapter → Reflect at the chapter end → Scenarios from other readers.",
+        "instructions": "Reflections are private to each account, so no other reader sees them. On the pair or the public profile, open the More actions menu to Report or Block; a pair row also offers both by swipe or long press. Each scenario from another reader has a Report button; Scenarios from other readers appears only when the chapter has approved scenarios. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action. Confirm moderation delivery and the 24-hour response target at W9.",
+        "sources": [
+          "Packages/SocialFeature/Sources/SocialFeature/Views/ProfileView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairDetailView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/PublicProfileView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/SafetyMenuButton.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/ReportView.swift",
+          "Packages/ReaderFeature/Sources/ReaderFeature/Views/ChapterEndCTA.swift",
+          "Packages/EngagementFeature/Sources/EngagementFeature/ChapterApply/ChapterApplySheet.swift",
+          "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Reflections/ReflectionsView.swift",
+          "Packages/OnboardingFeature/Sources/OnboardingFeature/TermsAgreementView.swift"
+        ]
+      },
+      "pairing": {
+        "navigation": "Profile → Reading Partners → open the existing pair.",
+        "instructions": "To test invitation, use Invite a Partner on one demo account and Enter Invite Code on the other after the owner resets the seeded pair. Confirm agreement if asked. Restore the seeded pair after testing.",
+        "sources": [
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/PairingConsentView.swift"
+        ]
+      },
+      "ask": {
+        "navigation": "Pro reviewer account → open a book → Ask.",
+        "instructions": "On first use, review the AI processing disclosure and grant consent to send a question. Anthropic processes the request. Choose Not Now to leave processing off.",
+        "sources": [
+          "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift",
+          "Packages/AIFeature/Sources/AIFeature/Views/AskTheBookSheet.swift",
+          "Packages/DesignSystem/Sources/DesignSystem/Components/AIProcessingDisclosureView.swift"
+        ]
+      },
+      "audio": {
+        "navigation": "Pro reviewer account → open a chapter with narration → Listen.",
+        "instructions": "Start playback and background the app or lock the device to check continued playback.",
+        "sources": [
+          "Packages/AppFeature/Sources/AppFeature/ReadingFlowView.swift",
+          "Config/Info.plist:77",
+          "Packages/AIFeature/Sources/AIFeature/Audio/AudioSessionController.swift"
+        ]
+      },
+      "notifications": {
+        "navigation": "Settings → Notifications.",
+        "instructions": "Grant permission on the review device to test a local reading reminder. Quiet hours apply to server pushes when enabled. Promotional pushes require separate opt-in.",
+        "sources": [
+          "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView.swift",
+          "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationSettingsView.swift",
+          "Packages/AppFeature/Sources/AppFeature/SessionNotifications.swift"
+        ]
+      },
+      "delete-export": {
+        "navigation": "Settings → Export My Data or Delete Account.",
+        "instructions": "Re-enter your email-account password inside the app when prompted. Export first, and test deletion last on an expendable reviewer account or after the owner has arranged to recreate it.",
+        "sources": [
+          "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView.swift",
+          "Packages/SettingsFeature/Sources/SettingsFeature/AccountDeletionFlow.swift"
+        ]
+      },
+      "web-entitlement": {
+        "navigation": "With an existing web-issued entitlement, open Settings → Manage Subscription.",
+        "instructions": "The app honors the server-confirmed entitlement. Manage on the Web opens account billing for the existing subscription. The two supplied reviewer accounts cover Free and admin-granted Pro.",
+        "sources": [
+          "Packages/PaywallFeature/Sources/PaywallFeature/SubscriptionManagementView.swift",
+          "Packages/PaywallFeature/Sources/PaywallFeature/EntitlementService.swift"
+        ]
+      }
+    },
+    "paste_block": "This build uses email sign-in only.\n\nSign-in\nWelcome → Log In.\nUse the Free or Pro reviewer credentials supplied in App Review Information.\n\nPro and in-app purchase\nFree reviewer account → Settings → Upgrade to ChapterFlow Pro.\nOpen the paywall, choose Monthly or Annual and complete an Apple sandbox purchase. Restore Purchases is on the paywall. The in-app link to the standard EULA is pending the screenshot and EULA package.\n\nProfiles, reflections and moderation\nProfile → Reading Partners → open the pair → View profile. For other readers’ scenarios: open a chapter → Reflect at the chapter end → Scenarios from other readers.\nReflections are private to each account, so no other reader sees them. On the pair or the public profile, open the More actions menu to Report or Block; a pair row also offers both by swipe or long press. Each scenario from another reader has a Report button; Scenarios from other readers appears only when the chapter has approved scenarios. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action. Confirm moderation delivery and the 24-hour response target at W9.\n\nReading pairs\nProfile → Reading Partners → open the existing pair.\nTo test invitation, use Invite a Partner on one demo account and Enter Invite Code on the other after the owner resets the seeded pair. Confirm agreement if asked. Restore the seeded pair after testing.\n\nAsk the Book\nPro reviewer account → open a book → Ask.\nOn first use, review the AI processing disclosure and grant consent to send a question. Anthropic processes the request. Choose Not Now to leave processing off.\n\nBackground audio\nPro reviewer account → open a chapter with narration → Listen.\nStart playback and background the app or lock the device to check continued playback.\n\nNotifications\nSettings → Notifications.\nGrant permission on the review device to test a local reading reminder. Quiet hours apply to server pushes when enabled. Promotional pushes require separate opt-in.\n\nAccount deletion and data export\nSettings → Export My Data or Delete Account.\nRe-enter your email-account password inside the app when prompted. Export first, and test deletion last on an expendable reviewer account or after the owner has arranged to recreate it.\n\nExisting web entitlements\nWith an existing web-issued entitlement, open Settings → Manage Subscription.\nThe app honors the server-confirmed entitlement. Manage on the Web opens account billing for the existing subscription. The two supplied reviewer accounts cover Free and admin-granted Pro."
+  },
+  "demo_accounts": {
+    "creator": "Owner",
+    "timing": "After the W8 backend deploy (OD-26)",
+    "verification": "In W9, sign in to each account on the TestFlight build and confirm onboarding is complete, a book is in progress, a reflection is visible, and the second account appears in Reading Partners. Confirm Free opens the Apple sandbox paywall and Pro sees the server-confirmed admin grant. Use the owner-managed App Review fields for access details.",
+    "source": "Packages/PaywallFeature/Sources/PaywallFeature/ProSourceKind.swift",
+    "accounts": {
+      "Free": {
+        "onboarding": "Complete",
+        "books_in_progress": 1,
+        "reflections": 1,
+        "paired_with": "Pro",
+        "grant": "Free plan",
+        "proSource": null
+      },
+      "Pro": {
+        "onboarding": "Complete",
+        "books_in_progress": 1,
+        "reflections": 1,
+        "paired_with": "Free",
+        "grant": "Admin Pro grant",
+        "proSource": "admin"
+      }
+    }
+  },
+  "age_rating": {
+    "Parental controls": {
+      "answer": "No",
+      "reason": "Settings provides no parent-managed controls."
+    },
+    "Age assurance": {
+      "answer": "No",
+      "reason": "Account registration uses email authentication without an age verification step."
+    },
+    "Unrestricted web access": {
+      "answer": "No",
+      "reason": "The app links to selected destinations such as its support and legal pages.",
+      "source": "Packages/CoreKit/Sources/CoreKit/Routing/ChapterFlowWebLinks.swift:21"
+    },
+    "User-generated content": {
+      "answer": "Yes",
+      "reason": "Other readers’ approved scenarios appear with a Report button and, when set, the author’s name; reading partners see each other’s display names. Reflections stay private.",
+      "source": "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift"
+    },
+    "Messaging and chat": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Pair nudges and AI questions ship. Confirm how the current questionnaire classifies those controls.",
+      "source": "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift"
+    },
+    "Advertising": {
+      "answer": "No",
+      "reason": "The app’s subscription paywall describes ChapterFlow Pro and carries no advertising placement.",
+      "source": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift"
+    },
+    "Profanity or crude humor": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Check the launch text and narration for profanity and account for text entered by readers.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "Horror or fear themes": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Review the launch catalog for horror or fear themes in excerpts and narration.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "Alcohol, tobacco, or drug use or references": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Check the launch excerpts and narration for references and how often they occur.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "Mature or suggestive themes": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Check the books, launch excerpts and generated answers for mature themes.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "Sexual content or nudity": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Review the launch excerpts and images and confirm the treatment of reader posts.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "Graphic sexual content and nudity": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Check launch artwork and content moderation against this item’s live definition.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "Cartoon or fantasy violence": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Review launch illustrations and book content for cartoon or fantasy violence.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "Realistic violence": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Check the launch excerpts and narration for descriptions of realistic violence.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "Prolonged graphic or sadistic realistic violence": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Check the catalog against the live definition of prolonged or graphic violence.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "Guns or other weapons": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Confirm launch titles and illustrations against the live descriptions of weapon content.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "Simulated gambling": {
+      "answer": "None",
+      "reason": "Review cards and quizzes use chapter questions without betting mechanics.",
+      "source": "Packages/QuizFeature/Sources/QuizFeature/Views/QuizView.swift"
+    },
+    "Gambling": {
+      "answer": "No",
+      "reason": "The app has no real-money betting flow."
+    },
+    "Contests": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Check whether the live form includes reading journeys or seasonal challenges in its contest definition."
+    },
+    "Loot boxes": {
+      "answer": "No",
+      "reason": "The in-app shop offers known rewards rather than randomized purchases."
+    },
+    "Medical or treatment information": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Check launch titles and generated answers for treatment advice or descriptions.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "Health or wellness topics": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Review the launch catalog for health and wellness books and supporting material.",
+      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+    },
+    "AI-generated content": {
+      "answer": "CONFIRM IN ASC (W9)",
+      "reason": "Ask the Book returns AI-generated answers. Confirm the exact question and answer choices in ASC.",
+      "source": "Packages/AIFeature/Sources/AIFeature/Views/AskTheBookSheet.swift"
+    }
+  },
+  "checklist": {
+    "app_record": {
+      "status": "TODO (owner)",
+      "team": "<OWNER: Apple Team ID>",
+      "bundle_id": "com.chapterflow.ios",
+      "apple_id": "6787864558",
+      "subscription_group_id": "22211821",
+      "subscription_group_name": "ChapterFlow Pro"
+    },
+    "bundles": {
+      "com.chapterflow.ios": {
+        "status": "TODO (owner)",
+        "source": "Config/ChapterFlow.entitlements",
+        "capabilities": {
+          "com.apple.security.application-groups": [
+            "group.com.chapterflow"
+          ],
+          "keychain-access-groups": [
+            "$(AppIdentifierPrefix)com.chapterflow.ios"
+          ],
+          "aps-environment": "development",
+          "com.apple.developer.associated-domains": [
+            "applinks:chapterflow.ca",
+            "applinks:app.chapterflow.ca"
+          ]
+        }
+      },
+      "com.chapterflow.ios.NotificationContent": {
+        "status": "TODO (owner)",
+        "source": "NotificationContent/NotificationContent.entitlements",
+        "capabilities": {
+          "com.apple.security.application-groups": [
+            "group.com.chapterflow"
+          ]
+        }
+      },
+      "com.chapterflow.ios.NotificationService": {
+        "status": "TODO (owner)",
+        "source": "NotificationService/NotificationService.entitlements",
+        "capabilities": {
+          "com.apple.security.application-groups": [
+            "group.com.chapterflow"
+          ]
+        }
+      },
+      "com.chapterflow.ios.actionextension": {
+        "status": "TODO (owner)",
+        "source": "ActionExtension/ActionExtension.entitlements",
+        "capabilities": {
+          "com.apple.security.application-groups": [
+            "group.com.chapterflow"
+          ]
+        }
+      },
+      "com.chapterflow.ios.shareextension": {
+        "status": "TODO (owner)",
+        "source": "ShareExtension/ShareExtension.entitlements",
+        "capabilities": {
+          "com.apple.security.application-groups": [
+            "group.com.chapterflow"
+          ]
+        }
+      },
+      "com.chapterflow.ios.widgets": {
+        "status": "TODO (owner)",
+        "source": "ChapterflowWidgets/ChapterflowWidgets.entitlements",
+        "capabilities": {
+          "com.apple.security.application-groups": [
+            "group.com.chapterflow"
+          ]
+        }
+      }
+    },
+    "release_secrets": {
+      "APPLE_TEAM_ID": "TODO (owner)",
+      "ASC_API_KEY_P8": "TODO (owner)",
+      "ASC_ISSUER_ID": "TODO (owner)",
+      "ASC_KEY_ID": "TODO (owner)",
+      "CF_API_BASE_URL": "TODO (owner)",
+      "CF_COGNITO_CLIENT_ID": "TODO (owner)",
+      "CF_COGNITO_DOMAIN": "TODO (owner)",
+      "CF_COGNITO_REGION": "TODO (owner)",
+      "CF_COGNITO_USER_POOL_ID": "TODO (owner)",
+      "CF_SENTRY_DSN": "TODO (owner)",
+      "CF_SK_ANNUAL_PRODUCT_ID": "TODO (owner)",
+      "CF_SK_MONTHLY_PRODUCT_ID": "TODO (owner)",
+      "DISTRIBUTION_CERT_P12_BASE64": "TODO (owner)",
+      "DISTRIBUTION_CERT_PASSWORD": "TODO (owner)",
+      "SENTRY_AUTH_TOKEN": "TODO (owner)",
+      "SENTRY_ORG": "TODO (owner)",
+      "SENTRY_PROJECT": "TODO (owner)"
+    },
+    "backend_env": {
+      "APNS_AUTH_KEY": "TODO (owner)",
+      "APNS_BUNDLE_ID": "TODO (owner)",
+      "APNS_HOST": "TODO (owner)",
+      "APNS_KEY_ID": "TODO (owner)",
+      "APNS_TEAM_ID": "TODO (owner)",
+      "APPLE_IAP_APP_APPLE_ID": "TODO (owner)",
+      "APPLE_IAP_BUNDLE_ID": "TODO (owner)",
+      "APPLE_IAP_SUBSCRIPTION_GROUP_ID": "TODO (owner)",
+      "IOS_APP_STORE_URL": "TODO (owner)",
+      "IOS_APP_TEAM_ID": "TODO (owner)",
+      "IOS_STOREKIT_PRODUCT_IDS": "TODO (owner)"
+    },
+    "backend_env_notes": {
+      "APNS_HOST": "Leave unset in production."
+    },
+    "assn": {
+      "status": "TODO (owner)",
+      "production": "https://app.chapterflow.ca/app/api/book/me/billing/apple/notifications",
+      "sandbox": "https://<OWNER: staging host>/app/api/book/me/billing/apple/notifications"
+    },
+    "tasks": {
+      "availability": {
+        "status": "TODO (owner)",
+        "instructions": "In W9, enter the English (U.S.) subscription copy for both existing products, choose their launch storefronts and add subscription review notes."
+      },
+      "provisioning": {
+        "status": "TODO (owner)",
+        "instructions": "Before W8 TestFlight, reconcile the six shipping identifiers and capabilities, then create the App Store distribution provisioning profile."
+      },
+      "review_screenshots": {
+        "status": "TODO (owner)",
+        "instructions": "Add the subscription review screenshot and both listing screenshot sets in W9. Coordinate the listing images with W7-SCREENSHOTS-EULA."
+      },
+      "review_contact": {
+        "status": "TODO (owner)",
+        "instructions": "After the W8 deployment, create both reviewer accounts and enter the App Review contact in App Store Connect. Confirm <OWNER: support address> for the support page."
+      },
+      "asc_api_key": {
+        "status": "TODO (owner)",
+        "instructions": "Before W8 TestFlight, provision the App Manager API key. Store the key ID, issuer ID and private key through the approved secrets channel."
+      },
+      "apns_key": {
+        "status": "TODO (owner)",
+        "instructions": "Before the W8 backend deployment, supply the APNs key ID and private key through the approved secrets channel."
+      },
+      "od20_catalog": {
+        "status": "TODO (owner)",
+        "instructions": "Before submission, review each catalog key marked pending owner approval (OD-20).",
+        "keys": [
+          "Agreeing also records that you accept the [Code of Conduct](conduct).",
+          "Agrees to the Terms of Service and the Code of Conduct",
+          "Before You Begin",
+          "Before your first scenario, read and agree to the [Code of Conduct](conduct).",
+          "By continuing, you agree to the [Terms of Service](terms) and the [Code of Conduct](conduct).",
+          "ChapterFlow has zero tolerance for objectionable content and abusive users; you can report content and block other readers at any time.",
+          "I Agree",
+          "Records that you accept the Code of Conduct, then submits",
+          "To use ChapterFlow, read and agree to the [Terms of Service](terms) and the [Code of Conduct](conduct)."
+        ]
+      },
+      "cognito_hosted_ui": {
+        "status": "TODO (owner)",
+        "instructions": "Confirm whether release builds should pass CF_COGNITO_FEDERATED_PROVIDERS. The Wave 7 base ships the email-only case. Supply the four hosted-UI values and register the sign-in and sign-out redirect URIs for federation.",
+        "inputs": [
+          "CF_COGNITO_FEDERATED_PROVIDERS",
+          "CF_COGNITO_OAUTH_SCOPES",
+          "CF_COGNITO_SIGN_IN_REDIRECT_URI",
+          "CF_COGNITO_SIGN_OUT_REDIRECT_URI"
+        ]
+      },
+      "terms_deploy": {
+        "status": "TODO (owner)",
+        "instructions": "Confirm W8-BE-SHIP deployed this route before TestFlight.",
+        "route": "POST /book/me/terms"
+      }
+    }
+  }
+}
