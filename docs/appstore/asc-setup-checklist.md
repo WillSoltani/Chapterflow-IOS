@@ -20,7 +20,7 @@ TODO (owner) · `Config/ChapterFlow.entitlements`
 - `com.apple.security.application-groups` — `group.com.chapterflow`
 - `keychain-access-groups` — `$(AppIdentifierPrefix)com.chapterflow.ios`
 - `aps-environment` — `development`
-- `com.apple.developer.associated-domains` — `applinks:chapterflow.ca`, `applinks:app.chapterflow.ca`
+- `com.apple.developer.associated-domains` — `applinks:chapterflow.ca`, `applinks:app.chapterflow.ca`, `webcredentials:app.chapterflow.ca`
 
 The app-private keychain group is the signed application identifier. Push uses the distribution profile’s production APNs entitlement.
 
