@@ -1096,37 +1096,13 @@ stated after them with a measurement of its own.
 ### Routed rule findings
 
 Each row names an exact `AccessibilityLedger` entry. The matrix fails if a finding on a surface measured by that run stops reproducing. W7-A11Y-REACH removes the book-card save and
-reader Contents entries alongside the enlarged controls.
+reader Contents entries alongside the enlarged controls. W7-A11Y-AUTH-NOTIFY removes 24 measured AuthKit and NotificationsFeature findings. The native reminder time picker still measures 86.3×38.0 pt.
 
 | Surface(s) | Control | Measured | Owner |
 |---|---|---|---|
 | Discover — Library catalog | filter chips `label:All`, `label:Saved in "ChapterFlow"`, `label:Productivity in "ChapterFlow"` | 39.0×32.3, 88.3×32.3 and 94.3×32.3 pt at default (they do pass at AX5) | `Packages/LibraryFeature` — `LibraryView.swift:332-350` |
 | Book Detail | `Download book for offline reading` | 195.3×20.0 pt | `Packages/LibraryFeature` — `BookDownloadButton.swift` |
-| Auth — Log In | `id:eye` (`undersized-target`) | a button measures 24.0×24.0 pt, below the 44×44 minimum [ax5] / a button measures 24.0×24.0 pt, below the 44×44 minimum [standard] | AuthKit — AuthComponents password visibility control |
-| Auth — Log In | `label:Forgot password?` (`undersized-target`) | a button measures 122.3×20.0 pt, below the 44×44 minimum [standard] | AuthKit — LogInView |
-| Auth — Verify email | `label:Resend code` (`undersized-target`) | a button measures 89.3×20.0 pt, below the 44×44 minimum [standard] | AuthKit — VerifyEmailView |
-| Auth — Verify email | `textField@0.0.0.0.0.0.1.0.0.0.0.2.2.0` (`unlabelled-control`) | an enabled textField at (201, 320, 1×24) has no label, value or placeholder, and nothing underneath it does either — VoiceOver announces nothing [standard] / an enabled textField at (201, 688, 1×71) has no label, value or placeholder, and nothing underneath it does either — VoiceOver announces nothing [ax5] | AuthKit — AuthComponents verification code input |
-| Auth — Welcome | `label:Already have an account? Log in` (`undersized-target`) | a button measures 221.0×20.0 pt, below the 44×44 minimum [standard] | AuthKit — WelcomeView |
-| Auth — Welcome | `label:Continue browsing without creating an account` (`undersized-target`) | a button measures 164.7×20.0 pt, below the 44×44 minimum [standard] | AuthKit — WelcomeView |
-| Auth — Welcome with pending verification | `label:Already have an account? Log in` (`undersized-target`) | a button measures 221.0×20.0 pt, below the 44×44 minimum | AuthKit — WelcomeView |
-| Auth — Welcome with pending verification | `label:Continue browsing without creating an account` (`undersized-target`) | a button measures 164.7×20.0 pt, below the 44×44 minimum | AuthKit — WelcomeView |
-| Auth — Welcome with pending verification | `label:Dismiss the email verification reminder` (`undersized-target`) | a button measures 49.7×17.7 pt, below the 44×44 minimum | AuthKit — WelcomeView verification reminder |
-| Auth — Welcome with pending verification | `label:Verify your email` (`undersized-target`) | a button measures 114.0×20.0 pt, below the 44×44 minimum | AuthKit — WelcomeView verification reminder |
-| Notifications — inbox with Load More | `label:Streak milestone. Three days in a row.. 2 mos ago` (`focus-order-inversion`) | Accessibility traversal visits staticText label:Three days in a row. at (72, 288, 120×18) before staticText label:2 mos ago in "Streak milestone. Three days in a row.. 2 mos ago" at (326, 264, 60×16), which is entirely above it [standard] / Accessibility traversal visits staticText label:Three days in a row. at (72, 496, 135×116) before staticText label:2 mos ago in "Streak milestone. Three days in a row.. 2 mos ago" at (243, 428, 143×58), which is entirely above it [ax5] | NotificationsFeature — NotificationInboxView and its notification rows |
-| Notifications — inbox with Load More | `label:Unread. Badge earned. You finished your first chapter.. 2 mos ago` (`focus-order-inversion`) | Accessibility traversal visits staticText label:You finished your first chapter. at (72, 220, 185×18) before staticText label:2 mos ago in "Unread. Badge earned. You finished your first chapter.. 2 mos ago" at (326, 196, 60×16), which is entirely above it [standard] / Accessibility traversal visits staticText label:You finished your first chapter. at (72, 288, 128×116) before staticText label:2 mos ago in "Unread. Badge earned. You finished your first chapter.. 2 mos ago" at (243, 219, 143×58), which is entirely above it [ax5] | NotificationsFeature — NotificationInboxView and its notification rows |
-| Notifications — not-yet-synced notice with Retry | `label:Daily reading reminder on` (`focus-order-inversion`) | Accessibility traversal visits switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.17.1.0.0.0.1 at (309, 616, 63×28) before image id:book.fill at (32, 620, 24×19), which is entirely to the left of it [standard] | NotificationsFeature — NotificationSettingsView |
-| Notifications — not-yet-synced notice with Retry | `label:Email notifications on` (`focus-order-inversion`) | Accessibility traversal visits switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.12.1.0.0.0.1 at (309, 498, 63×28) before image id:envelope.fill at (31, 503, 26×18), which is entirely to the left of it | NotificationsFeature — NotificationSettingsView |
-| Notifications — not-yet-synced notice with Retry | `label:Push notifications on` (`focus-order-inversion`) | Accessibility traversal visits switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.11.1.0.0.0.1 at (309, 399, 63×28) before image id:bell.fill at (34, 402, 20×22), which is entirely to the left of it [standard] / Accessibility traversal visits switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.8.1.0.0.0.1 at (309, 450, 63×28) before image id:bell.fill at (47, 373, 39×43), which is entirely above it [ax5] | NotificationsFeature — NotificationSettingsView |
-| Notifications — not-yet-synced notice with Retry | `label:Review reminders on this device on` (`focus-order-inversion`) | Accessibility traversal visits staticText label:On this device only at (32, 842, 108×16) before switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.22.1.0.0.0.3 at (309, 812, 63×28), which is entirely above it [standard] | NotificationsFeature — NotificationSettingsView |
-| Notifications — not-yet-synced notice with Retry | `label:Streak reminder on` (`focus-order-inversion`) | Accessibility traversal visits switch switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.20.1.0.0.0.1 at (309, 738, 63×28) before image id:flame.fill at (35, 740, 18×23), which is entirely to the left of it [standard] | NotificationsFeature — NotificationSettingsView |
 | Notifications — not-yet-synced notice with Retry | `label:Time Picker` (`undersized-target`) | a button measures 86.3×38.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
-| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.11.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
-| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.12.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
-| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.17.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
-| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.20.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
-| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.22.1.0.0.0.3` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
-| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.8.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [ax5] | NotificationsFeature — NotificationSettingsView |
-| Notifications — not-yet-synced notice with Retry | `switch@0.0.0.0.0.0.0.0.0.0.0.0.1.0.0.0.0.9.1.0.0.0.1` (`undersized-target`) | a switch measures 63.0×28.0 pt, below the 44×44 minimum [ax5] | NotificationsFeature — NotificationSettingsView |
 | Paywall | `label:Privacy Policy` (`undersized-target`) | a button measures 80.7×16.3 pt, below the 44×44 minimum [standard] | W7-SCREENSHOTS-EULA — PaywallView footer links |
 | Paywall | `label:Terms of Service` (`undersized-target`) | a button measures 97.3×16.3 pt, below the 44×44 minimum [standard] | W7-SCREENSHOTS-EULA — PaywallView footer links |
 | Settings | `label:Dark` (`undersized-target`) | a button measures 113.0×32.0 pt, below the 44×44 minimum [standard] | SettingsFeature — SettingsView+AppearanceSection |
@@ -1159,7 +1135,7 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ## Wave 7 matrix coverage
 
-The Wave 7 matrix certified the clean product revision `bed599d4d44833d5526a8f954f6154f8f137ab4f`.
+The Wave 7 matrix certified the clean product revision `928f5a13895b060567e31266ae03a62126442665`.
 Any later product change voids a certificate for the earlier revision.
 
 | Mode | Exit | Runs emitted | Certificate blocks | Tests passed / failed / skipped per run |
@@ -1176,8 +1152,8 @@ Any later product change voids a certificate for the earlier revision.
 | `AccessibilityNotificationsMatrixTests` | Notifications — inbox with Load More, Notifications — not-yet-synced notice with Retry | `CERTIFIED_WITH_ROUTED_DEFECTS` |
 | `AccessibilityReadingMatrixTests` | Reader — scroll mode, Reader — paginated mode | `CERTIFIED` |
 | `AccessibilityReviewMatrixTests` | Review — hub, Review — question face, Review — revealed face | `CERTIFIED` |
-| `AccessibilitySignedOutMatrixTests` | Auth — Welcome, Auth — Log In | `CERTIFIED_WITH_ROUTED_DEFECTS` |
-| `AccessibilityVerifyMatrixTests` | Auth — Welcome with pending verification, Auth — Verify email | `CERTIFIED_WITH_ROUTED_DEFECTS` |
+| `AccessibilitySignedOutMatrixTests` | Auth — Welcome, Auth — Log In | `CERTIFIED` |
+| `AccessibilityVerifyMatrixTests` | Auth — Welcome with pending verification, Auth — Verify email | `CERTIFIED` |
 
 The emitted Wave 7 evidence recorded these exclusions.
 

@@ -1,4 +1,5 @@
 #if os(iOS)
+import DesignSystem
 import SwiftUI
 
 public struct LogInView: View {
@@ -42,7 +43,7 @@ public struct LogInView: View {
                         || model.isLoading
                 )
 
-                CFTextButton("Forgot password?") {
+                CFTextButton(String(localized: "Forgot password?")) {
                     model.navigate(to: .forgotPassword)
                 }
                 .disabled(model.isLoading)

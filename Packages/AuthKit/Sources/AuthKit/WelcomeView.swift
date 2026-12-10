@@ -1,4 +1,5 @@
 #if os(iOS)
+import DesignSystem
 import SwiftUI
 
 /// The brand landing screen — the root of the `AuthFlowView` navigation stack.
@@ -8,6 +9,7 @@ import SwiftUI
 /// screen. Every path commits through the one `SessionManager`.
 public struct WelcomeView: View {
     @Bindable var model: AuthFlowModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The terminal state of the account-deletion and deactivation flows: signed
     /// out, back at the entry surface, told plainly what happened.
@@ -57,10 +59,15 @@ public struct WelcomeView: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
 
-            Button("Dismiss") { model.dismissPendingVerification() }
-                .font(.footnote.weight(.semibold))
-                .disabled(model.isLoading)
-                .accessibilityLabel("Dismiss the email verification reminder")
+            Button {
+                model.dismissPendingVerification()
+            } label: {
+                Text("Dismiss")
+                    .font(.footnote.weight(.semibold))
+                    .cfTapTarget()
+            }
+            .disabled(model.isLoading)
+            .accessibilityLabel("Dismiss the email verification reminder")
         }
         .frame(maxWidth: .infinity)
     }
@@ -125,8 +132,12 @@ public struct WelcomeView: View {
                 }
                 .disabled(model.isLoading)
 
-                CFTextButton("Already have an account? Log in") {
-                    model.navigate(to: .logIn)
+                CFTextButton(String(localized: "Already have an account? Log in")) {
+                    var transaction = Transaction()
+                    transaction.disablesAnimations = reduceMotion
+                    withTransaction(transaction) {
+                        model.navigate(to: .logIn)
+                    }
                 }
                 .disabled(model.isLoading)
             }
@@ -139,7 +150,7 @@ public struct WelcomeView: View {
             // "Browse without account" — only shown on the initial welcome screen,
             // not when invoked from an auth gate (where the guest is already browsing).
             if let browse = model.onBrowseAsGuest, model.gateContext == nil {
-                CFTextButton("Browse without account") {
+                CFTextButton(String(localized: "Browse without account")) {
                     browse()
                 }
                 .disabled(model.isLoading)

@@ -1544,6 +1544,16 @@
         }
       }
     },
+    "Already have an account? Log in" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Already have an account? Log in"
+          }
+        }
+      }
+    },
     "Always your choice" : {
       "localizations" : {
         "en" : {
@@ -2450,6 +2460,16 @@
         }
       }
     },
+    "Browse without account" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Browse without account"
+          }
+        }
+      }
+    },
     "Buy" : {
       "localizations" : {
         "en" : {
@@ -3270,16 +3290,6 @@
         }
       }
     },
-    "Close the quiz" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Close the quiz"
-          }
-        }
-      }
-    },
     "Closes the acknowledgements" : {
       "localizations" : {
         "en" : {
@@ -3728,6 +3738,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Continue — Finish Setup Later"
+          }
+        }
+      }
+    },
+    "Continue. Closes the quiz." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue. Closes the quiz."
           }
         }
       }
@@ -5807,6 +5827,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Forgot Password?"
+          }
+        }
+      }
+    },
+    "Forgot password?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Forgot password?"
           }
         }
       }
@@ -9995,6 +10025,16 @@
         }
       }
     },
+    "Resend code" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resend code"
+          }
+        }
+      }
+    },
     "Reset" : {
       "localizations" : {
         "en" : {
@@ -13723,12 +13763,12 @@
         }
       }
     },
-    "Verification code, %lld of 6 digits entered" : {
+    "Verification code" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verification code, %lld of 6 digits entered"
+            "value" : "Verification code"
           }
         }
       }
