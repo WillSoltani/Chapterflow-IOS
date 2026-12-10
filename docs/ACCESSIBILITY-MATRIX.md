@@ -1096,15 +1096,16 @@ stated after them with a measurement of its own.
 ### Routed rule findings
 
 Each row names an exact `AccessibilityLedger` entry. The matrix fails if a finding on a surface measured by that run stops reproducing. W7-A11Y-REACH removes the book-card save and
-reader Contents entries alongside the enlarged controls. W7-A11Y-AUTH-NOTIFY removes 24 measured AuthKit and NotificationsFeature findings. The native reminder time picker still measures 86.3×38.0 pt.
+reader Contents entries alongside the enlarged controls. W7-A11Y-AUTH-NOTIFY removes 24 measured AuthKit and NotificationsFeature findings. The native reminder time picker still measures 86.3×38.0 pt. W7-SCREENSHOTS-EULA's paywall footer gained a third link, `Terms of Use (EULA)`; INT-W7 routed it with the other two footer links, and the merged-head runs measured all three.
 
 | Surface(s) | Control | Measured | Owner |
 |---|---|---|---|
 | Discover — Library catalog | filter chips `label:All`, `label:Saved in "ChapterFlow"`, `label:Productivity in "ChapterFlow"` | 39.0×32.3, 88.3×32.3 and 94.3×32.3 pt at default (they do pass at AX5) | `Packages/LibraryFeature` — `LibraryView.swift:332-350` |
 | Book Detail | `Download book for offline reading` | 195.3×20.0 pt | `Packages/LibraryFeature` — `BookDownloadButton.swift` |
 | Notifications — not-yet-synced notice with Retry | `label:Time Picker` (`undersized-target`) | a button measures 86.3×38.0 pt, below the 44×44 minimum [standard] | NotificationsFeature — NotificationSettingsView |
-| Paywall | `label:Privacy Policy` (`undersized-target`) | a button measures 80.7×16.3 pt, below the 44×44 minimum [standard] | W7-SCREENSHOTS-EULA — PaywallView footer links |
-| Paywall | `label:Terms of Service` (`undersized-target`) | a button measures 97.3×16.3 pt, below the 44×44 minimum [standard] | W7-SCREENSHOTS-EULA — PaywallView footer links |
+| Paywall | `label:Privacy Policy` (`undersized-target`) | a button measures 78.7×16.3 pt, below the 44×44 minimum [standard] | W7-SCREENSHOTS-EULA — PaywallView footer links |
+| Paywall | `label:Terms of Service` (`undersized-target`) | a button measures 95.3×16.3 pt, below the 44×44 minimum [standard] | W7-SCREENSHOTS-EULA — PaywallView footer links |
+| Paywall | `label:Terms of Use (EULA)` (`undersized-target`) | a button measures 118.7×16.3 pt, below the 44×44 minimum [standard] | W7-SCREENSHOTS-EULA — PaywallView footer links |
 | Settings | `label:Dark` (`undersized-target`) | a button measures 113.0×32.0 pt, below the 44×44 minimum [standard] | SettingsFeature — SettingsView+AppearanceSection |
 | Settings | `label:Depth, Default reading depth` (`undersized-target`) | a button measures 338.0×38.3 pt, below the 44×44 minimum [standard] | SettingsFeature — SettingsView |
 | Settings | `label:Light` (`undersized-target`) | a button measures 113.0×32.0 pt, below the 44×44 minimum [standard] | SettingsFeature — SettingsView+AppearanceSection |
@@ -1135,7 +1136,8 @@ feature code sets it; the system `BackButton` alongside them measures exactly
 
 ## Wave 7 matrix coverage
 
-The Wave 7 matrix certified the clean product revision `928f5a13895b060567e31266ae03a62126442665`.
+The Wave 7 matrix certified the clean product revision `4d5925ccd32b617dc95351476b886eb9c5b2ca83`, the INT-W7 merged head
+of all seven wave-7 packages (re-certified at integration; the packages' own runs certified `928f5a13` and `215fd8e6`).
 Any later product change voids a certificate for the earlier revision.
 
 | Mode | Exit | Runs emitted | Certificate blocks | Tests passed / failed / skipped per run |
