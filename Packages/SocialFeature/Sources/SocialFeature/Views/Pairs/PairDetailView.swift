@@ -17,6 +17,7 @@ public struct PairDetailView: View {
 
     @State private var showUnpairConfirm = false
     @State private var nudgeSuccessVisible = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// What the SERVER has done with the block and the report filed about THIS
     /// partner. Held per screen but read from durable state, so they survive the
@@ -145,16 +146,17 @@ public struct PairDetailView: View {
         .overlay(alignment: .top) {
             if nudgeSuccessVisible {
                 nudgeToast
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .cfAnnouncement(Self.nudgeConfirmationLabel)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                     .padding(.top, .cfSpacing8)
             }
         }
         .onChange(of: model.lastNudgedPartnerId) { _, newValue in
             guard newValue == currentPair.partnerId else { return }
-            withAnimation(.spring) { nudgeSuccessVisible = true }
+            withAnimation(Motion.resolved(Motion.standard, reduceMotion: reduceMotion)) { nudgeSuccessVisible = true }
             Task {
                 try? await Task.sleep(nanoseconds: 2_500_000_000)
-                withAnimation(.spring) { nudgeSuccessVisible = false }
+                withAnimation(Motion.resolved(Motion.standard, reduceMotion: reduceMotion)) { nudgeSuccessVisible = false }
             }
         }
         .alert("Error", isPresented: operationErrorBinding) {
@@ -401,6 +403,8 @@ public struct PairDetailView: View {
 
     // MARK: - Nudge toast
 
+    private static let nudgeConfirmationLabel = String(localized: "Nudge sent successfully")
+
     private var nudgeToast: some View {
         HStack(spacing: .cfSpacing8) {
             Image(systemName: "bell.badge.fill")
@@ -412,7 +416,7 @@ public struct PairDetailView: View {
         .padding(.horizontal, .cfSpacing16)
         .padding(.vertical, .cfSpacing8)
         .background(.regularMaterial, in: Capsule())
-        .accessibilityLabel("Nudge sent successfully")
+        .accessibilityLabel(Self.nudgeConfirmationLabel)
     }
 
     // MARK: - Helpers

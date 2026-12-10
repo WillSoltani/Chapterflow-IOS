@@ -718,6 +718,109 @@ class IncidenceLedgerTests(unittest.TestCase):
                 )
 
 
+MATRIX_SOURCES = ROOT / "ChapterFlowUITests/Accessibility"
+
+DOC_SURFACE_BLOCK = re.compile(
+    r"<!-- BEGIN SURFACES: every certify and recordNotCertified call in the matrix source -->\n"
+    r"(?P<body>.*?)"
+    r"<!-- END SURFACES -->",
+    re.DOTALL,
+)
+
+# `certify("…"` / `recordNotCertified("…"` — the first argument is all this
+# reads, and it must be a string literal or a loop variable over a literal
+# list; anything else is unresolvable and fails rather than being skipped.
+SURFACE_CALL = re.compile(r"\b(certify|recordNotCertified)\(\s*(?P<arg>[^,)]*)")
+CLASS_DECL = re.compile(r"^final class (\w+)\s*:", re.MULTILINE)
+STATUS_FOR = {
+    frozenset({"certify"}): "certified",
+    frozenset({"recordNotCertified"}): "not certified",
+    frozenset({"certify", "recordNotCertified"}): "certified or recorded not certified",
+}
+
+
+def matrix_surface_calls() -> tuple[dict[tuple[str, str], set[str]], list[str]]:
+    """Every (class, surface) the matrix source names, with which calls name it.
+
+    Returns the map and the list of calls whose surface argument could not be
+    resolved to a literal.
+    """
+    calls: dict[tuple[str, str], set[str]] = {}
+    unresolvable: list[str] = []
+    for path in sorted(MATRIX_SOURCES.glob("*MatrixTests.swift")):
+        text = path.read_text(encoding="utf-8")
+        classes = [(m.start(), m.group(1)) for m in CLASS_DECL.finditer(text)]
+        for match in SURFACE_CALL.finditer(text):
+            line = text.count("\n", 0, match.start()) + 1
+            owner = [name for start, name in classes if start < match.start()]
+            where = f"{path.name}:{line}"
+            if not owner:
+                unresolvable.append(f"{where}: outside any matrix class")
+                continue
+            arg = match.group("arg").strip()
+            literal = re.fullmatch(r'"((?:[^"\\]|\\.)*)"', arg)
+            if literal:
+                names = [literal.group(1)]
+            elif re.fullmatch(r"[a-z]\w*", arg):
+                loops = list(re.finditer(
+                    r"for\s+" + re.escape(arg) + r"\s+in\s+\[(?P<items>[^\]]*)\]",
+                    text[: match.start()],
+                ))
+                items = re.findall(r'"([^"]*)"', loops[-1].group("items")) if loops else []
+                if not items:
+                    unresolvable.append(f"{where}: {match.group(1)}({arg}) is not a literal")
+                    continue
+                names = items
+            else:
+                unresolvable.append(f"{where}: {match.group(1)}({arg}) is not a literal")
+                continue
+            for name in names:
+                calls.setdefault((owner[-1], name), set()).add(match.group(1))
+    return calls, unresolvable
+
+
+class CertifiedSurfacesTests(unittest.TestCase):
+    """docs/ACCESSIBILITY-MATRIX.md names exactly the surfaces the matrix runs.
+
+    CL-060 and V5-30: the certificate claimed surfaces by prose, and the page's
+    list could gain or lose a screen with no lane noticing. This reads every
+    `certify` and `recordNotCertified` call in the matrix source and the
+    document's surface table, and fails on any difference in either direction:
+    a surface the source certifies that the page does not name, a row the
+    source no longer runs, a status that disagrees with the calls, or a call
+    whose surface this test cannot resolve to a literal.
+    """
+
+    def test_certified_surfaces_table_matches_the_matrix_source(self):
+        calls, unresolvable = matrix_surface_calls()
+        self.assertEqual(unresolvable, [], "matrix surface arguments that are not literals")
+        self.assertGreaterEqual(len(calls), 20, f"the scan found only {len(calls)} surfaces; it measured nothing")
+
+        block = DOC_SURFACE_BLOCK.search(DOC.read_text(encoding="utf-8"))
+        self.assertIsNotNone(block, "docs/ACCESSIBILITY-MATRIX.md has no surface table to check")
+        rows: dict[tuple[str, str], str] = {}
+        for line in block.group("body").splitlines():
+            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+            if len(cells) < 3 or not cells[0].startswith("`"):
+                continue
+            key = (cells[1].strip("`"), cells[0].strip("`"))
+            self.assertNotIn(key, rows, f"the table lists {key} twice")
+            rows[key] = cells[2]
+
+        expected = {key: STATUS_FOR[frozenset(kinds)] for key, kinds in calls.items()}
+        self.assertEqual(
+            sorted(set(expected) - set(rows)), [],
+            "surfaces the matrix source names that the document's table does not",
+        )
+        self.assertEqual(
+            sorted(set(rows) - set(expected)), [],
+            "rows in the document's table that no matrix call names",
+        )
+        for key in sorted(expected):
+            with self.subTest(surface=key):
+                self.assertEqual(rows[key], expected[key], "the table's status disagrees with the source's calls")
+
+
 class CustomActionGateFixtureTests(unittest.TestCase):
     """The gate against synthetic trees, so red is proved rather than asserted."""
 

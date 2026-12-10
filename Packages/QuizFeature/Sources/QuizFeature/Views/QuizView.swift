@@ -431,7 +431,8 @@ public struct QuizView: View {
     private var submitAccessibilityLabel: String {
         switch primaryAction {
         case .continueUnlocked:
-            return "Continue. The server has recorded a passing attempt and unlocked the next chapter"
+            let unlocked = String(localized: "Next chapter unlocked!")
+            return Self.continueUnlockedAccessibilityLabel(unlocked: unlocked)
         case .refresh:
             return Self.refreshAccessibilityLabel(isOnline: model.isOnline)
         case .saveDraft:
@@ -444,6 +445,12 @@ public struct QuizView: View {
             }
             return "Submit Quiz"
         }
+    }
+
+    static func continueUnlockedAccessibilityLabel(unlocked: String) -> String {
+        let action = String(localized: "Continue")
+        let recorded = String(localized: "The server has already recorded a passing attempt for this chapter.")
+        return ["\(action).", recorded, unlocked].joined(separator: " ")
     }
 
     /// The single action the sticky button performs, chosen from server truth

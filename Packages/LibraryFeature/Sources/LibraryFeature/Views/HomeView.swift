@@ -146,6 +146,7 @@ public struct HomeView: View {
                 .navigationBarTitleDisplayMode(.large)
                 #endif
                 .refreshable { await model.refresh() }
+                .accessibilityAction(named: Text("Refresh")) { Task { await model.refresh() } }
                 .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
                 .toolbar { searchToolbarItem }
                 .toolbar { discoverToolbarItem }

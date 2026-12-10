@@ -134,7 +134,8 @@ public struct OfflineQueuedToastModifier: ViewModifier {
             .cfToast(
                 "Saved offline — will sync when reconnected",
                 systemImage: "arrow.up.circle.dotted",
-                isPresented: isPresented
+                isPresented: isPresented,
+                announcesPresentation: true
             )
     }
 }

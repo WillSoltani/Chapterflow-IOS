@@ -163,7 +163,7 @@ public struct QuizResultView: View {
     /// The pass button's spoken name. With no next chapter, Continue only closes
     /// the quiz, so it must not promise the next chapter.
     static func continueAccessibilityLabel(nextChapterExists: Bool) -> LocalizedStringResource {
-        nextChapterExists ? "Continue to the next chapter" : "Close the quiz"
+        nextChapterExists ? "Continue to the next chapter" : "Continue. Closes the quiz."
     }
 
     // MARK: - Fail actions

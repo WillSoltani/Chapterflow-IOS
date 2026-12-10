@@ -72,16 +72,33 @@ public extension View {
     func cfToast(
         _ message: String,
         systemImage: String? = nil,
-        isPresented: Bool
+        isPresented: Bool,
+        announcesPresentation: Bool = false
     ) -> some View {
-        overlay(alignment: .top) {
+        modifier(CFToastOverlay(
+            toast: CFToast(message, systemImage: systemImage),
+            isPresented: isPresented, announcesPresentation: announcesPresentation
+        ))
+    }
+}
+
+private struct CFToastOverlay: ViewModifier {
+    let toast: CFToast
+    let isPresented: Bool
+    let announcesPresentation: Bool
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
             if isPresented {
-                CFToast(message, systemImage: systemImage)
+                toast
                     .padding(.top, .cfSpacing8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: isPresented)
+        .cfAnnouncement(isPresented && announcesPresentation ? toast.message : nil)
+        .cfAnimation(Motion.standard, value: isPresented, reduceMotion: reduceMotion)
     }
 }
 

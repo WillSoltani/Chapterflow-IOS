@@ -308,6 +308,7 @@ struct ReflectionFeedbackSection: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(ReflectionFeedbackCopy.arrivingAccessibility(partial))
         .accessibilityIdentifier("reflection.feedback.arriving")
+        .cfAnnouncement(ReflectionFeedbackCopy.arriving)
     }
 
     private func complete(_ text: String) -> some View {
@@ -355,6 +356,7 @@ struct ReflectionFeedbackSection: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(ReflectionFeedbackCopy.incompleteAccessibility(partial: partial, error: error))
             .accessibilityIdentifier("reflection.feedback.incomplete")
+            .cfAnnouncement(ReflectionFeedbackCopy.incompleteAccessibility(partial: partial, error: error), priority: .high)
             if model.canRequest(target) {
                 Button(ReflectionFeedbackCopy.retry) {
                     model.request(target)
@@ -362,7 +364,7 @@ struct ReflectionFeedbackSection: View {
                 .buttonStyle(.borderless)
                 .font(.cf(.subhead))
                 .frame(minHeight: .cfIconLarge)
-                .accessibilityLabel(ReflectionFeedbackCopy.retryAccessibility)
+                .accessibilityHint(ReflectionFeedbackCopy.retryAccessibility)
                 .accessibilityIdentifier("reflection.feedback.retry")
             }
         }

@@ -15,7 +15,7 @@ struct QuizContinueLabelTests {
         let next = String(localized: QuizResultView.continueAccessibilityLabel(nextChapterExists: true))
         let last = String(localized: QuizResultView.continueAccessibilityLabel(nextChapterExists: false))
         #expect(next == "Continue to the next chapter")
-        #expect(last == "Close the quiz")
+        #expect(last == "Continue. Closes the quiz.")
     }
 
     @Test("the result claims 'Next chapter unlocked' only for a pass that unlocked a chapter the manifest lists")

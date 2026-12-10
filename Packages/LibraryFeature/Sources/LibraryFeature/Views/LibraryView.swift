@@ -202,6 +202,7 @@ public struct LibraryView: View {
                 .searchable(text: $model.searchQuery, prompt: "Filter books, authors, tags…")
                 .toolbar { toolbarContent }
                 .refreshable { await model.refresh() }
+                .accessibilityAction(named: Text("Refresh")) { Task { await model.refresh() } }
                 .cfHaptic(.bookmarkPlaced, trigger: saveHapticTick)
                 .navigationDestination(for: LibraryRoute.self) { route in
                     destinationView(for: route)

@@ -1,8 +1,13 @@
+import DesignSystem
 import Fixtures
 import Foundation
 import Models
+import SwiftUI
 import Testing
 @testable import LibraryFeature
+#if canImport(AppKit)
+import AppKit
+#endif
 
 /// The book card offers two controls, open and save, and VoiceOver must meet
 /// them as two controls in reading order (NL-codex-reconcile-10).
@@ -116,6 +121,54 @@ struct BookCardAccessibilityTests {
         )
     }
 
+    // MARK: - The save control's touch target (CL-133)
+
+    #if canImport(AppKit)
+    /// Lays the production card out in a window and returns the tap-target
+    /// regions it reported (`cfTapTarget()`), as the renderer sized them.
+    private func tapTargets(_ card: BookCardView, size: DynamicTypeSize) async throws -> [CGSize] {
+        _ = NSApplication.shared
+        let probe = CardTapTargetProbe()
+        let host = NSHostingView(rootView: card
+            .frame(width: 390)
+            .dynamicTypeSize(size)
+            .onPreferenceChange(CFTapTargetRegionsKey.self) { regions in
+                MainActor.assumeIsolated { probe.regions = regions }
+            })
+        let window = NSWindow(
+            contentRect: CGRect(x: 0, y: 0, width: 390, height: 400), styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+        for _ in 0..<20 {
+            host.layoutSubtreeIfNeeded()
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return probe.regions
+    }
+
+    @Test("the card's save control measures at least 44x44 pt, at default and AX5", arguments: [
+        DynamicTypeSize.large, .accessibility5,
+    ])
+    func bookCardSaveControlMeetsTheTouchMinimum(size: DynamicTypeSize) async throws {
+        let book = try #require(Fixtures.books.first, "the fixture catalog must not be empty")
+        let regions = try await tapTargets(BookCardView(book: book, isSaved: false, onSave: {}, onTap: {}), size: size)
+        #expect(regions.count == 1, "expected the save control's one tap target, got \(regions)")
+        for region in regions {
+            #expect(region.width >= 44 && region.height >= 44, "the save control measures \(region) pt at \(size)")
+        }
+
+        // A card offered no save draws no save control, so it reports no target.
+        let noSave = try await tapTargets(BookCardView(book: book, isSaved: false, onSave: nil, onTap: {}), size: size)
+        #expect(noSave.isEmpty)
+    }
+    #endif
+
     // MARK: - The card is a labelled container
 
     @Test("the card's root stack is an accessibility container the card's label announces, around both controls")
@@ -154,6 +207,11 @@ struct BookCardAccessibilityTests {
             "the card's root stack merges its children; open and save must stay two elements"
         )
     }
+}
+
+@MainActor
+private final class CardTapTargetProbe {
+    var regions: [CGSize] = []
 }
 
 // MARK: - Reading the decision off the card value

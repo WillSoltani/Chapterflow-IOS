@@ -252,25 +252,14 @@ public struct BookDetailView: View {
     }
 
     private func categoryPills(_ categories: [String]) -> some View {
-        HStack(spacing: Space.xs) {
-            ForEach(categories, id: \.self) { category in
-                Text(category)
-                    .cfTextStyle(.caption)
-                    .padding(.horizontal, Space.xs)
-                    .padding(.vertical, Space.xxs)
-                    .background(Capsule().fill(Color.cfSecondaryFill))
-                    .foregroundStyle(Color.cfContentSecondary)
-            }
-        }
+        BookDetailCategoryPills(categories: categories)
     }
 
     // MARK: - Stats
     private var statsSection: some View {
-        HStack(spacing: .cfSpacing20) {
+        BookDetailStatsRow {
             progressSummary
-
-            Divider().frame(height: 32)
-
+        } readingTime: {
             HStack(spacing: .cfSpacing8) {
                 Image(systemName: "clock")
                     .foregroundStyle(Color.cfSecondaryLabel)
@@ -283,8 +272,6 @@ public struct BookDetailView: View {
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
             }
-
-            Spacer()
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(statsAccessibilityLabel)
@@ -529,4 +516,53 @@ public struct BookDetailView: View {
         )
     }
 
+}
+
+struct BookDetailStatsRow<Progress: View, ReadingTime: View>: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ViewBuilder var progress: () -> Progress
+    @ViewBuilder var readingTime: () -> ReadingTime
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: .cfSpacing12) {
+                progress()
+                Divider()
+                readingTime()
+            }
+            .fixedSize(horizontal: false, vertical: true)
+        } else {
+            HStack(spacing: .cfSpacing20) {
+                progress()
+                Divider().frame(height: .cfSpacing32)
+                readingTime()
+                Spacer()
+            }
+        }
+    }
+}
+
+struct BookDetailCategoryPills: View {
+    let categories: [String]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            pills
+            ScrollView(.horizontal) { pills }
+        }
+    }
+
+    private var pills: some View {
+        HStack(spacing: Space.xs) {
+            ForEach(categories, id: \.self) { category in
+                Text(category)
+                    .cfTextStyle(.caption)
+                    .padding(.horizontal, Space.xs)
+                    .padding(.vertical, Space.xxs)
+                    .background(Capsule().fill(Color.cfSecondaryFill))
+                    .foregroundStyle(Color.cfContentSecondary)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
 }

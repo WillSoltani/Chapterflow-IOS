@@ -18,6 +18,7 @@ Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneyDetailView.
 Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneysListView.swift pull_to_refresh 1
 Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift pull_to_refresh 1
 Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift swipe_actions 1
+Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsView.swift accessibility_action 1
 Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsView.swift pull_to_refresh 1
 Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift pull_to_refresh 1
 Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventView.swift pull_to_refresh 1
@@ -29,7 +30,9 @@ Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swi
 Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ShelfCoverCard.swift context_menu 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ShelfCoverCard.swift drag_and_drop 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift pull_to_refresh 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift accessibility_action 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift pull_to_refresh 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift accessibility_action 1
 Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift pull_to_refresh 1
 Packages/ReaderFeature/Sources/ReaderFeature/Controls/ReaderControlSurface.swift accessibility_action 2
 Packages/ReaderFeature/Sources/ReaderFeature/Views/Annotation/AnnotatedBlock.swift context_menu 1

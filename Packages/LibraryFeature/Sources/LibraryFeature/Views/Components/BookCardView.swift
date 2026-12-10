@@ -84,7 +84,7 @@ public struct BookCardView: View {
                     // still contains the bookmark stacked on top of it.
                     // Hidden views draw nothing and are not accessibility elements.
                     if bookmarkAction != nil {
-                        bookmarkGlyph.hidden()
+                        bookmarkGlyph.frame(minWidth: cfMinimumTapTarget).hidden()
                     }
                 }
                 .padding(.vertical, .cfSpacing8)
@@ -116,16 +116,15 @@ public struct BookCardView: View {
             // stacked over the open control in a List row, a tap on the glyph
             // opened Book Detail on iPad Pro 13-inch (M5)
             // (IPadContextJourneyTests.testTappingACatalogCardOpensBookDetail).
-            // Its label is the glyph, so its hit region is still the glyph's
-            // (sizing it to 44 pt is CL-133, W7-A11Y-DESIGN), and its colour is
-            // its own foreground style, not the tint. Its identifier is still
-            // the symbol's, `bookmark`, which the UI tests query.
+            // The glyph keeps its size inside an enlarged hit region (CL-133).
+            // Keep the `bookmark` identity on the enlarged control.
             if let bookmarkAction, let saveActionTitle {
                 Button(action: bookmarkAction) {
-                    bookmarkGlyph
+                    bookmarkGlyph.cfTapTarget()
                 }
                 .buttonStyle(.borderless)
                 .accessibilityLabel(Text(saveActionTitle))
+                .accessibilityIdentifier("bookmark")
             }
         }
         .contextMenu {
