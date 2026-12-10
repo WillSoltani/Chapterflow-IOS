@@ -18,7 +18,7 @@
       "backendSuccessTransport": "sse_stream",
       "iosProducer": "Endpoints.askBook@Packages/Networking/Sources/Networking/Endpoint.swift",
       "iosQueryKeys": [],
-      "iosRoute": "/book/books/{bookId}/ask",
+      "iosRoute": "/book/books/{bookId.pathSegment}/ask",
       "iosSurfaceSource": "networking_swift",
       "mechanicalDrifts": [],
       "method": "POST",
@@ -43,7 +43,7 @@
       "iosQueryKeys": [
         "mode"
       ],
-      "iosRoute": "/book/books/{bookId}/chapters/{chapterNumber}/audio",
+      "iosRoute": "/book/books/{bookId.pathSegment}/chapters/{chapterNumber}/audio",
       "iosSurfaceSource": "networking_swift",
       "mechanicalDrifts": [],
       "method": "GET",
