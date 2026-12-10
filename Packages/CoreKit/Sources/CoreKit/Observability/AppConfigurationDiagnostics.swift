@@ -14,15 +14,24 @@ public struct AppConfigurationDiagnosticRecord: Equatable, Sendable {
         case invalid
     }
 
-    public static let supportCode = "CF-DEV-CFG-001"
+    /// The support code a Debug build's setup screen shows.
+    public static let debugSupportCode = "CF-DEV-CFG-001"
+    /// The support code every non-Debug build shows: a production code with no
+    /// `DEV` in it (CR2-merged-candidate-build-02).
+    public static let releaseSupportCode = "CF-CFG-001"
 
     public let status: Status
     public let buildConfiguration: AppBuildConfiguration
     public let issues: [AppConfigurationIssue]
     public let liveServicesConstructed: Bool
 
+    /// Chosen by the build configuration alone. It stays structurally fixed:
+    /// no initializer accepts a caller-supplied code.
     public var supportCode: String {
-        Self.supportCode
+        switch buildConfiguration {
+        case .debug: Self.debugSupportCode
+        case .nonDebug: Self.releaseSupportCode
+        }
     }
 
     public init(

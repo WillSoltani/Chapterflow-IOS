@@ -179,10 +179,11 @@ final class SessionNotifications {
             LocalNotificationID.streakAtRisk,
             NotificationSnoozePolicy.identifier(snoozing: LocalNotificationID.streakAtRisk),
         ]
+        // A check cancelled at the gate's bound acts on nothing, whatever its source answered (V5-29 (5)).
         guard isActive, streakWarnings.contains(identifier),
               let read = try? await sources.streak(),
               let streak = ConfirmedStreak(read, now: environment.clock.now),
-              streak.readToday, isActive else { return true }
+              streak.readToday, isActive, !Task.isCancelled else { return true }
         inputs.streak = streak
         request([])
         return false
@@ -216,7 +217,7 @@ final class SessionNotifications {
             },
         ]
         observePreferences(generation: generation)
-        request([.preferences, .inputs])
+        request([.legacyCleanup, .preferences, .inputs])
     }
 
     private func stop() async {
@@ -230,6 +231,8 @@ final class SessionNotifications {
         let running = runner
         runner = nil
         running?.cancel()
+        // A pass waiting on a settings GET returns at this cancellation (the model stops waiting,
+        // V5-29 (4)); any other pass is waited for, so no reschedule lands after session end.
         await running?.value
     }
 
@@ -270,6 +273,7 @@ final class SessionNotifications {
     // MARK: - One pass
 
     private func pass(_ work: SessionReminderWork, generation: Int) async {
+        if work.contains(.legacyCleanup) { await removeLegacyCommitmentRequests() }
         if work.contains(.foreground) {
             // The model's own foreground entry point: refreshes permission and
             // re-sends a retained preference change (invariant 8).
@@ -290,6 +294,15 @@ final class SessionNotifications {
         let (input, kinds) = inputs.schedulerInput(preferences: preferences)
         await scheduler.reschedule(input: input, kinds: kinds)
         completedPasses += 1
+    }
+
+    /// Removes the pending `commitment_followup_<id>` requests an older build scheduled (V5-29 (2)),
+    /// which would fire beside their `cf.local.commitment.<id>` replacements until session end. Runs
+    /// at activation and resume, before the pass schedules; touches no other request.
+    private func removeLegacyCommitmentRequests() async {
+        let legacy = await environment.center.pendingRequests().map(\.identifier)
+            .filter { $0.hasPrefix("commitment_followup_") }
+        if !legacy.isEmpty { environment.center.removeRequests(withIdentifiers: legacy) }
     }
 
     // MARK: - Test synchronization
@@ -313,6 +326,8 @@ struct SessionReminderWork: OptionSet, Sendable {
     static let foreground = SessionReminderWork(rawValue: 1 << 1)
     /// Re-read the streak, the due-review total and the commitments.
     static let inputs = SessionReminderWork(rawValue: 1 << 2)
+    /// Remove an older build's legacy commitment requests (activation, resume).
+    static let legacyCleanup = SessionReminderWork(rawValue: 1 << 3)
 }
 
 // MARK: - Inputs

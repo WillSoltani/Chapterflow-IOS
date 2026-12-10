@@ -66,11 +66,14 @@ struct AppVersionInfo: Equatable {
     var display: String { "\(version) (\(build))" }
 }
 
-/// Version and What's New, for signed-in and guest Settings alike.
+/// Version, What's New and the open-source licence acknowledgements, for
+/// signed-in and guest Settings alike.
 struct SettingsAboutSection: View {
     /// Drives the always-available "What's New" entry (P10.9).
     @State private var whatsNewModel = WhatsNewModel()
     @State private var showWhatsNew = false
+    /// Presents the licences of every linked package (CR1-release-binary-hygiene-07).
+    @State private var showAcknowledgements = false
 
     var body: some View {
         let appVersion = AppVersionInfo.current.display
@@ -96,11 +99,32 @@ struct SettingsAboutSection: View {
                 .accessibilityLabel("What's New")
                 .accessibilityHint("Shows the latest features in this release")
             }
+
+            Button {
+                showAcknowledgements = true
+            } label: {
+                HStack {
+                    Label("Acknowledgements", systemImage: "doc.text")
+                        .foregroundStyle(Color.cfLabel)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.cf(.caption))
+                        .foregroundStyle(Color.cfTertiaryLabel)
+                }
+                .frame(minHeight: .cfIconLarge)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Acknowledgements")
+            .accessibilityHint("Shows the open-source licences of the packages ChapterFlow uses")
         }
         .sheet(isPresented: $showWhatsNew) {
             if let release = whatsNewModel.displayRelease {
                 WhatsNewView(release: release)
             }
+        }
+        .sheet(isPresented: $showAcknowledgements) {
+            AcknowledgementsView()
         }
     }
 }

@@ -39,6 +39,7 @@
 	<array>
 		<string>applinks:chapterflow.ca</string>
 		<string>applinks:app.chapterflow.ca</string>
+		<string>webcredentials:app.chapterflow.ca</string>
 	</array>
 </dict>
 </plist>

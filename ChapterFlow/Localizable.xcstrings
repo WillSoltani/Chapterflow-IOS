@@ -303,6 +303,16 @@
         }
       }
     },
+    "%@, version %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@, version %2$@"
+          }
+        }
+      }
+    },
     "%@, your answer, incorrect" : {
       "localizations" : {
         "en" : {
@@ -1306,6 +1316,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Achievements"
+          }
+        }
+      }
+    },
+    "Acknowledgements" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acknowledgements"
+          }
+        }
+      }
+    },
+    "Acknowledgements Unavailable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acknowledgements Unavailable"
           }
         }
       }
@@ -2938,6 +2968,16 @@
         }
       }
     },
+    "ChapterFlow is built with these open-source packages. Each one's licence is reproduced as its authors published it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow is built with these open-source packages. Each one's licence is reproduced as its authors published it."
+          }
+        }
+      }
+    },
     "ChapterFlow is waiting for iOS to make your protected local data available. Startup will continue automatically." : {
       "localizations" : {
         "en" : {
@@ -3236,6 +3276,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Close the quiz"
+          }
+        }
+      }
+    },
+    "Closes the acknowledgements" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Closes the acknowledgements"
           }
         }
       }
@@ -5175,6 +5225,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Email"
+          }
+        }
+      }
+    },
+    "Email ChapterFlow support at %@ and include the support code below." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Email ChapterFlow support at %@ and include the support code below."
           }
         }
       }
@@ -11113,6 +11173,26 @@
         }
       }
     },
+    "Shows the open-source licences of the packages ChapterFlow uses" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows the open-source licences of the packages ChapterFlow uses"
+          }
+        }
+      }
+    },
+    "Shows this package's licence" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shows this package's licence"
+          }
+        }
+      }
+    },
     "Shows what a reset keeps and deletes before anything is deleted" : {
       "localizations" : {
         "en" : {
@@ -12830,6 +12910,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "This book has custom settings. Resetting will apply your global defaults from Settings."
+          }
+        }
+      }
+    },
+    "This build couldn't read its list of open-source licences." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This build couldn't read its list of open-source licences."
           }
         }
       }

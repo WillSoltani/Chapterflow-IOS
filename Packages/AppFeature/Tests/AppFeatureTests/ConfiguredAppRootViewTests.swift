@@ -1,6 +1,8 @@
 import AuthKit
 import CoreKit
 import Persistence
+import SettingsFeature
+import SwiftUI
 import Testing
 @testable import AppFeature
 
@@ -451,6 +453,43 @@ struct ConfiguredAppRootViewTests {
             Issue.record("Best-effort diagnostics blocked bootstrap")
             return
         }
+    }
+
+    /// CR2-merged-candidate-build-02, red-team E: a Release build whose
+    /// configuration failed validation tells the reader where to write, by the
+    /// one support address, and still shows no raw configuration value. Read
+    /// from the screen's evaluated body (every string its `Text`s carry), for
+    /// the record the bootstrap itself produced.
+    @Test("a Release configuration failure names the support address and no configuration value")
+    func releaseConfigurationFailureNamesTheSupportAddress() {
+        let coordinator = AppBootstrapCoordinator(
+            config: invalidConfig(),
+            buildConfiguration: .nonDebug,
+            diagnostics: NoopAppConfigurationDiagnosticsRecorder(),
+            persistenceLoader: ControlledPersistenceLoader(),
+            graphFactory: RecordingGraphFactory()
+        )
+        guard case .invalidConfiguration(let record) = coordinator.state else {
+            Issue.record("Invalid configuration reached another bootstrap state")
+            return
+        }
+        let drawn = drawnStrings(InvalidDevelopmentConfigurationView(diagnostic: record).body).joined(separator: "\n")
+
+        #expect(drawn.contains("Next step"), "the collector did not read the screen's text")
+        #expect(drawn.contains(SupportContact.address), "the Release guidance names no support destination")
+        #expect(!drawn.contains("Secrets.example.xcconfig"), "a Release build shows developer setup steps")
+        for raw in ["api.chapterflow.example.com", "XXXXXXXXX", "amazoncognito", "us-east-1_", "https://"] {
+            #expect(!drawn.contains(raw), "the screen shows a raw configuration value (\(raw))")
+        }
+    }
+
+    /// Every `String` reachable from `value` by reflection: the text a view's
+    /// evaluated body carries (verbatim `Text` storage, localized keys and
+    /// their interpolated arguments).
+    private func drawnStrings(_ value: Any, depth: Int = 0) -> [String] {
+        if let string = value as? String { return [string] }
+        guard depth < 96 else { return [] }
+        return Mirror(reflecting: value).children.flatMap { drawnStrings($0.value, depth: depth + 1) }
     }
 
     private func makeCoordinator(

@@ -252,9 +252,27 @@ struct AppConfigValidationTests {
             "liveServicesConstructed",
         ])
         #expect(invalidRecord.supportCode == "CF-DEV-CFG-001")
-        #expect(validRecord.supportCode == "CF-DEV-CFG-001")
+        #expect(validRecord.supportCode == "CF-CFG-001")
         #expect(!reflected.contains("https://"))
         #expect(!reflected.contains("PrivatePoolIdentifier"))
+    }
+
+    /// CR2-merged-candidate-build-02, red-team D: a Release (non-Debug) record
+    /// never shows a development support code, and the Debug code is unchanged.
+    @Test("a non-Debug record carries no development support code")
+    func nonDebugRecordCarriesNoDevSupportCode() {
+        for status in [AppConfigurationDiagnosticRecord.Status.invalid, .valid] {
+            let release = AppConfigurationDiagnosticRecord(
+                status: status, buildConfiguration: .nonDebug, issues: [], liveServicesConstructed: false
+            )
+            let debug = AppConfigurationDiagnosticRecord(
+                status: status, buildConfiguration: .debug, issues: [], liveServicesConstructed: false
+            )
+            #expect(!release.supportCode.uppercased().contains("DEV"), "a Release build shows \(release.supportCode)")
+            #expect(release.supportCode.hasPrefix("CF-"))
+            #expect(release.supportCode == "CF-CFG-001")
+            #expect(debug.supportCode == "CF-DEV-CFG-001")
+        }
     }
 
     @Test(
