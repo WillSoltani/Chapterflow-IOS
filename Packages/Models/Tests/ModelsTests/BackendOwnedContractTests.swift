@@ -43,6 +43,16 @@ let backendOwnedModelCases: [ModelContractCase] = [
     modelCase("shop.get", ShopResponse.self),
     modelCase("streak.get", StreakResponse.self),
     modelCase("tier.post", TierResponse.self),
+    modelCase("book-state.patch", BookStateResponse.self),
+    modelCase("commitment.post", CommitmentResponse.self),
+    modelCase("depth-recommendation.get", DepthRecommendation.self),
+    modelCase("event-join.post", JoinEventResponse.self),
+    modelCase("flow-points-redeem.post", RedeemFlowPointsResponse.self),
+    modelCase("journey-start.post", UserJourneyResponse.self),
+    modelCase("quiz-submit.post", QuizAttemptResult.self),
+    modelCase("review-grade.post", ReviewCardResponse.self),
+    modelCase("saved-toggle.post", SavedBooksResponse.self),
+    modelCase("scenario.post", ScenarioResponse.self),
 ]
 
 let progressAuthorityContractCases: [ProgressAuthorityContractCase] = [

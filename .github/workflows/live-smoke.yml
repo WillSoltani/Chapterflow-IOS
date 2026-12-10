@@ -40,21 +40,22 @@ jobs:
         id: config
         shell: bash
         env:
-          API_BASE_URL: ${{ secrets.API_BASE_URL }}
-          COGNITO_REGION: ${{ secrets.COGNITO_REGION }}
-          COGNITO_USER_POOL_ID: ${{ secrets.COGNITO_USER_POOL_ID }}
-          COGNITO_CLIENT_ID: ${{ secrets.COGNITO_CLIENT_ID }}
-          COGNITO_DOMAIN: ${{ secrets.COGNITO_DOMAIN }}
-          SK_MONTHLY_PRODUCT_ID: ${{ secrets.SK_MONTHLY_PRODUCT_ID }}
-          SK_ANNUAL_PRODUCT_ID: ${{ secrets.SK_ANNUAL_PRODUCT_ID }}
+          CF_API_BASE_URL: ${{ secrets.CF_API_BASE_URL }}
+          CF_COGNITO_REGION: ${{ secrets.CF_COGNITO_REGION }}
+          CF_COGNITO_USER_POOL_ID: ${{ secrets.CF_COGNITO_USER_POOL_ID }}
+          CF_COGNITO_CLIENT_ID: ${{ secrets.CF_COGNITO_CLIENT_ID }}
+          CF_COGNITO_DOMAIN: ${{ secrets.CF_COGNITO_DOMAIN }}
+          CF_SK_MONTHLY_PRODUCT_ID: ${{ secrets.CF_SK_MONTHLY_PRODUCT_ID }}
+          CF_SK_ANNUAL_PRODUCT_ID: ${{ secrets.CF_SK_ANNUAL_PRODUCT_ID }}
           LIVE_SMOKE_CONFIG: ${{ runner.temp }}/live-smoke-config/Secrets.production.xcconfig
         run: |
           set -euo pipefail
           required=(API_BASE_URL COGNITO_REGION COGNITO_USER_POOL_ID COGNITO_CLIENT_ID COGNITO_DOMAIN SK_MONTHLY_PRODUCT_ID SK_ANNUAL_PRODUCT_ID)
           missing=()
           for name in "${required[@]}"; do
-            if [[ -z "${!name:-}" ]]; then
-              missing+=("$name")
+            secret="CF_$name"
+            if [[ -z "${!secret:-}" ]]; then
+              missing+=("$secret")
             fi
           done
           if (( ${#missing[@]} > 0 )); then
@@ -69,7 +70,8 @@ jobs:
           {
             echo "// Written by live-smoke.yml from repository secrets; deleted at the end of the job."
             for name in "${required[@]}"; do
-              value="${!name}"
+              secret="CF_$name"
+              value="${!secret}"
               printf '%s = %s\n' "$name" "${value//\/\//$escape}"
             done
             # OD-05: no annual-upfront product at launch.

@@ -1,0 +1,86 @@
+[
+  {
+    "operationId": "account-deactivate.post",
+    "reason": "internal type: SettingsFeature AccountLifecycleResponse"
+  },
+  {
+    "operationId": "apple-verify.post",
+    "reason": "response_mismatch: PaywallFeature AppleVerifyReply requires transactionState; the bundle omits it"
+  },
+  {
+    "operationId": "commitment.patch",
+    "reason": "response_mismatch: Models CommitmentResponse requires commitment.bookId; the bundle omits it"
+  },
+  {
+    "operationId": "device-register.post",
+    "reason": "internal type: NotificationsFeature DeviceRegistrationResponse"
+  },
+  {
+    "operationId": "device-unregister.post",
+    "reason": "internal type: NotificationsFeature DeviceUnregistrationResponse"
+  },
+  {
+    "operationId": "export.get",
+    "reason": "binary: account export ZIP is consumed as bytes"
+  },
+  {
+    "operationId": "gift-claim.post",
+    "reason": "OD cut: native gift-code redemption is excluded under OD-11"
+  },
+  {
+    "operationId": "gift-preview.get",
+    "reason": "OD cut: native gift-code redemption is excluded under OD-11"
+  },
+  {
+    "operationId": "notebook.post",
+    "reason": "response_mismatch: Networking NotebookCreateResponse requires entry.id; the bundle supplies entry.entryId"
+  },
+  {
+    "operationId": "notifications-read-all.post",
+    "reason": "body ignored: NotificationInboxRepository discards the response body"
+  },
+  {
+    "operationId": "onboarding-complete.post",
+    "reason": "internal type: OnboardingFeature OnboardingAckResponse"
+  },
+  {
+    "operationId": "onboarding-progress.get",
+    "reason": "internal type: OnboardingFeature OnboardingGetProgressResponse"
+  },
+  {
+    "operationId": "onboarding-progress.post",
+    "reason": "internal type: OnboardingFeature OnboardingAckResponse"
+  },
+  {
+    "operationId": "pair-accept.post",
+    "reason": "body ignored: LiveSocialRepository discards the reply"
+  },
+  {
+    "operationId": "pair-invite.post",
+    "reason": "response_mismatch: SocialFeature expects inviteCode and inviteUrl at the root"
+  },
+  {
+    "operationId": "pair-nudge.post",
+    "reason": "body ignored: LiveSocialRepository discards the reply"
+  },
+  {
+    "operationId": "pair.delete",
+    "reason": "body ignored: LiveSocialRepository discards the reply"
+  },
+  {
+    "operationId": "quiz-event.post",
+    "reason": "no production consumer: the compatibility endpoint factory has no automatic caller"
+  },
+  {
+    "operationId": "settings.get",
+    "reason": "internal type: SettingsFeature SettingsDocumentResponse"
+  },
+  {
+    "operationId": "settings.patch",
+    "reason": "internal type: SettingsFeature SettingsDocumentResponse"
+  },
+  {
+    "operationId": "share-event.post",
+    "reason": "body ignored: LiveSocialRepository discards the reply"
+  }
+]

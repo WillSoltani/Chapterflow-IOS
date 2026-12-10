@@ -57,9 +57,10 @@ GENERATED_SUFFIXES = (
 # Ratchet files whose counts may go down deliberately but never up (V0-07): every
 # top-level scripts/*baseline*.txt. scripts/accessibility-custom-actions-inventory.txt
 # is deliberately outside this rule (owner ruling M19): it is a two-way sync list,
-# where a new row is a site the app gained, and scripts/accessibility-custom-actions.sh
-# with test_ci_accessibility_lane already force each new site into the matrix worklist.
+# checked against the source sites by scripts/accessibility-custom-actions.sh.
+# test_ci_accessibility_lane checks the generated yield block.
 RATCHET_BASELINE_PATTERN = "scripts/*baseline*.txt"
+RATCHET_RAISES = "scripts/ci/ratchet-raises.txt"
 RATCHET_COUNT = re.compile(r"^(?:0|[1-9][0-9]*)$")
 
 
@@ -331,7 +332,7 @@ def _git_show(root: Path, revision: str, path: str) -> str | None:
 
 
 def ratchet_paths(root: Path, revision: str) -> list[str]:
-    """Every ratchet file tracked at a revision: the baselines and the inventory."""
+    """The tracked top-level scripts/*baseline*.txt files at a revision."""
     result = subprocess.run(
         ["git", "ls-tree", "--name-only", "-z", revision, "scripts/"],
         cwd=root,
@@ -383,8 +384,29 @@ def parse_ratchet_counts(path: str, content: str) -> dict[str, int]:
     return counts
 
 
+def parse_ratchet_raises(content: str) -> dict[tuple[str, str, int], int]:
+    """Read reviewed overrides as path, key, count and reason, separated by tabs."""
+    rows: dict[tuple[str, str, int], int] = {}
+    for number, line in enumerate(content.splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        fields = line.split("\t", 3)
+        if len(fields) != 4 or not PurePosixPath(fields[0]).match(RATCHET_BASELINE_PATTERN):
+            raise CheckFailure(f"{RATCHET_RAISES}:{number}: malformed raise row")
+        path, key, count, reason = fields
+        if not RATCHET_COUNT.fullmatch(count):
+            raise CheckFailure(f"{RATCHET_RAISES}:{number}: malformed raise count")
+        if not reason.strip():
+            raise CheckFailure(f"{RATCHET_RAISES}:{number}: override needs a reason")
+        row = (path, key, int(count))
+        if row in rows:
+            raise CheckFailure(f"{RATCHET_RAISES}:{number}: duplicate raise row")
+        rows[row] = number
+    return rows
+
+
 def check_ratchet_baselines(root: Path, merge_base: str, head: str) -> list[str]:
-    """Fail when any ratchet count at head is higher than at the merge base.
+    """Fail on a rise without a matching one-PR override.
 
     A key absent at the merge base counts as a rise from 0. A ratchet file
     removed at head fails (it would stop the ratchet). A ratchet file absent at
@@ -392,6 +414,14 @@ def check_ratchet_baselines(root: Path, merge_base: str, head: str) -> list[str]
     and are not compared here. Nothing is edited.
     """
     failures: list[str] = []
+    try:
+        overrides = parse_ratchet_raises(_git_show(root, head, RATCHET_RAISES) or "")
+        prior = parse_ratchet_raises(_git_show(root, merge_base, RATCHET_RAISES) or "")
+    except CheckFailure as error:
+        return str(error).splitlines()
+    for row in prior.keys() & overrides.keys():
+        failures.append(f"{RATCHET_RAISES}:{overrides[row]}: override was already present at the merge base")
+    matched = set()
     paths = sorted(set(ratchet_paths(root, merge_base)) | set(ratchet_paths(root, head)))
     for path in paths:
         base_content = _git_show(root, merge_base, path)
@@ -410,12 +440,18 @@ def check_ratchet_baselines(root: Path, merge_base: str, head: str) -> list[str]
         for key, count in sorted(head_counts.items()):
             before = base_counts.get(key, 0)
             if count > before:
+                row = (path, key, count)
+                if row in overrides:
+                    matched.add(row)
+                    continue
                 label = key or "count"
                 origin = "" if key in base_counts else " (new key, a rise from 0)"
                 failures.append(
                     f"{path}: ratchet rose: {label} {before} -> {count}{origin}"
                 )
-    return failures
+    for row in overrides.keys() - matched:
+        failures.append(f"{RATCHET_RAISES}:{overrides[row]}: override matches no rise")
+    return sorted(failures)
 
 
 def run_checks(root: Path, paths: Sequence[str], merge_base: str, head: str) -> None:

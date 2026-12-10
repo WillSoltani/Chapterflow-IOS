@@ -55,8 +55,8 @@ products `Amplify` + `AWSCognitoAuthPlugin`). Amplify is the token engine for SR
 ### 3) Reconcile AuthKit into one coherent package (the core work)
 Make these the single, non-duplicated design:
 - **Token layer = Amplify.** `AuthService` (from feat/p1-3, Amplify) is the auth engine: `signUp`,
-  `confirmSignUp`, `resendCode`, `signIn`, `signOut`, `forgotPassword`, `confirmForgotPassword`, plus
-  `signInWithApple`. Configure Amplify against the `COGNITO_*` in `AppConfig` (Region `us-east-1`, pool
+  `confirmSignUp`, `resendCode`, `signIn`, `signOut`, `forgotPassword` and `confirmForgotPassword`.
+  The direct `signInWithApple` entry point was removed. Apple sign-in uses Cognito Hosted UI. Configure Amplify against the `COGNITO_*` in `AppConfig` (Region `us-east-1`, pool
   `us-east-1_VCBEQWMgD`, client `6iik2mf6cbsncngvk96fjoutec` — public/no-secret, SRP-enabled; a custom
   Cognito domain `auth.chapterflow.ca` is available for Hosted-UI if needed).
 - **One `AuthState`** and **one `SessionManager`.** Reconcile int-1's `AuthState`/`SessionManager`/

@@ -49,6 +49,7 @@ SURFACE_PATH = REPO_ROOT / "contracts/native-ios/v1/backend-route-surface.json"
 BUNDLE_PATH = REPO_ROOT / "contracts/native-ios/v1/contract-bundle.json"
 LEDGER_PATH = REPO_ROOT / "contracts/native-ios/v1/contract-drift-ledger.json"
 REPORT_PATH = REPO_ROOT / "contracts/native-ios/v1/native-contract-drift-report.json"
+SCOPE_PATH = REPO_ROOT / "scripts/ci/contract-drift-scope.json"
 ENDPOINT_SWIFT = REPO_ROOT / "Packages/Networking/Sources/Networking/Endpoint.swift"
 
 # Operation id -> Networking Endpoint.swift factory symbol. Producers absent
@@ -62,10 +63,6 @@ NETWORKING_PRODUCERS: dict[str, str] = {
     "ask-book.post": "askBook",
     "audio-plan.get": "getAudioPlan",
 }
-
-# Operations whose producer lives outside Networking; read from the bundle.
-BUNDLE_PRODUCERS: set[str] = {"quiz-submit.post", "quiz-check.post"}
-
 
 class ComparisonError(Exception):
     """Raised on a structurally invalid input (fail-closed, not a drift)."""
@@ -154,9 +151,7 @@ def _parse_bundle_producer(operation_id: str, bundle: Mapping) -> dict:
 def _ios_surface(operation_id: str, bundle: Mapping) -> dict:
     if operation_id in NETWORKING_PRODUCERS:
         return _parse_networking_producer(NETWORKING_PRODUCERS[operation_id])
-    if operation_id in BUNDLE_PRODUCERS:
-        return _parse_bundle_producer(operation_id, bundle)
-    raise ComparisonError(f"no iOS surface source configured for {operation_id}")
+    return _parse_bundle_producer(operation_id, bundle)
 
 
 # ── comparison ───────────────────────────────────────────────────────────────
@@ -189,7 +184,8 @@ def compare(surface: Mapping, bundle: Mapping, ledger: Mapping) -> dict:
     undocumented: list[dict] = []
     matched_ledger_keys: set[tuple[str, str]] = set()
 
-    for operation_id in sorted(backend):
+    bundle_ids = _bundle_operation_ids(bundle)
+    for operation_id in sorted(backend.keys() & bundle_ids):
         backend_entry = backend[operation_id]
         ios = _ios_surface(operation_id, bundle)
 
@@ -278,11 +274,37 @@ def compare(surface: Mapping, bundle: Mapping, ledger: Mapping) -> dict:
     return report
 
 
+def _bundle_operation_ids(bundle: Mapping) -> set[str]:
+    operations = [operation["id"] for operation in bundle["operations"]]
+    if len(operations) != len(set(operations)):
+        raise ComparisonError("duplicate operation ids in the contract bundle")
+    return set(operations)
+
+
+def comparison_scope(report: Mapping, bundle: Mapping) -> dict:
+    bundle_ids = _bundle_operation_ids(bundle)
+    compared = {row["operationId"] for row in report["comparisons"]}
+    if not compared <= bundle_ids:
+        raise ComparisonError("comparison contains an operation absent from the bundle")
+    return {
+        "generatedBy": report["generatedBy"],
+        "bundleOperationCount": len(bundle_ids),
+        "compared": sorted(compared),
+        "uncovered": [
+            {
+                "operationId": operation,
+                "reason": "Outside the pinned backend route surface for this comparison lane.",
+            }
+            for operation in sorted(bundle_ids - compared)
+        ],
+    }
+
+
 def _canonical_json(obj) -> str:
     return json.dumps(obj, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
 
 
-def run(check: bool) -> int:
+def run(check: bool, scope_only: bool = False) -> int:
     surface = _load_json(SURFACE_PATH)
     bundle = _load_json(BUNDLE_PATH)
     ledger = _load_json(LEDGER_PATH)
@@ -292,8 +314,7 @@ def run(check: bool) -> int:
     report = compare(surface, bundle, ledger)
     rendered = _canonical_json(report)
 
-    if not check:
-        REPORT_PATH.write_text(rendered, encoding="utf-8")
+    scope = _canonical_json(comparison_scope(report, bundle))
 
     # Undocumented drift is the primary, most-actionable failure; report it
     # before the (secondary) stale-committed-evidence check.
@@ -317,17 +338,26 @@ def run(check: bool) -> int:
         return 1
 
     if check:
-        if not REPORT_PATH.is_file():
-            print(f"missing committed drift report: {REPORT_PATH}", file=sys.stderr)
+        if not SCOPE_PATH.is_file() or SCOPE_PATH.read_text(encoding="utf-8") != scope:
+            print("contract-drift-scope.json is missing or stale; re-run with --scope-only", file=sys.stderr)
             return 1
-        committed = REPORT_PATH.read_text(encoding="utf-8")
-        if committed != rendered:
-            print(
-                "native-contract-drift-report.json is stale; re-run the "
-                "comparison lane to regenerate it",
-                file=sys.stderr,
-            )
-            return 1
+        if not scope_only:
+            if not REPORT_PATH.is_file():
+                print(f"missing committed drift report: {REPORT_PATH}", file=sys.stderr)
+                return 1
+            committed = REPORT_PATH.read_text(encoding="utf-8")
+            if committed != rendered:
+                print(
+                    "native-contract-drift-report.json is stale; re-run the "
+                    "comparison lane to regenerate it",
+                    file=sys.stderr,
+                )
+                return 1
+
+    else:
+        SCOPE_PATH.write_text(scope, encoding="utf-8")
+        if not scope_only:
+            REPORT_PATH.write_text(rendered, encoding="utf-8")
 
     print(
         f"native contract surface OK: {report['inScopeOperationCount']} operations, "
@@ -345,9 +375,10 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Verify the committed drift report matches a fresh comparison.",
     )
+    parser.add_argument("--scope-only", action="store_true", help="Write or verify only the generated scope inventory.")
     args = parser.parse_args(argv)
     try:
-        return run(check=args.check)
+        return run(check=args.check, scope_only=args.scope_only)
     except ComparisonError as error:
         print(f"comparison lane failed (fail-closed): {error}", file=sys.stderr)
         return 2

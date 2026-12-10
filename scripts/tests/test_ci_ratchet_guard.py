@@ -102,6 +102,52 @@ class RatchetRiseGuardTests(unittest.TestCase):
         self.addCleanup(self._directory.cleanup)
         self.repo = RatchetRepository(Path(self._directory.name))
 
+    def write_override(self, row: str) -> None:
+        (self.repo.root / "scripts/ci").mkdir(exist_ok=True)
+        self.repo.write("scripts/ci/ratchet-raises.txt", row + "\n")
+
+    def raise_design_count(self) -> None:
+        self.repo.replace("scripts/design-lint-baseline.txt", "color_red 69", "color_red 70")
+
+    def test_an_unlisted_raise_fails(self) -> None:
+        self.raise_design_count()
+        self.assertIn("ratchet rose: color_red 69 -> 70", "\n".join(self.repo.check(self.repo.commit("raise"))))
+
+    def test_a_malformed_raise_row_fails(self) -> None:
+        self.write_override("scripts/design-lint-baseline.txt color_red 70 reviewed")
+        self.assertIn("malformed raise row", "\n".join(self.repo.check(self.repo.commit("bad row"))))
+
+    def test_a_raise_row_without_a_reason_fails(self) -> None:
+        self.write_override("scripts/design-lint-baseline.txt\tcolor_red\t70\t ")
+        self.assertIn("override needs a reason", "\n".join(self.repo.check(self.repo.commit("no reason"))))
+
+    def test_a_stale_raise_row_fails(self) -> None:
+        self.write_override("scripts/design-lint-baseline.txt\tcolor_red\t70\treviewed")
+        self.assertIn("override matches no rise", "\n".join(self.repo.check(self.repo.commit("stale"))))
+
+    def test_a_raise_row_carried_from_the_merge_base_fails(self) -> None:
+        self.write_override("scripts/design-lint-baseline.txt\tcolor_red\t70\treviewed")
+        self.repo.base = self.repo.commit("old review")
+        self.raise_design_count()
+        failures = self.repo.check(self.repo.commit("raise with old review"))
+        self.assertIn("already present at the merge base", "\n".join(failures))
+
+    def test_a_reviewed_raise_admits_exactly_its_row(self) -> None:
+        self.raise_design_count()
+        self.write_override("scripts/design-lint-baseline.txt\tcolor_red\t70\treviewed")
+        self.assertEqual(self.repo.check(self.repo.commit("approved")), [])
+        self.repo.replace("scripts/design-lint-baseline.txt", "color_red 70", "color_red 71")
+        failures = "\n".join(self.repo.check(self.repo.commit("different count")))
+        self.assertIn("ratchet rose: color_red 69 -> 71", failures)
+        self.assertIn("override matches no rise", failures)
+
+    def test_guard_comments_name_only_enforced_mechanisms(self) -> None:
+        guard = (ROOT / "scripts/ci/check_repository.py").read_text()
+        self.assertIn("checks the generated yield block", guard)
+        self.assertNotIn("force each new site into the matrix worklist", guard)
+        self.assertIn("tracked top-level scripts/*baseline*.txt files", guard)
+        self.assertNotIn("the baselines and the inventory.", guard)
+
     def test_a_raised_single_integer_baseline_fails(self) -> None:
         self.repo.write("scripts/concurrency-hatches-baseline.txt", "46\n")
         self.repo.write("scripts/xcui-concurrency-warnings-baseline.txt", "1\n")

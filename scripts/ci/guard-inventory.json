@@ -2,14 +2,6 @@
   "schema_version": 1,
   "description": "Every scripts/*.sh is either invoked by a step of a pull-request-triggered or scheduled workflow, or listed here. scripts/tests/test_ci_guard_inventory.py enumerates scripts/*.sh and fails on any script in neither set, on a listed script that is also wired, and on a listed script that no longer exists.",
   "manual_only": {
-    "scripts/accessibility-matrix.sh": {
-      "reason": "Env-gated simulator XCUI lane (the AX matrix journeys); no CI workflow runs it yet.",
-      "owner": "CL-071 (W7-CI-QUALITY)"
-    },
-    "scripts/ipad-ui-lane.sh": {
-      "reason": "Env-gated iPad simulator XCUI lane; no CI workflow runs it yet (OD-16: the iPad CI lane is CL-071).",
-      "owner": "CL-071 (W7-CI-QUALITY)"
-    },
     "scripts/l10n-pseudo-run.sh": {
       "reason": "Interactive: builds, installs and launches the app in a simulator under a pseudolanguage for a person to inspect; it asserts nothing a workflow could gate on.",
       "owner": "CL-174 (W7-A11Y-DESIGN)"

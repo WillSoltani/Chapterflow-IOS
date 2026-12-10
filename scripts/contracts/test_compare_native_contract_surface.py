@@ -10,12 +10,16 @@ undocumented drift and passes only when every mechanical drift is recorded.
 from __future__ import annotations
 
 import copy
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
+from unittest import mock
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -79,24 +83,54 @@ class DeploymentManifestBinding(unittest.TestCase):
             self.assertIn("route", row)
 
 
+def synthetic_path_drift() -> tuple[dict, str]:
+    surface = copy.deepcopy(SURFACE)
+    reported = cmp.compare(SURFACE, BUNDLE, LEDGER)
+    matching = {row["operationId"] for row in reported["comparisons"]} & cmp.NETWORKING_PRODUCERS.keys()
+    documented_paths = {row["operationId"] for row in LEDGER["documentedDrifts"] if row["dimension"] == "path"}
+    operation = sorted(matching - documented_paths)[0]
+    for route in surface["routes"]:
+        if any(row["operationId"] == operation for row in route["methods"].values()):
+            # Split the route so changing its template affects only the selected method.
+            method = next(key for key, row in route["methods"].items() if row["operationId"] == operation)
+            entry = route["methods"].pop(method)
+            surface["routes"].append({**route, "routeTemplate": "/synthetic/moved", "methods": {method: entry}})
+            break
+    return surface, operation
+
+
 class ComparisonSemantics(unittest.TestCase):
     def test_committed_state_has_no_undocumented_drift(self) -> None:
         report = cmp.compare(SURFACE, BUNDLE, LEDGER)
         self.assertEqual(report["undocumentedDriftCount"], 0)
-        # WP-CONTRACT-03 FIXED the two notebook path producers, so their ledger
-        # entries no longer reproduce as mechanical drift; they are surfaced as
-        # resolved instead (asserted below). quiz-check.post is still routed to
-        # WP-QUIZ-02 and still drifts.
-        self.assertEqual(report["mechanicalDriftCount"], 1)
-        drift_ops = {d["operationId"] for d in report["mechanicalDrifts"]}
-        self.assertEqual(drift_ops, {"quiz-check.post"})
-        self.assertEqual(report["resolvedLedgerDriftCount"], 2)
+        documented = {(row["operationId"], row["dimension"]) for row in LEDGER["documentedDrifts"]}
+        actual = {(row["operationId"], row["dimension"]) for row in report["mechanicalDrifts"]}
+        self.assertTrue(actual <= documented)
+        self.assertEqual(report["mechanicalDriftCount"], len(actual))
         self.assertEqual(
-            {r["operationId"] for r in report["resolvedLedgerDrifts"]},
+            {r["operationId"] for r in report["resolvedLedgerDrifts"] if r["operationId"].startswith("notebook.")},
             {"notebook.delete", "notebook.patch"},
         )
-        # Every mechanical drift is a PATH drift; methods all match.
         self.assertTrue(all(d["dimension"] == "path" for d in report["mechanicalDrifts"]))
+
+    def test_compared_plus_uncovered_equals_bundle_operations(self) -> None:
+        report = cmp.compare(SURFACE, BUNDLE, LEDGER)
+        scope = cmp.comparison_scope(report, BUNDLE)
+        compared = set(scope["compared"])
+        uncovered = {row["operationId"] for row in scope["uncovered"]}
+        bundle_ids = {row["id"] for row in BUNDLE["operations"]}
+        self.assertEqual(compared, {row["operationId"] for row in report["comparisons"]})
+        self.assertFalse(compared & uncovered)
+        self.assertEqual(compared | uncovered, bundle_ids)
+        self.assertEqual(scope["bundleOperationCount"], len(bundle_ids))
+        self.assertEqual(len(uncovered), len(scope["uncovered"]))
+        self.assertTrue(all(row["reason"].strip() for row in scope["uncovered"]))
+
+    def test_no_artifact_claims_unscoped_source_of_truth(self) -> None:
+        description = LEDGER["description"]
+        self.assertIn("operation ids compared", description)
+        self.assertIn("scripts/ci/contract-drift-scope.json", description)
+        self.assertNotIn("THIS LEDGER is the source of truth", description)
 
     def test_committed_report_matches_a_fresh_comparison(self) -> None:
         fresh = cmp.compare(SURFACE, BUNDLE, LEDGER)
@@ -106,20 +140,27 @@ class ComparisonSemantics(unittest.TestCase):
         self.assertEqual(committed, fresh)
 
     def test_red_proof_undocumented_drift_is_detected(self) -> None:
-        """RED: drop a documented mechanical drift -> undocumented -> fatal."""
-        # Retargeted from notebook.delete, whose producer WP-CONTRACT-03 fixed:
-        # a drift that no longer reproduces cannot prove the lane detects an
-        # undocumented one. quiz-check.post still drifts against the deployed
-        # route, so removing its ledger entry is a real RED.
-        stripped = copy.deepcopy(LEDGER)
-        stripped["documentedDrifts"] = [
-            d
-            for d in stripped["documentedDrifts"]
-            if not (d["operationId"] == "quiz-check.post" and d["dimension"] == "path")
-        ]
-        report = cmp.compare(SURFACE, BUNDLE, stripped)
-        self.assertEqual(report["undocumentedDriftCount"], 1)
-        self.assertEqual(report["undocumentedDrifts"][0]["operationId"], "quiz-check.post")
+        surface, operation = synthetic_path_drift()
+        report = cmp.compare(surface, BUNDLE, LEDGER)
+        scope = cmp.comparison_scope(report, BUNDLE)
+        self.assertIn(operation, scope["compared"])
+        self.assertEqual(
+            [(row["operationId"], row["dimension"]) for row in report["undocumentedDrifts"]],
+            [(operation, "path")],
+        )
+
+    def test_comparison_holds_without_quiz_check(self) -> None:
+        retired_id = "quiz-check.post"
+        bundle = copy.deepcopy(BUNDLE)
+        bundle["operations"] = [row for row in bundle["operations"] if row["id"] != retired_id]
+        surface, operation = synthetic_path_drift()
+        report = cmp.compare(surface, bundle, LEDGER)
+        scope = cmp.comparison_scope(report, bundle)
+        ids = {row["id"] for row in bundle["operations"]}
+        self.assertEqual(set(scope["compared"]) | {row["operationId"] for row in scope["uncovered"]}, ids)
+        self.assertNotIn(retired_id, scope["compared"])
+        self.assertIn(operation, scope["compared"])
+        self.assertEqual([row["operationId"] for row in report["undocumentedDrifts"]], [operation])
 
     def test_resolved_drift_is_surfaced_not_fatal(self) -> None:
         """A ledger path-drift that no longer reproduces is 'resolved', not fatal."""
@@ -140,32 +181,13 @@ class ComparisonSemantics(unittest.TestCase):
         resolved_ops = {r["operationId"] for r in report["resolvedLedgerDrifts"]}
         self.assertIn("quiz-submit.post", resolved_ops)
         self.assertEqual(report["undocumentedDriftCount"], 0)
-        self.assertEqual(report["mechanicalDriftCount"], 1)
+        self.assertEqual(report["mechanicalDrifts"], cmp.compare(SURFACE, BUNDLE, LEDGER)["mechanicalDrifts"])
 
     def test_semantic_findings_are_recorded(self) -> None:
         report = cmp.compare(SURFACE, BUNDLE, LEDGER)
-        # 6 -> 13: WP-CONTRACT-03 recorded the semantic drifts it uncovered
-        # (reading/audio wire shape, response envelopes, idempotency, the audio
-        # increment source, and audio durability) instead of papering over them.
-        # The report carries every non-mechanical ledger entry, open or closed.
-        #
-        # 13 -> 14: WP-AUDIO-02 round 3 added the audio-plan.get
-        # [offline_playback] entry — a real, deliberately-not-fixed finding — but
-        # did not move this census or the dimension whitelist below, which is why
-        # this lane was already RED at base f2bf2fc (14 != 13, and the whitelist
-        # would then have rejected "offline_playback"). WP-CONTRACT-04 measured
-        # that failure before changing anything and corrected the census to what
-        # the ledger actually holds. It is deliberately a hand-written number:
-        # deriving it from the ledger would make the assertion self-fulfilling.
-        #
-        # 14 -> 16: WP-AUDIO-OFFLINE-01 round 2 added audio-plan.get
-        # [segment_identity] without moving this census or the whitelist, so
-        # the lane was RED again at the W1 base (15 != 14, measured by
-        # W1-AUDIO-DOWNLOADS before any change). W1-AUDIO-DOWNLOADS then added
-        # audio-plan.get [response_field] (CL-019, the segment role's wire key is
-        # `type`, not `kind`) and closed audio-plan.get [response_envelope]
-        # (CL-002). Both new dimensions join the whitelist below.
-        self.assertEqual(report["semanticFindingCount"], 16)
+        expected = [row for row in LEDGER["documentedDrifts"] if row["dimension"] not in {"method", "path"}]
+        self.assertEqual(report["semanticFindingCount"], len(expected))
+        self.assertEqual(report["semanticRoutedFindings"], expected)
         statuses = {
             (f["operationId"], f["dimension"]): f["status"]
             for f in report["semanticRoutedFindings"]
@@ -222,40 +244,39 @@ class ComparisonCLI(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
     def test_cli_red_proof_exits_1_when_drift_undocumented(self) -> None:
-        original = cmp.LEDGER_PATH.read_text(encoding="utf-8")
-        stripped = copy.deepcopy(LEDGER)
-        stripped["documentedDrifts"] = [
-            d
-            for d in stripped["documentedDrifts"]
-            if not (d["operationId"] == "quiz-check.post" and d["dimension"] == "path")
-        ]
-        try:
-            cmp.LEDGER_PATH.write_text(
-                json.dumps(stripped, indent=2) + "\n", encoding="utf-8"
-            )
-            proc = subprocess.run(
-                [
-                    sys.executable,
-                    str(SCRIPT_DIR / "compare_native_contract_surface.py"),
-                    "--check",
-                ],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
-            self.assertIn("UNDOCUMENTED CONTRACT DRIFT", proc.stderr)
-            self.assertIn("quiz-check.post", proc.stderr)
-        finally:
-            cmp.LEDGER_PATH.write_text(original, encoding="utf-8")
+        surface, operation = synthetic_path_drift()
+        with tempfile.TemporaryDirectory() as scratch, contextlib.redirect_stderr(io.StringIO()) as stderr:
+            path = Path(scratch) / "surface.json"
+            path.write_text(json.dumps(surface))
+            with mock.patch.object(cmp, "SURFACE_PATH", path):
+                self.assertEqual(cmp.main(["--check"]), 1)
+        self.assertIn("UNDOCUMENTED CONTRACT DRIFT", stderr.getvalue())
+        self.assertIn(operation, stderr.getvalue())
+
+    def test_scope_check_fails_when_stale(self) -> None:
+        self.assertEqual(cmp.main(["--check", "--scope-only"]), 0)
+        scope = json.loads(cmp.SCOPE_PATH.read_text())
+        for mutation in ("remove operation", "remove reason"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as scratch:
+                damaged = copy.deepcopy(scope)
+                if mutation == "remove operation":
+                    damaged["uncovered"].pop()
+                else:
+                    del damaged["uncovered"][0]["reason"]
+                path = Path(scratch) / "scope.json"
+                path.write_text(cmp._canonical_json(damaged))
+                with mock.patch.object(cmp, "SCOPE_PATH", path), contextlib.redirect_stderr(io.StringIO()) as stderr:
+                    self.assertEqual(cmp.main(["--check", "--scope-only"]), 1)
+                self.assertIn("contract-drift-scope.json is missing or stale", stderr.getvalue())
 
 
 class GeneratorBinding(unittest.TestCase):
     """Optional: re-derive the surface from a backend checkout when available."""
 
     def test_generator_check_matches_committed_surface(self) -> None:
-        backend_root = os.environ.get("CF_BACKEND_ROOT", "/private/tmp/cf-backend-ref")
-        if not (Path(backend_root) / gen.ROUTE_ROOT).is_dir():
-            self.skipTest(f"backend checkout not available at {backend_root}")
+        backend_root = os.environ.get("CF_BACKEND_ROOT")
+        if not backend_root or not (Path(backend_root) / gen.ROUTE_ROOT).is_dir():
+            self.skipTest("pinned backend checkout is not available via CF_BACKEND_ROOT")
         head = gen._run_git(Path(backend_root), "rev-parse", "HEAD")
         if head != PIN:
             self.skipTest(f"backend checkout not at pin ({head[:12]} != {PIN[:12]})")

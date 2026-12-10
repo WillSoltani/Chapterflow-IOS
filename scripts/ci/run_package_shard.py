@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run a validated package shard with per-package timing, bounds and failure logs.
 
-Every package runs under a finite wall-clock bound (CL-154):
+Each package's test phase runs under a finite wall-clock bound (CL-154):
 
     bound = max(FLOOR_SECONDS, MULTIPLIER * base_seconds)
 
@@ -9,6 +9,10 @@ where ``base_seconds`` is the package's ``p50_seconds`` in the committed
 ``scripts/ci/package-durations.json``, or ``unmeasured_default_seconds`` for a
 package listed in ``unmeasured_packages``. A package the file does not name has
 no bound and the shard refuses to start (unknown is not empty).
+
+The build phase first runs ``swift build --build-tests`` on the same scratch
+path under its own finite bound, derived from the committed cold-run evidence.
+The test phase runs with ``--skip-build``; the shard budget clamps both phases.
 
 ``swift test`` starts in a new session (its own process group). When the bound
 expires, the runner sends SIGTERM to the whole group, waits KILL_GRACE_SECONDS,
@@ -37,9 +41,7 @@ CODECOV_PATH_BOUND_SECONDS, and copies that codecov JSON to
 nothing, is recorded per package under ``coverage`` in the metrics file.
 Coverage collection never changes a package's status or the runner's exit code;
 ``scripts/ci/coverage_report.py`` turns the copies into the report and fails its
-own step on a missing or empty codecov JSON. The package bound covers the
-coverage build too: MULTIPLIER was chosen with that overhead in mind, and the
-measured overhead is recorded in docs/ios/CI_PERFORMANCE_AND_OPTIMIZATION.md.
+own step on a missing or empty codecov JSON. The build phase also receives the coverage flag so it produces instrumented tests.
 """
 
 from __future__ import annotations
@@ -62,12 +64,8 @@ from typing import Sequence
 import plan as ci_plan
 
 
-# Headroom over the measured p50 for slow runners and the coverage overhead
-# (`--enable-code-coverage` builds and instruments separately).
+# Keep the CL-154 test-bound policy from the original combined lane.
 MULTIPLIER = 3.0
-# A cold build on the shared scratch path: the largest measured p50 (AuthKit,
-# 241.1s, p90 280.6s) already includes its Amplify/AWS graph build; ten minutes
-# covers any single package's cold build with room for coverage.
 FLOOR_SECONDS = 600.0
 # Time between SIGTERM and SIGKILL to the package's process group.
 KILL_GRACE_SECONDS = 10.0
@@ -172,6 +170,18 @@ def package_bound_seconds(package: str, durations: dict[str, object]) -> float:
             "scripts/ci/package-durations.json; it has no bound"
         )
     return round(max(FLOOR_SECONDS, MULTIPLIER * base), 1)
+
+
+def build_bound_seconds(durations: dict[str, object]) -> float:
+    evidence = durations.get("cold_build_bound")
+    if not isinstance(evidence, dict):
+        raise ci_plan.PlanError("package durations have no cold_build_bound evidence")
+    samples = evidence.get("observed_lower_bound_seconds")
+    if not isinstance(samples, dict) or not samples:
+        raise ci_plan.PlanError("cold_build_bound has no measured lower bounds")
+    measured = max(_positive_seconds(value, name) for name, value in samples.items())
+    multiplier = _positive_seconds(evidence.get("headroom_multiplier"), "headroom_multiplier")
+    return _positive_seconds(round(measured * multiplier, 1), "build bound")
 
 
 def bound_override() -> float | None:
@@ -355,25 +365,31 @@ def run_package(
     scratch: Path,
     log_path: Path,
     bound_seconds: float,
-    timeout_reason: str = "package_bound",
-    coverage: bool = False,
+    timeout_reason: str,
+    coverage: bool,
+    phase: str,
 ) -> dict[str, object]:
     command = [
         "swift",
-        "test",
+        phase,
         "--package-path",
         str(root / "Packages" / package),
         "--scratch-path",
         str(scratch),
-        "--parallel",
     ]
+    if (root / "Packages" / package / "Package.resolved").is_file():
+        command.append("--only-use-versions-from-resolved-file")
+    if phase == "build":
+        command.append("--build-tests")
+    else:
+        command.extend(("--skip-build", "--parallel"))
     if coverage:
         command.append("--enable-code-coverage")
     started = time.monotonic()
     deadline = started + bound_seconds
     captured: list[str] = []
     timed_out = False
-    print(f"--- Testing {package} (bound {bound_seconds:.1f}s) ---", flush=True)
+    print(f"--- {phase}: {package} (bound {bound_seconds:.1f}s) ---", flush=True)
     global _ACTIVE_PROCESS
     with log_path.open("w", encoding="utf-8") as log:
         process = _ACTIVE_PROCESS = subprocess.Popen(
@@ -442,8 +458,11 @@ def run_package(
         status = "timed_out"
         test_count = None
     else:
+        test_count = parse_test_count(output) if phase == "test" else None
         status = "passed" if return_code == 0 else "failed"
-        test_count = parse_test_count(output)
+        if status == "passed" and phase == "test" and not test_count:
+            status = "failed"
+            print(f"{package}: Swift reported no executed tests", file=sys.stderr)
     result = _result(
         package,
         status,
@@ -456,11 +475,18 @@ def run_package(
         timeout_reason=timeout_reason if timed_out else None,
     )
     print(
-        f"--- {package}: {status} in {duration:.1f}s (bound {bound_seconds:.1f}s); "
+        f"--- {package} [{phase}]: {status} in {duration:.1f}s (bound {bound_seconds:.1f}s); "
         f"tests={test_count if test_count is not None else 'unreported'} ---",
         flush=True,
     )
+    result["phase"] = phase
     return result
+
+
+def time_left(budget: float | None, started: float, bound: float) -> float:
+    if budget is None:
+        return bound
+    return min(bound, round(budget - (time.monotonic() - started), 1))
 
 
 def append_summary(results: Sequence[dict[str, object]], shard: str) -> None:
@@ -469,14 +495,14 @@ def append_summary(results: Sequence[dict[str, object]], shard: str) -> None:
         return
     with Path(summary_path).open("a", encoding="utf-8") as stream:
         stream.write(f"### Package shard {shard}\n\n")
-        stream.write("| Package | Result | Duration | Bound | Tests | Timeout reason |\n")
-        stream.write("|---|---:|---:|---:|---:|---|\n")
+        stream.write("| Package | Result | Phase | Duration | Bound | Tests | Timeout reason |\n")
+        stream.write("|---|---:|---|---:|---:|---:|---|\n")
         for result in results:
             count = result["test_count"] if result["test_count"] is not None else "unreported"
             reason = result.get("timeout_reason") or ""
             stream.write(
                 f"| {result['package']} | {result['status']} | "
-                f"{result['duration_seconds']}s | {result['bound_seconds']}s | {count} | "
+                f"{result.get('phase', 'unstarted')} | {result['duration_seconds']}s | {result['bound_seconds']}s | {count} | "
                 f"{reason} |\n"
             )
 
@@ -525,6 +551,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         if invalid:
             raise ci_plan.PlanError(f"shard requested unknown packages: {invalid}")
         durations = load_durations(root)
+        build_bound = build_bound_seconds(durations)
         override = bound_override()
         bounds = {
             package: override
@@ -561,22 +588,30 @@ def main(argv: Sequence[str] | None = None) -> int:
     results: list[dict[str, object]] = []
     for package in packages:
         log_path = logs / f"{package}.log"
-        bound = bounds[package]
-        reason = "package_bound"
-        if budget is not None:
-            remaining = round(budget - (time.monotonic() - shard_started), 1)
-            if remaining <= 0:
-                result = unstarted_result(package, log_path)
-                if coverage_dir is not None:
-                    result["coverage"] = _codecov_record(None, None, None)
-                results.append(result)
-                continue
-            if remaining < bound:
-                bound, reason = remaining, "shard_budget"
-        result = run_package(root, package, scratch, log_path, bound, reason, coverage)
+        build_seconds = time_left(budget, shard_started, build_bound)
+        if build_seconds <= 0:
+            result = unstarted_result(package, log_path)
+        else:
+            build = run_package(
+                root, package, scratch, logs / f"{package}-build.log",
+                build_seconds, "build_bound", coverage, "build",
+            )
+            test_seconds = time_left(budget, shard_started, bounds[package])
+            if build["status"] != "passed":
+                result = build
+            else:
+                if test_seconds <= 0:
+                    result = unstarted_result(package, log_path)
+                    result["phase"] = "test"
+                else:
+                    reason = "shard_budget" if test_seconds < bounds[package] else "package_bound"
+                    result = run_package(
+                        root, package, scratch, log_path, test_seconds, reason, coverage, "test",
+                    )
+                result["build"] = build
         if coverage_dir is not None:
-            if result["status"] == "timed_out":
-                # Nothing was exported; the report says the package timed out.
+            if result["status"] == "timed_out" or result.get("phase") == "build":
+                # A build failure or timeout could not export coverage.
                 result["coverage"] = _codecov_record(None, None, None)
             else:
                 collect_bound = CODECOV_PATH_BOUND_SECONDS
@@ -606,12 +641,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         "bound_policy": {
             "multiplier": MULTIPLIER,
             "floor_seconds": FLOOR_SECONDS,
+            "build_bound_seconds": build_bound,
             "kill_grace_seconds": KILL_GRACE_SECONDS,
             "budget_seconds": budget,
             "override_seconds": override,
         },
         "total_duration_seconds": round(
-            sum(float(result["duration_seconds"]) for result in results), 1
+            time.monotonic() - shard_started, 1
         ),
         "reported_test_count": sum(
             int(result["test_count"])

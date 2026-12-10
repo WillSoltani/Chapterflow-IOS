@@ -23,6 +23,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 
@@ -38,6 +39,17 @@ import run_package_shard  # noqa: E402
 FAKE_SWIFT = """#!/bin/bash
 # Fake `swift test --package-path <root>/Packages/<name> ...` for the shard runner tests.
 package="$(basename "$3")"
+if [[ "$1" == build ]]; then
+  case "$FAKE_SWIFT_BUILD_MODE" in
+    slow) sleep 3 ;;
+    hang) sleep 300 ;;
+  esac
+  printf '%s\\n' built > "$FAKE_SWIFT_STATE_DIR/$package.built"
+  exit 0
+fi
+if [[ -n "$FAKE_SWIFT_BUILD_MODE" ]]; then
+  [[ -f "$FAKE_SWIFT_STATE_DIR/$package.built" && " $* " == *" --skip-build "* ]] || exit 67
+fi
 printf '%s %s\\n' "$$" "$(ps -o pgid= -p $$ | tr -d ' ')" > "$FAKE_SWIFT_STATE_DIR/$package.leader"
 case " $FAKE_SWIFT_IGNORE_TERM " in
   *" $package "*) trap '' TERM ;;
@@ -231,6 +243,36 @@ class ShardRunnerBoundTests(unittest.TestCase):
 
     def results_by_package(self) -> dict[str, dict[str, object]]:
         return {str(result["package"]): result for result in self.shard.metrics()["results"]}
+
+    def test_a_slow_cold_build_does_not_spend_the_test_bound(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {"FAKE_SWIFT_BUILD_MODE": "slow"}):
+            run = self.shard.run(["Networking"], hang=[])
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        result = self.results_by_package()["Networking"]
+        self.assertEqual(result["phase"], "test")
+        self.assertEqual(result["bound_seconds"], 2.0)
+        self.assertEqual(result["test_count"], 3)
+        self.assertGreater(float(result["build"]["duration_seconds"]), 2.0)
+
+    def test_the_build_phase_has_a_finite_recorded_bound(self) -> None:
+        self.assertEqual(self.shard.run(["Networking"], hang=[]).returncode, 0)
+        evidence = run_package_shard.load_durations(ROOT)["cold_build_bound"]
+        expected = max(evidence["observed_lower_bound_seconds"].values()) * evidence["headroom_multiplier"]
+        self.assertTrue(math.isfinite(expected))
+        self.assertEqual(self.shard.metrics()["bound_policy"]["build_bound_seconds"], expected)
+        self.assertEqual(self.results_by_package()["Networking"]["build"]["bound_seconds"], expected)
+
+    def test_a_build_phase_timeout_is_timed_out_with_tests_unreported(self) -> None:
+        with unittest.mock.patch.dict(os.environ, {"FAKE_SWIFT_BUILD_MODE": "hang"}):
+            run = self.shard.run(["Networking"], hang=[], extra_arguments=["--budget-seconds", "2"])
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        result = self.results_by_package()["Networking"]
+        self.assertEqual(result["phase"], "build")
+        self.assertEqual(result["status"], "timed_out")
+        self.assertEqual(result["timeout_reason"], "build_bound")
+        self.assertIsNone(result["test_count"])
+        self.assertLessEqual(result["bound_seconds"], 2.0)
+        self.assertEqual(self.shard.recorded("Networking", "leader"), [])
 
     def test_a_hung_package_is_killed_and_recorded_timed_out(self) -> None:
         started = time.monotonic()
