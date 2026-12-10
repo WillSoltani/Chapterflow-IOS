@@ -155,6 +155,13 @@ enum AccessibilityLedger {
             expectation: "The control measures at least 44×44 pt."
         ),
         AXRoutedDefect(
+            surface: "Paywall",
+            rule: .undersizedTarget,
+            element: "label:Terms of Use (EULA)",
+            owner: "W7-SCREENSHOTS-EULA — PaywallView footer links",
+            expectation: "The control measures at least 44×44 pt."
+        ),
+        AXRoutedDefect(
             surface: "Social — pairing consent and Code of Conduct",
             rule: .undersizedTarget,
             element: "label:Decline",
