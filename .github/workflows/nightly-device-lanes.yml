@@ -40,10 +40,20 @@ jobs:
           ')"
           printf 'Selected iPad simulator: %s\n' "$device"
           printf 'CF_IPAD_DEVICE=%s\n' "$device" >> "$GITHUB_ENV"
+      - name: Mark package crash-watch window
+        shell: bash
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/chapterflow-package-crash-start"
       - name: Run iPad journeys
         env:
           CF_IPAD_LOG: ${{ runner.temp }}/ipad-lane.log
         run: scripts/ipad-ui-lane.sh
+      - name: Scan package crash reports for O6.1
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          test -s "$RUNNER_TEMP/chapterflow-package-crash-start" || exit 2
+          test -d "$HOME/Library/Logs/DiagnosticReports" || exit 2
+          python3 scripts/ci/crash_signature_scan.py --since "$(cat "$RUNNER_TEMP/chapterflow-package-crash-start")"
       - name: Upload iPad diagnostics
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -64,6 +74,9 @@ jobs:
           persist-credentials: false
       - name: Set up exact iOS toolchain
         uses: ./.github/actions/setup-ios-ci
+      - name: Mark package crash-watch window
+        shell: bash
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/chapterflow-package-crash-start"
       - name: Run standard accessibility matrix
         shell: bash
         env:
@@ -75,6 +88,13 @@ jobs:
         env:
           CF_AX_OUTPUT_DIR: ${{ runner.temp }}/ax-reduced
         run: scripts/accessibility-matrix.sh --reduced
+      - name: Scan package crash reports for O6.1
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          test -s "$RUNNER_TEMP/chapterflow-package-crash-start" || exit 2
+          test -d "$HOME/Library/Logs/DiagnosticReports" || exit 2
+          python3 scripts/ci/crash_signature_scan.py --since "$(cat "$RUNNER_TEMP/chapterflow-package-crash-start")"
       - name: Upload accessibility certificates and result bundles
         if: ${{ always() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1

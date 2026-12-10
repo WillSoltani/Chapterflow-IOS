@@ -481,6 +481,10 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ steps.setup.outputs.arch }}-${{ env.CACHE_SCHEMA }}-${{ steps.setup.outputs.toolchain-key }}-
 
+      - name: Mark package crash-watch window
+        shell: bash
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/chapterflow-package-crash-start"
+
       # The runner builds the test targets first, then starts each package's test bound.
       - name: Run requested package shard
         id: packages
@@ -544,6 +548,17 @@ jobs:
             ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.json
           if-no-files-found: warn
           retention-days: 14
+
+      # OWNER_DECISIONS §O O6.1: lists the user and system diagnostic reports
+      # modified since the mark step and fails on the O6.1 signature or on an
+      # unreadable report. A missing mark or user report directory fails it too.
+      - name: Scan package crash reports for O6.1
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          test -s "$RUNNER_TEMP/chapterflow-package-crash-start" || exit 2
+          test -d "$HOME/Library/Logs/DiagnosticReports" || exit 2
+          python3 scripts/ci/crash_signature_scan.py --since "$(cat "$RUNNER_TEMP/chapterflow-package-crash-start")"
 
       - name: Measure source cache
         id: cache-size
