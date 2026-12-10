@@ -102,6 +102,33 @@ final class ReaderCraftJourneyTests: JourneyTestCase {
         }
     }
 
+    // MARK: - Annotations across reading modes
+
+    func testHighlightMadeInScrollModeAppearsInPageMode() {
+        robot.waitForShell()
+        robot.openBookFromCatalog()
+        robot.startReading()
+
+        guard robot.waitUntil("the reader to open in scroll mode", {
+            self.robot.switchToPagesButton.exists
+        }) else { return }
+        robot.selectReaderTone("Direct")
+        robot.highlightReaderParagraph()
+        // Switching tone exposes the highlight through the block's own badge.
+        robot.selectReaderTone("Gentle")
+        let badge = robot.highlightBadge(originalTone: "Direct")
+        guard robot.waitUntil("the new highlight badge in scroll mode", {
+            badge.exists && badge.isHittable
+        }) else { return }
+
+        robot.switchToPaginatedReading()
+        let paragraph = robot.chapterBlock(JourneyRobot.readerParagraph)
+        robot.waitUntil("the annotated paragraph and its highlight badge on a rendered page") {
+            self.robot.pageIndicator(reporting: 1).exists
+                && paragraph.exists && paragraph.isHittable && badge.exists && badge.isHittable
+        }
+    }
+
     // MARK: - Durable appearance
 
     /// A theme, a typeface and a reading size chosen in one launch are what the

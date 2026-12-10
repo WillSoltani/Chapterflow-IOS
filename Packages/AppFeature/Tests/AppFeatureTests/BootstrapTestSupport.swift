@@ -70,7 +70,9 @@ final class RecordingGraphFactory: AppGraphFactory {
             config: config,
             persistence: persistence,
             authService: authService,
-            session: SessionManager(authService: authService)
+            session: SessionManager(authService: authService),
+            accountPersistenceLoader: makeTestAccountPersistenceLoader(),
+            scopeBuilder: nil
         )
         models.append(model)
         return model

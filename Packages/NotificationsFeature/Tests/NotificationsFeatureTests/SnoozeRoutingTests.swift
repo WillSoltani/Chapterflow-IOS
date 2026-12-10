@@ -147,7 +147,12 @@ struct SnoozeRoutingTests {
             return outcome
         }
 
-        await center.waitForAddToStart()
+        guard await center.waitForAddToStart() else {
+            dispatch.cancel()
+            center.releaseAdd()
+            Issue.record("the snooze add did not start before the test was cancelled")
+            return
+        }
         for _ in 0..<20 { await Task.yield() }
         #expect(!completed.isSet, "the completion ran while the add was still in flight")
         #expect(center.added.isEmpty)
@@ -305,8 +310,7 @@ struct SnoozeRoutingTests {
 /// A scheduling center whose `addRequest` suspends until the test releases it.
 private final class GatedSchedulingCenter: NotificationSchedulingCenter, @unchecked Sendable {
     private let lock = NSLock()
-    private var started = false
-    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private let addStarted = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
     private var release: CheckedContinuation<Void, Never>?
     private var released = false
     private var addedStorage: [UNNotificationRequest] = []
@@ -316,12 +320,8 @@ private final class GatedSchedulingCenter: NotificationSchedulingCenter, @unchec
     func isAuthorized() async -> Bool { true }
 
     func addRequest(_ request: UNNotificationRequest) async throws {
-        let waiters: [CheckedContinuation<Void, Never>] = lock.withLock {
-            started = true
-            defer { startWaiters = [] }
-            return startWaiters
-        }
-        waiters.forEach { $0.resume() }
+        addStarted.continuation.yield(())
+        addStarted.continuation.finish()
         await withCheckedContinuation { continuation in
             let resumeNow: Bool = lock.withLock {
                 if released { return true }
@@ -333,15 +333,11 @@ private final class GatedSchedulingCenter: NotificationSchedulingCenter, @unchec
         lock.withLock { addedStorage.append(request) }
     }
 
-    func waitForAddToStart() async {
-        await withCheckedContinuation { continuation in
-            let resumeNow: Bool = lock.withLock {
-                if started { return true }
-                startWaiters.append(continuation)
-                return false
-            }
-            if resumeNow { continuation.resume() }
-        }
+    func waitForAddToStart() async -> Bool {
+        // Swift Testing cancels the test at its time limit. A stream read
+        // observes that cancellation even if addRequest never starts.
+        var iterator = addStarted.stream.makeAsyncIterator()
+        return await iterator.next() != nil
     }
 
     func releaseAdd() {

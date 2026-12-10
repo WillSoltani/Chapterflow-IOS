@@ -1,5 +1,6 @@
 import Foundation
 import Persistence
+import SQLite3
 import SwiftData
 import Testing
 @testable import ReaderFeature
@@ -29,12 +30,9 @@ import Testing
 // ceiling is the W5 target, 1.25: a fetch that scans again lands at 1.55 or
 // above and fails.
 //
-// The headroom does NOT cover a saturated machine. The two phases are measured
-// one after the other, so contention that starts between them lands on one side
-// only. At 6ceaddd, inside a full `swift test --parallel` run at load average
-// ~36, one run measured 0.708 ms | 4.617 ms | ratio 6.52 and failed; the rerun
-// measured ratio 1.86, and `scripts/perf-budget.sh` (this suite alone) 1.78.
-// A failure here under heavy load is rerun, never answered by raising the ceiling.
+// Alternate the store order within pairs so a short burst of host load
+// affects at most a few ratios. Keep the on-disk index assertion separate from
+// timing so the structural regression is detectable regardless of host load.
 
 @Suite("Performance budgets — chapter-open annotation fetch", .serialized)
 @MainActor
@@ -47,29 +45,123 @@ struct AnnotationLoadBudgetTests {
 
     @Test("annotation load with 10,000 foreign rows stays within the recorded ratio")
     func chapterOpenFetchStaysWithinItsRatio() async throws {
-        let empty = try await measuredLoad(foreignRows: 0)
-        let loaded = try await measuredLoad(foreignRows: Self.foreignRows)
-        let ratio = loaded.cost / empty.cost
+        let emptyStore = try makeStore(foreignRows: 0)
+        let loadedStore = try makeStore(foreignRows: Self.foreignRows)
+        let emptyRepo = LiveAnnotationRepository(container: emptyStore, accountID: "account-a", triggerSync: {})
+        let loadedRepo = LiveAnnotationRepository(container: loadedStore, accountID: "account-a", triggerSync: {})
+        for _ in 0..<3 {
+            _ = try await measure(emptyRepo)
+            _ = try await measure(loadedRepo)
+        }
+
+        var emptySamples: [Measurement] = []
+        var loadedSamples: [Measurement] = []
+        for pair in 0..<15 {
+            if pair.isMultiple(of: 2) {
+                emptySamples.append(try await measure(emptyRepo))
+                loadedSamples.append(try await measure(loadedRepo))
+            } else {
+                loadedSamples.append(try await measure(loadedRepo))
+                emptySamples.append(try await measure(emptyRepo))
+            }
+        }
+        let emptyCost = Self.median(emptySamples.map(\.cost))
+        let loadedCost = Self.median(loadedSamples.map(\.cost))
+        let ratio = Self.median(zip(loadedSamples, emptySamples).map { loaded, empty in loaded.cost / empty.cost })
 
         print(
             "PERF annotation load — \(Self.chapterRows) chapter rows"
-                + " | no foreign rows=\(Self.format(empty.cost))"
-                + " | \(Self.foreignRows) foreign rows=\(Self.format(loaded.cost))"
+                + " | no foreign rows=\(Self.format(emptyCost))"
+                + " | \(Self.foreignRows) foreign rows=\(Self.format(loadedCost))"
                 + " | ratio=\(String(format: "%.2f", ratio)) (ceiling \(Self.ratioCeiling))"
         )
 
         // Not a vacuous measurement: both stores returned exactly the chapter.
-        #expect(empty.rowsReturned == Self.chapterRows)
-        #expect(loaded.rowsReturned == Self.chapterRows)
-        #expect(loaded.storeRows == Self.chapterRows + Self.foreignRows)
+        #expect(emptySamples.allSatisfy { $0.rowsReturned == Self.chapterRows })
+        #expect(loadedSamples.allSatisfy { $0.rowsReturned == Self.chapterRows })
+        let loadedRows = try ModelContext(loadedStore).fetchCount(FetchDescriptor<LocalAnnotation>())
+        #expect(loadedRows == Self.chapterRows + Self.foreignRows)
         #expect(
             ratio <= Self.ratioCeiling,
             """
-            The chapter-open annotation fetch cost \(Self.format(loaded.cost)) with \(Self.foreignRows) \
-            annotations in other books against \(Self.format(empty.cost)) with none (ratio \(ratio)). \
+            The chapter-open annotation fetch cost \(Self.format(loadedCost)) with \(Self.foreignRows) \
+            annotations in other books against \(Self.format(emptyCost)) with none (ratio \(ratio)). \
             Chapter open now scales with the reader's whole annotation history.
             """
         )
+    }
+
+    @Test("chapter annotation fetch searches its on-disk book and chapter index")
+    func chapterFetchUsesCompositeIndex() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appending(path: "cf-annotation-plan-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = root.appending(path: "annotations.store")
+        let schema = Schema(PersistenceSchema.liveModels)
+        let container = try ModelStoreOpener.open(
+            for: schema,
+            configurations: ModelConfiguration(schema: schema, url: store)
+        )
+        let context = ModelContext(container)
+        context.insert(Self.row(bookId: "book-open", chapterId: "chapter-open", index: 0))
+        try context.save()
+
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        let opened = sqlite3_open_v2(store.path, &database, SQLITE_OPEN_READONLY, nil)
+        try #require(opened == SQLITE_OK, "could not open the SwiftData store for plan inspection")
+        let tables = try Self.sqlite(database, "SELECT name FROM sqlite_master WHERE type = 'table'")
+        let table = try #require(tables.first { Self.modelProperty($0) == "LOCALANNOTATION" })
+        let columns = try Self.sqlite(database, "PRAGMA table_info(\(Self.quote(table)))", column: 1)
+        let book = try #require(columns.first { Self.modelProperty($0) == "BOOKID" })
+        let chapter = try #require(columns.first { Self.modelProperty($0) == "CHAPTERID" })
+        let state = try #require(columns.first { Self.modelProperty($0) == "SYNCSTATE" })
+        let date = try #require(columns.first { Self.modelProperty($0) == "CREATEDAT" })
+        let indexNames = try Self.sqlite(database, "SELECT name FROM sqlite_master WHERE type = 'index'")
+        let tableIndexes = try Self.sqlite(database, "PRAGMA index_list(\(Self.quote(table)))", column: 1)
+        let compositeIndexes = try indexNames.filter { index in
+            guard tableIndexes.contains(index) else { return false }
+            return try Self.sqlite(database, "PRAGMA index_info(\(Self.quote(index)))", column: 2) == [book, chapter]
+        }
+
+        // Mirror LiveAnnotationRepository.loadAnnotations: two equality filters,
+        // a pending-delete exclusion, and createdAt order. SQLite plans the
+        // unbound parameters from the operators and the actual store schema.
+        let query = """
+            EXPLAIN QUERY PLAN SELECT * FROM \(Self.quote(table))
+            WHERE \(Self.quote(book)) = ? AND \(Self.quote(chapter)) = ? AND \(Self.quote(state)) != ?
+            ORDER BY \(Self.quote(date))
+            """
+        let plan = try Self.sqlite(database, query, column: 3)
+        #expect(plan.contains { step in
+            step.hasPrefix("SEARCH ") && compositeIndexes.contains { step.contains("INDEX \($0) (") }
+        }, "expected a search using the book/chapter index \(compositeIndexes); plan: \(plan)")
+    }
+
+    private static func modelProperty(_ name: String) -> String {
+        let uppercase = name.uppercased()
+        return uppercase.hasPrefix("Z") ? String(uppercase.dropFirst()) : uppercase
+    }
+
+    private static func quote(_ identifier: String) -> String {
+        "\"" + identifier.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    private static func sqlite(_ database: OpaquePointer?, _ sql: String, column: Int32 = 0) throws -> [String] {
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let prepared = sqlite3_prepare_v2(database, sql, -1, &statement, nil)
+        try #require(prepared == SQLITE_OK, "SQLite could not prepare \(sql)")
+        var values: [String] = []
+        var step = sqlite3_step(statement)
+        while step == SQLITE_ROW {
+            if let text = sqlite3_column_text(statement, column) { values.append(String(cString: text)) }
+            step = sqlite3_step(statement)
+        }
+        try #require(step == SQLITE_DONE, "SQLite could not finish \(sql)")
+        return values
     }
 
     // MARK: - Harness
@@ -77,10 +169,9 @@ struct AnnotationLoadBudgetTests {
     private struct Measurement {
         let cost: Double
         let rowsReturned: Int
-        let storeRows: Int
     }
 
-    private func measuredLoad(foreignRows: Int) async throws -> Measurement {
+    private func makeStore(foreignRows: Int) throws -> ModelContainer {
         let schema = Schema(PersistenceSchema.liveModels)
         let container = try ModelStoreOpener.open(
             for: schema,
@@ -95,21 +186,18 @@ struct AnnotationLoadBudgetTests {
         }
         try seed.save()
 
-        let repository = LiveAnnotationRepository(container: container, accountID: "account-a", triggerSync: {})
-        var rows = 0
-        for _ in 0..<3 {
-            rows = try await repository.loadAnnotations(bookId: "book-open", chapterId: "chapter-open").count
-        }
-        var samples: [Double] = []
-        for _ in 0..<15 {
-            let clock = ContinuousClock()
-            let start = clock.now
-            rows = try await repository.loadAnnotations(bookId: "book-open", chapterId: "chapter-open").count
-            samples.append(Self.seconds(clock.now - start))
-        }
-        samples.sort()
-        let storeRows = try ModelContext(container).fetchCount(FetchDescriptor<LocalAnnotation>())
-        return Measurement(cost: samples[samples.count / 2], rowsReturned: rows, storeRows: storeRows)
+        return container
+    }
+
+    private func measure(_ repository: LiveAnnotationRepository) async throws -> Measurement {
+        let clock = ContinuousClock()
+        let start = clock.now
+        let rows = try await repository.loadAnnotations(bookId: "book-open", chapterId: "chapter-open").count
+        return Measurement(cost: Self.seconds(clock.now - start), rowsReturned: rows)
+    }
+
+    private static func median(_ samples: [Double]) -> Double {
+        samples.sorted()[samples.count / 2]
     }
 
     private static func row(bookId: String, chapterId: String, index: Int) -> LocalAnnotation {

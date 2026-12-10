@@ -1,6 +1,9 @@
 import Testing
 import Foundation
 import os
+import Models
+import Networking
+@testable import ReaderFeature
 
 /// A controllable wall clock for reading-time accounting tests.
 ///
@@ -78,5 +81,83 @@ func waitUntil(
             return
         }
         try? await Task.sleep(for: .milliseconds(5))
+    }
+}
+
+/// Preserves the preview fake's responses and signals the two recorded writes.
+struct TeardownRecordingRepository: ReaderRepository {
+    private enum Write: Hashable, Sendable {
+        case report, cursor
+    }
+
+    let fake = FakeReaderRepository()
+    private let writes = AsyncStream<Write>.makeStream()
+
+    func waitForTeardownWrites() async {
+        var pending: Set<Write> = [.report, .cursor]
+        for await write in writes.stream {
+            pending.remove(write)
+            if pending.isEmpty { return }
+        }
+        Issue.record("teardown ended before recording \(pending)")
+    }
+
+    func getChapter(bookId: String, n: Int, mode: String?) async throws -> ChapterResponse {
+        try await fake.getChapter(bookId: bookId, n: n, mode: mode)
+    }
+
+    func patchBookCursor(bookId: String, chapterId: String) async throws {
+        try await fake.patchBookCursor(bookId: bookId, chapterId: chapterId)
+        writes.continuation.yield(.cursor)
+    }
+
+    func startReadingSession(bookId: String, chapterId: String) async -> String? {
+        await fake.startReadingSession(bookId: bookId, chapterId: chapterId)
+    }
+
+    func postReadingHeartbeat(
+        bookId: String, chapterId: String, sessionId: String?, post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await fake.postReadingHeartbeat(bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post)
+    }
+
+    func endReadingSession(
+        bookId: String, chapterId: String, sessionId: String?, post: ReadingSessionAccrual.PendingPost?
+    ) async -> Bool {
+        // Simulate a final report arriving later than the old assertion's 300 ms sleep.
+        if post != nil {
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return false }
+        }
+        let recorded = await fake.endReadingSession(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post
+        )
+        if post != nil { writes.continuation.yield(.report) }
+        return recorded
+    }
+
+    func enqueueUnpostedReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await fake.enqueueUnpostedReadingSession(bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post)
+    }
+
+    func pendingWriteCount() async -> Int { await fake.pendingWriteCount() }
+
+    func getBookState(bookId: String) async throws -> BookStateResponse {
+        try await fake.getBookState(bookId: bookId)
+    }
+
+    @MainActor
+    func saveScrollPosition(bookId: String, chapterNumber: Int, blockIndex: Int) {
+        fake.saveScrollPosition(bookId: bookId, chapterNumber: chapterNumber, blockIndex: blockIndex)
+    }
+
+    @MainActor
+    func loadScrollPosition(bookId: String, chapterNumber: Int) -> Int? {
+        fake.loadScrollPosition(bookId: bookId, chapterNumber: chapterNumber)
+    }
+
+    func getBookManifest(bookId: String) async throws -> BookManifest {
+        try await fake.getBookManifest(bookId: bookId)
     }
 }

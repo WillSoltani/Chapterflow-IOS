@@ -42,7 +42,8 @@ private actor ScriptedClient: APIClientProtocol {
 
 private let server503 = AppError.server(code: "server_error", message: "Internal error.", requestId: "req-503")
 
-/// Polls `condition` on real time for up to 10 s: a regression fails, never hangs.
+/// Samples the clock or journal until the asserted state is observable (up to 10 s).
+/// Neither exposes an async notification for arming a sleeper or changing a row.
 private func eventually(_ condition: @Sendable () async -> Bool) async -> Bool {
     for _ in 0..<2_000 {
         if await condition() { return true }
@@ -128,6 +129,7 @@ struct DrainRetriggerTests {
 
         #expect(clock.sleeperCount == 0, "stop() joined the cancelled wait")
         clock.advance(to: BudgetInstant(offset: .seconds(3_600)))
+        // No future retry should fire after stop; the engine has no signal for a wait it should never arm.
         try await Task.sleep(for: .milliseconds(50))
         #expect(await client.callCount == 1)
         #expect(fetchBudgetRow("row", from: context)?.status == .failed)
@@ -143,6 +145,7 @@ struct DrainRetriggerTests {
         let engine = SyncEngine(apiClient: client, container: container, clock: clock)
 
         await engine.drainAndWait(userId: "account-a")
+        // A paused pass must not arm another sleep; the clock has no signal for an absent sleeper.
         try await Task.sleep(for: .milliseconds(50))
 
         #expect(clock.sleeperCount == 0)
@@ -160,6 +163,7 @@ struct DrainRetriggerTests {
         let engine = SyncEngine(apiClient: client, container: container, clock: clock)
 
         await engine.drainAndWait(userId: "account-a")
+        // Local auth pause must leave the clock without a sleeper; the clock has no absence signal.
         try await Task.sleep(for: .milliseconds(50))
 
         #expect(clock.sleeperCount == 0)
@@ -178,6 +182,7 @@ struct DrainRetriggerTests {
         let engine = SyncEngine(apiClient: client, container: container, clock: clock)
 
         await engine.drainAndWait(userId: "account-a")
+        // A quarantined row must not arm another sleep; the clock has no signal for an absent sleeper.
         try await Task.sleep(for: .milliseconds(50))
 
         #expect(clock.sleeperCount == 0)
@@ -196,6 +201,7 @@ struct DrainRetriggerTests {
 
         await engine.networkPathChanged(isSatisfied: false, userId: "account-a", lifecycleID: lifecycle)
         await engine.drainAndWait(userId: "account-a")
+        // An offline pass must not arm another sleep; the clock has no signal for an absent sleeper.
         try await Task.sleep(for: .milliseconds(50))
         #expect(clock.sleeperCount == 0, "a pass with no route would only spend attempts")
 
@@ -284,6 +290,7 @@ struct DrainRetriggerTests {
         await engine.waitForCurrentDrain()
         #expect(clock.sleeperCount == 0)
         clock.advance(to: BudgetInstant(offset: .seconds(3_600)))
+        // The old account must not retry after this advance; the engine has no signal for a suppressed retry.
         try await Task.sleep(for: .milliseconds(50))
 
         #expect(await client.callCount == 1, "account-a's row is not retried under account-b")

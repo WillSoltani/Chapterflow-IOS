@@ -290,30 +290,45 @@ private extension QuizReviewHonestyJourneyTests {
         }
     }
 
-    /// At AX5 the reader's controls cover most of the page, so a drag lands on
-    /// them, not on the text (measured: six flings left it at 4 percent read).
-    /// The reader's own focus-mode control clears them; fast flings then carry
-    /// the column several screens each, until the chapter's last block is on
-    /// screen. Focus mode hides the chapter-end CTA with the rest of the chrome
-    /// (`ReaderView`), so one tap on "Show reader controls" brings it back, the
-    /// way a reader who finishes immersed gets it. Focus mode also hides the
-    /// position control, so the bound is a fling ceiling, named on failure.
+    /// Focus mode clears the chrome so flings land on the chapter text at AX5.
+    /// Reach the scroll boundary before revealing the reader's measured progress.
     func flingToTheChapterEnd() {
         robot.tap(app.buttons["Enter focus mode"], "the reader's Enter focus mode control")
         robot.waitUntil("the reader's controls to leave the page") { !self.robot.isChromeVisible }
+
         let lastBlock = robot.chapterBlock(JourneyRobot.lastChapterBlock)
+        let viewport = app.frame
+        func visibleLastBlockTop() -> CGFloat? {
+            guard lastBlock.exists else { return nil }
+            let frame = lastBlock.frame
+            guard !frame.isEmpty, viewport.contains(frame) else { return nil }
+            return frame.minY.rounded()
+        }
+
+        // At AX5 the accessibility frame includes the safe-area inset.
+        // A fully visible last block that stops moving identifies the scroll boundary.
+        var topBeforeLastFling: CGFloat?
+        var blockTop = visibleLastBlockTop()
         var flings = 0
-        while !(lastBlock.exists && lastBlock.isHittable), flings < Self.flingCeiling {
+        while flings < Self.flingCeiling, topBeforeLastFling == nil || blockTop != topBeforeLastFling {
             guard robot.checkBudget("flinging towards the chapter end") else { return }
+            topBeforeLastFling = blockTop
             let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
             let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
             from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
             flings += 1
+            blockTop = visibleLastBlockTop()
         }
-        robot.waitUntil("the chapter's last block after \(flings) flings (ceiling \(Self.flingCeiling))", timeout: 8) {
-            lastBlock.exists && lastBlock.isHittable
-        }
+        guard robot.waitUntil(
+            "the last block to stay in place after \(flings) flings (ceiling \(Self.flingCeiling))",
+            timeout: 8,
+            { topBeforeLastFling != nil && visibleLastBlockTop() == topBeforeLastFling }
+        ) else { return }
+
         robot.tap(robot.immersionExitControl, "Show reader controls")
+        guard robot.waitUntil("the position control to show the chapter-end quiz threshold", {
+            self.robot.positionScrubber.exists && self.robot.positionPercent >= 85
+        }) else { return }
         robot.waitUntil("the chapter-end quiz CTA with the controls back") {
             self.quizCTA.exists && self.quizCTA.isHittable
         }

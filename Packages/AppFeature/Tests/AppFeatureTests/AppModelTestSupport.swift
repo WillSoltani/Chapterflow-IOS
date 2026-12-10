@@ -20,11 +20,20 @@ func makeTestAppModel(session injectedSession: SessionManager? = nil) -> AppMode
             config: validated,
             persistence: persistence,
             authService: authService,
-            session: session
+            session: session,
+            accountPersistenceLoader: makeTestAccountPersistenceLoader(),
+            scopeBuilder: nil
         )
     } catch {
         preconditionFailure("Test persistence must initialize: \(error)")
     }
+}
+
+func makeTestAccountPersistenceLoader() -> DefaultAccountPersistenceLoader {
+    DefaultAccountPersistenceLoader.forTesting(
+        accountsRoot: FileManager.default.temporaryDirectory
+            .appending(path: "cf-test-accounts-\(UUID().uuidString)", directoryHint: .isDirectory)
+    )
 }
 
 func makeTestValidatedConfig() -> ValidatedAppConfig {

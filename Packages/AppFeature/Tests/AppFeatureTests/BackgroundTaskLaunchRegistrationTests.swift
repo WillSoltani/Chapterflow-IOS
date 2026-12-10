@@ -99,75 +99,78 @@ struct BackgroundTaskLaunchRegistrationTests {
         #expect(task.completions == [false])
     }
 
-    @Test("every delivered task completes exactly once")
+    @Test("every delivered task completes exactly once", .timeLimit(.minutes(1)))
     func everyDeliveredTaskCompletesExactlyOnce() async throws {
         let scheduler = RecordingScheduler()
         let registrar = BackgroundTaskLaunchRegistrar(scheduler: scheduler)
         registrar.registerAtLaunch()
 
         // A handler that completes twice reaches the system once.
+        let completedTwice = BackgroundTaskSignal()
         registrar.attach(.syncRefresh) { run in
             run.complete(success: true)
             run.complete(success: false)
+            completedTwice.signal()
         }
         let twice = FakeDeliveredTask()
         try scheduler.deliver(twice, to: BackgroundTaskIdentity.syncRefresh.identifier)
-        #expect(await Self.eventually { twice.completions.count == 1 })
-        try await Task.sleep(for: .milliseconds(50))
+        #expect(await twice.completed.wait(), "the first system completion was never delivered")
+        #expect(await completedTwice.wait(), "the handler never attempted the second completion")
+        #expect(twice.completions.count == 1)
         #expect(twice.completions == [true])
 
         // A handler that forgets is completed, unsuccessfully, by the registrar.
         registrar.attach(.contentPrefetch) { _ in }
         let forgot = FakeDeliveredTask()
         try scheduler.deliver(forgot, to: BackgroundTaskIdentity.contentPrefetch.identifier)
-        #expect(await Self.eventually { forgot.completions.count == 1 })
+        #expect(await forgot.completed.wait(), "the registrar never supplied a completion")
+        #expect(forgot.completions.count == 1)
+        // The registrar exposes no signal for a second, unexpected completion.
         try await Task.sleep(for: .milliseconds(50))
         #expect(forgot.completions == [false])
     }
 
-    @Test("expiration cancels the work and completes the task")
+    @Test("expiration cancels the work and completes the task", .timeLimit(.minutes(1)))
     func expirationCancelsTheWorkAndCompletes() async throws {
         let scheduler = RecordingScheduler()
         let registrar = BackgroundTaskLaunchRegistrar(scheduler: scheduler)
         registrar.registerAtLaunch()
-        let started = Counter()
+        let started = BackgroundTaskSignal()
+        let starts = Counter()
         let cancelled = Counter()
+        let reachedLateCompletion = BackgroundTaskSignal()
+        let pendingWork = AsyncStream<Void>.makeStream()
+        defer { pendingWork.continuation.finish() }
+
         registrar.attach(.tokenRefresh) { run in
             let work = Task {
-                do { try await Task.sleep(for: .seconds(60)) } catch { cancelled.increment() }
+                var iterator = pendingWork.stream.makeAsyncIterator()
+                _ = await iterator.next()
+                if Task.isCancelled { cancelled.increment() }
             }
             run.onExpiration { work.cancel() }
-            started.increment()
+            starts.increment()
+            started.signal()
             await work.value
             // Late: the expiration already completed the task.
             run.complete(success: true)
+            reachedLateCompletion.signal()
         }
 
         let task = FakeDeliveredTask()
         try scheduler.deliver(task, to: BackgroundTaskIdentity.tokenRefresh.identifier)
-        #expect(await Self.eventually { started.value == 1 })
+        try #require(await started.wait(), "the work never registered its cancellation")
+        #expect(starts.value == 1)
         #expect(task.completions.isEmpty)
 
         task.fireExpiration()
         #expect(task.completions == [false])
-        #expect(await Self.eventually { cancelled.value == 1 })
-        try await Task.sleep(for: .milliseconds(50))
+        #expect(await reachedLateCompletion.wait(), "expiration did not cancel the work")
+        #expect(cancelled.value == 1)
         #expect(task.completions == [false])
     }
 
     // MARK: - Helpers
-
-    private static func eventually(
-        within timeout: Duration = .seconds(5),
-        _ condition: () -> Bool
-    ) async -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: timeout)
-        while ContinuousClock.now < deadline {
-            if condition() { return true }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        return condition()
-    }
 
     private static var repoRoot: URL {
         URL(fileURLWithPath: #filePath)
@@ -291,7 +294,12 @@ private final class FakeDeliveredTask: DeliveredBackgroundTask {
 
     private let state = OSAllocatedUnfairLock(initialState: State())
 
-    func setTaskCompleted(success: Bool) { state.withLock { $0.completions.append(success) } }
+    let completed = BackgroundTaskSignal()
+
+    func setTaskCompleted(success: Bool) {
+        state.withLock { $0.completions.append(success) }
+        completed.signal()
+    }
 
     func setExpirationHandler(_ handler: (@Sendable () -> Void)?) {
         state.withLock { $0.expiration = handler }
@@ -308,4 +316,20 @@ private final class Counter: Sendable {
     private let count = OSAllocatedUnfairLock(initialState: 0)
     func increment() { count.withLock { $0 += 1 } }
     var value: Int { count.withLock { $0 } }
+}
+
+/// Buffered once so the producer may signal before the test begins waiting.
+/// AsyncStream also wakes the waiter when Swift Testing cancels on a time limit.
+private struct BackgroundTaskSignal: Sendable {
+    private let event = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingOldest(1))
+
+    func signal() {
+        event.continuation.yield(())
+        event.continuation.finish()
+    }
+
+    func wait() async -> Bool {
+        var iterator = event.stream.makeAsyncIterator()
+        return await iterator.next() != nil
+    }
 }
