@@ -41,6 +41,15 @@
       "kind": "idiom",
       "key": "pad",
       "job": "ipad"
+    },
+    {
+      "file": "ChapterFlowUITests/Screenshots/AppStoreScreenshotTests.swift",
+      "type": "AppStoreScreenshotTests",
+      "function": "setUp",
+      "kind": "env",
+      "key": "CF_APPSTORE_SCREENSHOTS",
+      "manualReason": "App Store capture lane, re-run by W9-SUBMISSION before upload; not a CI job",
+      "owner": "W7-SCREENSHOTS-EULA"
     }
   ],
   "appLaunchingLanes": [
@@ -61,6 +70,11 @@
     {
       "file": "scripts/l10n-pseudo-run.sh",
       "signing": "ad-hoc"
+    },
+    {
+      "file": "scripts/appstore/capture-screenshots.sh",
+      "signing": "hermetic",
+      "reason": "AppStoreScreenshotTests inherits JourneyTestCase, whose CFUITestCase setUp launches with the hermetic configuration and stub server."
     }
   ]
 }
