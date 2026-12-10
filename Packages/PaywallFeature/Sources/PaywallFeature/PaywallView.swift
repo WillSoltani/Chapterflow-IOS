@@ -326,18 +326,30 @@ public struct PaywallView: View {
                 .accessibilityLabel("Redeem a promotional offer code")
             }
 
-            HStack(spacing: .cfSpacing16) {
-                Link("Terms of Service", destination: PaywallFooterLinks.terms)
-                Link("Privacy Policy", destination: PaywallFooterLinks.privacy)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: .cfSpacing16) { footerLinks }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(spacing: .cfSpacing8) { footerLinks }
             }
-            .font(.cfCaption)
+            .font(.cf(.caption))
             .foregroundStyle(Color.cfTertiaryLabel)
+            .multilineTextAlignment(.center)
 
             Text("Subscriptions renew automatically. Cancel any time in Settings → Apple ID → Subscriptions.")
                 .font(.cfCaption2)
                 .foregroundStyle(Color.cfTertiaryLabel)
                 .multilineTextAlignment(.center)
         }
+    }
+
+    @ViewBuilder
+    private var footerLinks: some View {
+        Link("Terms of Service", destination: PaywallFooterLinks.terms)
+            .accessibilityLabel("Terms of Service")
+        Link("Privacy Policy", destination: PaywallFooterLinks.privacy)
+            .accessibilityLabel("Privacy Policy")
+        Link("Terms of Use (EULA)", destination: PaywallFooterLinks.appleStandardEULA)
+            .accessibilityLabel("Terms of Use (EULA)")
     }
 
     // MARK: - Success overlay
