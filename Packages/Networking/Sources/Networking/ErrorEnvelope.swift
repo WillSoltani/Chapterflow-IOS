@@ -45,18 +45,21 @@ enum ErrorMapper {
     /// say which side placed the block.
     static let blockedRefusalMessage = "This action isn't available between these accounts."
 
-    /// The 429 codes that are daily caps (DAILYCAP, Invariant 27). None of their
-    /// deployed exits sends `Retry-After`:
-    /// - `question_limit`: `books/[bookId]/ask/route.ts:101-104, :266-269`;
+    /// The 429 codes that are daily caps (DAILYCAP, Invariant 27):
+    /// - `question_limit`: the Ask route. Production (`e8ed5bbd6`,
+    ///   `books/[bookId]/ask/route.ts:120, :285`) sends no `Retry-After`; the campaign
+    ///   backend (`220cc8ae`, `ask/route.ts:35-38`, V2-23) sends `Retry-After` = seconds
+    ///   to the next UTC midnight. It is daily either way (W8-IOS-SERVER-PARITY, V8-02).
     /// - `rate_limited`: the daily helper `_lib/http.ts:428-434` and
     ///   `me/reflections/[bookId]/[chapterNumber]/feedback/route.ts:130` (the burst
     ///   `rate_limited` of `app/auth/refresh/route.ts:131-134` sends `Retry-After: 30`);
     /// - `submission_limit`: `me/books/[bookId]/chapters/[chapterNumber]/scenarios/route.ts:219-224`;
     /// - `nudge_limit`: `me/pairs/[partnerId]/nudge/route.ts:32`.
     ///
-    /// A 429 with any other code (`attempt_cooldown`, `attempt_rate_limited`,
-    /// `free_access_review_required`), with no envelope, or with a `Retry-After`
-    /// header keeps the burst behaviour.
+    /// Every code but `question_limit` keeps the header rule: with a `Retry-After`
+    /// header it is a burst. A 429 with any other code (`attempt_cooldown`,
+    /// `attempt_rate_limited`, `free_access_review_required`) or with no envelope
+    /// keeps the burst behaviour. The `Retry-After` value is passed through either way.
     static let dailyCapCodes: Set<String> = ["question_limit", "rate_limited", "submission_limit", "nudge_limit"]
 
     /// Maps a non-2xx response, reading `Retry-After` (value and presence) from it.
@@ -121,7 +124,10 @@ enum ErrorMapper {
         case 404:
             return .notFound
         case 429:
-            let isDailyCap = !(hasRetryAfterHeader ?? (retryAfter != nil)) && dailyCapCodes.contains(code)
+            // `question_limit` is daily whatever the header says; every other daily-cap
+            // code is daily only without a `Retry-After` header (V8-02).
+            let isDailyCap = dailyCapCodes.contains(code)
+                && (code == "question_limit" || !(hasRetryAfterHeader ?? (retryAfter != nil)))
             return .rateLimited(retryAfter: retryAfter, envelope: serverEnvelope, scope: isDailyCap ? .daily : .burst)
         case 503 where code == "verifier_unavailable":
             return .verifierUnavailable

@@ -117,10 +117,13 @@ enum AskCitations {
 /// When the Ask route's daily question cap rolls over (DAILYCAP, Invariant 27).
 ///
 /// The route keys the cap by the UTC date, `new Date().toISOString().slice(0, 10)`
-/// (`~/cf-wt/backend-ref/app/app/api/book/books/[bookId]/ask/route.ts:90`), and
-/// answers `429 question_limit` once it is spent (`:101-104`, `:266-269`) with no
-/// `Retry-After` header. So the cap resets at the next **00:00 UTC**, which is a
-/// local afternoon in the Americas and a local morning in Asia: never "midnight".
+/// (`app/app/api/book/books/[bookId]/ask/route.ts:105` at backend `220cc8ae`), and
+/// answers `429 question_limit` once it is spent. Production (`e8ed5bbd6`, `:120`,
+/// `:285`) sends no `Retry-After`; the campaign backend (`:35-38`, V2-23) sends
+/// `Retry-After` = seconds to the next UTC midnight, the same instant. The reset is
+/// computed here either way, never read from the header (V8-02). So the cap resets at
+/// the next **00:00 UTC**, which is a local afternoon in the Americas and a local
+/// morning in Asia: never "midnight".
 enum AskDailyLimit {
     private static let utc: Calendar = {
         var calendar = Calendar(identifier: .gregorian)

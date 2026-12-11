@@ -57,6 +57,22 @@ let deployedDailyCaps: [DeployedRateLimit] = [
     ),
 ]
 
+/// The daily-cap codes that keep the header rule: a `Retry-After` header marks a burst
+/// (`rate_limited` is also the auth refresh's burst, `app/auth/refresh/route.ts:30, :69`,
+/// `Retry-After: 30`). `question_limit` is the one code exempt from it (V8-02).
+let headerRuleDailyCaps: [DeployedRateLimit] = deployedDailyCaps.filter { $0.code != "question_limit" }
+
+/// The Ask daily cap on the campaign backend (`~/cf-wt/backend-integration` @ `220cc8ae`,
+/// V2-23 `5128295b4`): `books/[bookId]/ask/route.ts:35-38` (`questionLimitResponse`, sent from
+/// `:134` and `:299`) answers 429 `question_limit` with `Retry-After` = whole seconds to the next
+/// UTC midnight (`secondsUntilNextUtcMidnight`, `:28-31`). Production (`e8ed5bbd6`, `:120`, `:285`)
+/// sends the same code and message with no header.
+let campaignQuestionLimit = DeployedRateLimit(
+    code: "question_limit",
+    message: "You've asked all 5 of today's questions. You can ask more tomorrow.",
+    provenance: "ask/route.ts:35-38 (220cc8ae)"
+)
+
 /// Deployed 429s that are NOT daily caps: they keep today's burst behaviour.
 let deployedBurstRateLimits: [DeployedRateLimit] = [
     // app/app/api/book/_lib/quiz-submit-service.ts:402-410 (`details.retryAfterSeconds`, no header)
@@ -112,13 +128,31 @@ struct ErrorMapperDailyCapTests {
         #expect(!description.contains("going a little fast"))
     }
 
-    @Test("a daily-cap code with a Retry-After value keeps burst behaviour", arguments: deployedDailyCaps)
+    // W8-IOS-SERVER-PARITY (V8-02, authorized narrowing): `question_limit` left this argument
+    // list; it is daily whatever the header says (`questionLimitIsDailyWhateverRetryAfterSays`).
+    @Test("a daily-cap code with a Retry-After value keeps burst behaviour", arguments: headerRuleDailyCaps)
     func dailyCapCodeWithRetryAfterIsABurst(_ cap: DeployedRateLimit) {
         let error = ErrorMapper.map(status: 429, data: cap.body, retryAfter: 12)
         #expect(error == .rateLimited(retryAfter: 12))
         #expect(!error.isDailyLimit)
         #expect(error.isRetryable)
         #expect(error.serverEnvelope?.code == cap.code, "the burst 429 still keeps its envelope")
+    }
+
+    @Test("question_limit is the daily cap whatever Retry-After says, and the value is passed through")
+    func questionLimitIsDailyWhateverRetryAfterSays() {
+        for cap in [campaignQuestionLimit, deployedDailyCaps[0]] {
+            for (retryAfter, hasHeader) in [(TimeInterval(43_200), true), (nil, true), (nil, false)] {
+                let error = ErrorMapper.map(
+                    status: 429, data: cap.body, retryAfter: retryAfter, hasRetryAfterHeader: hasHeader
+                )
+                #expect(error.isDailyLimit, "\(cap.provenance) retryAfter \(String(describing: retryAfter))")
+                #expect(!error.isRetryable, "no Try again can clear a daily cap")
+                #expect(error == .rateLimited(retryAfter: retryAfter), "the Retry-After value is still passed through")
+                #expect(error.errorDescription == cap.message)
+                #expect(error.serverEnvelope?.code == "question_limit")
+            }
+        }
     }
 
     @Test("a 429 with no envelope stays a retryable burst with today's copy")
@@ -162,6 +196,25 @@ extension NetworkingTests {
             #expect(error.isDailyLimit)
             #expect(error.errorDescription == cap.message)
             #expect(error.serverEnvelope?.code == "question_limit")
+        }
+        #expect(StubURLProtocol.requestCount == 1)
+    }
+
+    @Test("APIClient: a 429 question_limit WITH Retry-After (campaign backend, V2-23) is still the daily cap, one request")
+    func questionLimitWithHeaderThroughAPIClient() async throws {
+        StubURLProtocol.reset()
+        let cap = campaignQuestionLimit
+        StubURLProtocol.responder = { _ in .init(statusCode: 429, body: cap.body, headers: ["Retry-After": "43200"]) }
+        let (client, _) = TestFactory.client()
+
+        do {
+            let _: BooksResponse = try await client.send(Endpoints.getBooks())
+            Issue.record("expected the daily cap")
+        } catch let error as AppError {
+            #expect(error.isDailyLimit)
+            #expect(!error.isRetryable)
+            #expect(error == .rateLimited(retryAfter: 43_200), "the header value is passed through")
+            #expect(error.errorDescription == cap.message)
         }
         #expect(StubURLProtocol.requestCount == 1)
     }

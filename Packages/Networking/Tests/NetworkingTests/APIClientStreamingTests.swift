@@ -110,6 +110,33 @@ extension NetworkingTests {
             #expect(event.requestId == "req-0123456789abcdefghij")
         }
 
+        /// W8-IOS-SERVER-PARITY (V8-02): the campaign backend (`~/cf-wt/backend-integration` @
+        /// `220cc8ae`, `ask/route.ts:35-38`, sent from `:134` and `:299`) adds `Retry-After` = seconds
+        /// to the next UTC midnight. The streamed 429 is still the daily cap: no retry, the value kept.
+        @Test("a streamed 429 question_limit WITH Retry-After is still the daily limit, one POST, no retry")
+        func dailyCapWithRetryAfterBeforeAnyEvent() async throws {
+            StubURLProtocol.reset()
+            let body = Data(
+                #"{"error":{"code":"question_limit","message":"You've asked all 5 of today's questions. You can ask more tomorrow.","requestId":"req-0123456789abcdefghij"}}"#.utf8
+            )
+            StubURLProtocol.responder = { _ in
+                .init(statusCode: 429, body: body, headers: ["Content-Type": "application/json", "Retry-After": "43200"])
+            }
+            let spy = SpyAPIClientObserver()
+            let (client, _) = TestFactory.clientWithObserver(observer: spy, clock: ManualClock())
+
+            let result = await Self.drain(client.streamEvents(try Self.askEndpoint()))
+
+            #expect(result.events.isEmpty)
+            let error = try #require(result.error as? AppError)
+            #expect(error.isDailyLimit)
+            #expect(!error.isRetryable)
+            #expect(error == .rateLimited(retryAfter: 43_200), "the header value is passed through")
+            #expect(error.errorDescription == "You've asked all 5 of today's questions. You can ask more tomorrow.")
+            #expect(StubURLProtocol.requestCount == 1)
+            #expect(spy.events.only?.statusCode == 429)
+        }
+
         @Test("a 200 application/json body is a failure, never an answer")
         func jsonSuccessIsAFailure() async throws {
             StubURLProtocol.reset()
