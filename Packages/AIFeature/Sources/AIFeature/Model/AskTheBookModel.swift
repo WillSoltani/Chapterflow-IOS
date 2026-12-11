@@ -18,24 +18,29 @@ public enum AskPhase: Equatable {
     /// A short burst limit (429 without a daily-cap code). Retryable;
     /// `resetsAt` comes from `Retry-After` when the server sent one.
     case rateLimited(resetsAt: Date?)
-    /// The daily question cap (429 `question_limit`, `route.ts:101-104`, `:266-269`).
-    /// Not retryable. `message` is the server's own text; `resetsAt` is the next
-    /// 00:00 UTC (the route's day key, `route.ts:90`).
+    /// The daily question cap (429 `question_limit`), with or without `Retry-After`
+    /// (V8-02: the campaign backend sends one, production does not). Not retryable.
+    /// `message` is the server's own text; `resetsAt` is the next 00:00 UTC (the
+    /// route's day key, `ask/route.ts:105` at backend `220cc8ae`).
     case dailyLimit(message: String, resetsAt: Date)
     /// A failure a new attempt may fix (an SSE `error` event, a stream that
     /// stopped, a timeout, a 5xx). `message` is user-facing.
     case error(String)
     /// A failure no retry can fix (400 `invalid_question`, 404 `book_not_found`,
-    /// a 402/403 refusal). `message` is user-facing.
+    /// a 402 or any other 403 refusal). `message` is user-facing.
     case refused(String)
     /// The device has no network connection. Retryable.
     case offline
+    /// 403 `book_not_accessible` (V8-01): not retryable. `route` is the way forward the
+    /// host offered when the 403 arrived (``AskTheBookModel/accessRoute``); `nil` shows
+    /// the copy with no button.
+    case notAccessible(route: AskAccessRoute.Kind?)
 
     /// Whether **Try again** is offered: only where a new attempt could succeed.
     public var isRetryable: Bool {
         switch self {
         case .rateLimited, .error, .offline: return true
-        case .idle, .asking, .dailyLimit, .refused: return false
+        case .idle, .asking, .dailyLimit, .refused, .notAccessible: return false
         }
     }
 }
@@ -128,6 +133,12 @@ public final class AskTheBookModel: Identifiable {
 
     /// Called when the user taps a citation chip to jump to that chapter.
     public var onJumpToChapter: ((Int) -> Void)?
+
+    /// The host's way forward for a 403 `book_not_accessible`, read when that 403
+    /// arrives (V8-01). Book Detail sets it; the reader's host leaves it `nil`.
+    public var accessRoute: (@MainActor () -> AskAccessRoute?)?
+    /// The route read when the last 403 `book_not_accessible` arrived.
+    var offeredAccessRoute: AskAccessRoute?
 
     // MARK: - Private
 
@@ -490,6 +501,7 @@ public final class AskTheBookModel: Identifiable {
         // The question goes back in the box, unless the user has typed since.
         if trimmedInput.isEmpty { inputText = question }
         phase = Self.phase(for: error, now: now())
+        if case .notAccessible = phase { phase = .notAccessible(route: readAccessRoute()) }
     }
 
     /// How a failed attempt is shown. Never a raw `localizedDescription`.
@@ -507,6 +519,8 @@ public final class AskTheBookModel: Identifiable {
     }
 
     private static func phase(for error: AppError, now: Date) -> AskPhase {
+        // 403 `book_not_accessible` (V8-01): fixed client copy; `fail` adds the host's route.
+        if error.forbiddenReason == .bookNotAccessible { return .notAccessible(route: nil) }
         if error.isDailyLimit {
             return .dailyLimit(
                 message: error.errorDescription ?? genericDailyLimit,

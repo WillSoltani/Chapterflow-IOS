@@ -189,7 +189,8 @@ public enum DownloadRefusal: LocalizedError, Sendable, Equatable {
             self = .chapterLocked
         case .bookNotUnlocked?:
             self = .bookNotUnlocked
-        case .emailVerificationRequired?, .accountDeleted?, .proRequired?:
+        case .emailVerificationRequired?, .accountDeleted?, .proRequired?, .bookNotAccessible?:
+            // `book_not_accessible` is the Ask route's (V8-01), never these GETs'.
             return nil
         case nil:
             switch appError {

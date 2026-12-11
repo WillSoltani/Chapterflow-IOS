@@ -88,6 +88,26 @@ struct UserFacingErrorTests {
         #expect(try mapped(.forbidden).category == .permission)
     }
 
+    // W8-IOS-SERVER-PARITY (V8-01): the Ask route's 403 `book_not_accessible`
+    // (`books/[bookId]/ask/route.ts:113-125` at backend `220cc8ae`, `:99-111` in production
+    // `e8ed5bbd6`) is sent unless the plan is PRO or the book is unlocked
+    // (`_lib/initial-chapter-content-core.ts:42-44`): locked content, never "no access".
+    @Test("a typed book_not_accessible is locked content with no retry and no new string")
+    func typedBookNotAccessibleIsLockedContent() throws {
+        let requestId = "req-observe1234567890"
+        let rendered = try mapped(.server(
+            code: "book_not_accessible",
+            message: "Start this book from your library to ask questions about it.",
+            requestId: requestId,
+            refusal: .forbidden
+        ))
+        #expect(rendered.category == .lockedContent)
+        #expect(rendered.category != .permission)
+        #expect(rendered.recovery == .none)
+        #expect(rendered.requestId == requestId)
+        #expect(rendered.message == UserFacingError(category: .lockedContent).message, "no new string")
+    }
+
     @Test("a daily cap has its own fixed copy and no retry; a burst 429 is unchanged")
     func dailyCapCategory() throws {
         let envelope = AppError.ServerEnvelope(code: "question_limit", message: "Daily question limit reached (5/day)", requestId: nil)

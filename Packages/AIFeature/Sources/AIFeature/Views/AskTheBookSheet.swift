@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreKit
 import DesignSystem
 import Persistence
 
@@ -148,6 +149,8 @@ public struct AskTheBookSheet: View {
                 detail: Text("Asking the book needs a connection. Check your network and try again."),
                 retryable: true
             )
+        case .notAccessible(let route):
+            notAccessibleView(route: route)
         }
     }
 
@@ -252,6 +255,71 @@ public struct AskTheBookSheet: View {
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
         .accessibilityIdentifier("ask-daily-limit")
+    }
+
+    // MARK: - Not accessible (V8-01)
+
+    /// 403 `book_not_accessible`: fixed copy, never the server's text, that says what
+    /// to do next. The button appears only where the host offered a way forward (Book
+    /// Detail): it records the hand-off and closes the sheet, and the host starts or
+    /// unlocks the book once the sheet is gone. The reader's host offers none, so the
+    /// copy shows with no button. No Try again: the server answers the same until the
+    /// book is started or unlocked.
+    private func notAccessibleView(route: AskAccessRoute.Kind?) -> some View {
+        VStack(spacing: .cfSpacing16) {
+            VStack(spacing: .cfSpacing12) {
+                Image(systemName: "lock")
+                    .font(.cfTitle1)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .accessibilityHidden(true)
+
+                Text("Ask isn't available for this book yet")
+                    .font(.cfHeadline)
+                    .foregroundStyle(Color.cfLabel)
+                    .multilineTextAlignment(.center)
+
+                Self.notAccessibleDetail(route: route)
+                    .font(.cfCallout)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .multilineTextAlignment(.center)
+            }
+            // One element whose label is the title and the detail together.
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("ask-not-accessible")
+
+            if let route {
+                Button {
+                    model.followAccessRoute()
+                    dismiss()
+                } label: {
+                    Self.notAccessibleAction(route: route)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.cfAccent)
+                .controlSize(.regular)
+                .accessibilityIdentifier("ask-access-route")
+            }
+        }
+        .padding(.cfSpacing24)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+    }
+
+    /// What to do next, by the route the host offered when the 403 arrived.
+    static func notAccessibleDetail(route: AskAccessRoute.Kind?) -> Text {
+        switch route {
+        case .start?: return Text("Start this book to ask questions about it.")
+        case .unlock?: return Text("Unlock this book to ask questions about it.")
+        case nil: return Text("Start this book from your library to ask questions about it.")
+        }
+    }
+
+    /// The way forward's button title.
+    static func notAccessibleAction(route: AskAccessRoute.Kind) -> Text {
+        switch route {
+        case .start: return Text("Start Reading")
+        case .unlock: return Text("Unlock Book")
+        }
     }
 
     // MARK: - Failures
@@ -404,6 +472,27 @@ public struct AskTheBookSheet: View {
         selectionContext: "Habits are the compound interest of self-improvement."
     )
     return AskTheBookSheet(model: model)
+}
+
+#Preview("Ask — not accessible, Book Detail (Start Reading)") {
+    let repository = FakeAIRepository(error: FakeAIRepository.bookNotAccessibleError)
+    let consent = AIProcessingConsent(suiteName: "ask-preview-not-accessible")
+    consent.grant(forAccount: repository.consentNamespace)
+    let model = AskTheBookModel(bookId: "b-atomic-habits", bookTitle: "Atomic Habits", repository: repository, consent: consent)
+    model.accessRoute = { AskAccessRoute(kind: .start) {} }
+    model.inputText = "What is a habit loop?"
+    return AskTheBookSheet(model: model)
+        .task { await model.sendQuestion() }
+}
+
+#Preview("Ask — not accessible, reader (no button)") {
+    let repository = FakeAIRepository(error: FakeAIRepository.bookNotAccessibleError)
+    let consent = AIProcessingConsent(suiteName: "ask-preview-not-accessible")
+    consent.grant(forAccount: repository.consentNamespace)
+    let model = AskTheBookModel(bookId: "b-atomic-habits", repository: repository, consent: consent)
+    model.inputText = "What is a habit loop?"
+    return AskTheBookSheet(model: model)
+        .task { await model.sendQuestion() }
 }
 
 #Preview("Ask — XXL text") {

@@ -25,9 +25,36 @@ struct BookDetailAskPresentationTests {
     @Test("Ask is presented by the model's identity, never by a boolean plus an optional")
     func askSheetIsItemBound() throws {
         let source = try Self.source()
-        #expect(source.contains(".sheet(item: $askModel) { askModel in"))
+        // W8-IOS-SERVER-PARITY (V8-01, authorized replacement): still item-bound, and the
+        // sheet's dismissal now carries the Ask hand-off.
+        #expect(source.contains(".sheet(item: $askModel, onDismiss: runAskHandOff) { askModel in"))
         #expect(!source.contains("showAskSheet"), "no boolean can present Ask without its model")
         #expect(!source.contains("if let askModel"), "the sheet body never branches on a missing model")
+    }
+
+    /// W8-IOS-SERVER-PARITY (V8-01, red-team C): after a 403 `book_not_accessible` the
+    /// sheet offers Start Reading or Unlock Book. Tapping it only records the hand-off and
+    /// closes the sheet; the start or the paywall runs from the sheet's `onDismiss`, never
+    /// while the sheet is up (a paywall or the reader cannot present over it).
+    @Test("the Ask sheet's way forward runs only after the sheet has dismissed")
+    func theWayForwardRunsAfterTheSheetDismisses() throws {
+        let source = try Self.source()
+        let presenter = try Self.body(of: "private func presentAskSheet(", in: source)
+        #expect(presenter.contains("am.accessRoute = "), "Book Detail offers the sheet a way forward")
+        #expect(!presenter.contains("performAskHandOff"), "the route records the hand-off; it never runs it")
+        #expect(!presenter.contains("performPrimaryAction"), "the route never starts or unlocks while the sheet is up")
+
+        let handOff = try Self.body(of: "private func runAskHandOff()", in: source)
+        #expect(handOff.contains("model.performAskHandOff("))
+        #expect(source.components(separatedBy: "performAskHandOff(").count - 1 == 1, "the dismissal hand-off is the only caller")
+        #expect(source.components(separatedBy: "runAskHandOff").count - 1 == 2, "defined once, run only by the sheet's onDismiss")
+    }
+
+    /// The text of the function whose declaration starts with `signature`, up to its closing brace.
+    private static func body(of signature: String, in source: String) throws -> Substring {
+        let start = try #require(source.range(of: signature), "no \(signature)")
+        let end = try #require(source.range(of: "\n    }\n", range: start.upperBound..<source.endIndex), "no end of \(signature)")
+        return source[start.lowerBound..<end.upperBound]
     }
 
     @Test("Book Detail has exactly one Ask entry point (OD-19: one place to switch Ask off)")

@@ -104,7 +104,7 @@ public struct UserFacingError: Error, Sendable, Equatable {
         requestId: String?
     ) -> UserFacingError {
         switch reason {
-        case .chapterLocked?, .bookNotStarted?, .bookNotUnlocked?:
+        case .chapterLocked?, .bookNotStarted?, .bookNotUnlocked?, .bookNotAccessible?:
             return UserFacingError(category: .lockedContent, recovery: .none, requestId: requestId)
         case .proRequired?:
             return UserFacingError(category: .upgradeRequired, recovery: .none, requestId: requestId)

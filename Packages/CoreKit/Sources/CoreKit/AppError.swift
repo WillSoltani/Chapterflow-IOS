@@ -186,6 +186,12 @@ extension AppError {
         /// (`books/[bookId]/chapters/[chapterNumber]/audio/route.ts:385-388` at
         /// backend `f6c776d`).
         case proRequired = "pro_required"
+        /// The Ask route: an account whose plan is not PRO, on a book it has not
+        /// unlocked (`books/[bookId]/ask/route.ts:113-125` and
+        /// `_lib/initial-chapter-content-core.ts:42-44` at backend `220cc8ae`;
+        /// `ask/route.ts:99-111` in production `e8ed5bbd6`). The Ask sheet shows its
+        /// not-accessible state for it (W8-IOS-SERVER-PARITY, V8-01).
+        case bookNotAccessible = "book_not_accessible"
     }
 
     /// The server's error envelope, when this value carries one. The

@@ -164,7 +164,10 @@ public actor FakeAIRepository: AIRepository {
 
     /// A burst 429 (no envelope): retryable, today's behaviour.
     public static let rateLimitedError = AppError.rateLimited(retryAfter: nil)
-    /// The deployed daily cap (`route.ts:101-104`, `:266-269`): not retryable.
+    /// The daily cap: not retryable. The message is the earlier deployed wording,
+    /// which existing tests pin; production (`e8ed5bbd6`, `ask/route.ts:120, :285`) now
+    /// says "You've asked all N of today's questions. You can ask more tomorrow." and the
+    /// campaign backend (`220cc8ae`, `:35-38`) adds `Retry-After`; daily either way (V8-02).
     public static let dailyLimitError = AppError.rateLimited(
         retryAfter: nil,
         envelope: AppError.ServerEnvelope(
@@ -175,5 +178,13 @@ public actor FakeAIRepository: AIRepository {
         scope: .daily
     )
     public static let offlineError = AppError.offline
+    /// 403 `book_not_accessible` (`ask/route.ts:113-125` at backend `220cc8ae`): the plan
+    /// is not PRO and the book is not unlocked. Not retryable (V8-01).
+    public static let bookNotAccessibleError = AppError.server(
+        code: "book_not_accessible",
+        message: "Start this book from your library to ask questions about it.",
+        requestId: "req-fake",
+        refusal: .forbidden
+    )
 }
 #endif

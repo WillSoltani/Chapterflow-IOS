@@ -26,6 +26,9 @@ public struct BookDetailView: View {
     /// The presented Ask sheet's model. The sheet is bound to it (`sheet(item:)`),
     /// so Ask cannot present without its model (CL-122).
     @State private var askModel: AskTheBookModel?
+    /// The Ask sheet's way forward after a 403 `book_not_accessible` (V8-01), held
+    /// until the sheet has dismissed.
+    @State private var askHandOff: AskAccessRoute.Kind?
     /// Fires the spec primary-action haptic (`Haptics.primaryConfirm`).
     @State private var startTick = 0
     /// Drives the cover entrance (Reduce Motion fallback for the cover→detail
@@ -125,7 +128,7 @@ public struct BookDetailView: View {
             .toolbar { askToolbarButton }
             .cfHaptic(.primaryConfirm, trigger: startTick)
             .cfHaptic(.bookmarkPlaced, trigger: saveTick)
-            .sheet(item: $askModel) { askModel in
+            .sheet(item: $askModel, onDismiss: runAskHandOff) { askModel in
                 AskTheBookSheet(model: askModel)
             }
             .sheet(isPresented: $showPreferencesSheet) {
@@ -468,13 +471,16 @@ public struct BookDetailView: View {
     @ToolbarContentBuilder
     private var askToolbarButton: some ToolbarContent {
         if Self.offersAsk(hasRepository: aiRepository != nil, flags: featureFlags) {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    presentAskSheet(selectionContext: nil)
-                } label: {
-                    Label("Ask", systemImage: "sparkles")
+            // Hidden only where the server's refusal is known (V8-01).
+            if model.offersAskForAccess {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        presentAskSheet(selectionContext: nil)
+                    } label: {
+                        Label("Ask", systemImage: "sparkles")
+                    }
+                    .accessibilityLabel("Ask the book a question")
                 }
-                .accessibilityLabel("Ask the book a question")
             }
         }
     }
@@ -493,7 +499,18 @@ public struct BookDetailView: View {
             askModel = nil
             model.onOpenReader?(model.bookId, chapterNumber, model.manifest?.variantFamily ?? .emh)
         }
+        // Read when a 403 `book_not_accessible` arrives; the tap only records the hand-off.
+        am.accessRoute = {
+            model.askAccessKind.map { kind in AskAccessRoute(kind: kind) { askHandOff = kind } }
+        }
         askModel = am
+    }
+
+    /// Runs the Ask sheet's way forward (start or unlock) once the sheet has dismissed.
+    private func runAskHandOff() {
+        guard let kind = askHandOff else { return }
+        askHandOff = nil
+        Task { await model.performAskHandOff(kind) }
     }
 
     /// Book Detail's Ask model: the book's title and chapter count from the

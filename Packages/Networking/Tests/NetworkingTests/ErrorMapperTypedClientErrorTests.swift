@@ -97,6 +97,15 @@ let deployedTyped403s: [DeployedClientError] = [
         message: "Audio mode requires a Pro subscription",
         provenance: "audio/route.ts:385-388 (f6c776d)"
     ),
+    // app/app/api/book/books/[bookId]/ask/route.ts:113-125 at backend 220cc8ae (:99-111 in production
+    // e8ed5bbd6): the Ask route refuses a book unless the plan is PRO or the book id is in
+    // `unlockedBookIds` (`_lib/initial-chapter-content-core.ts:42-44`). W8-IOS-SERVER-PARITY (V8-01).
+    DeployedClientError(
+        status: 403,
+        code: "book_not_accessible",
+        message: "Start this book from your library to ask questions about it.",
+        provenance: "ask/route.ts:119-124 (220cc8ae)"
+    ),
 ]
 
 /// Deployed 400s whose code is not `invalid*` (TYPED4XX).

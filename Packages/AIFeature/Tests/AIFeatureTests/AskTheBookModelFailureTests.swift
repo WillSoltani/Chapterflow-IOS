@@ -150,6 +150,18 @@ struct AskTheBookModelFailureTests {
             body: #"{"error":{"code":"book_not_found","message":"Book not found","requestId":"req-1"}}"#,
             retryable: false
         ),
+        // W8-IOS-SERVER-PARITY (V8-01, V8-02): backend `220cc8ae` (`~/cf-wt/backend-integration`).
+        Failure(
+            name: "403 book_not_accessible (220cc8ae route.ts:119-124)", status: 403, headers: ["Content-Type": "application/json"],
+            body: #"{"error":{"code":"book_not_accessible","message":"Start this book from your library to ask questions about it.","requestId":"req-1"}}"#,
+            retryable: false
+        ),
+        Failure(
+            name: "429 question_limit with Retry-After (220cc8ae route.ts:35-38)", status: 429,
+            headers: ["Content-Type": "application/json", "Retry-After": "43200"],
+            body: #"{"error":{"code":"question_limit","message":"You've asked all 5 of today's questions. You can ask more tomorrow.","requestId":"req-1"}}"#,
+            retryable: false
+        ),
     ]
 
     private static func stub(_ path: String, _ failure: Failure) {
