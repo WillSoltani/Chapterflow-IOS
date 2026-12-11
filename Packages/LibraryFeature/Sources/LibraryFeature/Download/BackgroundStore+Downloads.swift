@@ -114,12 +114,16 @@ extension BackgroundStore {
         return try modelContext.fetch(desc).first?.audioSegmentCount ?? 0
     }
 
-    func markDownloadComplete(bookId: String, userId: String) throws {
+    /// Settles a finished transfer. `narrationPending` (V8-03) is stored with no
+    /// schema change as ``DownloadNarrationPending/marker`` in the `errorMessage`
+    /// column of this now-downloaded record; see that type for why no failure
+    /// line can ever be given it.
+    func markDownloadComplete(bookId: String, userId: String, narrationPending: Bool = false) throws {
         let rowId = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
         let desc = FetchDescriptor<CachedBookDownload>(predicate: #Predicate { $0.rowId == rowId })
         if let record = try modelContext.fetch(desc).first {
             record.status = .downloaded
-            record.errorMessage = nil
+            record.errorMessage = narrationPending ? DownloadNarrationPending.marker : nil
             record.completedAt = Date()
             try modelContext.save()
         }

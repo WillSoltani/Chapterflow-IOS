@@ -146,6 +146,13 @@ enum DownloadedAudioPlanFile {
         "\(bookPrefix(bookId: bookId))\(chapterNumber)\(suffix)"
     }
 
+    /// Where a 404 from the plan route is remembered for one chapter (V8-03).
+    /// Under ``prefix`` with the record suffix, so it is enumerated, counted and
+    /// reclaimed with the book's plan records; never read as a plan record.
+    static func noAudioKey(bookId: String, chapterNumber: Int) -> String {
+        "\(bookPrefix(bookId: bookId))\(chapterNumber).noaudio\(suffix)"
+    }
+
     static func bookPrefix(bookId: String) -> String {
         "\(prefix)\(encoded(bookId))_"
     }
@@ -208,6 +215,19 @@ enum DownloadedAudioPlanFile {
             ids.insert(storageId)
         }
         return ids
+    }
+
+    /// Whether an earlier run was told this chapter has no narration (404).
+    static func isRememberedWithoutAudio(bookId: String, chapterNumber: Int, in fileStore: FileStore) -> Bool {
+        fileStore.exists(noAudioKey(bookId: bookId, chapterNumber: chapterNumber))
+    }
+
+    /// Remembers a 404 from the plan route for one chapter, so no later run asks
+    /// again. Best effort: a marker that cannot be written only costs a later
+    /// run that same request, so it does not fail a transfer that is intact.
+    static func rememberNoAudio(bookId: String, chapterNumber: Int, in fileStore: FileStore) {
+        let note = #"{"chapterNumber":\#(chapterNumber),"answer":"no_audio"}"#
+        try? fileStore.write(Data(note.utf8), named: noAudioKey(bookId: bookId, chapterNumber: chapterNumber))
     }
 
     /// Writes one chapter's record. Called only by the transfer that stores the

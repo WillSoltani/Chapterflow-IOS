@@ -490,6 +490,52 @@ struct DownloadFailureAndReclaimTests {
         )
     }
 
+    // MARK: - Narration still to come (W8-IOS-SERVER-PARITY V8-03)
+
+    /// Pending narration rides on the record's `errorMessage` column of a
+    /// DOWNLOADED record. Every failure write replaces it, so a failure line can
+    /// only ever show a real reason — here the missing-files one.
+    @Test("pending narration is its own Book Detail state and never reaches a failure line")
+    func pendingNarrationIsNeverDrawnAsAFailure() async throws {
+        let stack = try await DownloadDeployedPlanTests.makeStack(namespace: "reclaim-pending-\(UUID().uuidString)")
+        await stack.api.setStub(.failure(DownloadAudioCapTests.dailyCap), for: DownloadAudioCapTests.planPath(2))
+        _ = await DownloadDeployedPlanTests.run(stack)
+        #expect(await DownloadAudioCapTests.bookDetailState(stack) == .downloadedNarrationPending)
+
+        // One of chapter 1's clips goes missing from under the record.
+        let clip = try #require(try DownloadAudioCapTests.clipIds(chapter: 1).last)
+        try stack.resources.downloadFileStore.remove(named: CachedDownloadedSegment.fileStoreKey(segmentId: clip))
+        let availability = await stack.manager.downloadAvailability(
+            bookId: DownloadDeployedPlanTests.bookId, userId: DownloadDeployedPlanTests.account
+        )
+        guard case .failed(let message, _) = availability else {
+            Issue.record("a download missing a clip reads as \(availability)"); return
+        }
+        #expect(message == DownloadIntegrity.missingFilesMessage)
+        #expect(await DownloadAudioCapTests.bookDetailState(stack) == .failed(DownloadIntegrity.missingFilesMessage))
+        await stack.manager.cancelAll()
+    }
+
+    @Test("a remembered no-audio chapter is counted with the plan records and reclaimed by delete")
+    func noAudioMarkerIsCountedAndReclaimed() async throws {
+        let stack = try await DownloadDeployedPlanTests.makeStack(namespace: "reclaim-noaudio-\(UUID().uuidString)")
+        await stack.api.setStub(.failure(.notFound), for: DownloadAudioCapTests.planPath(2))
+        _ = await DownloadDeployedPlanTests.run(stack)
+
+        let book = DownloadDeployedPlanTests.bookId
+        let fileStore = stack.resources.downloadFileStore
+        let marker = DownloadedAudioPlanFile.noAudioKey(bookId: book, chapterNumber: 2)
+        #expect(fileStore.exists(marker))
+        // The one enumeration the storage figure and delete (and the cap's
+        // eviction, which calls delete) both read.
+        #expect(DownloadedAudioPlanFile.keys(bookId: book, in: fileStore).contains(marker))
+
+        try await stack.manager.deleteBookDownload(bookId: book, userId: DownloadDeployedPlanTests.account)
+        #expect(!fileStore.exists(marker))
+        #expect(await stack.manager.totalUsedBytes(userId: DownloadDeployedPlanTests.account) == 0)
+        await stack.manager.cancelAll()
+    }
+
     // MARK: - Store probes
 
     private static func quizRows(in context: ModelContext) throws -> [CachedQuizState] {

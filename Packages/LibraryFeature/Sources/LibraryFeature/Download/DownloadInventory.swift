@@ -40,15 +40,21 @@ public struct DownloadChapterCoverage: Sendable, Equatable {
     /// Whether narration was stored with the text. A Free account's download
     /// holds none (the plan route is Pro-only).
     public let includesNarration: Bool
+    /// Whether the run that finished it was told to come back for some of the
+    /// narration (a daily cap or a chapter not ready yet, V8-03).
+    public let narrationPending: Bool
 
     public var coversWholeBook: Bool {
         bookChapterCount.map { coveredChapterCount >= $0 } ?? false
     }
 
-    public init(coveredChapterCount: Int, bookChapterCount: Int?, includesNarration: Bool) {
+    public init(
+        coveredChapterCount: Int, bookChapterCount: Int?, includesNarration: Bool, narrationPending: Bool = false
+    ) {
         self.coveredChapterCount = coveredChapterCount
         self.bookChapterCount = bookChapterCount
         self.includesNarration = includesNarration
+        self.narrationPending = narrationPending
     }
 }
 
@@ -91,6 +97,8 @@ struct VerifiedDownload: Sendable, Equatable {
     var chapterTarget = 0
     /// How many audio segments its plans named; 0 means no narration stored.
     var audioSegmentCount = 0
+    /// A downloaded record whose run left narration to come (``DownloadNarrationPending``).
+    var narrationPending = false
     /// `false` when a stored file's size could not be read now and none was
     /// recorded when it landed (V1-08): `totalBytes` is then not a measurement.
     var bytesMeasured = true
@@ -107,7 +115,7 @@ struct VerifiedDownload: Sendable, Equatable {
             downloadedAt: completedAt,
             isComplete: status == .downloaded,
             coveredChapterCount: status == .downloaded ? chapterTarget : nil,
-            includesNarration: status == .downloaded ? audioSegmentCount > 0 : nil
+            includesNarration: listedNarration
         )
     }
 }
@@ -308,17 +316,21 @@ extension BackgroundStore {
             record.completedAt = nil
         }
 
+        // A downloaded record's column holds no reason to show, only the pending
+        // marker, which leaves this function as a flag (``DownloadNarrationPending``).
+        let downloaded = record.status == .downloaded
         var verified = VerifiedDownload(
             bookId: record.bookId,
             title: record.title,
             status: record.status,
             totalBytes: record.totalBytes,
             completedAt: record.completedAt,
-            errorMessage: record.errorMessage,
+            errorMessage: downloaded ? nil : record.errorMessage,
             fraction: record.fractionCompleted
         )
         verified.chapterTarget = record.chapterCount
         verified.audioSegmentCount = record.audioSegmentCount
+        verified.narrationPending = downloaded && record.errorMessage == DownloadNarrationPending.marker
         verified.bytesMeasured = bytesMeasured
         return verified
     }

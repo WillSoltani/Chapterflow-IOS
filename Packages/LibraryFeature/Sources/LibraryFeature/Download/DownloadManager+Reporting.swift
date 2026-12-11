@@ -120,7 +120,8 @@ extension DownloadManager {
         return DownloadChapterCoverage(
             coveredChapterCount: verified.chapterTarget,
             bookChapterCount: manifest?.chapters.count,
-            includesNarration: verified.audioSegmentCount > 0
+            includesNarration: verified.audioSegmentCount > 0,
+            narrationPending: verified.narrationPending
         )
     }
 

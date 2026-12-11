@@ -41,6 +41,7 @@ struct DownloadDeployedPlanTests {
         let manager: DownloadManager
         let resources: AccountPersistenceResources
         let api: MockAPIClient
+        let manifest: BookManifest
     }
 
     /// A chapter body as the deployed chapter route sends it: the chapter plus
@@ -64,8 +65,10 @@ struct DownloadDeployedPlanTests {
 
     /// Stubs one chapter's chapter, quiz and plan routes. A chapter past the
     /// unlocked boundary answers 403 on the chapter and quiz routes, as
-    /// `content-service.ts:235, :268` (`chapter_locked`) do; the audio route
-    /// checks no lock, so its plan stays servable (§B of the brief).
+    /// `content-service.ts:235, :268` (`chapter_locked`) do. Its plan stays
+    /// servable here although the audio route now runs the same access check
+    /// (`audio/route.ts:278-286` at backend `220cc8ae`): a run that asked past
+    /// the boundary would then be shown by the request log, not by a refusal.
     static func stubChapter(
         _ number: Int,
         unlockedThrough: Int,
@@ -138,7 +141,7 @@ struct DownloadDeployedPlanTests {
             isOnWifi: { true },
             availableCapacity: availableCapacity
         )
-        return Stack(manager: manager, resources: resources, api: api)
+        return Stack(manager: manager, resources: resources, api: api, manifest: manifest)
     }
 
     /// Runs one download to its end and reports how it ended.
@@ -192,7 +195,7 @@ struct DownloadDeployedPlanTests {
 extension DownloadDeployedPlanTests {
 
     /// The plan route answers 403 `pro_required` to a non-Pro account
-    /// (`audio/route.ts:385-388`). Until the W8 deploy guarantees that code, a
+    /// (`audio/route.ts:256-259` at backend `220cc8ae`). Until the W8 deploy guarantees that code, a
     /// bare `.forbidden` on the plan GET is still read as that refusal (this
     /// test; the typed reason is the next one). A download is still the book's text
     /// and quizzes: it completes without narration after that ONE refusal.
@@ -294,8 +297,9 @@ struct DownloadUnlockedChaptersTests {
         #expect(outcome.completed)
 
         // Nothing past the server's boundary is ever requested — chapter, quiz
-        // or plan (the audio route checks no lock, so a plan GET there would be
-        // billable narration for a chapter the reader cannot open).
+        // or plan (a plan GET there is refused 403 `chapter_locked` by the
+        // route's access check, `audio/route.ts:278-286` at backend `220cc8ae`,
+        // which would fail the run).
         let requested = Self.requestedChapterNumbers(await Plan.paths(stack))
         #expect(requested == [1, 2], "requested chapters \(requested.sorted())")
 

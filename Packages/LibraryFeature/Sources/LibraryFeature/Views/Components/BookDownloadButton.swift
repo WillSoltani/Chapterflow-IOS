@@ -17,6 +17,10 @@ public enum DownloadButtonState: Sendable, Equatable {
     /// Downloaded, for the first `covered` of the book's `total` chapters: the
     /// ones the server had unlocked. A later run adds chapters as they unlock.
     case downloadedChapters(covered: Int, total: Int)
+    /// Downloaded, text and quizzes complete, with some narration still to come:
+    /// the server's daily cap or a chapter whose audio was not ready (V8-03).
+    /// Not a failure — Update fetches only what is missing.
+    case downloadedNarrationPending
     case failed(String)
     /// The verified state is being read. Nothing is offered until it answers.
     case checking
@@ -144,6 +148,35 @@ struct BookDownloadButton: View {
                 .accessibilityLabel("Remove download")
             }
 
+        case .downloadedNarrationPending:
+            HStack(spacing: .cfSpacing8) {
+                Image(systemName: "checkmark.circle")
+                    .foregroundStyle(Color.cfAccent)
+                VStack(alignment: .leading, spacing: .cfSpacing4) {
+                    Text("Available offline")
+                        .font(.cf(.subhead))
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                    Text("Some narration isn't downloaded yet")
+                        .font(.cf(.caption))
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                }
+                .accessibilityElement(children: .combine)
+                Spacer()
+                Button("Update", action: onDownload)
+                    .font(.cf(.subhead))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.cfAccent)
+                    .disabled(!canStartDownload)
+                    .accessibilityLabel("Download remaining narration")
+                Button(action: onDelete) {
+                    Image(systemName: "trash")
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .font(.cf(.caption))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Remove download")
+            }
+
         case .checking:
             HStack(spacing: .cfSpacing8) {
                 ProgressView()
@@ -239,6 +272,10 @@ struct DownloadProgressRing: View {
         )
         BookDownloadButton(
             state: .downloadedChapters(covered: 3, total: 12),
+            onDownload: {}, onCancel: {}, onDelete: {}
+        )
+        BookDownloadButton(
+            state: .downloadedNarrationPending,
             onDownload: {}, onCancel: {}, onDelete: {}
         )
         BookDownloadButton(

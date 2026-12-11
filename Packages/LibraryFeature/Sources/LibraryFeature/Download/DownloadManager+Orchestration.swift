@@ -37,9 +37,10 @@ extension DownloadManager {
         // What the server has said this account may open (CR2-…-02). The
         // chapter and quiz routes answer 403 `chapter_locked` past it
         // (`content-service.ts:235, :268`), so the run stops AT it instead of
-        // failing on it — and never asks for a plan there either, because the
-        // audio route checks no lock and would narrate (billably) a chapter the
-        // reader cannot open.
+        // failing on it — and never asks for a plan there either: the audio
+        // route now runs the same check (`audio/route.ts:278-286` at backend
+        // `220cc8ae`) and its typed 403 fails the run, while a deploy without
+        // that check would narrate (billably) a chapter the reader cannot open.
         let chapters = manifest.chapters.sorted { $0.number < $1.number }
         let storedChapters = try await bg.storedChapterNumbers(bookId: bookId, userId: userId)
         var walk = ChapterWalk(
@@ -103,8 +104,9 @@ extension DownloadManager {
 
         try Task.checkCancellation()
 
-        // 3. Audio segments (resume-aware)
-        try await downloadAudioPhase(
+        // 3. Audio segments (resume-aware). Whatever the plan route refused,
+        // the text and quizzes above stand (V8-03).
+        let narrationPending = try await downloadAudioPhase(
             bookId: bookId, userId: userId, chapters: covered, wifiOnly: wifiOnly, bg: bg
         )
 
@@ -119,7 +121,7 @@ extension DownloadManager {
             throw DownloadError.incomplete
         }
 
-        try await bg.markDownloadComplete(bookId: bookId, userId: userId)
+        try await bg.markDownloadComplete(bookId: bookId, userId: userId, narrationPending: narrationPending)
         publish(DownloadProgress(bookId: bookId, phase: .complete, fractionCompleted: 1))
 
         // Enforce the cap now the transfer is done. This executes inside the
@@ -203,13 +205,15 @@ extension DownloadManager {
         return present.count >= planned
     }
 
+    /// Plans every covered chapter's narration, then fetches the missing
+    /// segments. Returns whether some narration is still to come (V8-03).
     private func downloadAudioPhase(
         bookId: String,
         userId: String,
         chapters: [BookManifestChapter],
         wifiOnly: Bool,
         bg: BackgroundStore
-    ) async throws {
+    ) async throws -> Bool {
         // Only segments whose FILE is present count as already downloaded.
         let storedSegIds = try await bg.presentSegmentIds(
             bookId: bookId, userId: userId, fileStore: fileStore
@@ -224,13 +228,12 @@ extension DownloadManager {
         // download ended as "did not finish" with every byte already on disk.
         var plannedIds: Set<String> = []
         var segmentsToFetch: [PlannedSegmentDownload] = []
-        // Set by the plan route's 403 (`pro_required`, `audio/route.ts:385-388`):
-        // the typed reason (`AppError.ForbiddenReason.proRequired`, V5-19), or a
-        // bare `.forbidden`, which is still read as the same refusal until the W8
-        // deploy guarantees the code. Narration is then not this account's to
-        // download, and asking again for the next chapter would only repeat the
-        // refusal: the run completes with text and quizzes (invariant 28).
-        var narrationRefused = false
+        // What the plan route's refusals said about narration this run
+        // (``DownloadPlanRefusal``): a 403 `pro_required` (invariant 28) or any
+        // 429 sends no further plan request, a 404 is remembered for its
+        // chapter, a 5xx skips only its chapter. The run then completes with
+        // text and quizzes either way.
+        var tally = DownloadNarrationTally()
 
         for chapter in chapters {
             try Task.checkCancellation()
@@ -244,7 +247,11 @@ extension DownloadManager {
                 plannedIds.formUnion(stored)
                 continue
             }
-            guard !narrationRefused else { continue }
+            // Nor does a chapter the route has said has no narration (404).
+            if DownloadedAudioPlanFile.isRememberedWithoutAudio(
+                bookId: bookId, chapterNumber: chapter.number, in: fileStore
+            ) { continue }
+            guard !tally.stopsAsking else { continue }
             try await requireTransferPath(wifiOnly: wifiOnly)
             // The deployed route answers with the RAW plan (`audio/route.ts:549`);
             // pinned by `DownloadDeployedPlanTests.audioPhaseDecodesDeployedBody`.
@@ -253,11 +260,15 @@ extension DownloadManager {
                 plan = try await apiClient.send(
                     Endpoints.getAudioPlanFreshURLs(bookId: bookId, chapterNumber: chapter.number)
                 )
-            } catch AppError.forbidden {
-                narrationRefused = true
-                continue
-            } catch let error as AppError where error.forbiddenReason == .proRequired {
-                narrationRefused = true
+            } catch {
+                // Anything that is not a plan refusal fails the run as before.
+                guard let refusal = DownloadPlanRefusal.classify(error) else { throw error }
+                tally.record(refusal)
+                if refusal == .noAudio {
+                    DownloadedAudioPlanFile.rememberNoAudio(
+                        bookId: bookId, chapterNumber: chapter.number, in: fileStore
+                    )
+                }
                 continue
             }
             // This run is the only thing that will ever see this plan for a
@@ -310,8 +321,11 @@ extension DownloadManager {
                 fractionCompleted: fraction
             ))
             try await requireTransferPath(wifiOnly: wifiOnly)
+            // A transfer that fails still fails the run: only a plan refusal
+            // is the server's word about narration.
             try await downloadSegment(entry, bookId: bookId, userId: userId, wifiOnly: wifiOnly, bg: bg)
         }
+        return tally.narrationPending
     }
 
     /// Refuses a transfer the device cannot hold, as a typed failure the user

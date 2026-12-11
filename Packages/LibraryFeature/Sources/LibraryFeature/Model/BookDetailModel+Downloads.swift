@@ -41,11 +41,15 @@ extension BookDetailModel {
         let availability = await manager.downloadAvailability(bookId: bookId, userId: accountID)
         var verified = DownloadButtonState(availability)
         // "Downloaded" states which chapters it covers when it is not the
-        // whole book (CR2-…-02).
+        // whole book (CR2-…-02), and otherwise whether some narration is still
+        // to come (V8-03). A partial-chapter download keeps its own state.
         if verified == .downloaded,
-           let coverage = await manager.downloadCoverage(bookId: bookId, userId: accountID),
-           let total = coverage.bookChapterCount, !coverage.coversWholeBook {
-            verified = .downloadedChapters(covered: coverage.coveredChapterCount, total: total)
+           let coverage = await manager.downloadCoverage(bookId: bookId, userId: accountID) {
+            if let total = coverage.bookChapterCount, !coverage.coversWholeBook {
+                verified = .downloadedChapters(covered: coverage.coveredChapterCount, total: total)
+            } else if coverage.narrationPending {
+                verified = .downloadedNarrationPending
+            }
         }
         if verified == .notDownloaded || verified == .unavailable, let observedFailure {
             downloadState = .failed(observedFailure)
@@ -68,7 +72,8 @@ extension BookDetailModel {
         switch downloadState {
         case .queued, .inProgress:
             break
-        case .notDownloaded, .paused, .downloaded, .downloadedChapters, .failed, .checking, .unavailable:
+        case .notDownloaded, .paused, .downloaded, .downloadedChapters, .downloadedNarrationPending, .failed,
+             .checking, .unavailable:
             return
         }
         guard !downloadObserver.isLive,
