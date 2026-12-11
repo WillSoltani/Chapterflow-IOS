@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreKit
 import DesignSystem
 import Persistence
 
@@ -220,7 +221,7 @@ public struct MiniPlayerBar: View {
     /// What the first line says before a plan exists.
     private var primaryFallbackTitle: String {
         switch model.phase {
-        case .offline, .offlineNotDownloaded, .offlineIncompleteDownload, .error: return "Audio unavailable"
+        case .offline, .offlineNotDownloaded, .offlineIncompleteDownload, .dailyLimitReached, .error: return "Audio unavailable"
         default: return "Audio"
         }
     }
@@ -270,6 +271,30 @@ private extension Color {
             .environment(model)
     }
     .background(Color.cfBackground)
+}
+
+#Preview("Mini player — daily narration limit") {
+    // The plan route's daily-cap answer as `ErrorEnvelope` maps it; a fake
+    // repository, so nothing is requested.
+    let model = AudioPlayerModel(
+        player: AudioPlayer(repository: FakeAudioRepository(errorToThrow: AppError.rateLimited(
+            retryAfter: nil,
+            envelope: .init(
+                code: "rate_limited",
+                message: "You've reached today's limit for new chapter audio. Try again tomorrow.",
+                requestId: nil
+            ),
+            scope: .daily
+        ))),
+        preferences: AppPreferences()
+    )
+    VStack {
+        Spacer()
+        MiniPlayerBar()
+            .environment(model)
+    }
+    .background(Color.cfBackground)
+    .task { await model.play(bookId: "preview-book", chapterNumber: 1) }
 }
 
 #Preview("Mini player — dark") {

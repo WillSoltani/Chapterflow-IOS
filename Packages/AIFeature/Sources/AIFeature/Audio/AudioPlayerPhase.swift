@@ -35,21 +35,36 @@ public enum AudioPlayerPhase: Sendable, Equatable {
     /// The server refused narration for this account.
     ///
     /// The plan route answers 403 `pro_required` to anyone whose server-side
-    /// plan is not Pro (`audio/route.ts:385-388`). `ErrorEnvelope` maps it to the
+    /// plan is not Pro (`audio/route.ts:256-259` at backend `220cc8ae`,
+    /// :385-388 at `f6c776d`). `ErrorEnvelope` maps it to the
     /// typed reason (`AppError.ForbiddenReason.proRequired`, V5-19), which is read
     /// as itself. A bare `.forbidden` is still read the same way until the W8
-    /// deploy guarantees the code: on this route the only other 403 is
-    /// `account_deleted` (typed), which no signed-in listener can reach.
+    /// deploy guarantees the code. Every other 403 this route sends is typed and
+    /// is not the Pro gate: `account_deleted`, and `book_not_started` or
+    /// `chapter_locked` from the chapter-access check the route now runs
+    /// (`audio/route.ts:278-286` at backend `220cc8ae`).
     /// It is a statement, not a load failure (invariant 11): the listener is
     /// told narration needs Pro, and no "Try again" re-sends a billable request
     /// the server has already refused.
     case requiresPro
+    /// The server's daily cap on new chapter audio (W8-IOS-SERVER-PARITY, V8-03).
+    ///
+    /// The plan route reserves one unit of a per-reader daily allowance before
+    /// it generates narration (20 a UTC day, shared by listening and downloads:
+    /// `audio/route.ts:313-322`, `audio-generation-limit-core.ts:8` at backend
+    /// `220cc8ae`) and answers 429 `rate_limited` with no `Retry-After` once it is
+    /// spent (`_lib/http.ts:443-448`), which `ErrorEnvelope` maps to a daily
+    /// ``AppError/RateLimitScope/daily`` limit. The associated value is the
+    /// server's own sentence. No retry can clear it before the server's day
+    /// rolls over, so no "Try again" is offered; the bar can still be put away.
+    case dailyLimitReached(String)
     case error(String)
 
     /// Whether this phase is a failure the user is being asked to act on.
     public var isFailure: Bool {
         switch self {
-        case .offline, .offlineNotDownloaded, .offlineIncompleteDownload, .requiresPro, .error:
+        case .offline, .offlineNotDownloaded, .offlineIncompleteDownload, .requiresPro,
+             .dailyLimitReached, .error:
             return true
         case .idle, .loading, .ready, .recovering:
             return false
@@ -85,6 +100,11 @@ public enum AudioPlayerPhase: Sendable, Equatable {
             return "Part of this download is missing. Download the book again to listen offline."
         case .requiresPro:
             return "Listening to chapters is part of ChapterFlow Pro."
+        case .dailyLimitReached(let message):
+            // The server's words; CoreKit's own daily-limit sentence when it sent none.
+            return message.isEmpty
+                ? AppError.rateLimited(retryAfter: nil, scope: .daily).errorDescription
+                : message
         case .error(let message):
             return message.isEmpty ? "Audio couldn't be played." : message
         }
@@ -102,6 +122,8 @@ public enum AudioPlayerPhase: Sendable, Equatable {
             return "exclamationmark.triangle"
         case .requiresPro:
             return "lock.fill"
+        case .dailyLimitReached:
+            return "clock"
         }
     }
 
@@ -137,6 +159,9 @@ public enum AudioPlayerPhase: Sendable, Equatable {
         // a bare `.forbidden` until the W8 deploy. Matched with a `default` arm
         // so an `AppError` case another package adds compiles.
         if let appError = error as? AppError {
+            // Only the DAILY cap (see ``dailyLimitReached``); a burst 429 with
+            // `Retry-After` stays an error a retry can clear.
+            if appError.isDailyLimit { return .dailyLimitReached(appError.localizedDescription) }
             if appError.forbiddenReason == .proRequired { return .requiresPro }
             switch appError {
             case .forbidden: return .requiresPro

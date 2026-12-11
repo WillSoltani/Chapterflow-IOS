@@ -43,7 +43,18 @@ extension AudioPlayerModel {
     /// do anything is worse than no button (AGENTS §3).
     /// Never after ``AudioPlayerPhase/requiresPro``: the server refused the
     /// account, and a retry would only re-send a billable request it refuses.
-    public var canRetryPlayback: Bool { lastPlayRequest != nil && phase != .requiresPro }
+    /// Never after ``AudioPlayerPhase/dailyLimitReached(_:)`` either: nothing
+    /// clears the server's daily cap before its day rolls over (V8-03).
+    public var canRetryPlayback: Bool {
+        guard lastPlayRequest != nil else { return false }
+        switch phase {
+        case .requiresPro, .dailyLimitReached:
+            return false
+        case .idle, .loading, .ready, .recovering, .offline, .offlineNotDownloaded,
+             .offlineIncompleteDownload, .error:
+            return true
+        }
+    }
 
     /// Where the audio in the queue is coming from (WP-AUDIO-OFFLINE-01).
     ///

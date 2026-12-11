@@ -246,6 +246,69 @@ struct AudioFailureVisibilityTests {
     }
 }
 
+// MARK: - The daily narration cap (W8-IOS-SERVER-PARITY V8-03, red-team H)
+
+// The plan route reserves one unit of a per-reader daily allowance before it
+// generates narration: 20 a UTC day, shared by listening and downloads
+// (`audio/route.ts:313-322`, `audio-generation-limit-core.ts:8`), refused as 429
+// `rate_limited` "You've reached today's limit for new chapter audio. Try again
+// tomorrow." with NO `Retry-After` (`_lib/http.ts:443-448`; route and helper read
+// at backend `220cc8ae`, live in production `e8ed5bbd6`). `ErrorEnvelope` maps
+// that answer to a daily limit and a 429 with the header to a burst. Both
+// values below are exactly what that mapping produces; nothing here is sent.
+extension AudioFailureVisibilityTests {
+
+    private static let dailyCapMessage =
+        "You've reached today's limit for new chapter audio. Try again tomorrow."
+
+    @Test("the daily narration cap shows the server's words, offers no retry, and can be put away")
+    func dailyCapOffersNoRetry() async throws {
+        let cap = AppError.rateLimited(
+            retryAfter: nil,
+            envelope: .init(code: "rate_limited", message: Self.dailyCapMessage, requestId: "req-audio-cap-1"),
+            scope: .daily
+        )
+        let model = AudioListeningHarness.makeModel(
+            clock: AudioListeningClock(), repository: FakeAudioRepository(errorToThrow: cap)
+        )
+        await model.play(bookId: Self.bookId, chapterNumber: 1)
+
+        #expect(model.phase == .dailyLimitReached(Self.dailyCapMessage))
+        #expect(model.phase.statusMessage == Self.dailyCapMessage)
+        #expect(model.phase.statusSymbolName != nil)
+        #expect(model.showMiniPlayer)
+        // A Try again could only re-send a request the server refuses until its
+        // day rolls over.
+        #expect(model.canRetryPlayback == false)
+        #expect(model.canDismissPlaybackFailure)
+        model.dismissPlaybackFailure()
+        #expect(model.phase == .idle)
+
+        await model.stopForSessionBoundary()
+    }
+
+    @Test("a burst limit with Retry-After is not the daily cap and still offers Try again")
+    func burstLimitStillOffersRetry() async throws {
+        let burst = AppError.rateLimited(
+            retryAfter: 30,
+            envelope: .init(code: "rate_limited", message: "Too many requests.", requestId: "req-burst-1"),
+            scope: .burst
+        )
+        let model = AudioListeningHarness.makeModel(
+            clock: AudioListeningClock(), repository: FakeAudioRepository(errorToThrow: burst)
+        )
+        await model.play(bookId: Self.bookId, chapterNumber: 1)
+
+        #expect(model.phase.isFailure)
+        if case .dailyLimitReached = model.phase {
+            Issue.record("a burst limit was read as the daily cap: \(model.phase)")
+        }
+        #expect(model.canRetryPlayback)
+
+        await model.stopForSessionBoundary()
+    }
+}
+
 /// A link that is down and then comes back, recording exactly what was asked for.
 private actor FlakyPlanRepository: AudioRepository {
     private let base: FakeAudioRepository
