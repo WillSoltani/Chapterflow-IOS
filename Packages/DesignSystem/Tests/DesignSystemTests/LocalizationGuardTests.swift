@@ -422,7 +422,11 @@ extension LocalizationGuardTests {
         "ChapterflowWidgets/StreakAtRiskLiveActivity.swift": 1,
         "Packages/AIFeature/Sources/AIFeature/Views/Audio/MiniPlayerBar.swift": 1,
         "Packages/AppFeature/Sources/AppFeature/BootstrapRecoveryViews.swift": 4,
-        "Packages/AppFeature/Sources/AppFeature/ConfiguredAppRootView.swift": 6,
+        // W7-RELEASE-POLISH (7fb5f970) moved the invalid-configuration guidance
+        // into `InvalidConfigurationGuidance`: the non-Debug copy is now
+        // `String(localized:)`; the Debug-only developer copy is still a raw
+        // literal, outside R6's same-file sink match. 6 -> 4.
+        "Packages/AppFeature/Sources/AppFeature/ConfiguredAppRootView.swift": 4,
         "Packages/DesignSystem/Sources/DesignSystem/Components/OfflineAffordances.swift": 1,
         "Packages/DesignSystem/Sources/DesignSystem/Components/OfflineBannerView.swift": 2,
         "Packages/EngagementFeature/Sources/EngagementFeature/Badges/BadgeGridCell.swift": 1,
@@ -437,7 +441,11 @@ extension LocalizationGuardTests {
         "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenarioStatusBadge.swift": 2,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift": 5,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ChapterRowView.swift": 2,
-        "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationRowView.swift": 1,
+        // NotificationRowView.swift left this register (W7-A11Y-AUTH-NOTIFY,
+        // 9ffce568) because its `accessibilityLabel` helper is now drawn through
+        // `Text(verbatim:)`, a sink R6 does not match — NOT because it was
+        // converted. Its "Unread. " VoiceOver prefix is still unlocalized: an
+        // open finding for NotificationsFeature, not a settled site.
         "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationSettingsView.swift": 1,
         // W2-PAYWALL split the paywall view: three of `PaywallView.swift`'s six
         // sites moved file with the code into `PaywallView+Sections.swift`, and

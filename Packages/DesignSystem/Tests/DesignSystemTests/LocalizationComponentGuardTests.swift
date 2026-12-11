@@ -170,6 +170,10 @@ extension LocalizationComponentGuardTests {
         "CFToastModifier": ["message"],
         "CacheMissView": ["title"],
         "OfflineReasonLabel": ["text"],
+        // W7-A11Y-AUTH-NOTIFY (9ffce568) made the hidden field's accessibility
+        // value the entered digits. Like `detail` above, `code` is data (what
+        // the user typed), not copy: listed because the scan finds it.
+        "VerificationCodeField": ["code"],
     ]
 
     /// String literals currently passed to those parameters, by file: 74 sites
