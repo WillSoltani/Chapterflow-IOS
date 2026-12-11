@@ -437,7 +437,7 @@ JUSTIFICATIONS = {
         "state": "removed", "surviving_pin": "TierModelTests (nextTier.categoriesPercent)"},
     "AppError.isUpgradeRequired": {
         "state": "kept-for-blocker",
-        "blockers": [("Packages/CoreKit/Sources/CoreKit/AppError.swift", 212, 212, "isUpgradeRequired")],
+        "blockers": [("Packages/CoreKit/Sources/CoreKit/AppError.swift", 218, 218, "isUpgradeRequired")],
         "reason": "AppError.swift is outside the W5-BINARY-HYGIENE write roots (only SentryCrashReporter.swift "
                   "is granted in CoreKit Sources) and no exception is granted (RULES-DIGEST §4)",
         "own_files": ["Packages/CoreKit/Sources/CoreKit/AppError.swift"],

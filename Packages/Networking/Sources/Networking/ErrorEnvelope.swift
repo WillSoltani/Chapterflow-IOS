@@ -114,8 +114,9 @@ enum ErrorMapper {
         case 403 where AppError.ForbiddenReason(rawValue: code) != nil:
             // Every `AppError.ForbiddenReason`: `chapter_locked`, `book_not_started`,
             // `email_verification_required`, `account_deleted`, `book_not_unlocked`
-            // (the download GETs) and `pro_required` (the audio plan route): told
-            // apart, never retryable (TYPED4XX, V5-19).
+            // (the download GETs), `pro_required` (the audio plan route) and
+            // `book_not_accessible` (the Ask route, V8-01): told apart, never
+            // retryable (TYPED4XX, V5-19, V8-01).
             return .server(code: code, message: message, requestId: requestId, refusal: .forbidden)
         case 403:
             // Every 403 whose code is not a reason: `forbidden_origin` (the web CSRF
