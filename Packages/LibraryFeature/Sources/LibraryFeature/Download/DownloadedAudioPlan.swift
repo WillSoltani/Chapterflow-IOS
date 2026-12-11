@@ -227,7 +227,7 @@ enum DownloadedAudioPlanFile {
     /// run that same request, so it does not fail a transfer that is intact.
     static func rememberNoAudio(bookId: String, chapterNumber: Int, in fileStore: FileStore) {
         let note = #"{"chapterNumber":\#(chapterNumber),"answer":"no_audio"}"#
-        try? fileStore.write(Data(note.utf8), named: noAudioKey(bookId: bookId, chapterNumber: chapterNumber))
+        _ = try? fileStore.write(Data(note.utf8), named: noAudioKey(bookId: bookId, chapterNumber: chapterNumber))
     }
 
     /// Writes one chapter's record. Called only by the transfer that stores the

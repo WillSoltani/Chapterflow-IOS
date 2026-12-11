@@ -96,7 +96,7 @@ struct DownloadDeployedPlanTests {
         chapters: [Int] = [1, 2],
         unlockedThrough: Int = 2,
         plan: MockAPIClient.Stub? = nil,
-        segmentDownloader: WritingSegmentDownloader = WritingSegmentDownloader(),
+        segmentDownloader: any SegmentDownloading = WritingSegmentDownloader(),
         availableCapacity: (@Sendable () -> Int64?)? = nil
     ) async throws -> Stack {
         let root = FileManager.default.temporaryDirectory

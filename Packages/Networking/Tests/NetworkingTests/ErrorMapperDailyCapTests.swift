@@ -7,7 +7,7 @@ import Testing
 struct DeployedRateLimit: Sendable, CustomTestStringConvertible {
     let code: String
     let message: String
-    /// The deployed route file and lines (backend `~/cf-wt/backend-ref` @ `ef6f6a7ee`).
+    /// The route file and lines at backend `ef6f6a7ee`, the revision these fixtures were read from.
     let provenance: String
 
     var testDescription: String { "429 \(code) (\(provenance))" }
@@ -19,10 +19,15 @@ struct DeployedRateLimit: Sendable, CustomTestStringConvertible {
     }
 }
 
-/// The four deployed daily-cap 429s (DAILYCAP, Invariant 27). None of these
-/// exits sends a `Retry-After` header.
+/// The four daily-cap 429 codes as an earlier deployment sent them (backend `ef6f6a7ee`;
+/// DAILYCAP, Invariant 27). At that revision none of these exits sent a `Retry-After` header.
+/// The Ask cap has moved since: production `e8ed5bbd6` words `question_limit` "You've asked all
+/// N of today's questions. You can ask more tomorrow." (`ask/route.ts:120`, `:285`), still with
+/// no header, and the campaign backend `220cc8ae` adds `Retry-After` to it
+/// (``campaignQuestionLimit``). So the "no header" statement above, read at `ef6f6a7ee`, is kept
+/// only for `rate_limited`, `submission_limit` and `nudge_limit` (``headerRuleDailyCaps``).
 let deployedDailyCaps: [DeployedRateLimit] = [
-    // app/app/api/book/books/[bookId]/ask/route.ts:101-104 and :266-269
+    // At `ef6f6a7ee`: app/app/api/book/books/[bookId]/ask/route.ts:101-104 and :266-269
     // `bookErr(req, 429, "question_limit", `Daily question limit reached (${limit}/day)`)`, limit 5 Free / 20 Pro (:92-94).
     DeployedRateLimit(
         code: "question_limit",

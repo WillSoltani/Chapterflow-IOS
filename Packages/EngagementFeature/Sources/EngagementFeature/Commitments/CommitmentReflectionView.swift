@@ -215,7 +215,7 @@ public struct CommitmentReflectionView: View {
                     .foregroundStyle(Color.cfAccent)
                     .accessibilityHidden(true)
                 Text("Follow-up saved. We couldn't add your Insight Points this time.")
-                    .font(.cfFootnote)
+                    .font(.cf(.footnote))
                     .foregroundStyle(Color.cfLabel)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -225,7 +225,7 @@ public struct CommitmentReflectionView: View {
                 dismiss()
             } label: {
                 Text("Done")
-                    .font(.cfHeadline)
+                    .font(.cf(.headline))
                     .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)

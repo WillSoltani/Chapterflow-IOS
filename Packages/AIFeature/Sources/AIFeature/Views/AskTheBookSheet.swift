@@ -269,17 +269,17 @@ public struct AskTheBookSheet: View {
         VStack(spacing: .cfSpacing16) {
             VStack(spacing: .cfSpacing12) {
                 Image(systemName: "lock")
-                    .font(.cfTitle1)
+                    .font(.cf(.titleXL))
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .accessibilityHidden(true)
 
                 Text("Ask isn't available for this book yet")
-                    .font(.cfHeadline)
+                    .font(.cf(.headline))
                     .foregroundStyle(Color.cfLabel)
                     .multilineTextAlignment(.center)
 
                 Self.notAccessibleDetail(route: route)
-                    .font(.cfCallout)
+                    .font(.cf(.callout))
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .multilineTextAlignment(.center)
             }

@@ -252,4 +252,50 @@ struct DownloadAudioCapTests {
         #expect(!(await stack.manager.isDownloaded(bookId: Plan.bookId, userId: Plan.account)))
         await stack.manager.cancelAll()
     }
+
+    // Red-team target F, second half: only a plan refusal is the server's word
+    // about narration. A clip transfer that fails ends the run with ITS OWN
+    // error, at once: no later clip is requested, and no generic "incomplete"
+    // from the integrity check after the loop stands in for the real cause.
+    @Test("a failed clip transfer fails the run with its own error and requests no further clip")
+    func segmentTransferFailureStillFailsTheRun() async throws {
+        // Two chapters plan five distinct clips (the greeting is shared); the
+        // second transfer fails.
+        let downloader = FailingSegmentDownloader(failingCall: 2)
+        let stack = try await Plan.makeStack(
+            namespace: "audio-transfer-\(UUID().uuidString)", segmentDownloader: downloader
+        )
+
+        let outcome = await Plan.run(stack)
+        #expect(outcome.failure == FailingSegmentDownloader.TransferFailure().errorDescription)
+        #expect(!outcome.completed)
+        #expect(await downloader.requestCount == 2, "clips were still requested after a transfer failed")
+        #expect(!(await stack.manager.isDownloaded(bookId: Plan.bookId, userId: Plan.account)))
+        await stack.manager.cancelAll()
+    }
+}
+
+/// A clip transfer that fails on its `failingCall`-th request with an error of
+/// its own and stores the bytes on every other request.
+actor FailingSegmentDownloader: SegmentDownloading {
+    struct TransferFailure: LocalizedError {
+        var errorDescription: String? { "The test's clip transfer failed." }
+    }
+
+    nonisolated let sessionIdentifier = "test.failing.segment.session"
+    private let failingCall: Int
+    private(set) var requestCount = 0
+
+    init(failingCall: Int) {
+        self.failingCall = failingCall
+    }
+
+    func download(from url: URL, to destination: URL) async throws {
+        requestCount += 1
+        if requestCount == failingCall { throw TransferFailure() }
+        try Data(repeating: 0xAB, count: 4096).write(to: destination, options: .atomic)
+    }
+
+    func cancelAll() async {}
+    func invalidate() async {}
 }

@@ -8,12 +8,15 @@ extension NetworkingTests {
     /// The streaming seam over `StubURLProtocol` (nested in the serialized
     /// `NetworkingTests` suite: the stub's statics are process-wide).
     ///
-    /// Fixtures are the deployed Ask route's (`~/cf-wt/backend-ref` @ `ef6f6a7ee`,
-    /// `app/app/api/book/books/[bookId]/ask/route.ts`): success headers
+    /// Fixtures are the Ask route's as an earlier deployment sent it (backend
+    /// `ef6f6a7ee`, `app/app/api/book/books/[bookId]/ask/route.ts`): success headers
     /// `:237-244` / `:384-391` (`Content-Type: text/event-stream`), framing
     /// `:226-232` / `:300-311` / `:336-341`, and the daily cap `:101-104` /
     /// `:266-269` (429 `question_limit`, "Daily question limit reached (N/day)",
-    /// no `Retry-After`).
+    /// no `Retry-After`). Production `e8ed5bbd6` words that cap "You've asked all
+    /// N of today's questions. You can ask more tomorrow." (`:120`, `:285`), still
+    /// with no header; the campaign backend `220cc8ae` adds `Retry-After` to it
+    /// (`:35-38`), which the streamed header test injects.
     @Suite("APIClientStreamingTests")
     struct APIClientStreamingTests {
 
@@ -27,7 +30,8 @@ extension NetworkingTests {
             try Endpoints.askBook(bookId: "b-atomic-habits", question: "What is a habit loop?")
         }
 
-        /// The deployed `question_limit` envelope (route.ts:101-104 / :266-269 via `bookErr`, `_lib/http.ts:141-153`).
+        /// The `question_limit` envelope as `ef6f6a7ee` sent it (route.ts:101-104 / :266-269 via `bookErr`,
+        /// `_lib/http.ts:141-153`); production `e8ed5bbd6` sends newer wording, see the suite doc.
         static let questionLimitBody = Data(
             #"{"error":{"code":"question_limit","message":"Daily question limit reached (5/day)","requestId":"req-0123456789abcdefghij"}}"#.utf8
         )
