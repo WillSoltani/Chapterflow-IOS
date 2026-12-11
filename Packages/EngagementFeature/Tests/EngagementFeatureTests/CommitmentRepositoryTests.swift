@@ -249,6 +249,29 @@ struct CommitmentRepositoryTests {
         #expect(await repo.commitments?.first?.status == .active)
     }
 
+    /// Only 503 `points_award_contended` (written before the award, V8-05) drops
+    /// the cache and is announced; 503 `throttled` and `service_busy` stay as
+    /// they were: thrown, nothing announced, the cached list kept.
+    @Test("a follow-up's other 503s are not announced and keep the cached list", arguments: ["throttled", "service_busy"])
+    func otherServiceUnavailableFollowUpsAreNotAnnounced(code: String) async throws {
+        let client = StubCommitmentsClient { endpoint in
+            if endpoint.method == .patch { throw AppError.server(code: code, message: "Busy", requestId: nil) }
+            return try JSONCoding.encoder.encode(CommitmentsResponse(commitments: [.testActive]))
+        }
+        let repo = CommitmentRepository(apiClient: client)
+        _ = try await repo.fetchCommitments()
+        let announcements = Box(0)
+        let observer = NotificationCenter.default.addObserver(
+            forName: CommitmentRepository.didChangeNotification, object: repo, queue: nil
+        ) { _ in announcements.value += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        await #expect(throws: AppError.self) {
+            _ = try await repo.followUp(commitmentId: "test-001", action: .complete, reflection: "A reflection.", outcome: .helped)
+        }
+        #expect(announcements.value == 0)
+        #expect(await repo.commitments?.first?.status == .active)
+    }
+
     @Test("activeCommitments returns only active commitments")
     func activeCommitmentsFilter() async throws {
         let client = StubCommitmentsClient { _ in

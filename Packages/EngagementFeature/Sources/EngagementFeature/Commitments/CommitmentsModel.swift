@@ -56,6 +56,14 @@ public enum CommitmentWriteResult: Equatable, Sendable {
     /// unreadable (V2-10). No retry key is kept and the list is re-read, so the
     /// commitment shown is the server's.
     case savedDetailsUnreadable
+    /// A follow-up answered 503 `points_award_contended` and a fresh read of
+    /// the server's list shows it completed: saved, but its Insight Points were
+    /// not added (V8-05). The commitment is the server's, from that read.
+    case savedPointsNotAdded(Commitment)
+    /// A follow-up answered 503 `points_award_contended` and no fresh read of
+    /// the server's list could say whether it was saved (V8-05). Never "Not
+    /// saved": the server writes the follow-up before the award.
+    case followUpUnconfirmed
     /// Any other failure; nothing is claimed saved.
     case failed(message: String)
 }
@@ -206,8 +214,40 @@ public final class CommitmentsModel {
             // A 2xx whose body did not decode: the follow-up was saved.
             await fetchCommitments(forceRefresh: true)
             return .savedDetailsUnreadable
+        } catch let error where PointsAwardContention.matches(error) {
+            return await contendedFollowUpResult(commitmentId: commitmentId, action: action)
         } catch {
             return .failed(message: (error as? AppError)?.errorDescription ?? "Couldn't save your follow-up.")
+        }
+    }
+
+    /// The follow-up PATCH answered 503 `points_award_contended` (V8-05). The
+    /// route writes `completed` before the award that failed
+    /// (`me/commitments/[commitmentId]/route.ts:108-135`, backend 220cc8ae), so
+    /// whether it was saved is decided from a FRESH read of the server's list
+    /// only: never the cached list, and a failed read is unconfirmed. Nothing
+    /// is sent again; a second PATCH would only answer 400 `not_active`.
+    private func contendedFollowUpResult(
+        commitmentId: String,
+        action: CommitmentFollowUpAction
+    ) async -> CommitmentWriteResult {
+        guard let read = await fetchCommitments(forceRefresh: true), !read.isFromCache,
+              let row = read.value.first(where: { $0.id == commitmentId }) else {
+            return .followUpUnconfirmed
+        }
+        switch row.status {
+        case .active:
+            // The server still lists it active: this follow-up did not land.
+            return .failed(message: String(localized: "Couldn't save your follow-up."))
+        case .done:
+            return action == .complete ? .savedPointsNotAdded(row) : .followUpUnconfirmed
+        case .skipped:
+            // A skip awards nothing, so no points were missed.
+            return action == .skip ? .saved(row) : .followUpUnconfirmed
+        case .expired, .unknown:
+            // Closed some other way, or a status this client does not know:
+            // the read cannot say that THIS follow-up was saved.
+            return .followUpUnconfirmed
         }
     }
 
@@ -238,7 +278,9 @@ public final class CommitmentsModel {
 
     // MARK: - Private
 
-    private func fetchCommitments(forceRefresh: Bool = false) async {
+    /// Reads the list into ``loadState``; returns the read, or `nil` when it failed.
+    @discardableResult
+    private func fetchCommitments(forceRefresh: Bool = false) async -> EngagementRead<[Commitment]>? {
         if !forceRefresh, case .idle = loadState {
             loadState = .loading
         }
@@ -247,6 +289,7 @@ public final class CommitmentsModel {
             loadState = .loaded(read.value)
             freshness = read.freshness
             refreshFailure = nil
+            return read
         } catch {
             let appError = error as? AppError
                 ?? .server(code: "unknown", message: error.localizedDescription, requestId: nil)
@@ -255,6 +298,7 @@ public final class CommitmentsModel {
             } else {
                 loadState = .error(appError)
             }
+            return nil
         }
     }
 }

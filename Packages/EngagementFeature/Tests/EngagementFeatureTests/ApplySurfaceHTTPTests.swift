@@ -307,6 +307,17 @@ struct ScenariosHTTPTests {
         #expect(methods2.prefix(3) == ["POST", "GET", "POST"])
     }
 
+    @Test("503 throttled stays a failure; only points_award_contended may have been submitted (V8-04)")
+    func throttledSubmitStaysAFailure() async throws {
+        let (client, _) = ApplyRouteStub.client([
+            "POST /book/me/books/b1/chapters/2/scenarios": [.error(503, "throttled", "Busy")],
+        ])
+        let model = filledModel(client)
+        await model.submitScenario()
+        #expect(model.submitState == .failed(message: "Busy"))
+        #expect(model.submitError == "Busy")
+    }
+
     @Test("429 submission_limit is a refusal with the server's message, never 'submitted'")
     func submissionLimitIsARefusal() async throws {
         let (client, _) = ApplyRouteStub.client([

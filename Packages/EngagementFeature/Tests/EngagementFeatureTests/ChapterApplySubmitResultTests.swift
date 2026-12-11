@@ -53,6 +53,9 @@ struct ChapterApplySubmitResultTests {
         let scenarioCases: [(StubAnswer, String)] = [
             (.json(200, Self.submission), "Scenario submitted."),
             (.offline, "Your scenario may have been submitted. Check your scenarios before you send it again."),
+            // V8-04: the route saves before the award that answers this 503 (PointsAwardContendedTests).
+            (.error(503, "points_award_contended", "We couldn't record your Insight Points just now. Please try again."),
+             "Your scenario may have been submitted. Check your scenarios before you send it again."),
             (.error(429, "submission_limit", "Daily limit reached"), "Scenario not submitted. "),
         ]
         let results = commitmentCases.map(\.1) + scenarioCases.map(\.1)

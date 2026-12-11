@@ -219,6 +219,47 @@ struct CommitmentsModelTests {
         if case .failed = followed { Issue.record("a saved follow-up was drawn 'Not saved'") }
         #expect(ApplyRouteStub.requests(host: host).suffix(2).map(\.method) == ["PATCH", "GET"])
     }
+
+    // MARK: - V8-05: a contended follow-up is decided from a fresh read
+
+    /// After a follow-up PATCH answers 503 `points_award_contended`, the fresh
+    /// list's row decides: `completed` after Submit is saved without points,
+    /// `skipped` after Skip is saved, `active` is not saved, and anything the
+    /// read cannot tie to THIS follow-up is unconfirmed. Status strings are the
+    /// server's (`Commitment.swift` `CommitmentStatus`); the 503 is
+    /// `_lib/flow-points-award-core.ts:42-48` at backend 220cc8ae.
+    @Test("a contended follow-up's result is decided by the fresh read's row", arguments: [
+        (CommitmentFollowUpAction.complete, "completed", "savedPointsNotAdded"),
+        (.skip, "skipped", "saved"),
+        (.complete, "active", "failed"),
+        (.complete, "skipped", "followUpUnconfirmed"),
+        (.skip, "completed", "followUpUnconfirmed"),
+        (.complete, "expired", "followUpUnconfirmed"),
+        (.complete, "paused", "followUpUnconfirmed"),
+        (.complete, "missing", "followUpUnconfirmed"),
+    ])
+    func contendedFollowUpIsDecidedByTheFreshRow(action: CommitmentFollowUpAction, status: String, expected: String) async {
+        let after = status == "missing"
+            ? #"{"commitments":[]}"#
+            : PointsAwardContendedCommitmentTests.list(status: status)
+        let (client, host) = ApplyRouteStub.client([
+            "GET /book/me/commitments": [.json(200, PointsAwardContendedCommitmentTests.list(status: "active")), .json(200, after)],
+            "PATCH /book/me/commitments/c-1": [.error(503, "points_award_contended", "We couldn't record your Insight Points.")],
+        ])
+        let model = CommitmentsModel(repository: CommitmentRepository(apiClient: client))
+        await model.refresh()
+        let result = await model.followUp(commitmentId: "c-1", action: action, reflection: "I read a page daily.", outcome: .helped)
+        let name: String
+        switch result {
+        case .saved: name = "saved"
+        case .savedPointsNotAdded: name = "savedPointsNotAdded"
+        case .followUpUnconfirmed: name = "followUpUnconfirmed"
+        case .failed: name = "failed"
+        case .savedDetailsUnreadable, .notSavedOffline, .refused: name = "\(result)"
+        }
+        #expect(name == expected, "\(action) then \(status): \(result)")
+        #expect(ApplyRouteStub.requests(host: host).map(\.method) == ["GET", "PATCH", "GET"])
+    }
 }
 
 // MARK: - Stub

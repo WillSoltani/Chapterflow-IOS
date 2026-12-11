@@ -10,10 +10,11 @@ private let log = Logger(subsystem: "com.chapterflow.engagement", category: "com
 
 /// If-then commitments against the deployed routes.
 ///
-/// It schedules no notification. A confirmed create or follow-up is announced
-/// (``didChangeNotification``) and the session's local-reminder owner
-/// (`SessionNotifications`) reschedules every commitment follow-up from the
-/// server's list (CL-041, invariant 16).
+/// It schedules no notification. A confirmed create or follow-up, and a
+/// follow-up the server may have saved (an unreadable 2xx, or 503
+/// `points_award_contended`), is announced (``didChangeNotification``) and the
+/// session's local-reminder owner (`SessionNotifications`) reschedules every
+/// commitment follow-up from the server's list (CL-041, invariant 16, V8-05).
 ///
 /// Endpoints:
 /// - `GET  /book/me/commitments` — the only read. A single commitment's detail
@@ -132,9 +133,15 @@ public actor CommitmentRepository {
             announceChange()
             return resp
         } catch let error as AppError {
-            // A 2xx whose body did not decode: the server saved it (V2-10). Drop
-            // the cached list so the next read is the server's, and announce it.
+            // A 2xx whose body did not decode: the server saved it (V2-10). A 503
+            // `points_award_contended`: the server wrote `completed` before the
+            // award that failed (`[commitmentId]/route.ts:108-135`, V8-05). Either
+            // way the cached list may be stale: drop it so the next read is the
+            // server's, and announce it. Nothing is sent again.
             if case .decoding = error {
+                invalidate()
+                announceChange()
+            } else if PointsAwardContention.matches(error) {
                 invalidate()
                 announceChange()
             }

@@ -24,9 +24,10 @@ public enum ScenarioSubmitState: Equatable, Sendable {
     /// The server answered 2xx but its body could not be read: submitted,
     /// details unavailable. The list is refetched.
     case acceptedDetailsUnavailable
-    /// The send did not get an answer (offline or the connection dropped): it
-    /// may or may not have been submitted. The draft is kept; before it is
-    /// sent again the chapter's submissions are re-read.
+    /// The send did not get an answer (offline or the connection dropped), or
+    /// the server answered 503 `points_award_contended`, which it may send after
+    /// saving the submission (V8-04): it may or may not have been submitted. The
+    /// draft is kept; before it is sent again the chapter's submissions are re-read.
     case mayHaveBeenSubmitted
     /// The server refused it (its message), e.g. the daily limit or a bound.
     case refused(message: String)
@@ -124,14 +125,32 @@ public final class ScenariosModel {
 
     private var unconfirmedSend: UnconfirmedSend?
 
+    /// Why the last send's outcome is unknown; it picks the text of
+    /// ``ScenarioSubmitState/mayHaveBeenSubmitted`` (V8-04).
+    private enum UnconfirmedCause {
+        /// Offline, or the connection dropped: no answer arrived.
+        case noAnswer
+        /// 503 `points_award_contended` (``PointsAwardContention``).
+        case pointsAwardContended
+    }
+
+    private var unconfirmedCause: UnconfirmedCause = .noAnswer
+
     public var isSubmitting: Bool { submitState == .submitting }
 
     /// The message to show for the last submit, if any.
     public var submitError: String? {
         switch submitState {
         case .mayHaveBeenSubmitted:
-            return "You're offline or the connection dropped, so this may or may not have been submitted. "
-                + "Your draft is kept. Refresh to check before sending it again."
+            switch unconfirmedCause {
+            case .noAnswer:
+                return "You're offline or the connection dropped, so this may or may not have been submitted. "
+                    + "Your draft is kept. Refresh to check before sending it again."
+            case .pointsAwardContended:
+                return String(
+                    localized: "We couldn't confirm your scenario was submitted. Check your scenarios before you send it again."
+                )
+            }
         case .refused(let message), .failed(let message):
             return message
         case .idle, .submitting, .accepted, .acceptedDetailsUnavailable:
@@ -268,6 +287,14 @@ public final class ScenariosModel {
             await fetchScenarios(forceRefresh: true)
         } catch AppError.offline {
             unconfirmedSend = attempt
+            unconfirmedCause = .noAnswer
+            submitState = .mayHaveBeenSubmitted
+        } catch let error where PointsAwardContention.matches(error) {
+            // The route saves an auto-approved submission before the award that
+            // answered this 503 (scenarios `route.ts:315-345`, backend 220cc8ae):
+            // it may be on the server, so the next submit checks the list first.
+            unconfirmedSend = attempt
+            unconfirmedCause = .pointsAwardContended
             submitState = .mayHaveBeenSubmitted
         } catch let error as AppError {
             switch error {

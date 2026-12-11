@@ -261,11 +261,13 @@ public final class ChapterApplyModel {
         guard let receipt = commitments.lastCreateResult,
               receipt.bookId == bookId, receipt.chapterNumber == chapterNumber else { return nil }
         switch receipt.result {
-        case .saved:
+        case .saved, .savedPointsNotAdded:
+            // `.savedPointsNotAdded` and `.followUpUnconfirmed` come only from a
+            // follow-up (V8-05); a create receipt never holds them.
             return String(localized: "Commitment saved.")
         case .savedDetailsUnreadable:
             return String(localized: "Commitment saved. Its details couldn't be read; your list shows the server's copy.")
-        case .failed:
+        case .failed, .followUpUnconfirmed:
             return String(localized: "Your commitment may have been saved. Refresh to check before you save it again.")
         case .notSavedOffline:
             return String(localized: "Commitment not saved — you're offline.")
@@ -276,7 +278,9 @@ public final class ChapterApplyModel {
 
     /// What the last scenario submit for this chapter came to, or `nil` while
     /// nothing was submitted. Every state is named: a new one must be placed here.
-    /// Only a refusal says "not submitted". `.failed` covers a 5xx, a 503
+    /// Only a refusal says "not submitted". `.mayHaveBeenSubmitted` covers a
+    /// send with no answer and a 503 `points_award_contended`, which the route
+    /// can send after saving (V8-04). `.failed` covers a 5xx, a 503
     /// `service_busy` (a write may have applied) and a failed check before a
     /// resubmit, whose earlier send may be on the server, so it claims no outcome.
     public var scenarioSubmitResult: String? {
