@@ -1910,6 +1910,17 @@
         }
       }
     },
+    "Ask isn't available for this book yet" : {
+      "comment" : "Title in the Ask the Book sheet when the server refuses questions about this book until the reader starts or unlocks it.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask isn't available for this book yet"
+          }
+        }
+      }
+    },
     "Ask the Book" : {
       "localizations" : {
         "en" : {
@@ -4104,6 +4115,17 @@
         }
       }
     },
+    "Couldn't save your follow-up." : {
+      "comment" : "Commitment check-in sheet error, shown after the prefix 'Not saved. ' when the server still lists the commitment as active.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't save your follow-up."
+          }
+        }
+      }
+    },
     "Couldn't unblock" : {
       "localizations" : {
         "en" : {
@@ -5107,6 +5129,17 @@
         }
       }
     },
+    "Download remaining narration" : {
+      "comment" : "VoiceOver label of the Update button on Book Detail when narration for some chapters is still to be downloaded.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Download remaining narration"
+          }
+        }
+      }
+    },
     "Download this book to read, take quizzes, and review it offline." : {
       "localizations" : {
         "en" : {
@@ -5777,6 +5810,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Follow-up reminder interval"
+          }
+        }
+      }
+    },
+    "Follow-up saved. We couldn't add your Insight Points this time." : {
+      "comment" : "Commitment check-in sheet: the follow-up was saved, but its Insight Points were not added.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Follow-up saved. We couldn't add your Insight Points this time."
           }
         }
       }
@@ -11475,6 +11519,17 @@
         }
       }
     },
+    "Some narration isn't downloaded yet" : {
+      "comment" : "Caption under 'Available offline' on Book Detail: the book's text and quizzes are downloaded, but narration for some chapters is not downloaded yet.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some narration isn't downloaded yet"
+          }
+        }
+      }
+    },
     "Some of your profile couldn't be loaded. Pull down to try again." : {
       "localizations" : {
         "en" : {
@@ -11655,6 +11710,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Start the %@ journey"
+          }
+        }
+      }
+    },
+    "Start this book from your library to ask questions about it." : {
+      "comment" : "Ask the Book sheet opened from the reader, under the not-available title: no button is shown; the reader starts the book from the library.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start this book from your library to ask questions about it."
+          }
+        }
+      }
+    },
+    "Start this book to ask questions about it." : {
+      "comment" : "Ask the Book sheet, under the not-available title: the reader can start the book (button 'Start Reading') and then ask.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start this book to ask questions about it."
           }
         }
       }
@@ -13623,6 +13700,28 @@
         }
       }
     },
+    "Unlock Book" : {
+      "comment" : "Button in the Ask the Book sheet that closes the sheet and opens the way to unlock this book. A verb phrase.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlock Book"
+          }
+        }
+      }
+    },
+    "Unlock this book to ask questions about it." : {
+      "comment" : "Ask the Book sheet, under the not-available title: the reader can unlock the book (button 'Unlock Book') and then ask.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlock this book to ask questions about it."
+          }
+        }
+      }
+    },
     "Unlock to Continue" : {
       "localizations" : {
         "en" : {
@@ -14049,6 +14148,17 @@
         }
       }
     },
+    "We couldn't confirm your follow-up was saved. Refresh your commitments before trying again." : {
+      "comment" : "Commitment check-in sheet: the app cannot tell whether the follow-up was saved, so the reader should refresh before trying again.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't confirm your follow-up was saved. Refresh your commitments before trying again."
+          }
+        }
+      }
+    },
     "We couldn't confirm your plan. Check your connection and try again." : {
       "comment" : "Settings error: the reader's plan could not be confirmed with the server.",
       "localizations" : {
@@ -14066,6 +14176,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "We couldn't confirm your scenario was submitted. %@ Check your scenarios before you send it again."
+          }
+        }
+      }
+    },
+    "We couldn't confirm your scenario was submitted. Check your scenarios before you send it again." : {
+      "comment" : "Scenario compose screen: the server may have saved the scenario but could not record its points, so the reader should check before sending again.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "We couldn't confirm your scenario was submitted. Check your scenarios before you send it again."
           }
         }
       }

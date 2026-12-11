@@ -163,5 +163,16 @@
   "Before your first scenario, read and agree to the [Code of Conduct](conduct).": "legal copy, pending owner approval (OD-20); do not change the claim. Scenario compose screen, before the first submission: I Agree records the Code of Conduct before anything is sent. Keep the markdown link target (conduct) exactly as written.",
   "Records that you accept the Code of Conduct, then submits": "legal copy, pending owner approval (OD-20); do not change the claim. VoiceOver hint of the I Agree button on the scenario compose screen's Code of Conduct step.",
   "Checking your Code of Conduct agreement": "VoiceOver label of the progress indicator while the app asks the server whether the reader has accepted the Code of Conduct.",
-  "Checking your agreement": "VoiceOver label of the progress indicator while the first-run agreement checks or records the reader's acceptance."
+  "Checking your agreement": "VoiceOver label of the progress indicator while the first-run agreement checks or records the reader's acceptance.",
+  "Ask isn't available for this book yet": "Title in the Ask the Book sheet when the server refuses questions about this book until the reader starts or unlocks it.",
+  "Start this book to ask questions about it.": "Ask the Book sheet, under the not-available title: the reader can start the book (button 'Start Reading') and then ask.",
+  "Unlock this book to ask questions about it.": "Ask the Book sheet, under the not-available title: the reader can unlock the book (button 'Unlock Book') and then ask.",
+  "Start this book from your library to ask questions about it.": "Ask the Book sheet opened from the reader, under the not-available title: no button is shown; the reader starts the book from the library.",
+  "Unlock Book": "Button in the Ask the Book sheet that closes the sheet and opens the way to unlock this book. A verb phrase.",
+  "Some narration isn't downloaded yet": "Caption under 'Available offline' on Book Detail: the book's text and quizzes are downloaded, but narration for some chapters is not downloaded yet.",
+  "Download remaining narration": "VoiceOver label of the Update button on Book Detail when narration for some chapters is still to be downloaded.",
+  "We couldn't confirm your scenario was submitted. Check your scenarios before you send it again.": "Scenario compose screen: the server may have saved the scenario but could not record its points, so the reader should check before sending again.",
+  "Follow-up saved. We couldn't add your Insight Points this time.": "Commitment check-in sheet: the follow-up was saved, but its Insight Points were not added.",
+  "We couldn't confirm your follow-up was saved. Refresh your commitments before trying again.": "Commitment check-in sheet: the app cannot tell whether the follow-up was saved, so the reader should refresh before trying again.",
+  "Couldn't save your follow-up.": "Commitment check-in sheet error, shown after the prefix 'Not saved. ' when the server still lists the commitment as active."
 }
