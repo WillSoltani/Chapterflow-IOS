@@ -3,26 +3,25 @@ import Testing
 
 let expectedNativeOperationIDs: Set<String> = [
     "account-deactivate.post", "account-delete.post", "analytics-beacon.post",
-    "analytics-track.post", "apple-verify.post", "ask-book.post", "audio-plan.get",
-    "badges.get", "block-user.post", "blocked-user.delete", "blocked-users.get",
-    "book-detail.get", "book-state.get", "book-state.patch", "catalog.get", "chapter.get",
-    "commitment.get", "commitment.patch", "commitment.post", "commitments.get",
-    "concept-graph.get", "dashboard.get", "depth-recommendation.get", "device-register.post",
-    "device-unregister.post", "entitlements.get", "event-join.post", "event-progress.get",
-    "event-progress.post", "export.get", "flow-points-redeem.post", "flow-points.get",
+    "apple-verify.post", "ask-book.post", "audio-plan.get", "badges.get", "block-user.post",
+    "blocked-user.delete", "blocked-users.get", "book-detail.get", "book-state.get",
+    "book-state.patch", "catalog.get", "chapter.get", "commitment.patch", "commitment.post",
+    "commitments.get", "concept-graph.get", "dashboard.get", "depth-recommendation.get",
+    "device-register.post", "device-unregister.post", "entitlements.get", "event-join.post",
+    "event-progress.get", "export.get", "flow-points-redeem.post", "flow-points.get",
     "gift-claim.post", "gift-create.post", "gift-preview.get", "journey-start.post",
     "journeys.get", "mobile-config.get", "moderation-report.post", "notebook.delete",
     "notebook.get", "notebook.patch", "notebook.post", "notifications-read-all.post",
     "notifications.get", "onboarding-complete.post", "onboarding-progress.get",
-    "onboarding-progress.post", "own-profile.get", "pair-accept.post", "pair-invite.post",
-    "pair-nudge.post", "pair.delete", "pair.get", "pairs.get", "progress.get",
-    "public-profile.get", "quiz-check.post", "quiz-event.post", "quiz-submit.post", "quiz.get",
+    "onboarding-progress.post", "own-profile.get", "own-profile.patch", "pair-accept.post",
+    "pair-invite.post", "pair-nudge.post", "pair.delete", "pair.get", "pairs.get",
+    "progress.get", "public-profile.get", "quiz-event.post", "quiz-submit.post", "quiz.get",
     "reading-session.post", "referral-apply.post", "referral-profile.get",
     "reflection-feedback.post", "reflection.post", "reflections.get", "review-grade.post",
     "reviews.get", "saved-toggle.post", "saved.get", "scenario.post", "scenarios.get",
     "search-index.get", "seasonal-event.get", "settings.get", "settings.patch",
-    "share-event.post", "shop.get", "start-book.post", "streak.get", "tier.post",
-    "user-journey.get",
+    "share-event.post", "shop-purchase.post", "shop.get", "start-book.post", "streak.get",
+    "terms.get", "terms.post", "tier.post", "user-journey.get",
 ]
 
 let expectedMatrixRowIDs: Set<String> = [
@@ -36,7 +35,7 @@ let expectedMatrixRowIDs: Set<String> = [
     "mobile-config",
 ]
 
-let expectedIOSInventoryRevision = "32b282a64914caadfab90cebce383f276b7954cd"
+let expectedIOSInventoryRevision = "f74fe9ba7ea7e077d34ab8ecd719b88574107733"
 
 let expectedProductionAuthorityTests = [
     "chapter.get": "models.chapter-progress.authority-deletion",
@@ -62,8 +61,8 @@ struct NativeContractBundleTests {
         let partial = bundle.operations.filter { $0.coverage == "partial" }
         let blocked = bundle.operations.filter { $0.coverage == "blocked" }
 
-        #expect(partial.count == 61)
-        #expect(blocked.count == 22)
+        #expect(partial.count == 73)
+        #expect(blocked.count == 10)
         #expect(!bundle.operations.contains { $0.coverage == "full" })
         for operation in partial {
             let kinds = Set(operation.gaps.map(\.kind))
@@ -104,9 +103,9 @@ struct NativeContractBundleTests {
         #expect(evidence.bundleSuccessDecoderTestedOperationCount == 24)
         #expect(!evidence.backendRuntimeFactoryValidationPerformed)
         #expect(manifest.operationKeyCount == 83)
-        #expect(manifest.producerVariantCount == 92)
-        #expect(manifest.relationalRecordCount == 92)
-        #expect(manifest.records.count == 92)
+        #expect(manifest.producerVariantCount == 93)
+        #expect(manifest.relationalRecordCount == 93)
+        #expect(manifest.records.count == 93)
         #expect(manifest.matrixRowCount == 29)
         #expect(manifest.matrixRows.count == 29)
         #expect(manifest.bundleSuccessDecoderTestedOperationCount == 24)
@@ -124,7 +123,7 @@ struct NativeContractBundleTests {
             #expect(operation.backend == nil)
         }
         let missingRoutes = blocked.filter { $0.blocker?.kind == "missing_route" }
-        #expect(missingRoutes.count == 8)
+        #expect(missingRoutes.count == 3)
         #expect(missingRoutes.allSatisfy { $0.blocker?.expectedRouteSource?.isEmpty == false })
     }
 
@@ -133,7 +132,7 @@ struct NativeContractBundleTests {
         let bundle = try NativeContractBundleFixture.load()
         let blocked = bundle.operations.filter { $0.coverage == "blocked" }
 
-        #expect(blocked.count == 22)
+        #expect(blocked.count == 10)
         for operation in blocked {
             let blocker = try #require(operation.blocker)
             try validate(blocker.resolution, operationID: operation.id)
@@ -156,7 +155,7 @@ struct NativeContractBundleTests {
         let bundle = try NativeContractBundleFixture.load()
         try validateAuthorityProofs(bundle)
 
-        #expect(bundle.authorityProofSummary.structuralFixtureVerifiedOperationCount == 52)
+        #expect(bundle.authorityProofSummary.structuralFixtureVerifiedOperationCount == 63)
         #expect(bundle.authorityProofSummary.productionConsumerVerifiedOperationCount == 4)
         #expect(bundle.authorityProofSummary.blockedOrUnprovenOperationCount == 0)
         let quizSubmit = try #require(bundle.operations.first { $0.id == "quiz-submit.post" })
@@ -167,8 +166,8 @@ struct NativeContractBundleTests {
         let bundle = try NativeContractBundleFixture.load()
         let quizSubmit = try #require(bundle.operations.first { $0.id == "quiz-submit.post" })
         let request = try #require(quizSubmit.nativeRequestFixtures.first)
-        let canonicalJSON =
-            #"{"attemptNumber":1,"responses":[{"questionId":"question-synthetic-1","selectedChoiceId":"choice-a"}]}"#
+        let canonicalJSON = #"{"attemptNumber":1,"responses":[{"questionId":"question-synthetic-1","#
+            + #""selectedChoiceId":"choice-a"}],"timezone":"America/Toronto"}"#
         let canonical = try JSONDecoder().decode(
             ContractJSONValue.self, from: Data(canonicalJSON.utf8)
         )
@@ -206,8 +205,11 @@ struct NativeContractBundleTests {
     @Test("rate-limit errors carry Retry-After metadata")
     func retryAfterMetadata() throws {
         let bundle = try NativeContractBundleFixture.load()
-        let rateLimits = bundle.operations.compactMap(\.fixtures).flatMap(\.errors)
-            .filter { $0.status == 429 || $0.code == "rate_limited" }
+        let isRateLimit = { (fixture: ErrorFixture) in fixture.status == 429 || fixture.code == "rate_limited" }
+        let rateLimits = bundle.operations.compactMap(\.fixtures).flatMap(\.errors).filter(isRateLimit)
+        let rateLimitedOperations = Set(bundle.operations.filter {
+            $0.fixtures?.errors.contains(where: isRateLimit) == true
+        }.map(\.id))
 
         if bundle.retryAfterPolicy.implemented {
             #expect(rateLimits.count == bundle.retryAfterPolicy.fixtureCount)
@@ -216,7 +218,14 @@ struct NativeContractBundleTests {
                 #expect(fixture.headers.contains { $0.name.lowercased() == "retry-after" })
             }
         } else {
-            #expect(rateLimits.isEmpty)
+            // The policy is not implemented, so no fixture may claim a Retry-After header.
+            // moderation-report.post registers the safety route's 429 rate_limited answer
+            // without one (backend-accumulated-delta.json, W1/W6 safety registration).
+            #expect(rateLimitedOperations == ["moderation-report.post"])
+            #expect(rateLimits.count == 1)
+            #expect(rateLimits.allSatisfy { fixture in
+                !fixture.headers.contains { $0.name.lowercased() == "retry-after" }
+            })
             #expect(bundle.retryAfterPolicy.fixtureCount == 0)
             #expect(!bundle.retryAfterPolicy.evidence.isEmpty)
             #expect(!bundle.retryAfterPolicy.gap.isEmpty)
@@ -236,30 +245,30 @@ struct NativeContractBundleTests {
     @Test("analytics producer reassignment trips the relational canary")
     func analyticsProducerSwapCanary() throws {
         var bundle = try NativeContractBundleFixture.load()
-        let trackIndex = try operationIndex("analytics-track.post", in: bundle)
+        let shareIndex = try operationIndex("share-event.post", in: bundle)
         let beaconIndex = try operationIndex("analytics-beacon.post", in: bundle)
-        let trackEvidence = bundle.operations[trackIndex].nativeRequestFixtures[0].producerEvidence
+        let shareEvidence = bundle.operations[shareIndex].nativeRequestFixtures[0].producerEvidence
         let beaconEvidence = bundle.operations[beaconIndex].nativeRequestFixtures[0].producerEvidence
-        bundle.operations[trackIndex].nativeRequestFixtures[0].producerEvidence = beaconEvidence
-        bundle.operations[beaconIndex].nativeRequestFixtures[0].producerEvidence = trackEvidence
+        bundle.operations[shareIndex].nativeRequestFixtures[0].producerEvidence = beaconEvidence
+        bundle.operations[beaconIndex].nativeRequestFixtures[0].producerEvidence = shareEvidence
 
         #expect(throws: NativeContractValidationError.self) {
             try validate(bundle)
         }
     }
 
-    @Test("commitment matrix reassignment trips the relational canary")
-    func commitmentMatrixMoveCanary() throws {
+    @Test("pair matrix reassignment trips the relational canary")
+    func pairMatrixMoveCanary() throws {
         var bundle = try NativeContractBundleFixture.load()
-        let operationIndex = try operationIndex("commitment.get", in: bundle)
-        let commitmentsIndex = try matrixRowIndex("commitments", in: bundle)
+        let operationIndex = try operationIndex("pair.get", in: bundle)
+        let pairsIndex = try matrixRowIndex("reading-pairs", in: bundle)
         let catalogIndex = try matrixRowIndex("catalog", in: bundle)
 
         bundle.operations[operationIndex].matrixRowId = "catalog"
-        bundle.inventory.matrixRows[commitmentsIndex].operationIds.removeAll {
-            $0 == "commitment.get"
+        bundle.inventory.matrixRows[pairsIndex].operationIds.removeAll {
+            $0 == "pair.get"
         }
-        bundle.inventory.matrixRows[catalogIndex].operationIds.append("commitment.get")
+        bundle.inventory.matrixRows[catalogIndex].operationIds.append("pair.get")
         bundle.inventory.matrixRows[catalogIndex].operationIds.sort()
 
         #expect(throws: NativeContractValidationError.self) {
@@ -420,7 +429,7 @@ func validateAuthorityProofs(_ bundle: NativeContractBundleFixture) throws {
         $0.authority.proof.level == "blocked_unproven"
     }
 
-    try requireContract(structuralCount == 52, "structural authority count")
+    try requireContract(structuralCount == 63, "structural authority count")
     try requireContract(productionOperations.count == 4, "production authority count")
     try requireContract(blockedOperations.isEmpty, "blocked authority count")
     try requireContract(
