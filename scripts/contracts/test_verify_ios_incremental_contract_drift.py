@@ -5438,7 +5438,7 @@ class IOSHistoricalManifestProvenanceCanaries(unittest.TestCase):
 
     def test_tampered_committed_manifest_fails(self) -> None:
         manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
-        manifest["operationKeyCount"] = 82
+        manifest["operationKeyCount"] += 1
         with tempfile.TemporaryDirectory(
             prefix="chapterflow-ios-manifest-tamper."
         ) as temporary:
