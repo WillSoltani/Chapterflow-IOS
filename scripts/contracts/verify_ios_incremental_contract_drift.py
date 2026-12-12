@@ -5028,6 +5028,190 @@ def _local_query_witness(body: str, name: str, producer_symbol: str) -> dict:
     return {"declaration": declarations[0], "mutations": mutations}
 
 
+def _member_static_query_witness(
+    *,
+    body: str,
+    name: str,
+    producer_symbol: str,
+    producer_source_path: str,
+    producer_source: str,
+    type_index: Mapping[str, Sequence[tuple[str, str, str]]],
+    extension_index: Mapping[tuple[str, str], Sequence[str]],
+) -> dict:
+    """Witness a bare query NAME that names one literal member `static let`.
+
+    Root grant S118 class Q (OWNER_DECISIONS S118). Called only from the bare
+    query-identifier branch of `_request_context`, and only when NAME occurs in
+    the factory body exactly once (as that Endpoint argument), so no local
+    binding of any form can shadow it. Accepted only when the producer is a
+    `static func` directly inside a top-level type or extension T declared in
+    its module; the module holds exactly one declaration or other unqualified
+    use of NAME besides Endpoint `query:` arguments, and it is
+    `static let NAME = [URLQueryItem(name: "<literal>", value: "<literal>" | nil), ...]`,
+    a direct member of T or of a same-file extension of T, under no `#if`. The
+    canonical tokens of that declaration are the witness. `Self.`- and
+    type-qualified references are not resolved here: their value is not
+    witnessed (disclosed gap).
+    """
+
+    def rejected(reason: str) -> DriftError:
+        return DriftError(
+            f"request semantics cannot resolve local query {name}@{producer_symbol}; "
+            "found 0 declarations; member static query rule (root grant S118 class Q) "
+            f"rejected it: {reason}"
+        )
+
+    code = inventory._swift_code_projection(producer_source)
+    header_pattern = re.compile(
+        r"(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^(){}]*\))?\s+)*"
+        r"(?:(?:public|package|internal|fileprivate|private)\s+)?"
+        r"(?:(?:final|nonisolated)\s+)*"
+        r"(?:extension|struct|enum|class|actor)\s+([A-Z][A-Za-z0-9_]*)"
+        r"(?:\s*(?:[:<]|where\b)[^{}]*)?"
+    )
+
+    def block_type(opening: int) -> str | None:
+        header_start = max(code.rfind(mark, 0, opening) for mark in "{};\n") + 1
+        header = header_pattern.fullmatch(code[header_start:opening].strip())
+        return None if header is None else header.group(1)
+
+    if producer_source.count(body) != 1:
+        raise rejected("the factory body is not unique in its source file")
+    body_start = producer_source.index(body)
+    signature_start = max(code.rfind(mark, 0, body_start) for mark in "{};") + 1
+    if re.search(r"\bstatic\s+func\s+[A-Za-z_]", code[signature_start:body_start]) is None:
+        raise rejected("the producer is not a static func")
+    factory_stack = _brace_stack_at(producer_source, body_start)
+    owner = block_type(factory_stack[0]) if len(factory_stack) == 1 else None
+    if owner is None:
+        raise rejected("the factory is not a direct member of a top-level type or extension")
+    module = _swift_module_key(producer_source_path)
+    if not any(item[0] == module for item in type_index.get(owner, ())):
+        raise rejected(f"the factory's type {owner} is not a struct, enum or class of {module}")
+
+    module_texts = [producer_source]
+    module_texts.extend(
+        declaration
+        for item_module, path, declaration in (
+            item for items in type_index.values() for item in items
+        )
+        if item_module == module and path != producer_source_path
+    )
+    same_file_copies: dict[str, int] = {}
+    for (item_module, _), declarations in sorted(extension_index.items()):
+        if item_module != module:
+            continue
+        for declaration in declarations:
+            if declaration not in same_file_copies:
+                same_file_copies[declaration] = producer_source.count(declaration)
+            if same_file_copies[declaration]:
+                same_file_copies[declaration] -= 1
+                continue
+            module_texts.append(declaration)
+    use_pattern = re.compile(
+        rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])"
+    )
+    uses: list[tuple[int, int]] = []
+    for index, text in enumerate(module_texts):
+        projection = inventory._swift_code_projection(text)
+        for use in use_pattern.finditer(inventory._swift_without_comments(text)):
+            if projection[use.start()] != name[0]:
+                # Inside a string literal or interpolation: always counted.
+                uses.append((index, use.start()))
+                continue
+            before = projection[:use.start()].rstrip()
+            if before.endswith("."):
+                continue
+            if (
+                re.search(r"(?:^|[(,])\s*query\s*:$", before) is not None
+                and re.match(r"\s*[,)]", projection[use.end():]) is not None
+            ):
+                depth = 0
+                cursor = len(before) - 1
+                while cursor >= 0:
+                    character = projection[cursor]
+                    if character in ")]}":
+                        depth += 1
+                    elif character in "([{":
+                        if depth == 0:
+                            break
+                        depth -= 1
+                    cursor -= 1
+                if (
+                    cursor >= 0
+                    and projection[cursor] == "("
+                    and re.search(r"(?<![A-Za-z0-9_.])Endpoint\s*$", projection[:cursor])
+                ):
+                    continue
+            uses.append((index, use.start()))
+    if len(uses) != 1 or uses[0][0] != 0:
+        raise rejected(
+            f"found {len(uses)} declarations or other unqualified uses of {name} in "
+            f"{module} besides Endpoint query arguments; exactly one in {producer_source_path} "
+            "is required"
+        )
+    position = uses[0][1]
+    declaration_stack = _brace_stack_at(producer_source, position)
+    if len(declaration_stack) != 1 or block_type(declaration_stack[0]) != owner:
+        raise rejected(
+            f"{name} is not declared as a direct member of {owner} or of a same-file "
+            f"extension of {owner}"
+        )
+    conditional_depth = 0
+    for line in code[:position].splitlines():
+        directive = line.strip()
+        if re.match(r"#if\b", directive):
+            conditional_depth += 1
+        elif re.match(r"#endif\b", directive):
+            conditional_depth -= 1
+    if conditional_depth:
+        raise rejected(f"the declaration of {name} is under #if")
+    line_start = code.rfind("\n", 0, position) + 1
+    declaration = re.compile(
+        r"[ \t]*(?:(?:public|package|internal|fileprivate|private)\s+)?"
+        rf"static\s+let\s+(?P<name>{re.escape(name)})"
+        r"\s*(?::\s*\[\s*URLQueryItem\s*\]\s*)?=\s*"
+    ).match(code, line_start)
+    if declaration is None or declaration.start("name") != position:
+        raise rejected(f"the declaration of {name} is not a plain static let")
+    end = _initializer_expression_end(
+        producer_source,
+        declaration.end(),
+        f"member static query {name}@{producer_symbol}",
+    )
+    literal_string = r'"[^"\\\r\n]*"'
+    query_item = (
+        r"URLQueryItem\s*\(\s*name\s*:\s*" + literal_string
+        + r"\s*,\s*value\s*:\s*(?:" + literal_string + r"|nil)\s*\)"
+    )
+    initializer = inventory._swift_without_comments(
+        producer_source[declaration.end():end]
+    ).strip()
+    if re.fullmatch(
+        r"\[\s*" + query_item + r"(?:\s*,\s*" + query_item + r")*\s*,?\s*\]",
+        initializer,
+    ) is None:
+        raise rejected(
+            f"the initializer of {name} is not an array literal of "
+            "URLQueryItem(name: \"<literal>\", value: \"<literal>\" | nil)"
+        )
+    following = re.match(r"\s*([^\s]*)", code[end:])
+    terminator = code[end:end + 1]
+    next_token = "" if following is None else following.group(1)
+    if (
+        terminator not in {"", "\n", "\r", "}"}
+        or (next_token and re.match(r"[}@#]|[A-Za-z_]", next_token) is None)
+        or re.match(r"(?:as|is)(?![A-Za-z0-9_])", next_token) is not None
+    ):
+        raise rejected(f"the declaration of {name} continues past its literal initializer")
+    return {
+        "memberStaticQuery": {
+            "type": owner,
+            "declaration": _canonical_swift_tokens(producer_source[line_start:end]),
+        }
+    }
+
+
 def _request_context(
     *,
     arguments: Mapping[str, str],
@@ -5069,9 +5253,29 @@ def _request_context(
             ]
             dependency_tokens.append(_canonical_swift_tokens("\n".join(lines)))
         elif label == "query":
-            dependency_tokens.append(
-                _local_query_witness(body, expression, producer_symbol)
+            body_uses = re.findall(
+                rf"(?<![A-Za-z0-9_]){re.escape(expression)}(?![A-Za-z0-9_])",
+                inventory._swift_without_comments(body),
             )
+            if len(body_uses) == 1:
+                # Root grant S118 class Q: the Endpoint argument is NAME's only
+                # use in the body, so no local binding exists; resolve it to
+                # one literal member `static let` or raise.
+                dependency_tokens.append(
+                    _member_static_query_witness(
+                        body=body,
+                        name=expression,
+                        producer_symbol=producer_symbol,
+                        producer_source_path=producer_source_path,
+                        producer_source=producer_source,
+                        type_index=type_index,
+                        extension_index=extension_index,
+                    )
+                )
+            else:
+                dependency_tokens.append(
+                    _local_query_witness(body, expression, producer_symbol)
+                )
         else:
             # Non-query local request bodies are uncommon and can involve
             # arbitrary data flow. Preserve the conservative seam unless a

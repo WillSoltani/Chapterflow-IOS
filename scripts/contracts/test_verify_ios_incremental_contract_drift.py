@@ -2875,6 +2875,466 @@ class IOSComputedPropertyLetMemberCanaries(unittest.TestCase):
         )
 
 
+class IOSMemberStaticQueryCanaries(unittest.TestCase):
+    """Root grant S118 class Q: a bare query NAME may name one literal member `static let`.
+
+    Synthetic in-memory sources call `_request_context` (the changed function)
+    directly. Every rejection asserts the class-Q reason, which no other path
+    writes; shapes outside the bare single-use branch keep today's behaviour.
+    """
+
+    MODULE = "Packages/ClassQKit/Sources/ClassQKit"
+    PATH = MODULE + "/Endpoint+ClassQ.swift"
+    TYPE_PATH = MODULE + "/Endpoint.swift"
+    OTHER_PATH = MODULE + "/Endpoint+Other.swift"
+    DECLARATION = '    static let downloadPrefetchQuery = [URLQueryItem(name: "prefetch", value: "1")]\n'
+    CHAPTER = (
+        "    static func getChapterForDownload(bookId: String, chapterNumber: Int) -> Endpoint {\n"
+        "        Endpoint(\n"
+        "            method: .get,\n"
+        "            path: \"/book/books/\\(bookId)/chapters/\\(chapterNumber)\",\n"
+        "            query: downloadPrefetchQuery,\n"
+        "            requiresAuth: true\n"
+        "        )\n"
+        "    }\n"
+    )
+    QUIZ = (
+        "    static func getQuizForDownload(bookId: String, chapterNumber: Int) -> Endpoint {\n"
+        "        Endpoint(\n"
+        "            method: .get,\n"
+        "            path: \"/book/books/\\(bookId)/chapters/\\(chapterNumber)/quiz\",\n"
+        "            query: downloadPrefetchQuery,\n"
+        "            requiresAuth: true\n"
+        "        )\n"
+        "    }\n"
+    )
+    PREFIX = (
+        "request semantics cannot resolve local query downloadPrefetchQuery@getChapterForDownload; "
+        "found 0 declarations; member static query rule (root grant S118 class Q) rejected it: "
+    )
+    TODAY = (
+        "^request semantics cannot resolve local query downloadPrefetchQuery@getChapterForDownload; "
+        "found 0 declarations$"
+    )
+
+    def source(
+        self,
+        *,
+        declaration: str | None = None,
+        chapter: str | None = None,
+        before: str = "",
+        after: str = "",
+    ) -> str:
+        return (
+            "import Foundation\n\n"
+            + before
+            + "public extension Endpoints {\n\n"
+            + (self.DECLARATION if declaration is None else declaration)
+            + "\n"
+            + (self.CHAPTER if chapter is None else chapter)
+            + "\n"
+            + self.QUIZ
+            + "}\n"
+            + after
+        )
+
+    def context(
+        self,
+        source: str,
+        *,
+        extra: dict[str, str] | None = None,
+        with_type: bool = True,
+        symbol: str = "getChapterForDownload",
+    ) -> dict:
+        files = {self.PATH: source}
+        if with_type:
+            files[self.TYPE_PATH] = "public enum Endpoints {}\n"
+        files.update(extra or {})
+        sources = {path: text.encode("utf-8") for path, text in files.items()}
+        type_index, extension_index = drift._request_type_indexes(sources)
+        parameters, body, arguments, generic_clause = drift._factory_parts(
+            source,
+            symbol,
+            self.PATH,
+        )
+        return drift._request_context(
+            arguments=arguments,
+            parameters=parameters,
+            body=body,
+            producer_symbol=symbol,
+            producer_source_path=self.PATH,
+            producer_source=source,
+            generic_clause=generic_clause,
+            type_index=type_index,
+            extension_index=extension_index,
+        )
+
+    def assert_rejected(self, source: str, reason: str, **kwargs) -> None:
+        with self.assertRaisesRegex(
+            drift.DriftError,
+            "^" + re.escape(self.PREFIX) + reason + "$",
+        ):
+            self.context(source, **kwargs)
+
+    def member_witness(self, source: str, **kwargs) -> dict:
+        dependencies = self.context(source, **kwargs)["dependencies"]
+        self.assertEqual(len(dependencies), 1)
+        self.assertEqual(set(dependencies[0]), {"memberStaticQuery"})
+        return dependencies[0]["memberStaticQuery"]
+
+    # Accepted shapes.
+
+    def test_literal_member_static_query_is_witnessed(self) -> None:
+        witness = self.member_witness(self.source())
+        self.assertEqual(witness["type"], "Endpoints")
+        self.assertEqual(
+            witness["declaration"],
+            drift._canonical_swift_tokens(self.DECLARATION),
+        )
+        quiz = self.member_witness(self.source(), symbol="getQuizForDownload")
+        self.assertEqual(quiz, witness)
+
+    def test_member_static_query_value_and_name_changes_change_the_witness(self) -> None:
+        base = self.member_witness(self.source())
+        value = self.member_witness(
+            self.source(declaration=self.DECLARATION.replace('value: "1"', 'value: "0"'))
+        )
+        name = self.member_witness(
+            self.source(declaration=self.DECLARATION.replace('name: "prefetch"', 'name: "mode"'))
+        )
+        self.assertNotEqual(base, value)
+        self.assertNotEqual(base, name)
+        self.assertNotEqual(value, name)
+
+    def test_member_static_query_nil_value_items_and_annotation_accepted(self) -> None:
+        declaration = (
+            "    private static let downloadPrefetchQuery: [URLQueryItem] = [\n"
+            '        URLQueryItem(name: "prefetch", value: "1"),  // read-only mode\n'
+            '        URLQueryItem(name: "flag", value: nil),\n'
+            "    ]\n"
+        )
+        witness = self.member_witness(self.source(declaration=declaration))
+        self.assertEqual(
+            witness["declaration"],
+            drift._canonical_swift_tokens(declaration),
+        )
+
+    def test_member_static_query_in_same_file_extension_or_type_accepted(self) -> None:
+        extension = self.source(
+            declaration="",
+            after="\nextension Endpoints {\n" + self.DECLARATION + "}\n",
+        )
+        self.assertEqual(self.member_witness(extension)["type"], "Endpoints")
+        declared_here = self.source(
+            declaration="",
+            before="public enum Endpoints {\n" + self.DECLARATION + "}\n\n",
+        )
+        self.assertEqual(
+            self.member_witness(declared_here, with_type=False)["type"],
+            "Endpoints",
+        )
+
+    def test_same_name_in_another_module_does_not_count(self) -> None:
+        other = "Packages/OtherKit/Sources/OtherKit/Other.swift"
+        witness = self.member_witness(
+            self.source(),
+            extra={other: "enum Other {\n" + self.DECLARATION + "}\n"},
+        )
+        self.assertEqual(witness["type"], "Endpoints")
+
+    # Shapes outside the bare single-use branch keep today's behaviour.
+
+    def test_tuple_shadow_in_the_body_raises_as_today(self) -> None:
+        chapter = self.CHAPTER.replace(
+            "        Endpoint(\n",
+            "        let (downloadPrefetchQuery, _) = "
+            '([URLQueryItem(name: "prefetch", value: "0")], 0)\n'
+            "        return Endpoint(\n",
+            1,
+        )
+        with self.assertRaisesRegex(drift.DriftError, self.TODAY):
+            self.context(self.source(chapter=chapter))
+
+    def test_closure_or_pattern_binding_in_the_body_raises_as_today(self) -> None:
+        for binding in (
+            "        for downloadPrefetchQuery in [[URLQueryItem]()] { _ = downloadPrefetchQuery }\n",
+            "        if case let downloadPrefetchQuery? = Optional([URLQueryItem]()) {}\n",
+            "        _ = { (downloadPrefetchQuery: [URLQueryItem]) in downloadPrefetchQuery }\n",
+        ):
+            with self.subTest(binding=binding):
+                chapter = self.CHAPTER.replace(
+                    "        Endpoint(\n",
+                    binding + "        return Endpoint(\n",
+                    1,
+                )
+                with self.assertRaisesRegex(drift.DriftError, self.TODAY):
+                    self.context(self.source(chapter=chapter))
+
+    def test_local_declaration_keeps_the_local_witness(self) -> None:
+        chapter = self.CHAPTER.replace(
+            "        Endpoint(\n",
+            '        let downloadPrefetchQuery = [URLQueryItem(name: "prefetch", value: "0")]\n'
+            "        return Endpoint(\n",
+            1,
+        )
+        dependencies = self.context(self.source(chapter=chapter))["dependencies"]
+        self.assertEqual(len(dependencies), 1)
+        self.assertEqual(set(dependencies[0]), {"declaration", "mutations"})
+
+    def test_parameter_query_is_not_resolved(self) -> None:
+        chapter = self.CHAPTER.replace(
+            "chapterNumber: Int) -> Endpoint",
+            "chapterNumber: Int, downloadPrefetchQuery: [URLQueryItem]) -> Endpoint",
+            1,
+        )
+        self.assertEqual(self.context(self.source(chapter=chapter))["dependencies"], [])
+
+    def test_qualified_reference_is_not_resolved_by_class_q(self) -> None:
+        # Disclosed gap (grant S118 class Q): Self.- and type-qualified
+        # references stay token-only, exactly as before the grant.
+        for qualifier in ("Self.", "Endpoints."):
+            with self.subTest(qualifier=qualifier):
+                chapter = self.CHAPTER.replace(
+                    "query: downloadPrefetchQuery,",
+                    f"query: {qualifier}downloadPrefetchQuery,",
+                )
+                context = self.context(self.source(chapter=chapter))
+                self.assertEqual(context["dependencies"], [])
+                self.assertEqual(
+                    context["arguments"]["query"],
+                    drift._canonical_swift_tokens(f"{qualifier}downloadPrefetchQuery"),
+                )
+
+    def test_composite_query_is_not_accepted_on_the_static(self) -> None:
+        chapter = self.CHAPTER.replace(
+            "query: downloadPrefetchQuery,",
+            "query: downloadPrefetchQuery + extraItems,",
+        )
+        context = self.context(self.source(chapter=chapter), symbol="getChapterForDownload")
+        self.assertEqual(context["dependencies"], [])
+        # The same composite elsewhere in the module is another unqualified use.
+        after = (
+            "\nfunc composite(extraItems: [URLQueryItem]) -> Endpoint {\n"
+            '    Endpoint(method: .get, path: "/x", query: downloadPrefetchQuery + extraItems)\n'
+            "}\n"
+        )
+        self.assert_rejected(
+            self.source(after=after),
+            re.escape(
+                "found 2 declarations or other unqualified uses of downloadPrefetchQuery in "
+                f"{self.MODULE} besides Endpoint query arguments; exactly one in {self.PATH} "
+                "is required"
+            ),
+        )
+
+    # Rule conditions and near misses: each rejected with its class-Q reason.
+
+    def test_static_var_rejected(self) -> None:
+        self.assert_rejected(
+            self.source(declaration=self.DECLARATION.replace("static let", "static var")),
+            re.escape("the declaration of downloadPrefetchQuery is not a plain static let"),
+        )
+
+    def test_computed_static_var_rejected(self) -> None:
+        declaration = (
+            "    static var downloadPrefetchQuery: [URLQueryItem] { "
+            '[URLQueryItem(name: "prefetch", value: "1")] }\n'
+        )
+        self.assert_rejected(
+            self.source(declaration=declaration),
+            re.escape("the declaration of downloadPrefetchQuery is not a plain static let"),
+        )
+
+    def test_instance_let_attribute_and_multi_binding_rejected(self) -> None:
+        for declaration in (
+            '    let downloadPrefetchQuery = [URLQueryItem(name: "prefetch", value: "1")]\n',
+            '    @MainActor static let downloadPrefetchQuery = [URLQueryItem(name: "prefetch", value: "1")]\n',
+            '    nonisolated(unsafe) static let downloadPrefetchQuery = [URLQueryItem(name: "prefetch", value: "1")]\n',
+            '    static let other = 1, downloadPrefetchQuery = [URLQueryItem(name: "prefetch", value: "1")]\n',
+        ):
+            with self.subTest(declaration=declaration):
+                self.assert_rejected(
+                    self.source(declaration=declaration),
+                    re.escape("the declaration of downloadPrefetchQuery is not a plain static let"),
+                )
+
+    def test_non_literal_initializer_rejected(self) -> None:
+        reason = re.escape(
+            "the initializer of downloadPrefetchQuery is not an array literal of "
+            'URLQueryItem(name: "<literal>", value: "<literal>" | nil)'
+        )
+        for initializer in (
+            "makePrefetch()",
+            "Config.prefetchItems",
+            "[]",
+            '[URLQueryItem(name: "prefetch", value: flag)]',
+            '[URLQueryItem(name: "prefetch", value: "\\(flag)")]',
+            '[URLQueryItem(name: "prefetch", value: #"1"#)]',
+            '[URLQueryItem(name: prefetchName, value: "1")]',
+            '[URLQueryItem(name: "prefetch", value: "1"), extra]',
+            '[URLQueryItem(name: "prefetch", value: "1")].reversed()',
+            '[.init(name: "prefetch", value: "1")]',
+        ):
+            with self.subTest(initializer=initializer):
+                self.assert_rejected(
+                    self.source(
+                        declaration=f"    static let downloadPrefetchQuery = {initializer}\n"
+                    ),
+                    reason,
+                )
+
+    def test_initializer_continuation_rejected(self) -> None:
+        reason = re.escape(
+            "the declaration of downloadPrefetchQuery continues past its literal initializer"
+        )
+        for continuation in (
+            "        + extraItems\n",
+            "        .reversed()\n",
+            "        ?? []\n",
+            "        as [URLQueryItem]\n",
+        ):
+            with self.subTest(continuation=continuation):
+                self.assert_rejected(
+                    self.source(declaration=self.DECLARATION + continuation),
+                    reason,
+                )
+
+    def test_second_declaration_rejected(self) -> None:
+        reason = re.escape(
+            "found 2 declarations or other unqualified uses of downloadPrefetchQuery in "
+            f"{self.MODULE} besides Endpoint query arguments; exactly one in {self.PATH} "
+            "is required"
+        )
+        second = '    static let downloadPrefetchQuery = [URLQueryItem(name: "prefetch", value: "0")]\n'
+        cases = {
+            "another same-file extension": {
+                "after": "\nextension Endpoints {\n" + second + "}\n",
+            },
+            "nested type": {
+                "after": "\nextension Endpoints {\n    enum Nested {\n" + second + "    }\n}\n",
+            },
+            "module-scope global": {
+                "before": 'let downloadPrefetchQuery = [URLQueryItem(name: "prefetch", value: "0")]\n\n',
+            },
+            "other file of the module": {
+                "extra": {self.OTHER_PATH: "extension Endpoints {\n" + second + "}\n"},
+            },
+            "other type in another file": {
+                "extra": {self.OTHER_PATH: "struct Unrelated {\n" + second + "}\n"},
+            },
+            "if-else variants": {
+                "before": "",
+                "declaration": "#if DEBUG\n" + second + "#else\n" + self.DECLARATION + "#endif\n",
+            },
+            "use inside a string": {
+                "after": 'let label = "\\(downloadPrefetchQuery)"\n',
+            },
+        }
+        for label, parts in cases.items():
+            with self.subTest(case=label):
+                extra = parts.get("extra")
+                source = self.source(
+                    declaration=parts.get("declaration"),
+                    before=parts.get("before", ""),
+                    after=parts.get("after", ""),
+                )
+                self.assert_rejected(source, reason, extra=extra)
+
+    def test_declaration_only_in_another_file_rejected(self) -> None:
+        self.assert_rejected(
+            self.source(declaration=""),
+            re.escape(
+                "found 1 declarations or other unqualified uses of downloadPrefetchQuery in "
+                f"{self.MODULE} besides Endpoint query arguments; exactly one in {self.PATH} "
+                "is required"
+            ),
+            extra={self.OTHER_PATH: "extension Endpoints {\n" + self.DECLARATION + "}\n"},
+        )
+
+    def test_declaration_under_conditional_compilation_rejected(self) -> None:
+        self.assert_rejected(
+            self.source(declaration="#if DEBUG\n" + self.DECLARATION + "#endif\n"),
+            re.escape("the declaration of downloadPrefetchQuery is under #if"),
+        )
+
+    def test_declaration_outside_the_factory_type_rejected(self) -> None:
+        reason = re.escape(
+            "downloadPrefetchQuery is not declared as a direct member of Endpoints or of a "
+            "same-file extension of Endpoints"
+        )
+        cases = (
+            {"declaration": "", "after": "\nenum Other {\n" + self.DECLARATION + "}\n"},
+            {"declaration": "    enum Nested {\n" + self.DECLARATION + "    }\n"},
+            {"declaration": "", "after": "\nextension Endpoints.Nested {\n" + self.DECLARATION + "}\n"},
+        )
+        for parts in cases:
+            with self.subTest(parts=parts):
+                self.assert_rejected(self.source(**parts), reason)
+
+    def test_factory_type_outside_the_module_rejected(self) -> None:
+        self.assert_rejected(
+            self.source(),
+            re.escape(
+                f"the factory's type Endpoints is not a struct, enum or class of {self.MODULE}"
+            ),
+            with_type=False,
+        )
+
+    def test_factory_not_a_direct_member_of_a_top_level_type_rejected(self) -> None:
+        source = (
+            "import Foundation\n\npublic extension Endpoints {\n"
+            + self.DECLARATION
+            + "    enum Inner {\n"
+            + self.CHAPTER
+            + "    }\n}\n"
+        )
+        self.assert_rejected(
+            source,
+            re.escape("the factory is not a direct member of a top-level type or extension"),
+        )
+
+    def test_factory_body_not_unique_rejected(self) -> None:
+        source = self.source().replace("/chapters/\\(chapterNumber)/quiz", "/chapters/\\(chapterNumber)")
+        self.assert_rejected(
+            source,
+            re.escape("the factory body is not unique in its source file"),
+        )
+
+    def test_instance_method_producer_rejected(self) -> None:
+        source = (
+            "import Foundation\n\npublic struct Sender {\n"
+            + self.DECLARATION
+            + "    func send() -> Endpoint {\n"
+            '        Endpoint(method: .get, path: "/x", query: downloadPrefetchQuery)\n'
+            "    }\n}\n"
+        )
+        sources = {self.PATH: source.encode("utf-8")}
+        type_index, extension_index = drift._request_type_indexes(sources)
+        opening = source.index("{", source.index("func send"))
+        body = source[opening:source.index("    }\n}", opening) + 5]
+        with self.assertRaisesRegex(
+            drift.DriftError,
+            "^"
+            + re.escape(
+                "request semantics cannot resolve local query downloadPrefetchQuery@Sender.send; "
+                "found 0 declarations; member static query rule (root grant S118 class Q) "
+                "rejected it: the producer is not a static func"
+            )
+            + "$",
+        ):
+            drift._request_context(
+                arguments={"method": ".get", "path": '"/x"', "query": "downloadPrefetchQuery"},
+                parameters="()",
+                body=body,
+                producer_symbol="Sender.send",
+                producer_source_path=self.PATH,
+                producer_source=source,
+                generic_clause="",
+                type_index=type_index,
+                extension_index=extension_index,
+            )
+
+
 class IOSHistoricalManifestProvenanceCanaries(unittest.TestCase):
     def test_historical_manifest_reproduces_exactly(self) -> None:
         drift.verify_historical_manifest(REPO_ROOT, MANIFEST_PATH)
