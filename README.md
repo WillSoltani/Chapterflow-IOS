@@ -88,8 +88,8 @@ See [docs/ios/SIGNING-AND-RELEASE.md](docs/ios/SIGNING-AND-RELEASE.md) for token
 
 **CI — Required** (`.github/workflows/pr-v2.yml`) is the only required merge gate: its aggregate job
 reports the one status check `CI / Required`. [AGENTS.md](AGENTS.md) §16 says what each of its jobs
-runs and when, what is red at this revision (Native Contract Semantics fails, so `CI / Required` is
-red wherever that job runs), and which jobs are wired and run locally but not yet run on GitHub,
+runs and when, what `contracts/native-ios/v1` pins (the iOS source and backend revisions and the
+counts the Native Contract Semantics step checks), and which jobs are wired and run locally but not yet run on GitHub,
 with when each first runs there (W8's PR for most).
 
 | Workflow | Trigger | Purpose |
