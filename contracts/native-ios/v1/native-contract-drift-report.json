@@ -1,5 +1,5 @@
 {
-  "backendRevision": "ef6f6a7eea4fcba14c676e135b5567c77b911a64",
+  "backendRevision": "e8ed5bbd634dac9eed99bfce19a3db7861c4cdf7",
   "backendRevisionMatchesPin": true,
   "comparisons": [
     {
@@ -11,7 +11,7 @@
         "bodyRequired": [
           "question"
         ],
-        "sourceRef": "app/app/api/book/books/[bookId]/ask/route.ts:46-388",
+        "sourceRef": "app/app/api/book/books/[bookId]/ask/route.ts:47-405",
         "successEnvelopeKeys": []
       },
       "backendRoute": "/book/books/{bookId}/ask",
@@ -34,7 +34,7 @@
           "tone",
           "variant"
         ],
-        "sourceRef": "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:549",
+        "sourceRef": "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:477",
         "successEnvelopeKeys": []
       },
       "backendRoute": "/book/books/{bookId}/chapters/{chapterNumber}/audio",
@@ -58,7 +58,7 @@
           "id",
           "highlightId"
         ],
-        "sourceRef": "app/app/api/book/me/notebook/route.ts:239-255",
+        "sourceRef": "app/app/api/book/me/notebook/route.ts:270-285",
         "successEnvelopeKeys": [
           "deleted"
         ]
@@ -87,7 +87,7 @@
           "limit",
           "cursor"
         ],
-        "sourceRef": "app/app/api/book/me/notebook/route.ts:66-208",
+        "sourceRef": "app/app/api/book/me/notebook/route.ts:69-186",
         "successEnvelopeKeys": [
           "entries",
           "items",
@@ -123,7 +123,7 @@
         "bodyRequired": [
           "highlightId"
         ],
-        "sourceRef": "app/app/api/book/me/notebook/route.ts:220-237",
+        "sourceRef": "app/app/api/book/me/notebook/route.ts:251-268",
         "successEnvelopeKeys": [
           "entry"
         ]
@@ -176,32 +176,6 @@
     {
       "auth": "active_user",
       "backendRecorded": {
-        "bodyRequired": [
-          "responses",
-          "attemptNumber"
-        ],
-        "sourceRef": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/check/route.ts:217",
-        "successEnvelopeKeys": [
-          "results"
-        ]
-      },
-      "backendRoute": "/book/me/quiz/{bookId}/{chapterNumber}/check",
-      "backendSuccessTransport": "book_ok_envelope",
-      "iosProducer": "checkQuizAnswer@Packages/QuizFeature/Sources/QuizFeature/Endpoints+Quiz.swift:24",
-      "iosQueryKeys": [],
-      "iosRoute": "/book/books/{bookId}/chapters/{chapterNumber}/quiz/check",
-      "iosSurfaceSource": "contract_bundle",
-      "mechanicalDrifts": [
-        "path"
-      ],
-      "method": "POST",
-      "methodMatch": true,
-      "operationId": "quiz-check.post",
-      "pathMatch": false
-    },
-    {
-      "auth": "active_user",
-      "backendRecorded": {
         "bodyOptional": [
           "attemptNumber",
           "timeSpentSeconds",
@@ -232,22 +206,10 @@
   "deployedAssumption": "deployed_equals_source_pin",
   "deployedEvidence": "recorded_fact",
   "generatedBy": "scripts/contracts/compare_native_contract_surface.py",
-  "inScopeOperationCount": 8,
-  "mechanicalDriftCount": 1,
-  "mechanicalDrifts": [
-    {
-      "backendValue": "/book/me/quiz/{bookId}/{chapterNumber}/check",
-      "dimension": "path",
-      "documented": true,
-      "iosProducer": "checkQuizAnswer@Packages/QuizFeature/Sources/QuizFeature/Endpoints+Quiz.swift:24",
-      "iosValue": "/book/books/{bookId}/chapters/{chapterNumber}/quiz/check",
-      "ledgerSeverity": "critical",
-      "operationId": "quiz-check.post",
-      "resolutionOwner": "ios",
-      "routedTo": "CLOSED on the iOS side by WP-CONTRACT-04. What remains is coordinated evidence only: contract-bundle.json still carries an iOS producer for this operation, and scripts/contracts/compare_native_contract_surface.py reads the iOS side of quiz-check.post FROM THAT BUNDLE (BUNDLE_PRODUCERS), not from Swift — so the comparison lane will keep reporting this documented path drift until the backend-owned bundle is regenerated, even though no iOS producer exists. See regenerationDebt."
-    }
-  ],
-  "resolvedLedgerDriftCount": 2,
+  "inScopeOperationCount": 7,
+  "mechanicalDriftCount": 0,
+  "mechanicalDrifts": [],
+  "resolvedLedgerDriftCount": 3,
   "resolvedLedgerDrifts": [
     {
       "dimension": "path",
@@ -294,6 +256,27 @@
         "status": "closed"
       },
       "operationId": "notebook.patch"
+    },
+    {
+      "dimension": "path",
+      "ledger": {
+        "backendSourceRef": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/check/route.ts:27-86 (parseResponses), :101-134 (SECURITY note), :136-221 (handler), :206-217 (results projection)",
+        "backendSurface": "POST /book/me/quiz/{bookId}/{chapterNumber}/check; body { responses: [{questionId, selectedChoiceId}] — 1…50 entries, duplicate questionId rejected — plus optional attemptNumber and tone; success { results: [{questionId, isCorrect}] }, Cache-Control: no-store",
+        "closedBy": "WP-CONTRACT-04 (producer REMOVED, deliberately not re-pointed)",
+        "closedEvidence": "Endpoints.checkQuizAnswer, QuizCheckRequest, QuizCheckResult, QuizRepository.check and both implementations (LiveQuizRepository, FakeQuizRepository) are deleted. WHY REMOVED RATHER THAN WIRED: re-pointing the path would have fixed one of the three defects and left the other two live — a producer with no consumer is itself a finding (AGENTS §3), and the app has no inline per-question feedback for it to serve. Wiring it correctly would also have meant keeping a client type shaped around `correctChoiceId`, which the deployed route withholds on purpose; the next implementer would have inherited a decode that always fails and an invitation to ask the backend to re-ship the answer key. The deployed contract is recorded above in full so the producer can be written WITH its consumer if inline feedback is ever built. Pinned by QuizFeatureTests QuizDeployedContractGuardTests.everyQuizProducerTargetsADeployedRoute, which asserts over EVERY path literal in Endpoints+Quiz.swift against the four routes the backend serves — a superset of the single-symbol assertion it replaces (QuizFeatureTests.swift:301 pinned the WRONG path and is the reason the defect survived), and one that fails on any re-added producer aimed anywhere else.",
+        "dimension": "path",
+        "finding": "CF2-023",
+        "fixSpec": "Superseded — see resolution. The original spec said to re-point checkQuizAnswer at /book/me/quiz/{bookId}/{chapterNumber}/check. WP-CONTRACT-04 REMOVED the producer instead, and the reasoning is recorded in closedEvidence so a future implementer does not simply restore it.",
+        "impact": "THREE defects, not one, all re-verified against the pinned backend checkout before this entry was changed. (1) PATH: /book/books/{bookId}/chapters/{chapterNumber}/quiz/check has never existed — `find app/app/api -path \"*quiz*\" -name route.ts` returns exactly four files (the chapter quiz GET, and me/quiz submit, events, check), so the call could only 404. (2) BODY: the real route requires a `responses` ARRAY and throws 400 invalid_answers when it is absent (route.ts:34-42); iOS sent a flat {questionId, choiceId}, which is also the wrong key name for the entry shape (selectedChoiceId). (3) RESPONSE: the iOS type decoded `correctChoiceId` — the answer key. The deployed route deliberately NEVER returns it (the H3 / SEC-QUIZ-LEAK closure: correctness only, revealed after /submit), so the type encoded a leak the backend had closed. On top of all three, the producer had ZERO production callers (AGENTS §3): nothing in the app calls QuizRepository.check, and the quiz UI reveals correctness only post-submit from QuizAttemptResult.questionResults.",
+        "iosProducer": "none — was checkQuizAnswer@Packages/QuizFeature/Sources/QuizFeature/Endpoints+Quiz.swift",
+        "iosSurface": "REMOVED by WP-CONTRACT-04. Until then: Endpoints.checkQuizAnswer emitted POST /book/books/{bookId}/chapters/{chapterNumber}/quiz/check with body { questionId, choiceId }, decoding { isCorrect, correctChoiceId }.",
+        "operationId": "quiz-check.post",
+        "resolutionOwner": "ios",
+        "routedTo": "CLOSED on the iOS side by WP-CONTRACT-04. What remains is coordinated evidence only: contract-bundle.json still carries an iOS producer for this operation, and scripts/contracts/compare_native_contract_surface.py reads the iOS side of quiz-check.post FROM THAT BUNDLE (BUNDLE_PRODUCERS), not from Swift — so the comparison lane will keep reporting this documented path drift until the backend-owned bundle is regenerated, even though no iOS producer exists. See regenerationDebt.",
+        "severity": "critical",
+        "status": "closed"
+      },
+      "operationId": "quiz-check.post"
     }
   ],
   "schemaVersion": "chapterflow-native-contract-drift-report-v1",

@@ -44,9 +44,10 @@ from typing import Mapping
 
 SCHEMA_VERSION = "chapterflow-backend-route-surface-v1"
 BACKEND_REPOSITORY = "WillSoltani/ChapterFlow"
-# BASELINE_REPIN.md (v05): source AND last-verified-deployed prod revision.
-EXPECTED_BACKEND_REVISION = "ef6f6a7eea4fcba14c676e135b5567c77b911a64"
-BASELINE_REFERENCE = "ChapterFlow-S-Tier-Plan/revisions/v05/BASELINE_REPIN.md#backend"
+# wave-8/DEPLOYED (deploy.yml run 45882403032): source AND last-verified-deployed
+# prod revision. Moved from ef6f6a7ee by W8-CONTRACT-REPIN (deployed delta).
+EXPECTED_BACKEND_REVISION = "e8ed5bbd634dac9eed99bfce19a3db7861c4cdf7"
+BASELINE_REFERENCE = "ChapterFlow-S-Tier-Plan/state/waves/wave-8/DEPLOYED"
 ROUTE_ROOT = "app/app/api/book"
 
 # In-scope finding-lead operations. Each entry binds an operation id to the
@@ -83,12 +84,6 @@ IN_SCOPE_ROUTES: list[dict] = [
         "routeFile": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/submit/route.ts",
         "operations": {"POST": "quiz-submit.post"},
     },
-    {
-        "matrixRowId": "quiz-load-check-events",
-        "routeTemplate": "/book/me/quiz/{bookId}/{chapterNumber}/check",
-        "routeFile": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/check/route.ts",
-        "operations": {"POST": "quiz-check.post"},
-    },
 ]
 
 # Curated request/response key facts. Each is anchored to a source line the
@@ -100,7 +95,7 @@ RECORDED_FACTS: dict[str, dict[str, dict]] = {
         "successEnvelopeKeys": [
             "entries", "items", "totalCount", "nextCursor", "hasMore",
         ],
-        "sourceRef": "app/app/api/book/me/notebook/route.ts:66-208",
+        "sourceRef": "app/app/api/book/me/notebook/route.ts:69-186",
     },
     "notebook.post": {
         "bodyRequired": ["bookId", "chapterNumber", "color", "snippet", "anchor"],
@@ -113,24 +108,24 @@ RECORDED_FACTS: dict[str, dict[str, dict]] = {
         "bodyRequired": ["highlightId"],
         "bodyOptional": ["color", "snippet", "anchor"],
         "successEnvelopeKeys": ["entry"],
-        "sourceRef": "app/app/api/book/me/notebook/route.ts:220-237",
+        "sourceRef": "app/app/api/book/me/notebook/route.ts:251-268",
     },
     "notebook.delete": {
         "queryKeys": ["id", "highlightId"],
         "successEnvelopeKeys": ["deleted"],
-        "sourceRef": "app/app/api/book/me/notebook/route.ts:239-255",
+        "sourceRef": "app/app/api/book/me/notebook/route.ts:270-285",
     },
     "ask-book.post": {
         "bodyRequired": ["question"],
         "bodyOptional": ["history"],
         "successEnvelopeKeys": [],
-        "sourceRef": "app/app/api/book/books/[bookId]/ask/route.ts:46-388",
+        "sourceRef": "app/app/api/book/books/[bookId]/ask/route.ts:47-405",
     },
     "audio-plan.get": {
         "queryKeys": ["mode", "tone", "variant"],
         "successEnvelopeKeys": [],
         "sourceRef": (
-            "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:549"
+            "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:477"
         ),
     },
     "quiz-submit.post": {
@@ -138,11 +133,6 @@ RECORDED_FACTS: dict[str, dict[str, dict]] = {
         "bodyOptional": ["attemptNumber", "timeSpentSeconds", "tone", "timezone"],
         "successEnvelopeKeys": ["__learning_loop_payload__"],
         "sourceRef": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/submit/route.ts:61-74",
-    },
-    "quiz-check.post": {
-        "bodyRequired": ["responses", "attemptNumber"],
-        "successEnvelopeKeys": ["results"],
-        "sourceRef": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/check/route.ts:217",
     },
 }
 

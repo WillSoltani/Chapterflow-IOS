@@ -4,10 +4,10 @@ import Testing
 
 // WP-CONTRACT-02: prove the live Networking producers are mechanically compared
 // against the backend route surface generated from and bound to the pinned
-// backend revision (ef6f6a7ee), and that every mechanical drift is truthfully
+// backend revision (e8ed5bbd6, wave-8/DEPLOYED), and that every mechanical drift is truthfully
 // recorded in the committed drift report — never silently claimed compatible.
 
-private let pinnedBackendRevision = "ef6f6a7eea4fcba14c676e135b5567c77b911a64"
+private let pinnedBackendRevision = "e8ed5bbd634dac9eed99bfce19a3db7861c4cdf7"
 
 // MARK: - Fixture models (decode only the fields these tests assert on)
 
@@ -65,12 +65,18 @@ private struct DriftReport: Decodable {
     let resolvedLedgerDriftCount: Int
     let semanticFindingCount: Int
     let mechanicalDrifts: [Drift]
+    let resolvedLedgerDrifts: [ResolvedDrift]
     let semanticRoutedFindings: [SemanticFinding]
 
     struct Drift: Decodable {
         let operationId: String
         let dimension: String
         let documented: Bool
+    }
+
+    struct ResolvedDrift: Decodable {
+        let operationId: String
+        let dimension: String
     }
 
     struct SemanticFinding: Decodable {
@@ -119,7 +125,7 @@ private func concreteBackendPath(_ template: String, _ substitutions: [String: S
     return path
 }
 
-@Suite("Native contract surface (ef6f6a7ee)")
+@Suite("Native contract surface (e8ed5bbd6)")
 struct NativeContractSurfaceTests {
 
     @Test("backend surface fixture is bound to the pinned revision")
@@ -155,11 +161,15 @@ struct NativeContractSurfaceTests {
         #expect(report.undocumentedDriftCount == 0)
         // WP-CONTRACT-03 closed the two notebook path drifts in the live
         // producers, so the comparison lane now reports them as resolved ledger
-        // entries instead of reproducing them. Only quiz-check.post remains
-        // (routed to WP-QUIZ-02, outside these write roots).
-        #expect(report.mechanicalDriftCount == 1)
-        #expect(report.resolvedLedgerDriftCount == 2)
-        #expect(report.mechanicalDrifts.map(\.operationId) == ["quiz-check.post"])
+        // entries instead of reproducing them. W8-CONTRACT-REPIN retired
+        // quiz-check.post from the bundle (no iOS producer since WP-CONTRACT-04),
+        // so the lane no longer compares it and its ledger path drift is the
+        // third resolved entry.
+        #expect(report.mechanicalDriftCount == 0)
+        #expect(report.resolvedLedgerDriftCount == 3)
+        #expect(report.mechanicalDrifts.isEmpty)
+        #expect(Set(report.resolvedLedgerDrifts.map(\.operationId))
+            == ["notebook.delete", "notebook.patch", "quiz-check.post"])
         // 15, not 10: WP-CONTRACT-03, WP-AUDIO-02 and WP-AUDIO-OFFLINE-01 also
         // RECORDED the drifts they uncovered rather than papering over them.
         // The report carries

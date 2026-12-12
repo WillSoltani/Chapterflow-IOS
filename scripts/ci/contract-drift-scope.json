@@ -7,7 +7,6 @@
     "notebook.get",
     "notebook.patch",
     "notebook.post",
-    "quiz-check.post",
     "quiz-submit.post"
   ],
   "generatedBy": "scripts/contracts/compare_native_contract_surface.py",
@@ -22,10 +21,6 @@
     },
     {
       "operationId": "analytics-beacon.post",
-      "reason": "Outside the pinned backend route surface for this comparison lane."
-    },
-    {
-      "operationId": "analytics-track.post",
       "reason": "Outside the pinned backend route surface for this comparison lane."
     },
     {
@@ -66,10 +61,6 @@
     },
     {
       "operationId": "chapter.get",
-      "reason": "Outside the pinned backend route surface for this comparison lane."
-    },
-    {
-      "operationId": "commitment.get",
       "reason": "Outside the pinned backend route surface for this comparison lane."
     },
     {
@@ -114,10 +105,6 @@
     },
     {
       "operationId": "event-progress.get",
-      "reason": "Outside the pinned backend route surface for this comparison lane."
-    },
-    {
-      "operationId": "event-progress.post",
       "reason": "Outside the pinned backend route surface for this comparison lane."
     },
     {
@@ -182,6 +169,10 @@
     },
     {
       "operationId": "own-profile.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "own-profile.patch",
       "reason": "Outside the pinned backend route surface for this comparison lane."
     },
     {
@@ -293,6 +284,10 @@
       "reason": "Outside the pinned backend route surface for this comparison lane."
     },
     {
+      "operationId": "shop-purchase.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
       "operationId": "shop.get",
       "reason": "Outside the pinned backend route surface for this comparison lane."
     },
@@ -302,6 +297,14 @@
     },
     {
       "operationId": "streak.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "terms.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "terms.post",
       "reason": "Outside the pinned backend route surface for this comparison lane."
     },
     {
