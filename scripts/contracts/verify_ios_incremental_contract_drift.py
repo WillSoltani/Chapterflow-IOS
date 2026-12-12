@@ -153,8 +153,8 @@ GENERIC_BODY_CALLSITE_BINDINGS = {
     "updateSettings": {
         (
             "Packages/SettingsFeature/Sources/SettingsFeature/SettingsRepository.swift",
-            "patchReadingSettings",
-        ): {"bodyType": "ReadingSettingsPatch", "source": "local"},
+            "patchAnalyticsParticipation",
+        ): {"bodyType": "AnalyticsParticipationPatch", "source": "inline"},
         (
             "Packages/SocialFeature/Sources/SocialFeature/Repository/LiveSocialRepository.swift",
             "updateSettings",
@@ -173,7 +173,7 @@ GENERIC_BODY_CALLSITE_BINDINGS = {
             "Packages/NotificationsFeature/Sources/NotificationsFeature/"
             "NotificationPreferencesRepository.swift",
             "savePreferences",
-        ): {"bodyType": "NotificationSettingsUpdate", "source": "local"},
+        ): {"bodyType": "NotificationSettingsUpdate", "source": "inline"},
     },
 }
 
@@ -4169,7 +4169,10 @@ def _generic_body_callsite_witnesses(
                 ")",
                 f"{producer_symbol} call at {path}",
             )
-            if inventory._swift_without_comments(call_region[1:-1]).strip() != "body":
+            if (
+                binding["source"] != "inline"
+                and inventory._swift_without_comments(call_region[1:-1]).strip() != "body"
+            ):
                 raise DriftError(
                     f"generic request body call {producer_symbol}@{path} must pass body directly"
                 )
@@ -4197,6 +4200,16 @@ def _generic_body_callsite_witnesses(
                         f"generic request body constructor {body_type}@{path} "
                         f"must resolve once; found {len(origin)}"
                     )
+            elif binding["source"] == "inline":
+                origin = _inline_generic_body_origin(
+                    producer_symbol,
+                    path,
+                    call_region[1:-1],
+                    function_region,
+                    body_type,
+                    sources,
+                    type_index,
+                )
             else:
                 raise DriftError(f"unsupported generic body binding for {producer_symbol}@{path}")
             wire_types = _request_type_witnesses(
@@ -4231,6 +4244,115 @@ def _generic_body_callsite_witnesses(
             f"expected={expected_keys} discovered={discovered_keys}"
         )
     return [witness for _, witness in sorted(discovered, key=lambda item: item[0])]
+
+
+def _inline_generic_body_origin(
+    producer_symbol: str,
+    path: str,
+    argument: str,
+    function_region: str,
+    body_type: str,
+    sources: Mapping[str, bytes],
+    type_index: Mapping[str, Sequence[tuple[str, str, str]]],
+) -> list[str]:
+    """Prove an inline `BodyType(...)` generic-body argument (root grant S118 class B).
+
+    Used only for a GENERIC_BODY_CALLSITE_BINDINGS key whose source is "inline".
+    The producer call's sole argument must equal, token for token, the only
+    `BodyType(` constructor call in the enclosing function. BodyType must be
+    declared exactly once in the call site's module, as the top-level struct,
+    enum or class the wire witness resolves: any other declaration or binding of
+    that name counts (types, nested types, typealiases, associated types,
+    functions, properties, cases, generic parameters, parameters, pattern, loop
+    and closure bindings). Neither that declaration nor any extension of it in
+    the module may declare a failable initializer.
+    """
+
+    def rejected(reason: str) -> DriftError:
+        return DriftError(
+            f"generic request body call {producer_symbol}@{path} inline body rule "
+            f"(root grant S118 class B) rejected it: {reason}"
+        )
+
+    origin = _call_witnesses(function_region, (re.escape(body_type),))
+    if len(origin) != 1:
+        raise rejected(
+            f"expected exactly one {body_type}( constructor in the enclosing function; "
+            f"found {len(origin)}"
+        )
+    if _canonical_swift_tokens(argument) != origin[0]:
+        raise rejected(f"the argument is not exactly the {body_type}( constructor call")
+    module = _swift_module_key(path)
+    escaped = re.escape(body_type)
+    name = rf"(?P<name>{escaped})\b"
+    identifier = r"[A-Za-z_][A-Za-z0-9_]*"
+    declaration_patterns = tuple(
+        re.compile(pattern, re.MULTILINE)
+        for pattern in (
+            # types, nested types, typealiases, associated types, functions, properties, cases
+            rf"\b(?:struct|class|enum|actor|protocol|typealias|associatedtype|func|var|let|case|macro)"
+            rf"\s+{name}",
+            # a later binding of a let/var list: `let a = 0, NAME = 1`
+            rf"\b(?:let|var)\b[^\n;{{}}]*?,\s*{name}(?=\s*[:=,])",
+            # a later case of an enum case list: `case a, NAME`
+            rf"^[ \t]*(?:(?:indirect|public|private|fileprivate|internal|package)\s+)*case\b"
+            rf"[^\n;{{}}]*?,\s*{name}",
+            # a tuple pattern binding: `let (a, NAME) = ...`
+            rf"\b(?:let|var)\s*\([^)]*?\b{name}",
+            # a pattern binding after `case let` / `case var`: `case let .some(NAME)`
+            rf"\bcase\s+(?:let|var)\b[^\n:]*?\b{name}",
+            # generic parameters of a function, type, typealias, initializer or subscript
+            rf"\b(?:func|struct|class|enum|actor|typealias|protocol|init|subscript)\b"
+            rf"[^\n{{(=:]*<[^>]*?\b{name}",
+            # parameters and constrained generic parameters: `(_ NAME: T)`, `<A, NAME: P>`
+            rf"[(,<]\s*(?:{identifier}\s+)?{name}\s*:",
+            # loop bindings: `for NAME in`, `for (a, NAME) in`
+            rf"\bfor\s+(?:case\s+)?(?:(?:let|var)\s+)?\(?(?:{identifier}\s*,\s*)*{name}",
+            # closure parameters: `{ NAME in`, `{ [weak self] (a, NAME) in`
+            rf"\{{\s*(?:\[[^\]]*\]\s*)?\(?\s*(?:{identifier}\s*,\s*)*{name}\s*"
+            rf"(?:,\s*{identifier}\s*)*\)?\s*in\b",
+        )
+    )
+    extension_pattern = re.compile(
+        rf"\bextension\s+(?:{identifier}\s*\.\s*)*{escaped}\b[^{{]*\{{"
+    )
+    declarations: set[tuple[str, int]] = set()
+    extensions: list[str] = []
+    for other_path, raw_source in sorted(sources.items()):
+        if _swift_module_key(other_path) != module:
+            continue
+        source = raw_source.decode("utf-8")
+        code = inventory._swift_code_projection(source)
+        for pattern in declaration_patterns:
+            declarations.update(
+                (other_path, match.start("name")) for match in pattern.finditer(code)
+            )
+        for match in extension_pattern.finditer(code):
+            extensions.append(
+                inventory._extract_delimited_region(
+                    source,
+                    match.end() - 1,
+                    "{",
+                    "}",
+                    f"inline generic body type extension {body_type}@{other_path}",
+                )
+            )
+    types = [entry for entry in type_index.get(body_type, ()) if entry[0] == module]
+    if len(declarations) != 1 or len(types) != 1:
+        raise rejected(
+            f"{body_type} must be declared exactly once in {module}, as a top-level struct, "
+            f"enum or class; found {len(declarations)} declarations and {len(types)} "
+            "top-level types"
+        )
+    failable = re.compile(r"\binit\s*[?!]")
+    if any(
+        failable.search(inventory._swift_code_projection(region))
+        for region in (types[0][2], *extensions)
+    ):
+        raise rejected(
+            f"{body_type} declares a failable initializer in its declaration or an extension"
+        )
+    return origin
 
 
 def _initializer_witnesses(declaration: str) -> list[str]:

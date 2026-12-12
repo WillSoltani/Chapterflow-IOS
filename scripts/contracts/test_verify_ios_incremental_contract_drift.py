@@ -10,6 +10,7 @@ import re
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 import generate_ios_native_inventory as inventory
 import verify_ios_incremental_contract_drift as drift
@@ -4065,6 +4066,596 @@ class IOSAnalyticsBeaconBodyCanaries(unittest.TestCase):
             "}\n"
         )
         self.assert_rejected(aliased, reason)
+
+
+class IOSInlineGenericBodyCanaries(unittest.TestCase):
+    """Root grant S118 class B: an inline `BodyType(...)` generic-body argument.
+
+    Synthetic in-memory sources call `_generic_body_callsite_witnesses` (the
+    changed function) directly, with GENERIC_BODY_CALLSITE_BINDINGS patched to
+    one synthetic key. Every rejection of the new source kind asserts the
+    class-B reason, which no other path writes; the `parameter` and `local`
+    kinds keep today's "must pass body directly" error.
+    """
+
+    MODULE = "Packages/ClassBKit/Sources/ClassBKit"
+    PATH = MODULE + "/NotificationPreferencesRepository.swift"
+    TYPE_PATH = MODULE + "/NotificationPreferencesPatch.swift"
+    OTHER_PATH = MODULE + "/NotificationPreferencesOther.swift"
+    FOREIGN_PATH = "Packages/OtherKit/Sources/OtherKit/Foreign.swift"
+    PRODUCER = "patchNotificationSettings"
+    BODY = "NotificationSettingsUpdate"
+    ARGUMENT = "NotificationSettingsUpdate(patch: patch)"
+    REPOSITORY = (
+        "import Foundation\n\n"
+        "public final class LiveNotificationPreferencesRepository {\n"
+        "    private let apiClient: any APIClientProtocol\n"
+        "@@MEMBERS@@"
+        "\n"
+        "    public func savePreferences(_ patch: NotificationPreferencesPatch) async throws"
+        " -> NotificationPreferences {\n"
+        "@@BEFORE@@"
+        "        let endpoint = try Endpoints.patchNotificationSettings(@@ARGUMENT@@)\n"
+        "        let response: UserSettingsResponse = try await apiClient.send(endpoint)\n"
+        "        return response.notificationPreferences\n"
+        "    }\n"
+        "}\n"
+    )
+    TYPE = (
+        "struct NotificationSettingsUpdate: Encodable, Sendable {\n"
+        "    let patch: NotificationPreferencesPatch\n"
+        "@@TYPE_MEMBERS@@"
+        "\n"
+        "    func encode(to encoder: Encoder) throws {\n"
+        "        var container = encoder.container(keyedBy: TopKeys.self)\n"
+        "        try container.encode(patch, forKey: .notifications)\n"
+        "    }\n"
+        "}\n"
+    )
+    PREFIX = (
+        "generic request body call patchNotificationSettings@"
+        "Packages/ClassBKit/Sources/ClassBKit/NotificationPreferencesRepository.swift "
+        "inline body rule (root grant S118 class B) rejected it: "
+    )
+    NOT_THE_CONSTRUCTOR = r"the argument is not exactly the NotificationSettingsUpdate\( constructor call"
+    TWICE_DECLARED = (
+        r"NotificationSettingsUpdate must be declared exactly once in "
+        r"Packages/ClassBKit/Sources/ClassBKit, as a top-level struct, enum or class; "
+        r"found 2 declarations and 1 top-level types"
+    )
+    FAILABLE = (
+        r"NotificationSettingsUpdate declares a failable initializer in its declaration "
+        r"or an extension"
+    )
+
+    def repository(
+        self,
+        argument: str | None = None,
+        *,
+        before: str = "",
+        members: str = "",
+    ) -> str:
+        return (
+            self.REPOSITORY.replace("@@MEMBERS@@", members)
+            .replace("@@BEFORE@@", before)
+            .replace("@@ARGUMENT@@", self.ARGUMENT if argument is None else argument)
+        )
+
+    def type_source(self, members: str = "") -> str:
+        return self.TYPE.replace("@@TYPE_MEMBERS@@", members)
+
+    def witnesses(
+        self,
+        repository: str | None = None,
+        *,
+        type_source: str | None = None,
+        extra: dict[str, str] | None = None,
+        source: str = "inline",
+        body_type: str | None = None,
+        function: str = "savePreferences",
+        producer: str | None = None,
+    ) -> list[dict]:
+        files = {
+            self.PATH: self.repository() if repository is None else repository,
+            self.TYPE_PATH: self.type_source() if type_source is None else type_source,
+        }
+        files.update(extra or {})
+        sources = {path: text.encode("utf-8") for path, text in files.items()}
+        type_index, extension_index = drift._request_type_indexes(sources)
+        producer_symbol = self.PRODUCER if producer is None else producer
+        table = {
+            producer_symbol: {
+                (self.PATH, function): {
+                    "bodyType": self.BODY if body_type is None else body_type,
+                    "source": source,
+                },
+            },
+        }
+        with mock.patch.dict(drift.GENERIC_BODY_CALLSITE_BINDINGS, table, clear=True):
+            return drift._generic_body_callsite_witnesses(
+                producer_symbol,
+                sources,
+                type_index,
+                extension_index,
+            )
+
+    def assert_rejected(self, reason: str, *args, **kwargs) -> None:
+        with self.assertRaisesRegex(
+            drift.DriftError,
+            "^" + re.escape(self.PREFIX) + reason + "$",
+        ):
+            self.witnesses(*args, **kwargs)
+
+    # Accepted shapes.
+
+    def test_notification_settings_inline_shape_is_witnessed(self) -> None:
+        witnesses = self.witnesses()
+        self.assertEqual(len(witnesses), 1)
+        witness = witnesses[0]
+        self.assertEqual(witness["function"], "savePreferences")
+        self.assertEqual(witness["origin"], [drift._canonical_swift_tokens(self.ARGUMENT)])
+        self.assertEqual(
+            witness["call"],
+            drift._canonical_swift_tokens(
+                "Endpoints.patchNotificationSettings(" + self.ARGUMENT + ")"
+            ),
+        )
+        self.assertIn(self.MODULE + ":" + self.BODY, witness["wireTypes"])
+
+    def test_analytics_participation_inline_shape_is_witnessed(self) -> None:
+        repository = (
+            "import Foundation\n\n"
+            "public final class LiveSettingsRepository {\n"
+            "    public func patchAnalyticsParticipation(_ participates: Bool) async throws"
+            " -> AnalyticsParticipationRecord {\n"
+            "        let endpoint = try Endpoints.updateSettings(AnalyticsParticipationPatch(participates))\n"
+            "        let response: SettingsDocumentResponse = try await client.send(endpoint)\n"
+            "        return response.snapshot.analyticsParticipation\n"
+            "    }\n"
+            "}\n"
+        )
+        body = (
+            "struct AnalyticsParticipationPatch: Encodable, Sendable {\n"
+            "    struct Privacy: Encodable, Sendable { let analyticsParticipation: Bool }\n"
+            "    struct Settings: Encodable, Sendable { let privacy: Privacy }\n"
+            "    let settings: Settings\n\n"
+            "    init(_ participates: Bool) {\n"
+            "        settings = Settings(privacy: Privacy(analyticsParticipation: participates))\n"
+            "    }\n"
+            "}\n"
+        )
+        witnesses = self.witnesses(
+            repository,
+            type_source=body,
+            body_type="AnalyticsParticipationPatch",
+            function="patchAnalyticsParticipation",
+            producer="updateSettings",
+        )
+        self.assertEqual(len(witnesses), 1)
+        self.assertEqual(
+            witnesses[0]["origin"],
+            [drift._canonical_swift_tokens("AnalyticsParticipationPatch(participates)")],
+        )
+        self.assertIn(
+            self.MODULE + ":AnalyticsParticipationPatch",
+            witnesses[0]["wireTypes"],
+        )
+
+    def test_same_name_in_another_module_does_not_count(self) -> None:
+        foreign = "struct Holder {\n    func NotificationSettingsUpdate() {}\n}\n"
+        self.assertEqual(len(self.witnesses(extra={self.FOREIGN_PATH: foreign})), 1)
+
+    def test_real_sites_are_witnessed(self) -> None:
+        sources: dict[str, bytes] = {}
+        for package in ("NotificationsFeature", "SettingsFeature", "SocialFeature", "SyncEngine"):
+            for file in sorted((REPO_ROOT / "Packages" / package / "Sources").rglob("*.swift")):
+                sources[file.relative_to(REPO_ROOT).as_posix()] = file.read_bytes()
+        type_index, extension_index = drift._request_type_indexes(sources)
+        notification = drift._generic_body_callsite_witnesses(
+            "patchNotificationSettings",
+            sources,
+            type_index,
+            extension_index,
+        )
+        self.assertEqual(
+            [(item["function"], item["origin"]) for item in notification],
+            [
+                (
+                    "savePreferences",
+                    [drift._canonical_swift_tokens("NotificationSettingsUpdate(patch: patch)")],
+                )
+            ],
+        )
+        settings = drift._generic_body_callsite_witnesses(
+            "updateSettings",
+            sources,
+            type_index,
+            extension_index,
+        )
+        self.assertEqual(
+            [item["function"] for item in settings],
+            ["patchAnalyticsParticipation", "updateSettings", "dispatchReadingSettings"],
+        )
+        self.assertEqual(
+            settings[0]["origin"],
+            [drift._canonical_swift_tokens("AnalyticsParticipationPatch(participates)")],
+        )
+
+    def test_committed_table_binds_the_class_b_sites(self) -> None:
+        settings = drift.GENERIC_BODY_CALLSITE_BINDINGS["updateSettings"]
+        self.assertEqual(
+            settings,
+            {
+                (
+                    "Packages/SettingsFeature/Sources/SettingsFeature/SettingsRepository.swift",
+                    "patchAnalyticsParticipation",
+                ): {"bodyType": "AnalyticsParticipationPatch", "source": "inline"},
+                (
+                    "Packages/SocialFeature/Sources/SocialFeature/Repository/"
+                    "LiveSocialRepository.swift",
+                    "updateSettings",
+                ): {"bodyType": "UpdateSettingsBody", "source": "parameter"},
+                (
+                    "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift",
+                    "dispatchReadingSettings",
+                ): {"bodyType": "ReadingSettingsBody", "source": "local"},
+            },
+        )
+        self.assertEqual(
+            drift.GENERIC_BODY_CALLSITE_BINDINGS["patchNotificationSettings"],
+            {
+                (
+                    "Packages/NotificationsFeature/Sources/NotificationsFeature/"
+                    "NotificationPreferencesRepository.swift",
+                    "savePreferences",
+                ): {"bodyType": "NotificationSettingsUpdate", "source": "inline"},
+            },
+        )
+
+    # Rule condition: the argument is, token for token, the sole constructor call.
+
+    def test_argument_that_is_not_the_constructor_call_fails(self) -> None:
+        for argument in (
+            "NotificationSettingsUpdate(patch: patch).asDictionary()",
+            "NotificationSettingsUpdate(patch: patch).patch",
+            "NotificationSettingsUpdate(patch: patch)!",
+            "flag ? NotificationSettingsUpdate(patch: patch) : OtherBody()",
+            "[NotificationSettingsUpdate(patch: patch)]",
+            "NotificationSettingsUpdate(patch: patch) as any Encodable & Sendable",
+            "NotificationSettingsUpdate(patch: patch) { _ in }",
+            "ClassBKit.NotificationSettingsUpdate(patch: patch)",
+            "Other.NotificationSettingsUpdate(patch: patch)",
+            "try NotificationSettingsUpdate(patch: patch)",
+            "body: NotificationSettingsUpdate(patch: patch)",
+        ):
+            with self.subTest(argument=argument):
+                self.assert_rejected(self.NOT_THE_CONSTRUCTOR, self.repository(argument))
+
+    def test_body_binding_at_an_inline_key_fails(self) -> None:
+        repository = self.repository(
+            "body",
+            before="        let body = NotificationSettingsUpdate(patch: patch)\n",
+        )
+        self.assert_rejected(self.NOT_THE_CONSTRUCTOR, repository)
+
+    def test_no_bound_constructor_in_the_function_fails(self) -> None:
+        for argument in (
+            "OtherBody(patch: patch)",
+            "Wrapper<NotificationSettingsUpdate>(patch)",
+            "NotificationSettingsUpdate.make(patch)",
+            "NotificationSettingsUpdate.init(patch: patch)",
+            '["notifications": ["enabled": true]]',
+        ):
+            with self.subTest(argument=argument):
+                self.assert_rejected(
+                    r"expected exactly one NotificationSettingsUpdate\( constructor in the "
+                    r"enclosing function; found 0",
+                    self.repository(argument),
+                )
+
+    def test_second_constructor_in_the_function_fails(self) -> None:
+        cases = (
+            (
+                "NotificationSettingsUpdate(patch: a) ?? NotificationSettingsUpdate(patch: b)",
+                "",
+            ),
+            (
+                None,
+                "        _ = NotificationSettingsUpdate(patch: patch)\n",
+            ),
+            (
+                None,
+                "        let first = try Endpoints.patchNotificationSettings("
+                "NotificationSettingsUpdate(patch: patch))\n",
+            ),
+        )
+        for argument, before in cases:
+            with self.subTest(argument=argument, before=before):
+                self.assert_rejected(
+                    r"expected exactly one NotificationSettingsUpdate\( constructor in the "
+                    r"enclosing function; found 2",
+                    self.repository(argument, before=before),
+                )
+
+    def test_table_body_type_that_is_not_constructed_fails(self) -> None:
+        self.assert_rejected(
+            r"expected exactly one ReadingSettingsPatch\( constructor in the enclosing "
+            r"function; found 0",
+            body_type="ReadingSettingsPatch",
+        )
+
+    # Rule condition: the body type is declared exactly once in the module.
+
+    def test_shadowing_declaration_in_the_repository_type_fails(self) -> None:
+        for members in (
+            "    private struct NotificationSettingsUpdate: Encodable {\n"
+            "        init(patch: NotificationPreferencesPatch) {}\n"
+            "    }\n",
+            "    private enum NotificationSettingsUpdate {}\n",
+            "    private final class NotificationSettingsUpdate {}\n",
+            "    private typealias NotificationSettingsUpdate = OtherBody\n",
+            "    private func NotificationSettingsUpdate(patch: NotificationPreferencesPatch)"
+            " -> OtherBody { OtherBody() }\n",
+            "    static func NotificationSettingsUpdate(patch: NotificationPreferencesPatch)"
+            " -> OtherBody { OtherBody() }\n",
+            "    private let NotificationSettingsUpdate = OtherBody.make\n",
+            "    private var NotificationSettingsUpdate: (NotificationPreferencesPatch) -> OtherBody"
+            " { OtherBody.make }\n",
+            "    private let unrelated = 0, NotificationSettingsUpdate = OtherBody.make\n",
+            "    private let (unrelated, NotificationSettingsUpdate) = (0, OtherBody.make)\n",
+        ):
+            with self.subTest(members=members):
+                self.assert_rejected(
+                    self.TWICE_DECLARED,
+                    self.repository(members=members),
+                )
+
+    def test_shadowing_declaration_elsewhere_in_the_module_fails(self) -> None:
+        for other in (
+            "typealias NotificationSettingsUpdate = OtherBody\n",
+            "func NotificationSettingsUpdate(patch: NotificationPreferencesPatch) -> OtherBody {"
+            " OtherBody() }\n",
+            "let NotificationSettingsUpdate = OtherBody.make\n",
+            "enum Kind {\n    case NotificationSettingsUpdate(Int)\n}\n",
+            "enum Kind {\n    case first, NotificationSettingsUpdate\n}\n",
+            "protocol Shape {\n    associatedtype NotificationSettingsUpdate\n}\n",
+            "struct Outer {\n    struct NotificationSettingsUpdate {}\n}\n",
+            "extension LiveNotificationPreferencesRepository {\n"
+            "    typealias NotificationSettingsUpdate = OtherBody\n"
+            "}\n",
+        ):
+            with self.subTest(other=other):
+                self.assert_rejected(self.TWICE_DECLARED, extra={self.OTHER_PATH: other})
+
+    def test_generic_parameter_named_like_the_body_type_fails(self) -> None:
+        function = self.repository().replace(
+            "public func savePreferences(",
+            "public func savePreferences<NotificationSettingsUpdate: Encodable>(",
+        )
+        self.assert_rejected(self.TWICE_DECLARED, function)
+        holder = (
+            "struct Holder<Element, NotificationSettingsUpdate> {}\n"
+        )
+        self.assert_rejected(self.TWICE_DECLARED, extra={self.OTHER_PATH: holder})
+        constrained = "struct Holder<Element: Sendable, NotificationSettingsUpdate: Encodable> {}\n"
+        self.assert_rejected(self.TWICE_DECLARED, extra={self.OTHER_PATH: constrained})
+
+    def test_value_binding_named_like_the_body_type_fails(self) -> None:
+        for other in (
+            "func helper(_ NotificationSettingsUpdate: Int) {}\n",
+            "func helper(values: [Int]) {\n"
+            "    for NotificationSettingsUpdate in values { print(NotificationSettingsUpdate) }\n"
+            "}\n",
+            "func helper(values: [Int]) {\n"
+            "    values.forEach { NotificationSettingsUpdate in print(NotificationSettingsUpdate) }\n"
+            "}\n",
+            "func helper(value: Int?) {\n"
+            "    if case let .some(NotificationSettingsUpdate) = value {"
+            " print(NotificationSettingsUpdate) }\n"
+            "}\n",
+        ):
+            with self.subTest(other=other):
+                self.assert_rejected(
+                    r"NotificationSettingsUpdate must be declared exactly once in "
+                    r"Packages/ClassBKit/Sources/ClassBKit, as a top-level struct, enum or class; "
+                    r"found [2-9] declarations and 1 top-level types",
+                    extra={self.OTHER_PATH: other},
+                )
+
+    def test_body_type_that_is_not_a_top_level_struct_enum_or_class_fails(self) -> None:
+        for declaration in (
+            "actor NotificationSettingsUpdate {\n    init(patch: NotificationPreferencesPatch) {}\n}\n",
+            "protocol NotificationSettingsUpdate {}\n",
+            "enum Namespace {\n    struct NotificationSettingsUpdate: Encodable {\n"
+            "        init(patch: NotificationPreferencesPatch) {}\n    }\n}\n",
+        ):
+            with self.subTest(declaration=declaration):
+                self.assert_rejected(
+                    r"NotificationSettingsUpdate must be declared exactly once in "
+                    r"Packages/ClassBKit/Sources/ClassBKit, as a top-level struct, enum or class; "
+                    r"found 1 declarations and 0 top-level types",
+                    type_source=declaration,
+                )
+
+    def test_body_type_declared_only_in_another_module_fails(self) -> None:
+        self.assert_rejected(
+            r"NotificationSettingsUpdate must be declared exactly once in "
+            r"Packages/ClassBKit/Sources/ClassBKit, as a top-level struct, enum or class; "
+            r"found 0 declarations and 0 top-level types",
+            type_source="struct Unrelated {}\n",
+            extra={self.FOREIGN_PATH: self.type_source()},
+        )
+
+    def test_duplicate_top_level_body_type_fails(self) -> None:
+        self.assert_rejected(
+            r"NotificationSettingsUpdate must be declared exactly once in "
+            r"Packages/ClassBKit/Sources/ClassBKit, as a top-level struct, enum or class; "
+            r"found 2 declarations and 2 top-level types",
+            extra={self.OTHER_PATH: self.type_source()},
+        )
+
+    # Rule condition: no failable initializer in the declaration or an extension.
+
+    def test_failable_initializer_fails(self) -> None:
+        failable = (
+            "    init?(patch: NotificationPreferencesPatch) {\n"
+            "        self.patch = patch\n"
+            "    }\n"
+        )
+        implicitly_unwrapped = failable.replace("init?", "init!")
+        with self.subTest(place="declaration"):
+            self.assert_rejected(self.FAILABLE, type_source=self.type_source(failable))
+        with self.subTest(place="declaration, init!"):
+            self.assert_rejected(self.FAILABLE, type_source=self.type_source(implicitly_unwrapped))
+        with self.subTest(place="same-file extension"):
+            self.assert_rejected(
+                self.FAILABLE,
+                type_source=self.type_source()
+                + "\nextension NotificationSettingsUpdate {\n" + failable + "}\n",
+            )
+        with self.subTest(place="other-file extension"):
+            self.assert_rejected(
+                self.FAILABLE,
+                extra={
+                    self.OTHER_PATH: "extension NotificationSettingsUpdate {\n" + failable + "}\n"
+                },
+            )
+        with self.subTest(place="module-qualified extension"):
+            self.assert_rejected(
+                self.FAILABLE,
+                extra={
+                    self.OTHER_PATH: (
+                        "extension ClassBKit.NotificationSettingsUpdate {\n" + failable + "}\n"
+                    )
+                },
+            )
+
+    # Near misses on the analytics-participation shape (parent check class B).
+
+    def test_analytics_participation_near_misses_fail(self) -> None:
+        body = (
+            "struct AnalyticsParticipationPatch: Encodable, Sendable {\n"
+            "    struct Settings: Encodable, Sendable { let analyticsParticipation: Bool }\n"
+            "    let settings: Settings\n\n"
+            "    init(_ participates: Bool) {\n"
+            "        settings = Settings(analyticsParticipation: participates)\n"
+            "    }\n"
+            "@@FAILABLE@@"
+            "}\n"
+        )
+
+        def repository(argument: str, members: str = "") -> str:
+            return (
+                "import Foundation\n\n"
+                "public final class LiveSettingsRepository {\n"
+                + members
+                + "    public func patchAnalyticsParticipation(_ participates: Bool) async throws"
+                " -> AnalyticsParticipationRecord {\n"
+                "        let endpoint = try Endpoints.updateSettings(" + argument + ")\n"
+                "        return try await client.send(endpoint)\n"
+                "    }\n"
+                "}\n"
+            )
+
+        prefix = (
+            "generic request body call updateSettings@"
+            "Packages/ClassBKit/Sources/ClassBKit/NotificationPreferencesRepository.swift "
+            "inline body rule (root grant S118 class B) rejected it: "
+        )
+        cases = (
+            (
+                repository("AnalyticsParticipationPatch(participates).settings"),
+                body.replace("@@FAILABLE@@", ""),
+                r"the argument is not exactly the AnalyticsParticipationPatch\( constructor call",
+            ),
+            (
+                repository("participates ? AnalyticsParticipationPatch(true) : OtherPatch()"),
+                body.replace("@@FAILABLE@@", ""),
+                r"the argument is not exactly the AnalyticsParticipationPatch\( constructor call",
+            ),
+            (
+                repository(
+                    '["settings": ["privacy": ["analyticsParticipation": participates]]]'
+                ),
+                body.replace("@@FAILABLE@@", ""),
+                r"expected exactly one AnalyticsParticipationPatch\( constructor in the "
+                r"enclosing function; found 0",
+            ),
+            (
+                repository("AnalyticsParticipationPatch(participates)"),
+                body.replace("@@FAILABLE@@", "    init?(raw: String) { return nil }\n"),
+                r"AnalyticsParticipationPatch declares a failable initializer in its "
+                r"declaration or an extension",
+            ),
+            (
+                repository(
+                    "AnalyticsParticipationPatch(participates)",
+                    members=(
+                        "    func AnalyticsParticipationPatch(_ participates: Bool)"
+                        " -> OtherPatch { OtherPatch() }\n"
+                    ),
+                ),
+                body.replace("@@FAILABLE@@", ""),
+                r"AnalyticsParticipationPatch must be declared exactly once in "
+                r"Packages/ClassBKit/Sources/ClassBKit, as a top-level struct, enum or class; "
+                r"found 2 declarations and 1 top-level types",
+            ),
+        )
+        for repository_source, type_source, reason in cases:
+            with self.subTest(reason=reason, repository=repository_source):
+                with self.assertRaisesRegex(
+                    drift.DriftError,
+                    "^" + re.escape(prefix) + reason + "$",
+                ):
+                    self.witnesses(
+                        repository_source,
+                        type_source=type_source,
+                        body_type="AnalyticsParticipationPatch",
+                        function="patchAnalyticsParticipation",
+                        producer="updateSettings",
+                    )
+
+    # The exact call-site set is unchanged (finding 16's error).
+
+    def test_inline_call_in_an_unlisted_function_fails(self) -> None:
+        moved = self.repository().replace("func savePreferences(", "func savePreferencesLater(")
+        with self.assertRaisesRegex(
+            drift.DriftError,
+            r"^generic request body call-site set changed for patchNotificationSettings; ",
+        ):
+            self.witnesses(moved)
+
+    def test_stale_table_key_fails(self) -> None:
+        with self.assertRaisesRegex(
+            drift.DriftError,
+            r"^generic request body call-site set changed for patchNotificationSettings; "
+            r"expected=\[\('Packages/ClassBKit/Sources/ClassBKit/"
+            r"NotificationPreferencesRepository\.swift', 'patchReadingSettings'\)\] "
+            r"discovered=\[\('Packages/ClassBKit/Sources/ClassBKit/"
+            r"NotificationPreferencesRepository\.swift', 'savePreferences'\)\]$",
+        ):
+            self.witnesses(function="patchReadingSettings")
+
+    # The parameter and local kinds are unchanged.
+
+    def test_inline_argument_at_a_local_or_parameter_key_still_fails(self) -> None:
+        for source in ("local", "parameter"):
+            with self.subTest(source=source):
+                with self.assertRaisesRegex(
+                    drift.DriftError,
+                    r"^generic request body call patchNotificationSettings@"
+                    r"Packages/ClassBKit/Sources/ClassBKit/NotificationPreferencesRepository\.swift "
+                    r"must pass body directly$",
+                ):
+                    self.witnesses(source=source)
+
+    def test_local_kind_still_accepts_its_body_binding(self) -> None:
+        repository = self.repository(
+            "body",
+            before="        let body = NotificationSettingsUpdate(patch: patch)\n",
+        )
+        witnesses = self.witnesses(repository, source="local")
+        self.assertEqual(witnesses[0]["origin"], [drift._canonical_swift_tokens(self.ARGUMENT)])
 
 
 class IOSHistoricalManifestProvenanceCanaries(unittest.TestCase):
