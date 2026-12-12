@@ -3268,8 +3268,11 @@ def _resolved_endpoint_computed_properties(
     endpoint_factory_names: set[str],
 ) -> list[tuple[str, int, int]]:
     code = inventory._swift_code_projection(source)
+    # Only a `var` can be computed: Swift allows no accessor or observer on a
+    # `let`, so a `let` member is never a computed-property candidate (root
+    # grant S118 class L). Stored `let` producers stay with the stored scan.
     declaration = re.compile(
-        rf"\b(?:let|var)\s+({_SWIFT_IDENTIFIER_PATTERN})\s*:"
+        rf"\bvar\s+({_SWIFT_IDENTIFIER_PATTERN})\s*:"
     )
     properties: list[tuple[str, int, int]] = []
     for match in declaration.finditer(code):

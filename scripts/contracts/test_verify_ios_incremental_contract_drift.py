@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import unittest
@@ -2631,6 +2632,246 @@ class IOSLocalFunctionValueUseClassifierCanaries(unittest.TestCase):
             "consumeFactory(builder)",
             ["escape"],
             symbol="builder",
+        )
+
+
+class IOSComputedPropertyLetMemberCanaries(unittest.TestCase):
+    """Root grant S118 class L: a `let` member is never a computed-property candidate.
+
+    Synthetic in-memory sources call computed-property discovery directly. Every
+    `var` shape keeps today's discovery and today's fail-closed message.
+    """
+
+    PATH = (
+        "Packages/SocialFeature/Sources/SocialFeature/Views/Reflections/"
+        "ClassLCanary.swift"
+    )
+    FACTORIES = frozenset({"getBooks", "getReflections"})
+    # The member shape of ReflectionSaveFlow.swift: stored members with no
+    # initializer, then a function that sends a mapped factory's Endpoint.
+    HISTORY = (
+        "\n"
+        "    // MARK: - History\n"
+        "\n"
+        "    func history(bookId: String, chapterN: Int) async throws -> [ChapterReflection] {\n"
+        "        let response: ReflectionsResponse = try await client.send(\n"
+        "            Endpoints.getReflections(bookId: bookId, chapterN: chapterN)\n"
+        "        )\n"
+        "        return response.reflections\n"
+        "    }\n"
+    )
+
+    def source(self, members: str) -> str:
+        return "import Networking\nstruct ClassLCanary: Sendable {\n" + members + "}\n"
+
+    def discover(self, members: str) -> list[tuple[str, int, int]]:
+        source = self.source(members)
+        sources = {self.PATH: source.encode("utf-8")}
+        endpoint_types = drift._endpoint_type_names_by_path(sources)
+        return drift._resolved_endpoint_computed_properties(
+            source,
+            self.PATH,
+            resolver=drift._SwiftAliasResolver(sources, endpoint_types),
+            endpoint_type_names=endpoint_types[self.PATH],
+            endpoint_factory_names=set(self.FACTORIES),
+        )
+
+    def assert_discovered(self, members: str, expected: list[str]) -> None:
+        self.assertEqual(
+            [symbol for symbol, _, _ in self.discover(members)],
+            expected,
+        )
+
+    def assert_computed_type_fails(
+        self,
+        members: str,
+        *,
+        symbol: str,
+        line: int,
+        reason: str,
+    ) -> None:
+        # Only computed-property discovery writes this alias and remediation.
+        pattern = (
+            "^Endpoint producer proof is incomplete: "
+            + re.escape(f"path={self.PATH}; declaration={symbol}@line-{line}; ")
+            + re.escape("alias=computed property type; reason=")
+            + reason
+            + re.escape(
+                "; remediation=use a supported bounded computed property type "
+                "and add mapping/evidence"
+            )
+            + "$"
+        )
+        with self.assertRaisesRegex(drift.DriftError, pattern):
+            self.discover(members)
+
+    def type_and_body(self, members: str, declaration: str) -> str:
+        source = self.source(members)
+        start = source.index(declaration) + len(declaration)
+        computed = drift._computed_property_type_and_body(
+            source,
+            start,
+            "class L canary",
+        )
+        self.assertIsNotNone(computed)
+        return computed[0]
+
+    def test_let_members_before_a_sending_function_are_not_computed(self) -> None:
+        members = (
+            "    let client: any APIClientProtocol\n"
+            "    let outbox: ReflectionOutbox\n"
+            "    let workPermit: SessionWorkPermit\n"
+            + self.HISTORY
+        )
+        self.assert_discovered(members, [])
+        for single in (
+            "    let client: any APIClientProtocol\n",
+            "    let outbox: ReflectionOutbox\n",
+            "    public static let workPermit: SessionWorkPermit\n",
+        ):
+            with self.subTest(single=single):
+                self.assert_discovered(single + self.HISTORY, [])
+
+    def test_var_members_before_a_sending_function_still_fail_closed(self) -> None:
+        members = (
+            "    var client: any APIClientProtocol\n"
+            "    var outbox: ReflectionOutbox\n"
+            "    var workPermit: SessionWorkPermit\n"
+            + self.HISTORY
+        )
+        self.assert_computed_type_fails(
+            members,
+            symbol="client",
+            line=3,
+            reason=re.escape(
+                "unsupported trailing Swift type syntax: "
+                "var outbox : ReflectionOutbox var workPermit : SessionWorkPermit"
+            ),
+        )
+        self.assert_computed_type_fails(
+            "    var workPermit: SessionWorkPermit\n" + self.HISTORY,
+            symbol="workPermit",
+            line=3,
+            reason=re.escape(
+                "unsupported trailing Swift type syntax: "
+                "func history ( bookId : String , chapterN"
+            ),
+        )
+
+    def test_let_before_var_does_not_hide_the_var_computed_property(self) -> None:
+        self.assert_discovered(
+            "    let client: any APIClientProtocol\n"
+            "    var surprise: Endpoint\n"
+            "    { Endpoints.getBooks() }\n",
+            ["surprise"],
+        )
+
+    def test_var_endpoint_computed_property_on_one_line_is_discovered(self) -> None:
+        self.assert_discovered(
+            "    var surprise: Endpoint { Endpoints.getBooks() }\n",
+            ["surprise"],
+        )
+
+    def test_var_brace_on_the_next_line_is_discovered(self) -> None:
+        self.assert_discovered(
+            "    var surprise: Endpoint\n"
+            "    { Endpoints.getBooks() }\n",
+            ["surprise"],
+        )
+
+    def test_var_function_type_split_over_lines_is_discovered(self) -> None:
+        members = (
+            "    var make: () async\n"
+            "        throws -> Endpoint { { Endpoints.getBooks() } }\n"
+        )
+        self.assert_discovered(members, ["make"])
+        self.assertEqual(
+            self.type_and_body(members, "var make:"),
+            "() async\n        throws -> Endpoint",
+        )
+
+    def test_var_type_continuations_are_not_cut_at_the_newline(self) -> None:
+        cases = {
+            "ampersand": (
+                "    var surprise: any P\n"
+                "        & EndpointProviding { Endpoints.getBooks() }\n",
+                "any P\n        & EndpointProviding",
+                ["surprise"],
+            ),
+            "member": (
+                "    var surprise: Foo\n"
+                "        .Bar { Endpoints.getBooks() }\n",
+                "Foo\n        .Bar",
+                [],
+            ),
+            "generic": (
+                "    var surprise: Result<\n"
+                "        Endpoint, Error> { .success(Endpoints.getBooks()) }\n",
+                "Result<\n        Endpoint, Error>",
+                ["surprise"],
+            ),
+        }
+        for label, (members, type_source, discovered) in cases.items():
+            with self.subTest(label=label):
+                self.assertEqual(
+                    self.type_and_body(members, "var surprise:"),
+                    type_source,
+                )
+                self.assert_discovered(members, discovered)
+
+    def test_var_unparseable_type_before_a_sending_function_fails(self) -> None:
+        self.assert_computed_type_fails(
+            "    var other: Foo<Bar\n" + self.HISTORY,
+            symbol="other",
+            line=3,
+            reason=re.escape("expected '>' in Swift type"),
+        )
+
+    def test_var_one_line_invalid_declarations_fail(self) -> None:
+        self.assert_computed_type_fails(
+            "    var client: Foo var other: Bar { Endpoints.getBooks() }\n",
+            symbol="client",
+            line=3,
+            reason=re.escape("unsupported trailing Swift type syntax: var other : Bar"),
+        )
+
+    def test_var_accessor_behind_conditional_compilation_fails(self) -> None:
+        self.assert_computed_type_fails(
+            "    var surprise: Endpoint\n"
+            "    #if DEBUG\n"
+            "    { Endpoints.getBooks() }\n"
+            "    #endif\n",
+            symbol="surprise",
+            line=3,
+            reason=re.escape("unsupported token '#' in Swift type"),
+        )
+
+    def test_type_parser_still_rejects_a_swallowed_declaration(self) -> None:
+        with self.assertRaisesRegex(
+            drift._TypeProofError,
+            "^unsupported trailing Swift type syntax: ",
+        ):
+            drift._parse_swift_type(
+                "any APIClientProtocol\n    let outbox: ReflectionOutbox"
+            )
+
+    def test_let_endpoint_stored_property_stays_with_the_stored_scan(self) -> None:
+        source = self.source(
+            "    static let surprise: Endpoint = Endpoints.getBooks()\n"
+        )
+        sources = {self.PATH: source.encode("utf-8")}
+        endpoint_types = drift._endpoint_type_names_by_path(sources)
+        stored = drift._resolved_endpoint_stored_properties(
+            source,
+            self.PATH,
+            resolver=drift._SwiftAliasResolver(sources, endpoint_types),
+            endpoint_type_names=endpoint_types[self.PATH],
+            endpoint_factory_names=set(self.FACTORIES),
+        )
+        self.assertEqual([symbol for symbol, _, _ in stored], ["surprise"])
+        self.assert_discovered(
+            "    static let surprise: Endpoint = Endpoints.getBooks()\n",
+            [],
         )
 
 
