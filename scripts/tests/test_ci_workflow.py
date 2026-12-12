@@ -29,9 +29,9 @@ CONTRACT_PROOF = json.dumps(
     {
         "schema_version": 1,
         "operations": 83,
-        "producers": 92,
+        "producers": 93,
         "matrix_rows": 29,
-        "relations": 92,
+        "relations": 93,
         "policy_digest_valid": True,
     },
     separators=(",", ":"),
@@ -889,6 +889,50 @@ class LiveSmokeWorkflowTests(unittest.TestCase):
         self.assertIn("checks the shortcut count and provider name", workflow)
         self.assertNotIn("three source ratchets", workflow)
         self.assertNotIn("lists exactly the three App Shortcuts", workflow)
+
+    def test_contract_drift_summary_states_only_committed_counts(self) -> None:
+        # Every count the Contract Drift summary prints is recomputed from the
+        # committed manifest and bundle, so a stale literal fails here
+        # (W8-CONTRACT-REPIN invariant 14).
+        source = (ROOT / ".github/workflows/contract-drift.yml").read_text(encoding="utf-8")
+        summary = source.split("\n      - name: Contract summary\n", 1)[1]
+        manifest = json.loads(
+            (ROOT / "contracts/native-ios/v1/ios-source-inventory-manifest.json").read_text(encoding="utf-8")
+        )
+        bundle = json.loads(
+            (ROOT / "contracts/native-ios/v1/contract-bundle.json").read_text(encoding="utf-8")
+        )
+        inventory = bundle["inventory"]
+        self.assertEqual(
+            (inventory["uniqueOperationCount"], inventory["nativeProducerCount"], inventory["matrixRowCount"]),
+            (manifest["operationKeyCount"], manifest["producerVariantCount"], manifest["matrixRowCount"]),
+        )
+        operations = bundle["operations"]
+        coverage = {
+            kind: sum(1 for operation in operations if operation["coverage"] == kind)
+            for kind in ("full", "partial", "blocked")
+        }
+        self.assertEqual(sum(coverage.values()), len(operations))
+        evidence = inventory["iosSourceEvidence"]
+        authority = bundle["authorityProofSummary"]
+        producers = manifest["producerVariantCount"]
+        expected = [
+            f'echo "- Expected inventory: {manifest["operationKeyCount"]} operations / '
+            f'{producers} native producers / {manifest["matrixRowCount"]} matrix rows"',
+            f'echo "- Coverage: {coverage["full"]} full / {coverage["partial"]} partial / '
+            f'{coverage["blocked"]} blocked"',
+            f'echo "- Native proof: request factories {evidence["exactFactoryTestedProducerCount"]}/{producers}; '
+            f'success consumers {evidence["bundleSuccessDecoderTestedOperationCount"]}/'
+            f'{len(operations) - coverage["blocked"]}"',
+            f'echo "- Authority proof: {authority["structuralFixtureVerifiedOperationCount"]} structural fixtures; '
+            f'{authority["productionConsumerVerifiedOperationCount"]} production consumers; '
+            f'{authority["blockedOrUnprovenOperationCount"]} blocked/unproven"',
+        ]
+        echoed = [
+            line.strip() for line in summary.splitlines()
+            if line.strip().startswith('echo "- ') and re.search(r"[0-9]", line)
+        ]
+        self.assertEqual(sorted(echoed), sorted(expected))
 
     def test_agents_md_forbids_cookie_auth_and_names_cf_device(self) -> None:
         section = (ROOT / "AGENTS.md").read_text().split("## 10.", 1)[1].split("## 11.", 1)[0]

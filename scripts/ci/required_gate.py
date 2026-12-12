@@ -15,9 +15,9 @@ import plan as ci_plan
 EXPECTED_CONTRACT_PROOF = {
     "schema_version": 1,
     "operations": 83,
-    "producers": 92,
+    "producers": 93,
     "matrix_rows": 29,
-    "relations": 92,
+    "relations": 93,
     "policy_digest_valid": True,
 }
 
@@ -184,7 +184,7 @@ def verify_required(
         else:
             if proof != EXPECTED_CONTRACT_PROOF:
                 errors.append(
-                    "contract-semantics: proof output does not match 83/92/29/92 "
+                    "contract-semantics: proof output does not match 83/93/29/93 "
                     "with a valid policy digest"
                 )
     elif proof_raw:
