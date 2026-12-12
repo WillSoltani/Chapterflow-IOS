@@ -658,6 +658,13 @@ def markdown_claim_units(text: str) -> list[tuple[int, str]]:
 CONTRACT_SEMANTICS_DOCUMENTS = ("AGENTS.md", "docs/ios/SIGNING-AND-RELEASE.md")
 CONTRACT_SEMANTICS_FAILURE = "inventory generator changed"
 TRIGGER_LIST_LEAD = "When Native Contract Semantics runs"
+# A positive control, not documentation: one red-state disclosure paragraph,
+# used as the red state only once a committed document carries none
+# (root grant S119).
+RED_STATE_CONTROL = (
+    f"Native Contract Semantics fails with `{CONTRACT_SEMANTICS_FAILURE}`, so "
+    "`CI / Required` is red until `contracts/native-ios/v1` is re-pinned."
+)
 
 
 def _raw_paragraphs(text: str) -> list[str]:
@@ -919,11 +926,21 @@ class DocumentationTruthTests(unittest.TestCase):
     def test_contract_semantics_docs_hold_in_red_and_green_states(self) -> None:
         # The disclosure test and the trigger-list test must both pass in the
         # red state (verifier fails, disclosure present) and in the green
-        # state (verifier passes, disclosure paragraphs deleted); each state
-        # is taken from the committed text, not from running the verifier.
+        # state (verifier passes, disclosure paragraphs deleted). While the
+        # committed document carries a disclosure, both states come from the
+        # committed text, not from running the verifier. Once it carries none,
+        # the red state is the committed text plus RED_STATE_CONTROL: the red
+        # half is then a synthetic positive control of the helpers and the
+        # constant and says nothing about the document's wording, and
+        # test_docs_disclose_native_contract_semantics_state is the check of
+        # the documents against the verifier (root grant S119).
         phrases = contract_semantics_trigger_phrases()
         for document in CONTRACT_SEMANTICS_DOCUMENTS:
-            red = (ROOT / document).read_text(encoding="utf-8")
+            committed = (ROOT / document).read_text(encoding="utf-8")
+            if any(_is_failure_disclosure(p) for p in _raw_paragraphs(committed)):
+                red = committed
+            else:
+                red = committed.rstrip("\n") + "\n\n" + RED_STATE_CONTROL + "\n"
             green = without_failure_disclosures(red)
             with self.subTest(document=document, state="red"):
                 self.assertEqual(disclosure_problems(red, verifier_failing=True), [])
