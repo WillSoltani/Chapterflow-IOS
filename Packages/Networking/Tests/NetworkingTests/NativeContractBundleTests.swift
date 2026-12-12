@@ -166,8 +166,7 @@ struct NativeContractBundleTests {
         let bundle = try NativeContractBundleFixture.load()
         let quizSubmit = try #require(bundle.operations.first { $0.id == "quiz-submit.post" })
         let request = try #require(quizSubmit.nativeRequestFixtures.first)
-        let canonicalJSON = #"{"attemptNumber":1,"responses":[{"questionId":"question-synthetic-1","#
-            + #""selectedChoiceId":"choice-a"}],"timezone":"America/Toronto"}"#
+        let canonicalJSON = #"{"attemptNumber":1,"responses":[{"questionId":"question-synthetic-1","selectedChoiceId":"choice-a"}],"timezone":"America/Toronto"}"#
         let canonical = try JSONDecoder().decode(
             ContractJSONValue.self, from: Data(canonicalJSON.utf8)
         )
@@ -205,27 +204,19 @@ struct NativeContractBundleTests {
     @Test("rate-limit errors carry Retry-After metadata")
     func retryAfterMetadata() throws {
         let bundle = try NativeContractBundleFixture.load()
-        let isRateLimit = { (fixture: ErrorFixture) in fixture.status == 429 || fixture.code == "rate_limited" }
-        let rateLimits = bundle.operations.compactMap(\.fixtures).flatMap(\.errors).filter(isRateLimit)
-        let rateLimitedOperations = Set(bundle.operations.filter {
-            $0.fixtures?.errors.contains(where: isRateLimit) == true
-        }.map(\.id))
+        let rateLimits = bundle.operations.flatMap { operation in
+            (operation.fixtures?.errors ?? []).filter { $0.status == 429 || $0.code == "rate_limited" }.map { (operation.id, $0) }
+        }
 
         if bundle.retryAfterPolicy.implemented {
             #expect(rateLimits.count == bundle.retryAfterPolicy.fixtureCount)
             #expect(!rateLimits.isEmpty)
-            for fixture in rateLimits {
+            for (_, fixture) in rateLimits {
                 #expect(fixture.headers.contains { $0.name.lowercased() == "retry-after" })
             }
         } else {
-            // The policy is not implemented, so no fixture may claim a Retry-After header.
-            // moderation-report.post registers the safety route's 429 rate_limited answer
-            // without one (backend-accumulated-delta.json, W1/W6 safety registration).
-            #expect(rateLimitedOperations == ["moderation-report.post"])
-            #expect(rateLimits.count == 1)
-            #expect(rateLimits.allSatisfy { fixture in
-                !fixture.headers.contains { $0.name.lowercased() == "retry-after" }
-            })
+            #expect(rateLimits.map(\.0) == ["moderation-report.post"]) // the safety 429 (W1/W6), no Retry-After
+            #expect(!rateLimits.contains { $0.1.headers.contains { $0.name.lowercased() == "retry-after" } })
             #expect(bundle.retryAfterPolicy.fixtureCount == 0)
             #expect(!bundle.retryAfterPolicy.evidence.isEmpty)
             #expect(!bundle.retryAfterPolicy.gap.isEmpty)
