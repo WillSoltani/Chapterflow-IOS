@@ -5,11 +5,19 @@
   },
   {
     "operationId": "apple-verify.post",
-    "reason": "response_mismatch: PaywallFeature AppleVerifyReply requires transactionState; the bundle omits it"
+    "reason": "response_mismatch: PaywallFeature AppleVerifyReply requires transactionState, which the route sends (_lib/apple-verify-service-core.ts AppleVerificationResponse); the bundle fixture at B still omits it"
+  },
+  {
+    "operationId": "block-user.post",
+    "reason": "body ignored: SyncEngine dispatchSafetyBlock decodes the reply into an empty local BlockAck (SyncDispatch+Safety.swift:27-31)"
+  },
+  {
+    "operationId": "blocked-user.delete",
+    "reason": "body ignored: SyncEngine dispatchSafetyBlock decodes the reply into an empty local BlockAck (SyncDispatch+Safety.swift:27-31)"
   },
   {
     "operationId": "commitment.patch",
-    "reason": "response_mismatch: Models CommitmentResponse requires commitment.bookId; the bundle omits it"
+    "reason": "response_mismatch: Models CommitmentResponse requires commitment.bookId, which the route sends (me/commitments/[commitmentId]/route.ts returns the ALL_NEW commitment item); the bundle fixture at B still omits it"
   },
   {
     "operationId": "device-register.post",
@@ -24,6 +32,10 @@
     "reason": "binary: account export ZIP is consumed as bytes"
   },
   {
+    "operationId": "flow-points-redeem.post",
+    "reason": "no production consumer: Endpoints.redeemFlowPoints has no production caller (V5-10, W7-CI-LANES minor finding 3)"
+  },
+  {
     "operationId": "gift-claim.post",
     "reason": "OD cut: native gift-code redemption is excluded under OD-11"
   },
@@ -32,8 +44,8 @@
     "reason": "OD cut: native gift-code redemption is excluded under OD-11"
   },
   {
-    "operationId": "notebook.post",
-    "reason": "response_mismatch: Networking NotebookCreateResponse requires entry.id; the bundle supplies entry.entryId"
+    "operationId": "moderation-report.post",
+    "reason": "body ignored: SyncEngine dispatchSafetyReport decodes the reply into an empty local ReportAck (SyncDispatch+Safety.swift:48-56)"
   },
   {
     "operationId": "notifications-read-all.post",
@@ -57,7 +69,7 @@
   },
   {
     "operationId": "pair-invite.post",
-    "reason": "response_mismatch: SocialFeature expects inviteCode and inviteUrl at the root"
+    "reason": "response_mismatch: SocialFeature PairInviteResponse expects inviteCode and inviteUrl at the root, as the route sends them (me/pairs/invite/route.ts:23-26); the bundle fixture at B nests them under invite"
   },
   {
     "operationId": "pair-nudge.post",
