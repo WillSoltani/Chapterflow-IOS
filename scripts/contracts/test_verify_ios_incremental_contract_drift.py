@@ -4658,6 +4658,780 @@ class IOSInlineGenericBodyCanaries(unittest.TestCase):
         self.assertEqual(witnesses[0]["origin"], [drift._canonical_swift_tokens(self.ARGUMENT)])
 
 
+class IOSReviewedEndpointConsumerSiteCanaries(unittest.TestCase):
+    """Root grant S118 class P: seven reviewed sites pinned by canonical-token hash.
+
+    No general closure rule. Synthetic in-memory sources call producer discovery
+    (`_resolved_endpoint_returning_functions`, which is
+    `_resolved_endpoint_returning_callables` for `func`) directly with a patched
+    table; the committed table is checked against the three real files. Every
+    rejection asserts a message only class P writes ("reviewed Endpoint consumer
+    site ..."), except where the point is that today's message is unchanged.
+    """
+
+    PATH = (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "ClassPCanary.swift"
+    )
+    OTHER_PATH = (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "ClassPOther.swift"
+    )
+    FACTORIES = frozenset({
+        "askBook",
+        "getBadges",
+        "getStreak",
+        "patchMyProfile",
+        "requestReflectionFeedback",
+    })
+    # The cached-read helper and one of its five callers (EngagementRepository.swift).
+    READ = (
+        "    private func read<Response: Codable & Sendable>(\n"
+        "        _ key: String,\n"
+        "        fetch: () async throws -> Response\n"
+        "    ) async throws -> EngagementRead<Response> {\n"
+        "        let response = try await fetch()\n"
+        "        return EngagementRead(value: response)\n"
+        "    }\n"
+    )
+    STREAK = (
+        "    public func readStreak() async throws -> EngagementRead<StreakState> {\n"
+        "        try await read(\"streak\") { () async throws -> StreakResponse in\n"
+        "            try await self.apiClient.send(Endpoints.getStreak())\n"
+        "        }.map(\\.streak)\n"
+        "    }\n"
+    )
+    # The Ask shape (LiveAIRepository.swift): a captured factory binding handed to relay.
+    ASK = (
+        "    public nonisolated func askBook(bookId: String) -> "
+        "AsyncThrowingStream<AskStreamUpdate, any Error> {\n"
+        "        let client = self.client\n"
+        "        let makeEndpoint: @Sendable () throws -> Endpoint = {\n"
+        "            try Endpoints.askBook(bookId: bookId)\n"
+        "        }\n"
+        "        return AsyncThrowingStream { continuation in\n"
+        "            let task = Task {\n"
+        "                await Self.relay(client: client, makeEndpoint: makeEndpoint, "
+        "into: continuation)\n"
+        "            }\n"
+        "            continuation.onTermination = { _ in task.cancel() }\n"
+        "        }\n"
+        "    }\n"
+    )
+    ASK_RELAY = (
+        "    private static func relay(\n"
+        "        client: any APIClientProtocol,\n"
+        "        makeEndpoint: @Sendable () throws -> Endpoint,\n"
+        "        into continuation: AsyncThrowingStream<AskStreamUpdate, any Error>.Continuation\n"
+        "    ) async {\n"
+        "        do {\n"
+        "            let endpoint = try makeEndpoint()\n"
+        "            for try await _ in client.streamEvents(endpoint) {}\n"
+        "            continuation.finish()\n"
+        "        } catch {\n"
+        "            continuation.finish(throwing: error)\n"
+        "        }\n"
+        "    }\n"
+    )
+    # The feedback shape (ReflectionFeedbackRepository.swift): a Task initializer.
+    FEEDBACK = (
+        "    public nonisolated func streamFeedback(bookId: String) -> "
+        "AsyncThrowingStream<FeedbackUpdate, any Error> {\n"
+        "        let client = self.client\n"
+        "        return AsyncThrowingStream { continuation in\n"
+        "            let task = Task {\n"
+        "                do {\n"
+        "                    let endpoint = try Endpoints.requestReflectionFeedback(bookId: bookId)\n"
+        "                    await FeedbackRelay.relay(client.streamEvents(endpoint), "
+        "into: continuation)\n"
+        "                } catch {\n"
+        "                    continuation.finish(throwing: error)\n"
+        "                }\n"
+        "            }\n"
+        "            continuation.onTermination = { _ in task.cancel() }\n"
+        "        }\n"
+        "    }\n"
+    )
+    FEEDBACK_RELAY = (
+        "    static func relay(\n"
+        "        _ events: AsyncThrowingStream<ServerSentEvent, any Error>,\n"
+        "        into continuation: AsyncThrowingStream<FeedbackUpdate, any Error>.Continuation\n"
+        "    ) async {\n"
+        "        continuation.finish()\n"
+        "    }\n"
+    )
+    REASONS = {
+        "readStreak": "nested Endpoint-producing closure has an unresolved escape",
+        "askBook": (
+            "local Endpoint-producing binding makeEndpoint has an unresolved escape"
+        ),
+        "streamFeedback": (
+            "local binding task passes an Endpoint-producing closure through an "
+            "unresolved initializer"
+        ),
+    }
+    REAL_SITES = {
+        (
+            "Packages/AIFeature/Sources/AIFeature/Repository/LiveAIRepository.swift",
+            "askBook",
+        ): ("relay", 40, "askBook"),
+        (
+            "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+            "EngagementRepository.swift",
+            "readStreak",
+        ): ("read", 239, "readStreak"),
+        (
+            "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+            "EngagementRepository.swift",
+            "readBadges",
+        ): ("read", 269, "readStreak"),
+        (
+            "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+            "EngagementRepository.swift",
+            "readFlowPoints",
+        ): ("read", 278, "readStreak"),
+        (
+            "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+            "EngagementRepository.swift",
+            "readShop",
+        ): ("read", 287, "readStreak"),
+        (
+            "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+            "EngagementRepository.swift",
+            "readTier",
+        ): ("read", 298, "readStreak"),
+        (
+            "Packages/SocialFeature/Sources/SocialFeature/Repository/"
+            "ReflectionFeedbackRepository.swift",
+            "streamFeedback",
+        ): ("relay", 93, "streamFeedback"),
+    }
+    REAL_FACTORIES = frozenset({
+        "askBook",
+        "getBadges",
+        "getFlowPoints",
+        "getShop",
+        "getStreak",
+        "postTier",
+        "requestReflectionFeedback",
+    })
+
+    def shape(self, symbol: str) -> tuple[str, str, str, str, str]:
+        """Return (helper, declaration, helper text, members, file tail) for a shape."""
+
+        if symbol == "readStreak":
+            return "read", self.STREAK, self.READ, self.STREAK + self.READ, ""
+        if symbol == "askBook":
+            return "relay", self.ASK, self.ASK_RELAY, self.ASK + self.ASK_RELAY, ""
+        return (
+            "relay",
+            self.FEEDBACK,
+            self.FEEDBACK_RELAY,
+            self.FEEDBACK,
+            "enum FeedbackRelay {\n" + self.FEEDBACK_RELAY + "}\n",
+        )
+
+    @staticmethod
+    def source(members: str, tail: str = "") -> str:
+        return (
+            "import Networking\n"
+            "actor ClassPCanary {\n"
+            "    let apiClient: any APIClientProtocol\n"
+            "    let client: any APIClientProtocol\n"
+            + members
+            + "}\n"
+            + tail
+        )
+
+    @staticmethod
+    def pin(declaration: str, helper: str) -> str:
+        # Independent statement of the pinned form: canonical tokens of the
+        # declaration (line start through closing brace), a newline, then those
+        # of the same-file helper, hashed with SHA-256.
+        joined = (
+            drift._canonical_swift_tokens(declaration)
+            + "\n"
+            + drift._canonical_swift_tokens(helper)
+        )
+        return drift._sha256(joined.encode("utf-8"))
+
+    def table_for(self, symbol: str, path: str | None = None) -> dict:
+        helper, declaration, helper_text, _, _ = self.shape(symbol)
+        return {
+            (path or self.PATH, symbol): {
+                "helper": helper,
+                "sha256": self.pin(declaration, helper_text),
+            }
+        }
+
+    def discover(
+        self,
+        source: str,
+        table: dict,
+        *,
+        factories=FACTORIES,
+        path: str | None = None,
+        extra_sources: dict | None = None,
+    ) -> list[str]:
+        path = path or self.PATH
+        sources = {path: source.encode("utf-8"), **(extra_sources or {})}
+        resolver = drift._SwiftAliasResolver(
+            sources,
+            drift._endpoint_type_names_by_path(sources),
+        )
+        with mock.patch.object(drift, "REVIEWED_ENDPOINT_CONSUMER_SITES", table):
+            return [
+                symbol
+                for symbol, _, _ in drift._resolved_endpoint_returning_functions(
+                    source,
+                    path,
+                    resolver,
+                    None if factories is None else set(factories),
+                )
+            ]
+
+    def assert_rejected(self, source: str, table: dict, pattern: str, **kwargs) -> None:
+        with self.assertRaisesRegex(drift.DriftError, pattern):
+            self.discover(source, table, **kwargs)
+
+    def changed(self, symbol: str, helper: str) -> str:
+        return (
+            r"^reviewed Endpoint consumer site changed: "
+            rf"path={re.escape(self.PATH)}; declaration={symbol}@line-\d+; "
+            rf"helper={helper}; sha256=[0-9a-f]{{64}}; "
+            r"remediation=review the site again, then re-pin or remove its entry$"
+        )
+
+    def stale_declaration(self, symbol: str) -> str:
+        return (
+            r"^reviewed Endpoint consumer site is stale: "
+            rf"path={re.escape(self.PATH)}; declaration={symbol}; "
+            r"no declaration matches the pinned tokens$"
+        )
+
+    def needless(self, symbol: str) -> str:
+        return (
+            r"^reviewed Endpoint consumer site no longer needs its entry: "
+            rf"path={re.escape(self.PATH)}; declaration={symbol}; "
+            r"the producer proof completes without it; remove the entry$"
+        )
+
+    def today(self, symbol: str, reason: str, path: str | None = None) -> str:
+        return (
+            r"^Endpoint producer proof is incomplete: "
+            rf"path={re.escape(path or self.PATH)}; declaration={symbol}@line-\d+; "
+            rf"reason={re.escape(reason)}"
+        )
+
+    # -- The committed table, the policy statement and the real sites ----------
+
+    def test_committed_table_names_exactly_the_seven_sites(self) -> None:
+        table = drift.REVIEWED_ENDPOINT_CONSUMER_SITES
+        self.assertEqual(set(table), set(self.REAL_SITES))
+        for key, entry in table.items():
+            with self.subTest(site=key):
+                self.assertEqual(set(entry), {"helper", "sha256"})
+                self.assertEqual(entry["helper"], self.REAL_SITES[key][0])
+                self.assertRegex(entry["sha256"], r"^[0-9a-f]{64}$")
+
+    def test_committed_table_comment_names_the_after_v1_item(self) -> None:
+        verifier = VERIFIER_PATH.read_text(encoding="utf-8")
+        head, _, _ = verifier.partition("\nREVIEWED_ENDPOINT_CONSUMER_SITES = {\n")
+        comment: list[str] = []
+        for line in reversed(head.splitlines()):
+            if not line.startswith("#"):
+                break
+            comment.insert(0, line.lstrip("# "))
+        text = " ".join(comment)
+        self.assertIn("Root grant S118 class P", text)
+        self.assertIn("only exception to the fail-closed Endpoint producer proof", text)
+        self.assertIn(
+            'after-v1 item "iOS contract verifier: remove the seven reviewed-site pins"',
+            text,
+        )
+
+    def test_policy_names_the_table_as_the_only_exception(self) -> None:
+        statement = (
+            "REVIEWED_ENDPOINT_CONSUMER_SITES, seven declarations pinned by "
+            "canonical-token SHA-256, is the only exception to fail-closed"
+        )
+        policy_bytes = POLICY_PATH.read_bytes()
+        policy = json.loads(policy_bytes.decode("utf-8"))
+        self.assertEqual(policy["classification"]["reviewedSiteException"], statement)
+        self.assertEqual(policy["classification"]["unsupportedOrAmbiguous"], "fail-closed")
+        self.assertEqual(
+            set(policy["classification"]),
+            {
+                "contractOriginatingProducer",
+                "localDirectInvocation",
+                "functionValueEscape",
+                "unsupportedOrAmbiguous",
+                "reviewedSiteException",
+            },
+        )
+        drift.assert_incremental_policy_lock(policy_bytes, VERIFIER_PATH.read_bytes())
+        for label, value in (
+            ("removed", None),
+            ("widened", statement.replace("the only exception", "an exception")),
+            ("renamed table", statement.replace("REVIEWED_", "ACCEPTED_")),
+        ):
+            with self.subTest(statement=label):
+                candidate = copy.deepcopy(policy)
+                if value is None:
+                    del candidate["classification"]["reviewedSiteException"]
+                else:
+                    candidate["classification"]["reviewedSiteException"] = value
+                with self.assertRaisesRegex(
+                    drift.DriftError,
+                    "^incremental drift policy classification is invalid$",
+                ):
+                    drift.assert_incremental_policy_lock(
+                        json.dumps(candidate).encode("utf-8"),
+                        VERIFIER_PATH.read_bytes(),
+                    )
+
+    def real_sources(self) -> dict[str, bytes]:
+        return {
+            path: (REPO_ROOT / path).read_bytes()
+            for path in sorted({path for path, _ in self.REAL_SITES})
+        }
+
+    def test_committed_pins_match_an_independent_recomputation(self) -> None:
+        sources = self.real_sources()
+        for (path, symbol), (helper, line, _) in self.REAL_SITES.items():
+            with self.subTest(site=symbol):
+                source = sources[path].decode("utf-8")
+                spans = {}
+                for name in (symbol, helper):
+                    bodies = []
+                    for head in drift._callable_declaration_heads(source, path, "func"):
+                        if head.symbol != name:
+                            continue
+                        opening = inventory._swift_code_projection(source).find(
+                            "{", head.closing_parenthesis + 1
+                        )
+                        closing = inventory._closing_delimiter_index(
+                            source, opening, "{", "}", name
+                        )
+                        between = inventory._swift_code_projection(
+                            source[head.closing_parenthesis + 1:opening]
+                        )
+                        if "}" not in between and ";" not in between:
+                            bodies.append((
+                                source.count("\n", 0, head.start) + 1,
+                                source[source.rfind("\n", 0, head.start) + 1:closing + 1],
+                            ))
+                    if name == symbol:
+                        # A same-named DEBUG double may share the file; the pin
+                        # names the declaration the finding names, at its line.
+                        bodies = [body for body in bodies if body[0] == line]
+                    self.assertEqual(len(bodies), 1, name)
+                    spans[name] = bodies[0][1]
+                self.assertEqual(
+                    self.pin(spans[symbol], spans[helper]),
+                    drift.REVIEWED_ENDPOINT_CONSUMER_SITES[(path, symbol)]["sha256"],
+                )
+
+    def test_real_sites_are_reviewed_non_producers(self) -> None:
+        sources = self.real_sources()
+        resolver = drift._SwiftAliasResolver(
+            sources,
+            drift._endpoint_type_names_by_path(sources),
+        )
+
+        def discover(table: dict) -> dict[str, list[str]]:
+            with mock.patch.object(drift, "REVIEWED_ENDPOINT_CONSUMER_SITES", table):
+                return {
+                    path: [
+                        symbol
+                        for symbol, _, _ in drift._resolved_endpoint_returning_functions(
+                            raw.decode("utf-8"),
+                            path,
+                            resolver,
+                            set(self.REAL_FACTORIES),
+                        )
+                    ]
+                    for path, raw in sources.items()
+                }
+
+        committed = dict(drift.REVIEWED_ENDPOINT_CONSUMER_SITES)
+        self.assertEqual(discover(committed), {path: [] for path in sources})
+        for (path, symbol), (_, line, shape) in self.REAL_SITES.items():
+            with self.subTest(without=symbol):
+                table = {key: value for key, value in committed.items() if key != (path, symbol)}
+                with self.assertRaisesRegex(
+                    drift.DriftError,
+                    rf"^Endpoint producer proof is incomplete: path={re.escape(path)}; "
+                    rf"declaration={symbol}@line-{line}; "
+                    rf"reason={re.escape(self.REASONS[shape])}",
+                ):
+                    discover(table)
+
+    # -- Pinned shapes ---------------------------------------------------------
+
+    def test_pinned_shapes_are_not_producers(self) -> None:
+        for symbol, reason in self.REASONS.items():
+            _, _, _, members, tail = self.shape(symbol)
+            source = self.source(members, tail)
+            with self.subTest(shape=symbol):
+                self.assertEqual(self.discover(source, self.table_for(symbol)), [])
+                self.assert_rejected(source, {}, self.today(symbol, reason))
+
+    def test_comment_and_layout_edits_keep_the_pin(self) -> None:
+        declaration = self.STREAK.replace(
+            " in\n", " in // reviewed\n"
+        ).replace("try await self", "try await\n                self")
+        helper = self.READ.replace(
+            "        let response", "        /* fetch once */\n\n        let response"
+        )
+        source = self.source(declaration + helper)
+        self.assertEqual(self.discover(source, self.table_for("readStreak")), [])
+
+    def test_edit_inside_a_pinned_declaration_fails(self) -> None:
+        send = "try await self.apiClient.send(Endpoints.getStreak())"
+        streak_edits = {
+            # parent near misses, class A (trailing fetch closure)
+            "closure returns the Endpoint": "Endpoints.getStreak()",
+            "Endpoint kept beside the send": (
+                "let e = Endpoints.getStreak(); "
+                "_ = try await self.apiClient.send(e) as StreakResponse; return Holder(e)"
+            ),
+            "user-type receiver": "try await self.box.send(Endpoints.getStreak())",
+            "closure-parameter receiver": "try await client.send(Endpoints.getStreak())",
+            "factory reference, not a call": "Endpoints.getStreak",
+            "second unconsumed factory": (
+                "_ = try await self.apiClient.send(Endpoints.getStreak()) as StreakResponse; "
+                "return Endpoints.getBadges()"
+            ),
+            # skeptic conditions
+            "generic-body factory": (
+                'try await self.apiClient.send(Endpoints.patchMyProfile(["isAdmin": true]))'
+            ),
+            "extra consumer argument": (
+                'try await self.apiClient.send(Endpoints.getStreak(), idempotencyKey: "k")'
+            ),
+            "other consumer method": (
+                "try await self.apiClient.sendBypassingCache(Endpoints.getStreak())"
+            ),
+        }
+        for label, body in streak_edits.items():
+            with self.subTest(shape="readStreak", edit=label):
+                source = self.source(self.STREAK.replace(send, body) + self.READ)
+                self.assert_rejected(
+                    source,
+                    self.table_for("readStreak"),
+                    self.changed("readStreak", "read"),
+                )
+        ask_edits = {
+            # parent near misses, class B (captured factory binding)
+            "Task value read and returned": (
+                "            let task = Task {\n"
+                "                await Self.relay(client: client, makeEndpoint: makeEndpoint, "
+                "into: continuation)\n"
+                "            }\n",
+                "            let task = Task { try makeEndpoint() }\n"
+                "            Self.saved = task\n",
+            ),
+            "binding passed to an unresolved callee": (
+                "makeEndpoint: makeEndpoint, into",
+                "makeEndpoint: Other.wrap(makeEndpoint), into",
+            ),
+            "var binding reassigned": (
+                "        let makeEndpoint: @Sendable",
+                "        var makeEndpoint: @Sendable",
+            ),
+        }
+        for label, (old, new) in ask_edits.items():
+            with self.subTest(shape="askBook", edit=label):
+                self.assertEqual(self.ASK.count(old), 1)
+                source = self.source(self.ASK.replace(old, new) + self.ASK_RELAY)
+                self.assert_rejected(
+                    source,
+                    self.table_for("askBook"),
+                    self.changed("askBook", "relay"),
+                )
+        endpoint_line = (
+            "                    let endpoint = try Endpoints.requestReflectionFeedback("
+            "bookId: bookId)\n"
+        )
+        client_line = "        let client = self.client\n"
+        feedback_edits = {
+            # parent near misses, class C (Task initializer)
+            "Task returns the Endpoint": (
+                endpoint_line,
+                endpoint_line + "                    return endpoint\n",
+            ),
+            "Endpoint stored in a static": (
+                endpoint_line,
+                endpoint_line + "                    Self.lastRequest = endpoint\n",
+            ),
+            "Endpoint yielded": (
+                endpoint_line,
+                endpoint_line + "                    continuation.yield(.request(endpoint))\n",
+            ),
+            "local Task type shadowing Swift.Task": (
+                client_line,
+                "        struct Task { init(_ op: @escaping () async -> Void) {} }\n"
+                + client_line,
+            ),
+            "laundering client": (client_line, "        let client = Laundry()\n"),
+        }
+        _, _, _, _, tail = self.shape("streamFeedback")
+        for label, (old, new) in feedback_edits.items():
+            with self.subTest(shape="streamFeedback", edit=label):
+                self.assertEqual(self.FEEDBACK.count(old), 1)
+                declaration = self.FEEDBACK.replace(old, new)
+                self.assert_rejected(
+                    self.source(declaration, tail),
+                    self.table_for("streamFeedback"),
+                    self.changed("streamFeedback", "relay"),
+                )
+
+    def test_edit_inside_the_pinned_helper_fails(self) -> None:
+        helper_edits = {
+            "readStreak": (
+                self.READ,
+                {
+                    "fetch result stored": (
+                        "        let response = try await fetch()\n",
+                        "        let response = try await fetch()\n"
+                        "        Self.saved = response\n",
+                    ),
+                    "escaping fetch kept": (
+                        "        fetch: () async throws -> Response\n",
+                        "        fetch: @escaping () async throws -> Response\n",
+                    ),
+                },
+            ),
+            "askBook": (
+                self.ASK_RELAY,
+                {
+                    # parent near misses, class B
+                    "escaping factory stored": (
+                        "        makeEndpoint: @Sendable () throws -> Endpoint,\n",
+                        "        makeEndpoint: @escaping @Sendable () throws -> Endpoint,\n",
+                    ),
+                    "Endpoint yielded": (
+                        "            let endpoint = try makeEndpoint()\n",
+                        "            let endpoint = try makeEndpoint()\n"
+                        "            continuation.yield(.request(endpoint))\n",
+                    ),
+                    "non-protocol consumer": (
+                        "client.streamEvents(endpoint)",
+                        "Laundry().streamEvents(endpoint)",
+                    ),
+                },
+            ),
+            "streamFeedback": (
+                self.FEEDBACK_RELAY,
+                {
+                    "events kept": (
+                        "        continuation.finish()\n",
+                        "        Self.saved = events\n        continuation.finish()\n",
+                    ),
+                },
+            ),
+        }
+        for symbol, (helper_text, edits) in helper_edits.items():
+            helper, declaration, _, _, tail = self.shape(symbol)
+            for label, (old, new) in edits.items():
+                with self.subTest(shape=symbol, edit=label):
+                    self.assertEqual(helper_text.count(old), 1)
+                    edited = helper_text.replace(old, new)
+                    if symbol == "streamFeedback":
+                        source = self.source(
+                            declaration, "enum FeedbackRelay {\n" + edited + "}\n"
+                        )
+                    else:
+                        source = self.source(declaration + edited)
+                    self.assert_rejected(
+                        source,
+                        self.table_for(symbol),
+                        self.changed(symbol, helper),
+                    )
+
+    def test_helper_must_be_declared_exactly_once(self) -> None:
+        overload = self.READ.replace("_ key: String", "_ key: Int")
+        for label, members, count in (
+            ("helper removed", self.STREAK, 0),
+            ("helper overloaded", self.STREAK + self.READ + overload, 2),
+        ):
+            with self.subTest(case=label):
+                self.assert_rejected(
+                    self.source(members),
+                    self.table_for("readStreak"),
+                    r"^reviewed Endpoint consumer site changed: "
+                    rf"path={re.escape(self.PATH)}; declaration=readStreak; "
+                    rf"same-file helper read must be declared exactly once; found {count}$",
+                )
+        with self.subTest(case="helper without a body"):
+            self.assert_rejected(
+                self.source(self.STREAK, "func read(_ key: String) async\n"),
+                self.table_for("readStreak"),
+                r"^reviewed Endpoint consumer site changed: "
+                rf"path={re.escape(self.PATH)}; declaration=readStreak; "
+                r"same-file helper read has no body$",
+            )
+        relay_overload = self.ASK_RELAY.replace(
+            "        client: any APIClientProtocol,\n",
+            "        tag: String,\n        client: any APIClientProtocol,\n",
+        )
+        self.assert_rejected(
+            self.source(self.ASK + self.ASK_RELAY + relay_overload),
+            self.table_for("askBook"),
+            r"same-file helper relay must be declared exactly once; found 2$",
+        )
+
+    # -- Unpinned sites raise exactly as today ----------------------------------
+
+    def test_same_shape_at_an_unpinned_site_raises_as_today(self) -> None:
+        for symbol, reason in self.REASONS.items():
+            _, declaration, _, members, tail = self.shape(symbol)
+            copy_symbol = symbol + "Again"
+            renamed = members.replace(f"func {symbol}(", f"func {copy_symbol}(")
+            with self.subTest(shape=symbol, case="copy under another name"):
+                # The pinned declaration stays; its unpinned copy fails as today.
+                duplicate = declaration.replace(f"func {symbol}(", f"func {copy_symbol}(")
+                self.assert_rejected(
+                    self.source(members + duplicate, tail),
+                    self.table_for(symbol),
+                    self.today(copy_symbol, reason),
+                )
+            with self.subTest(shape=symbol, case="renamed pinned declaration"):
+                self.assert_rejected(
+                    self.source(renamed, tail),
+                    self.table_for(symbol),
+                    self.today(copy_symbol, reason),
+                )
+            with self.subTest(shape=symbol, case="same text in another file"):
+                self.assert_rejected(
+                    self.source(members, tail),
+                    self.table_for(symbol),
+                    self.today(symbol, reason, self.OTHER_PATH),
+                    path=self.OTHER_PATH,
+                    extra_sources={self.PATH: self.source("").encode("utf-8")},
+                )
+            with self.subTest(shape=symbol, case="pin filed under another declaration"):
+                entry = self.table_for(symbol)[(self.PATH, symbol)]
+                self.assert_rejected(
+                    self.source(members, tail),
+                    {(self.PATH, "readTier"): entry},
+                    self.today(symbol, reason),
+                )
+
+    # -- Stale, needless and ambiguous entries -----------------------------------
+
+    def test_stale_entry_fails(self) -> None:
+        with self.subTest(case="declaration removed"):
+            self.assert_rejected(
+                self.source(self.READ),
+                self.table_for("readStreak"),
+                self.stale_declaration("readStreak"),
+            )
+        with self.subTest(case="declaration reshaped so its proof completes"):
+            reshaped = (
+                "    public func readStreak() async throws -> EngagementRead<StreakState> {\n"
+                "        let endpoint = Endpoints.getStreak()\n"
+                "        let response: StreakResponse = try await self.apiClient.send(endpoint)\n"
+                "        return EngagementRead(value: response.streak)\n"
+                "    }\n"
+            )
+            self.assertEqual(
+                self.discover(self.source(reshaped + self.READ), {}),
+                [],
+            )
+            self.assert_rejected(
+                self.source(reshaped + self.READ),
+                self.table_for("readStreak"),
+                self.stale_declaration("readStreak"),
+            )
+        with self.subTest(case="file is not a current production source"):
+            table = {
+                **self.table_for("readStreak"),
+                **self.table_for("readStreak", self.OTHER_PATH),
+            }
+            self.assert_rejected(
+                self.source(self.STREAK + self.READ),
+                table,
+                r"^reviewed Endpoint consumer site is stale: "
+                rf"path={re.escape(self.OTHER_PATH)}; declaration=readStreak; "
+                r"the file is not a current production source$",
+            )
+
+    def test_proof_that_completes_without_the_entry_fails(self) -> None:
+        with self.subTest(case="factory no longer mapped"):
+            source = self.source(self.STREAK + self.READ)
+            factories = self.FACTORIES - {"getStreak"}
+            self.assertEqual(self.discover(source, {}, factories=factories), [])
+            self.assert_rejected(
+                source,
+                self.table_for("readStreak"),
+                self.needless("readStreak"),
+                factories=factories,
+            )
+        with self.subTest(case="pinned declaration that never needed the entry"):
+            direct = (
+                "    public func readStreak() async throws -> StreakResponse {\n"
+                "        try await self.apiClient.send(Endpoints.getStreak())\n"
+                "    }\n"
+            )
+            source = self.source(direct + self.READ)
+            self.assertEqual(self.discover(source, {}), [])
+            self.assert_rejected(
+                source,
+                {(self.PATH, "readStreak"): {
+                    "helper": "read",
+                    "sha256": self.pin(direct, self.READ),
+                }},
+                self.needless("readStreak"),
+            )
+
+    def test_two_declarations_matching_one_pin_fail(self) -> None:
+        source = self.source(
+            self.STREAK + self.READ,
+            "actor ClassPTwin {\n    let apiClient: any APIClientProtocol\n"
+            + self.STREAK
+            + "}\n",
+        )
+        self.assert_rejected(
+            source,
+            self.table_for("readStreak"),
+            r"^reviewed Endpoint consumer site is ambiguous: "
+            rf"path={re.escape(self.PATH)}; declaration=readStreak; "
+            r"2 declarations match the pinned tokens$",
+        )
+
+    # -- Where the table is consulted -------------------------------------------
+
+    def test_table_is_consulted_only_at_the_producer_proof_raise(self) -> None:
+        with self.subTest(case="result-type proof failure is not exempted"):
+            declaration = self.STREAK.replace(
+                "-> EngagementRead<StreakState> {", "-> [Endpoint {"
+            )
+            source = self.source(declaration + self.READ)
+            self.assert_rejected(
+                source,
+                {(self.PATH, "readStreak"): {
+                    "helper": "read",
+                    "sha256": self.pin(declaration, self.READ),
+                }},
+                r"^Endpoint producer proof is incomplete: "
+                rf"path={re.escape(self.PATH)}; declaration=readStreak@line-\d+; "
+                r"alias=return type; ",
+            )
+        with self.subTest(case="entry checks run in the final pass, with every factory"):
+            source = self.source(self.READ)
+            self.assertEqual(
+                self.discover(source, self.table_for("readStreak"), factories=None),
+                [],
+            )
+            self.assert_rejected(
+                source,
+                self.table_for("readStreak"),
+                self.stale_declaration("readStreak"),
+            )
+
+
 class IOSHistoricalManifestProvenanceCanaries(unittest.TestCase):
     def test_historical_manifest_reproduces_exactly(self) -> None:
         drift.verify_historical_manifest(REPO_ROOT, MANIFEST_PATH)

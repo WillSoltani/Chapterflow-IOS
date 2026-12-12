@@ -176,6 +176,73 @@ GENERIC_BODY_CALLSITE_BINDINGS = {
         ): {"bodyType": "NotificationSettingsUpdate", "source": "inline"},
     },
 }
+# Root grant S118 class P (OWNER_DECISIONS S118): the only exception to the
+# fail-closed Endpoint producer proof. Each reviewed site is keyed by
+# (path, declaration) and pins the SHA-256 of the canonical Swift tokens of that
+# declaration (from the start of its line through its closing brace), a newline,
+# and the same tokens of the same-file helper its closure or binding is handed
+# to. A pinned site consumes Endpoints built by mapped factories, which stay
+# proven as before; it is consulted only at the producer-proof raise of
+# _resolved_endpoint_returning_callables. Removed by the after-v1 item "iOS
+# contract verifier: remove the seven reviewed-site pins" (WAVE_PLAN
+# after_v1.carried_items; OWNER_DECISIONS S118 (c)).
+REVIEWED_ENDPOINT_CONSUMER_SITES = {
+    (
+        "Packages/AIFeature/Sources/AIFeature/Repository/LiveAIRepository.swift",
+        "askBook",
+    ): {
+        "helper": "relay",
+        "sha256": "022c6828b8dd602e52ed27e3a6876501d20bf636e6aafce1d958d771f725d139",
+    },
+    (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "EngagementRepository.swift",
+        "readStreak",
+    ): {
+        "helper": "read",
+        "sha256": "f1b28f8771663ce9522368301f049c69c181e72dffbb54f3a232fc384a2bd406",
+    },
+    (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "EngagementRepository.swift",
+        "readBadges",
+    ): {
+        "helper": "read",
+        "sha256": "6eba31d05ddc508b8c51da9962a81b872000f0592de94ed161137a365c7b49ab",
+    },
+    (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "EngagementRepository.swift",
+        "readFlowPoints",
+    ): {
+        "helper": "read",
+        "sha256": "91b8b9369cf0ad6c69f71488f336424db28fa0924491ab946e2f15a7944eaf40",
+    },
+    (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "EngagementRepository.swift",
+        "readShop",
+    ): {
+        "helper": "read",
+        "sha256": "b96b51256e705fdc01f088ff3a83b61d0914fdb498a548db3c582c088ad716cc",
+    },
+    (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "EngagementRepository.swift",
+        "readTier",
+    ): {
+        "helper": "read",
+        "sha256": "d5b1afd925033b1ea769d7fc16cc5ceeb26325537bf3ce2750647ffc68ea1d8f",
+    },
+    (
+        "Packages/SocialFeature/Sources/SocialFeature/Repository/"
+        "ReflectionFeedbackRepository.swift",
+        "streamFeedback",
+    ): {
+        "helper": "relay",
+        "sha256": "4246e38330db30d3f8b6dc5ce80eb1acc9b33c20d7ae29ae5972412b876dfd28",
+    },
+}
 
 
 class DriftError(ValueError):
@@ -351,6 +418,10 @@ def assert_incremental_policy_lock(policy_bytes: bytes, verifier_bytes: bytes) -
             "captured closure use leaves the proven local direct-call boundary"
         ),
         "unsupportedOrAmbiguous": "fail-closed",
+        "reviewedSiteException": (
+            "REVIEWED_ENDPOINT_CONSUMER_SITES, seven declarations pinned by "
+            "canonical-token SHA-256, is the only exception to fail-closed"
+        ),
     }
     if policy.get("classification") != expected_classification:
         raise DriftError("incremental drift policy classification is invalid")
@@ -3532,6 +3603,59 @@ def _resolved_endpoint_returning_callables(
     endpoint_factory_names: set[str] | None = None,
 ) -> list[tuple[str, int, int]]:
     declarations: list[tuple[str, int, int]] = []
+    # Root grant S118 class P: reviewed sites of this file (funcs only).
+    reviewed_sites = {
+        symbol: entry
+        for (site_path, symbol), entry in REVIEWED_ENDPOINT_CONSUMER_SITES.items()
+        if keyword == "func" and site_path == path
+    }
+    reviewed_at_raise = {symbol: 0 for symbol in reviewed_sites}
+
+    def reviewed_site_digest(
+        declaration: _CallableDeclarationHead,
+        closing_brace: int,
+        helper: str,
+    ) -> str:
+        helpers = [
+            candidate
+            for candidate in _callable_declaration_heads(source, path, "func")
+            if candidate.symbol == helper
+        ]
+        if len(helpers) != 1:
+            raise DriftError(
+                "reviewed Endpoint consumer site changed: "
+                f"path={path}; declaration={declaration.symbol}; "
+                f"same-file helper {helper} must be declared exactly once; "
+                f"found {len(helpers)}"
+            )
+        helper_opening = inventory._swift_code_projection(source).find(
+            "{",
+            helpers[0].closing_parenthesis + 1,
+        )
+        if helper_opening < 0:
+            raise DriftError(
+                "reviewed Endpoint consumer site changed: "
+                f"path={path}; declaration={declaration.symbol}; "
+                f"same-file helper {helper} has no body"
+            )
+        helper_closing = inventory._closing_delimiter_index(
+            source,
+            helper_opening,
+            "{",
+            "}",
+            f"reviewed helper {helper}@{path}",
+        )
+        spans = (
+            (declaration.start, closing_brace + 1),
+            (helpers[0].start, helper_closing + 1),
+        )
+        return _sha256(
+            "\n".join(
+                _canonical_swift_tokens(source[source.rfind("\n", 0, start) + 1:end])
+                for start, end in spans
+            ).encode("utf-8")
+        )
+
     for head in _callable_declaration_heads(source, path, keyword):
         result_and_body = _callable_result_and_body(source, path, head)
         if result_and_body is None:
@@ -3605,6 +3729,20 @@ def _resolved_endpoint_returning_callables(
             )
             if body_evidence.ambiguous_reason is not None:
                 line = source.count("\n", 0, head.start) + 1
+                reviewed = reviewed_sites.get(head.symbol)
+                if reviewed is not None:
+                    digest = reviewed_site_digest(head, closing_brace, reviewed["helper"])
+                    if digest != reviewed["sha256"]:
+                        raise DriftError(
+                            "reviewed Endpoint consumer site changed: "
+                            f"path={path}; declaration={head.symbol}@line-{line}; "
+                            f"helper={reviewed['helper']}; sha256={digest}; "
+                            "remediation=review the site again, then re-pin or remove "
+                            "its entry"
+                        )
+                    # Reviewed: consumes mapped-factory Endpoints, not a producer.
+                    reviewed_at_raise[head.symbol] += 1
+                    continue
                 raise DriftError(
                     "Endpoint producer proof is incomplete: "
                     f"path={path}; declaration={head.symbol}@line-{line}; "
@@ -3614,6 +3752,44 @@ def _resolved_endpoint_returning_callables(
                 )
         if type_produces_endpoint or body_evidence.is_endpoint_producing:
             declarations.append((head.symbol, head.start, closing_brace + 1))
+    if keyword == "func" and endpoint_factory_names is not None:
+        # The final discovery pass knows every factory: each entry must still
+        # name one existing declaration whose proof needs it.
+        for site_path, symbol in REVIEWED_ENDPOINT_CONSUMER_SITES:
+            if site_path not in resolver.sources:
+                raise DriftError(
+                    "reviewed Endpoint consumer site is stale: "
+                    f"path={site_path}; declaration={symbol}; "
+                    "the file is not a current production source"
+                )
+        for symbol, reviewed in reviewed_sites.items():
+            matching = 0
+            for head in _callable_declaration_heads(source, path, keyword):
+                if head.symbol != symbol:
+                    continue
+                result_and_body = _callable_result_and_body(source, path, head)
+                if result_and_body is None:
+                    continue
+                digest = reviewed_site_digest(head, result_and_body[2], reviewed["helper"])
+                matching += digest == reviewed["sha256"]
+            if matching == 0:
+                raise DriftError(
+                    "reviewed Endpoint consumer site is stale: "
+                    f"path={path}; declaration={symbol}; "
+                    "no declaration matches the pinned tokens"
+                )
+            if matching != 1:
+                raise DriftError(
+                    "reviewed Endpoint consumer site is ambiguous: "
+                    f"path={path}; declaration={symbol}; "
+                    f"{matching} declarations match the pinned tokens"
+                )
+            if reviewed_at_raise[symbol] == 0:
+                raise DriftError(
+                    "reviewed Endpoint consumer site no longer needs its entry: "
+                    f"path={path}; declaration={symbol}; "
+                    "the producer proof completes without it; remove the entry"
+                )
     return declarations
 
 
