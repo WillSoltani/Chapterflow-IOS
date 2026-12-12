@@ -1,7 +1,7 @@
 {
   "schemaVersion": "chapterflow-ios-incremental-drift-policy-v2",
   "verifierPath": "scripts/contracts/verify_ios_incremental_contract_drift.py",
-  "verifierSha256": "5f4d9977e3c5003cd6368ae74c12926c9de52573c19d541233ef78793e467120",
+  "verifierSha256": "b53d2c257c0d2ddc67a71c90aa9014a2db9e7c7d0bf9863ebef75920df68a8f6",
   "classification": {
     "contractOriginatingProducer": "file-or-type stored value or declaration result carrying Endpoint, direct Endpoint or native wire construction, or mapped analytics transport",
     "localDirectInvocation": "immediate syntactic callee use consumes a mapped producer and is not an independent producer",

@@ -1935,7 +1935,13 @@ class IOSIncrementalContractDriftCanaries(unittest.TestCase):
                 'object["occurredAt"] = String(record.timestamp.timeIntervalSince1970)',
             )
 
-        self.assert_sources_rejected(mutate, "request semantics.*Analytics")
+        # Tightened by root grant S118 class A: only beacon-body drift can
+        # match; the retired encoder error cannot.
+        self.assert_sources_rejected(
+            mutate,
+            r"^current request semantics drifted for DefaultAnalyticsClient\.Path\.beacon "
+            r"\(analytics-beacon\.post:defaultanalyticsclient-path-beacon\); ",
+        )
 
     def test_duplicate_producer_becomes_ambiguous_and_fails(self) -> None:
         path = "Packages/Networking/Sources/Networking/Endpoint.swift"
@@ -3333,6 +3339,732 @@ class IOSMemberStaticQueryCanaries(unittest.TestCase):
                 type_index=type_index,
                 extension_index=extension_index,
             )
+
+
+class IOSAnalyticsBeaconBodyCanaries(unittest.TestCase):
+    """Root grant S118 class A: the analytics beacon body is witnessed on its CL-067 shape.
+
+    Synthetic in-memory CoreKit sources call `_analytics_request_witnesses`
+    (the changed function) directly. Every rejection asserts the class-A
+    reason, which no other path writes; every body-deciding edit must change
+    the witness (so the worktree layer reports drift); log lines do not.
+    """
+
+    MODULE = "Packages/CoreKit/Sources/CoreKit"
+    CLIENT_PATH = inventory.ANALYTICS_SOURCE_PATH
+    WIRE_PATH = MODULE + "/Analytics/AnalyticsWireMapping.swift"
+    EVENT_PATH = MODULE + "/Analytics/AnalyticsEvent.swift"
+    SURFACE_PATH = MODULE + "/Analytics/AnalyticsCollectionInventory.swift"
+    QUEUE_PATH = MODULE + "/Analytics/DiskQueue.swift"
+    OTHER_PATH = MODULE + "/Analytics/AnalyticsLegacy.swift"
+    PREFIX = "analytics beacon request proof (root grant S118 class A) failed: "
+    CLIENT = (
+        "import Foundation\n\n"
+        "public protocol AnalyticsTransport: Sendable {\n"
+        "    func send(path: String, payload: Data) async throws\n"
+        "}\n\n"
+        "public actor DefaultAnalyticsClient {\n"
+        "    /// The one analytics route (``AnalyticsWireMapping``).\n"
+        "    enum Path {\n"
+        '        static let beacon = "/book/me/analytics/beacon"\n'
+        "    }\n\n"
+        "    private let transport: AnalyticsTransport\n"
+        "    private let log = AppLog(category: .analytics)\n\n"
+        "    public init(transport: AnalyticsTransport) {\n"
+        "        self.transport = transport\n"
+        "    }\n\n"
+        "    func canRecord(name: String, properties: [String: String]) -> Bool {\n"
+        "        AnalyticsWireMapping.canMap(name: name, properties: properties)\n"
+        "    }\n\n"
+        "    private func deliver(_ snapshot: [QueuedAnalyticsEvent]) async {\n"
+        "        for queued in snapshot {\n"
+        "            switch AnalyticsWireMapping.body(for: queued.signal) {\n"
+        "            case .failure:\n"
+        '                log.error("queued analytics record has no deployed request; discarded")\n'
+        "            case .success(let body):\n"
+        "                switch await sendMapped(body) {\n"
+        "                case .delivered:\n"
+        '                    log.info("analytics event delivered")\n'
+        "                case .retained:\n"
+        '                    log.error("analytics delivery retained the queue")\n'
+        "                    return\n"
+        "                }\n"
+        "            }\n"
+        "        }\n"
+        "    }\n\n"
+        "    enum SendOutcome {\n"
+        "        case delivered, retained\n"
+        "    }\n\n"
+        "    func sendMapped(_ body: Data) async -> SendOutcome {\n"
+        "        do {\n"
+        "            try await transport.send(path: Path.beacon, payload: body)\n"
+        "            return .delivered\n"
+        "        } catch {\n"
+        "            return .retained\n"
+        "        }\n"
+        "    }\n"
+        "}\n\n"
+        "public struct URLSessionAnalyticsTransport: AnalyticsTransport {\n"
+        "    private let baseURL: URL\n"
+        "    private let session: URLSession\n\n"
+        "    public func send(path: String, payload: Data) async throws {\n"
+        "        var request = URLRequest(url: baseURL.appending(path: path))\n"
+        '        request.httpMethod = "POST"\n'
+        "        request.httpBody = payload\n"
+        "        _ = try await session.data(for: request)\n"
+        "    }\n"
+        "}\n"
+    )
+    WIRE = (
+        "import Foundation\n\n"
+        "public enum AnalyticsBeaconType: String, Sendable {\n"
+        '    case sessionContext = "session_context"\n'
+        "    case navigation\n"
+        "}\n\n"
+        "enum AnalyticsWireMapping {\n"
+        "    static let signalsByName: [String: AnalyticsCollectionSurface.Signal] = Dictionary(\n"
+        "        AnalyticsCollectionSurface.optionalAnalytics.map { ($0.name, $0) },\n"
+        "        uniquingKeysWith: { first, _ in first }\n"
+        "    )\n\n"
+        "    static func body(for record: AnalyticsSignalRecord) -> Result<Data, Error> {\n"
+        "        guard let signal = signalsByName[record.name], let type = signal.beaconType else {\n"
+        "            return .failure(MappingError.unknown)\n"
+        "        }\n"
+        "        var object: [String: String] = record.properties\n"
+        '        object["type"] = type.rawValue\n'
+        '        object["event"] = record.name\n'
+        '        object["occurredAt"] = record.timestamp.formatted(.iso8601)\n'
+        "        return Result { try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) }\n"
+        "    }\n\n"
+        "    static func canMap(name: String, properties: [String: String]) -> Bool {\n"
+        "        signalsByName[name] != nil\n"
+        "    }\n"
+        "}\n\n"
+        "extension AnalyticsEvent {\n"
+        "    var beaconType: AnalyticsBeaconType? {\n"
+        "        switch self {\n"
+        "        case .chapterOpened: return .navigation\n"
+        "        case .appOpen: return .sessionContext\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    EVENT = (
+        "public enum AnalyticsEvent: Sendable, Equatable {\n"
+        "    case appOpen\n"
+        "    case chapterOpened(bookId: String)\n\n"
+        "    public var name: String {\n"
+        "        switch self {\n"
+        '        case .appOpen: return "app_open"\n'
+        '        case .chapterOpened: return "chapter_opened"\n'
+        "        }\n"
+        "    }\n\n"
+        '    public static let funnelSurface: [AnalyticsEvent] = [.appOpen, .chapterOpened(bookId: "")]\n\n'
+        "    public var properties: [String: String] {\n"
+        "        switch self {\n"
+        "        case .appOpen: return [:]\n"
+        '        case .chapterOpened(let bookId): return ["bookId": bookId]\n'
+        "        }\n"
+        "    }\n"
+        "}\n"
+    )
+    SURFACE = (
+        "public enum AnalyticsCollectionSurface {\n"
+        "    public struct Signal: Sendable, Equatable {\n"
+        "        public let name: String\n"
+        "        public let fields: [String]\n"
+        "        public let beaconType: AnalyticsBeaconType?\n"
+        "    }\n\n"
+        "    public static let customAndBeaconSignals: [Signal] = [\n"
+        '        Signal(name: "app_background", fields: [], beaconType: .sessionContext)\n'
+        "    ]\n\n"
+        "    public static var optionalAnalytics: [Signal] {\n"
+        "        let funnel = AnalyticsEvent.funnelSurface.map { event in\n"
+        "            Signal(name: event.name, fields: Array(event.properties.keys), beaconType: event.beaconType)\n"
+        "        }\n"
+        "        return funnel + customAndBeaconSignals\n"
+        "    }\n"
+        "}\n"
+    )
+    QUEUE = (
+        "import Foundation\n\n"
+        "struct AnalyticsSignalRecord: Codable, Sendable, Equatable {\n"
+        "    let name: String\n"
+        "    let properties: [String: String]\n"
+        "    let timestamp: Date\n"
+        "}\n\n"
+        "struct QueuedAnalyticsEvent: Codable, Sendable, Equatable {\n"
+        "    let id: UUID\n"
+        "    let signal: AnalyticsSignalRecord\n"
+        "}\n"
+    )
+
+    def files(self) -> dict[str, str]:
+        return {
+            self.CLIENT_PATH: self.CLIENT,
+            self.WIRE_PATH: self.WIRE,
+            self.EVENT_PATH: self.EVENT,
+            self.SURFACE_PATH: self.SURFACE,
+            self.QUEUE_PATH: self.QUEUE,
+        }
+
+    @staticmethod
+    def edit(files: dict[str, str], path: str, old: str, new: str) -> dict[str, str]:
+        if files[path].count(old) != 1:
+            raise AssertionError(f"expected exactly one class-A fixture target in {path}: {old}")
+        changed = dict(files)
+        changed[path] = files[path].replace(old, new, 1)
+        return changed
+
+    @staticmethod
+    def witness_of(files: dict[str, str]) -> dict:
+        sources = {path: text.encode("utf-8") for path, text in files.items()}
+        type_index, extension_index = drift._request_type_indexes(sources)
+        return drift._analytics_request_witnesses(
+            files[inventory.ANALYTICS_SOURCE_PATH],
+            type_index,
+            extension_index,
+        )
+
+    def assert_rejected(self, files: dict[str, str], reason: str) -> None:
+        with self.assertRaisesRegex(drift.DriftError, "^" + re.escape(self.PREFIX) + reason + "$"):
+            self.witness_of(files)
+
+    def assert_witness_changes(self, path: str, old: str, new: str) -> None:
+        files = self.files()
+        self.assertNotEqual(self.witness_of(files), self.witness_of(self.edit(files, path, old, new)))
+
+    def assert_witness_kept(self, path: str, old: str, new: str) -> None:
+        files = self.files()
+        self.assertEqual(self.witness_of(files), self.witness_of(self.edit(files, path, old, new)))
+
+    @staticmethod
+    def real_files() -> dict[str, str]:
+        root = REPO_ROOT / "Packages/CoreKit/Sources/CoreKit"
+        return {
+            str(path.relative_to(REPO_ROOT)): path.read_text(encoding="utf-8")
+            for path in sorted(root.rglob("*.swift"))
+        }
+
+    # Accepted shapes and what the witness holds.
+
+    def test_fixture_beacon_body_is_witnessed(self) -> None:
+        witness = self.witness_of(self.files())
+        self.assertEqual(set(witness), {"beacon"})
+        beacon = witness["beacon"]
+        self.assertEqual(set(beacon), {"parameters", "producerCalls", "transport", "beaconBody"})
+        self.assertNotIn("encoder", beacon["transport"])
+        self.assertEqual(
+            beacon["beaconBody"]["caller"],
+            {
+                "subject": drift._canonical_swift_tokens(
+                    "switch AnalyticsWireMapping.body(for: queued.signal)"
+                ),
+                "pattern": drift._canonical_swift_tokens("case .success(let body):"),
+                "call": drift._canonical_swift_tokens("sendMapped(body)"),
+            },
+        )
+        self.assertEqual(
+            set(beacon["beaconBody"]["declarations"]),
+            {
+                "AnalyticsWireMapping",
+                "AnalyticsBeaconType",
+                "AnalyticsCollectionSurface",
+                "AnalyticsEvent",
+                "AnalyticsSignalRecord",
+            },
+        )
+        self.assertEqual(
+            beacon["beaconBody"]["declarations"]["AnalyticsEvent"]["extensions"],
+            [drift._canonical_swift_tokens(self.WIRE[self.WIRE.index("extension AnalyticsEvent"):].rstrip())],
+        )
+
+    def test_real_corekit_analytics_sources_are_witnessed(self) -> None:
+        beacon = self.witness_of(self.real_files())["beacon"]
+        self.assertEqual(
+            beacon["producerCalls"],
+            [drift._canonical_swift_tokens("transport.send(path: Path.beacon, payload: body)")],
+        )
+        self.assertEqual(
+            beacon["beaconBody"]["caller"]["pattern"],
+            drift._canonical_swift_tokens("case .success(let body):"),
+        )
+        self.assertEqual(
+            {name: item["path"] for name, item in beacon["beaconBody"]["declarations"].items()},
+            {
+                "AnalyticsWireMapping": self.WIRE_PATH,
+                "AnalyticsBeaconType": self.WIRE_PATH,
+                "AnalyticsCollectionSurface": self.SURFACE_PATH,
+                "AnalyticsEvent": self.EVENT_PATH,
+                "AnalyticsSignalRecord": self.QUEUE_PATH,
+            },
+        )
+
+    def test_real_wire_key_rename_changes_witness(self) -> None:
+        files = self.real_files()
+        changed = self.edit(files, self.WIRE_PATH, 'object["event"] = record.name', 'object["name"] = record.name')
+        self.assertNotEqual(self.witness_of(files), self.witness_of(changed))
+
+    def test_real_event_name_rename_changes_witness(self) -> None:
+        files = self.real_files()
+        changed = self.edit(
+            files,
+            self.EVENT_PATH,
+            'case .chapterOpened: return "chapter_opened"',
+            'case .chapterOpened: return "chapter_open"',
+        )
+        self.assertNotEqual(self.witness_of(files), self.witness_of(changed))
+
+    def test_deliver_log_lines_and_comments_keep_the_witness(self) -> None:
+        self.assert_witness_kept(
+            self.CLIENT_PATH,
+            'log.error("analytics delivery retained the queue")',
+            'log.error("analytics delivery held the queue")',
+        )
+        self.assert_witness_kept(
+            self.CLIENT_PATH,
+            'log.error("queued analytics record has no deployed request; discarded")',
+            'log.error("queued analytics record dropped")',
+        )
+        self.assert_witness_kept(
+            self.CLIENT_PATH,
+            "    /// The one analytics route (``AnalyticsWireMapping``).\n",
+            "    /// The beacon route.\n",
+        )
+
+    def test_decoy_encoder_does_not_hide_a_body_change(self) -> None:
+        files = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "    private let transport: AnalyticsTransport\n",
+            "    private let transport: AnalyticsTransport\n    private let encoder = JSONEncoder()\n",
+        )
+        renamed = self.edit(files, self.WIRE_PATH, 'object["event"] = record.name', 'object["name"] = record.name')
+        self.assertNotEqual(self.witness_of(files), self.witness_of(renamed))
+
+    # Every edit that decides the body bytes is drift.
+
+    def test_wire_key_rename_changes_witness(self) -> None:
+        self.assert_witness_changes(self.WIRE_PATH, 'object["event"] = record.name', 'object["name"] = record.name')
+
+    def test_occurred_at_format_change_changes_witness(self) -> None:
+        self.assert_witness_changes(
+            self.WIRE_PATH,
+            'object["occurredAt"] = record.timestamp.formatted(.iso8601)',
+            'object["occurredAt"] = String(record.timestamp.timeIntervalSince1970)',
+        )
+
+    def test_event_name_rename_changes_witness(self) -> None:
+        self.assert_witness_changes(
+            self.EVENT_PATH,
+            'case .chapterOpened: return "chapter_opened"',
+            'case .chapterOpened: return "chapter_open"',
+        )
+
+    def test_event_properties_change_changes_witness(self) -> None:
+        self.assert_witness_changes(self.EVENT_PATH, 'return ["bookId": bookId]', 'return ["book": bookId]')
+
+    def test_funnel_surface_change_changes_witness(self) -> None:
+        self.assert_witness_changes(
+            self.EVENT_PATH,
+            '[.appOpen, .chapterOpened(bookId: "")]',
+            "[.appOpen]",
+        )
+
+    def test_beacon_type_extension_change_changes_witness(self) -> None:
+        self.assert_witness_changes(
+            self.WIRE_PATH,
+            "case .chapterOpened: return .navigation",
+            "case .chapterOpened: return .sessionContext",
+        )
+
+    def test_beacon_type_raw_value_change_changes_witness(self) -> None:
+        self.assert_witness_changes(
+            self.WIRE_PATH,
+            'case sessionContext = "session_context"',
+            'case sessionContext = "session"',
+        )
+
+    def test_collection_surface_changes_change_witness(self) -> None:
+        self.assert_witness_changes(
+            self.SURFACE_PATH,
+            'Signal(name: "app_background", fields: [], beaconType: .sessionContext)',
+            'Signal(name: "app_background", fields: ["reason"], beaconType: .sessionContext)',
+        )
+        self.assert_witness_changes(
+            self.SURFACE_PATH,
+            "        return funnel + customAndBeaconSignals\n",
+            "        return funnel\n",
+        )
+
+    def test_signal_record_change_changes_witness(self) -> None:
+        self.assert_witness_changes(self.QUEUE_PATH, "    let timestamp: Date\n", "    let timestamp: String\n")
+
+    def test_switch_subject_argument_change_changes_witness(self) -> None:
+        self.assert_witness_changes(
+            self.CLIENT_PATH,
+            "AnalyticsWireMapping.body(for: queued.signal)",
+            "AnalyticsWireMapping.body(for: queued.legacySignal)",
+        )
+
+    # (i) The send function and its single transport send.
+
+    def test_labeled_or_retyped_body_parameter_fails(self) -> None:
+        reason = re.escape("sendMapped must take exactly one unlabeled Data body parameter")
+        for new in (
+            "func sendMapped(body: Data)",
+            "func sendMapped(_ body: [UInt8])",
+            "func sendMapped(_ body: Data, _ extra: Data)",
+        ):
+            with self.subTest(new=new):
+                files = self.edit(self.files(), self.CLIENT_PATH, "func sendMapped(_ body: Data)", new)
+                self.assert_rejected(files, reason)
+
+    def test_send_of_another_payload_or_path_fails(self) -> None:
+        for new in (
+            "transport.send(path: Path.beacon, payload: Data())",
+            'transport.send(path: "/book/me/analytics/track", payload: body)',
+            "transport.send(payload: body, path: Path.beacon)",
+        ):
+            with self.subTest(new=new):
+                files = self.edit(
+                    self.files(),
+                    self.CLIENT_PATH,
+                    "transport.send(path: Path.beacon, payload: body)",
+                    new,
+                )
+                self.assert_rejected(
+                    files,
+                    re.escape(
+                        "sendMapped must make exactly one transport.send(path: Path.beacon, "
+                        "payload: body); found 1 transport sends"
+                    ),
+                )
+
+    def test_second_send_in_send_function_fails(self) -> None:
+        files = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "            return .delivered\n        } catch {",
+            "            try await transport.send(path: Path.beacon, payload: body)\n"
+            "            return .delivered\n        } catch {",
+        )
+        self.assert_rejected(
+            files,
+            re.escape(
+                "sendMapped must make exactly one transport.send(path: Path.beacon, "
+                "payload: body); found 2 transport sends"
+            ),
+        )
+
+    def test_rebinding_body_in_send_function_fails(self) -> None:
+        files = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "        do {\n            try await transport.send",
+            "        do {\n            let body = Data()\n            try await transport.send",
+        )
+        self.assert_rejected(
+            files,
+            re.escape("sendMapped must use its body parameter only in its transport send; found 2 mentions"),
+        )
+
+    def test_shadowing_transport_or_path_in_send_function_fails(self) -> None:
+        for name, line in (
+            ("transport", "            let transport = LegacyTransport()\n"),
+            ("Path", "            enum Path { static let beacon = \"/book/me/analytics/track\" }\n"),
+        ):
+            with self.subTest(name=name):
+                files = self.edit(
+                    self.files(),
+                    self.CLIENT_PATH,
+                    "        do {\n            try await transport.send",
+                    "        do {\n" + line + "            try await transport.send",
+                )
+                self.assert_rejected(
+                    files,
+                    re.escape(f"sendMapped must use {name} only in its transport send; found 2 mentions"),
+                )
+
+    def test_transport_send_in_another_client_function_fails(self) -> None:
+        files = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "    enum SendOutcome {",
+            "    func sendTrack(_ data: Data) async throws {\n"
+            '        try await transport.send(path: "/book/me/analytics/track", payload: data)\n'
+            "    }\n\n"
+            "    enum SendOutcome {",
+        )
+        self.assert_rejected(
+            files,
+            re.escape(
+                "the analytics transport send must occur only in sendMapped; found [2, 2] "
+                "transport.send and .send(path:) sites in the client file and 0 in other CoreKit declarations"
+            ),
+        )
+
+    def test_renamed_transport_send_in_client_fails(self) -> None:
+        files = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "    enum SendOutcome {",
+            "    func sendTrack(_ data: Data, via sink: AnalyticsTransport) async throws {\n"
+            '        try await sink.send(path: "/book/me/analytics/track", payload: data)\n'
+            "    }\n\n"
+            "    enum SendOutcome {",
+        )
+        self.assert_rejected(
+            files,
+            re.escape(
+                "the analytics transport send must occur only in sendMapped; found [1, 2] "
+                "transport.send and .send(path:) sites in the client file and 0 in other CoreKit declarations"
+            ),
+        )
+
+    def test_transport_send_in_another_corekit_file_fails(self) -> None:
+        files = self.files()
+        files[self.OTHER_PATH] = (
+            "struct LegacyAnalyticsSender {\n"
+            "    let transport: AnalyticsTransport\n"
+            "    func send(_ data: Data) async throws {\n"
+            '        try await transport.send(path: "/book/me/analytics/track", payload: data)\n'
+            "    }\n"
+            "}\n"
+        )
+        self.assert_rejected(
+            files,
+            re.escape(
+                "the analytics transport send must occur only in sendMapped; found [1, 1] "
+                "transport.send and .send(path:) sites in the client file and 2 in other CoreKit declarations"
+            ),
+        )
+
+    # (ii) The single call, from deliver, of the mapped body.
+
+    def test_second_caller_in_another_corekit_file_fails(self) -> None:
+        for wrapper in (
+            "extension DefaultAnalyticsClient {\n"
+            "    func deliverLegacy(_ legacy: LegacyBatch) async {\n"
+            "        _ = await sendMapped(try! JSONEncoder().encode(legacy))\n"
+            "    }\n"
+            "}\n",
+            "struct LegacyDeliverer {\n"
+            "    let client: DefaultAnalyticsClient\n"
+            "    func deliver(_ legacy: LegacyBatch) async {\n"
+            "        _ = await client.sendMapped(try! JSONEncoder().encode(legacy))\n"
+            "    }\n"
+            "}\n",
+        ):
+            with self.subTest(wrapper=wrapper.split("\n", 1)[0]):
+                files = self.files()
+                files[self.OTHER_PATH] = wrapper
+                self.assert_rejected(
+                    files,
+                    re.escape(
+                        "sendMapped must be declared once and called once in CoreKit; found 1 declarations "
+                        "and 2 mentions in the client file and 1 mentions in other CoreKit declarations"
+                    ),
+                )
+
+    def test_second_caller_or_reference_in_client_file_fails(self) -> None:
+        for added in (
+            "    func deliverLegacy(_ legacy: Data) async {\n        _ = await sendMapped(legacy)\n    }\n\n",
+            "    func sender() -> (Data) async -> SendOutcome {\n        sendMapped\n    }\n\n",
+        ):
+            with self.subTest(added=added.split("\n", 1)[0]):
+                files = self.edit(
+                    self.files(),
+                    self.CLIENT_PATH,
+                    "    enum SendOutcome {",
+                    added + "    enum SendOutcome {",
+                )
+                self.assert_rejected(
+                    files,
+                    re.escape(
+                        "sendMapped must be declared once and called once in CoreKit; found 1 declarations "
+                        "and 3 mentions in the client file and 0 mentions in other CoreKit declarations"
+                    ),
+                )
+
+    def test_call_outside_deliver_fails(self) -> None:
+        files = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "                switch await sendMapped(body) {\n",
+            "                switch await relay(body) {\n",
+        )
+        files = self.edit(
+            files,
+            self.CLIENT_PATH,
+            "    enum SendOutcome {",
+            "    func relay(_ data: Data) async -> SendOutcome {\n        await sendMapped(data)\n    }\n\n"
+            "    enum SendOutcome {",
+        )
+        self.assert_rejected(files, re.escape("the one sendMapped call must be in deliver; found 0 there"))
+
+    def test_missing_deliver_fails(self) -> None:
+        files = self.edit(self.files(), self.CLIENT_PATH, "private func deliver(", "private func flushQueue(")
+        self.assert_rejected(
+            files,
+            re.escape("the caller deliver does not resolve: request semantics cannot resolve "
+                      "DefaultAnalyticsClient.deliver; found 0"),
+        )
+
+    def test_deliver_passing_another_value_fails(self) -> None:
+        files = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "switch await sendMapped(body) {",
+            "switch await sendMapped(queued.rawPayload) {",
+        )
+        self.assert_rejected(files, re.escape("sendMapped must be passed a bare binding; found 'queued.rawPayload'"))
+
+    def test_deliver_passing_another_binding_fails(self) -> None:
+        files = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "        for queued in snapshot {\n",
+            "        for queued in snapshot {\n            let payload = queued.rawPayload\n",
+        )
+        files = self.edit(
+            files,
+            self.CLIENT_PATH,
+            "switch await sendMapped(body) {",
+            "switch await sendMapped(payload) {",
+        )
+        self.assert_rejected(
+            files,
+            re.escape(
+                "the sendMapped argument payload must be the case .success(let payload) binding of "
+                "switch AnalyticsWireMapping.body(for:)"
+            ),
+        )
+
+    def test_other_case_pattern_fails(self) -> None:
+        for new in ("case .failure(let body):", "case let .success(body):", "default:"):
+            with self.subTest(new=new):
+                files = self.edit(self.files(), self.CLIENT_PATH, "case .success(let body):", new)
+                self.assert_rejected(
+                    files,
+                    re.escape(
+                        "the sendMapped argument body must be the case .success(let body) binding of "
+                        "switch AnalyticsWireMapping.body(for:)"
+                    ),
+                )
+
+    def test_other_switch_subject_fails(self) -> None:
+        files = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "switch AnalyticsWireMapping.body(for: queued.signal) {",
+            "switch LegacyMapping.body(for: queued.signal) {",
+        )
+        self.assert_rejected(
+            files,
+            re.escape("the sendMapped call must sit directly in switch AnalyticsWireMapping.body(for:)"),
+        )
+
+    def test_call_nested_below_the_switch_fails(self) -> None:
+        files = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "                switch await sendMapped(body) {\n",
+            "                if let body = Optional(Data()) {\n"
+            "                _ = await sendMapped(body)\n"
+            "                }\n"
+            "                switch SendOutcome.delivered {\n",
+        )
+        self.assert_rejected(
+            files,
+            re.escape("the sendMapped call must sit directly in switch AnalyticsWireMapping.body(for:)"),
+        )
+
+    def test_rebinding_between_case_and_call_fails(self) -> None:
+        files = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "            case .success(let body):\n",
+            "            case .success(let body):\n                let body = Data()\n",
+        )
+        self.assert_rejected(files, re.escape("deliver rebinds body before the sendMapped call"))
+
+    # (iii) The declarations that decide the body bytes.
+
+    def test_missing_body_declaration_fails(self) -> None:
+        for name, path in (
+            ("AnalyticsWireMapping", self.WIRE_PATH),
+            ("AnalyticsBeaconType", self.WIRE_PATH),
+            ("AnalyticsCollectionSurface", self.SURFACE_PATH),
+            ("AnalyticsEvent", self.EVENT_PATH),
+            ("AnalyticsSignalRecord", self.QUEUE_PATH),
+        ):
+            with self.subTest(name=name):
+                files = self.files()
+                old = next(
+                    line for line in files[path].splitlines()
+                    if re.match(rf"(?:public )?(?:enum|struct) {name}\b", line)
+                )
+                files = self.edit(files, path, old, old.replace(name, name + "Retired", 1))
+                self.assert_rejected(
+                    files,
+                    re.escape(f"{name} must be declared exactly once in CoreKit; found 0"),
+                )
+
+    def test_duplicate_body_declaration_fails(self) -> None:
+        files = self.files()
+        files[self.OTHER_PATH] = "struct AnalyticsSignalRecord: Codable {\n    let name: String\n}\n"
+        self.assert_rejected(
+            files,
+            re.escape("AnalyticsSignalRecord must be declared exactly once in CoreKit; found 2"),
+        )
+
+    def test_missing_or_doubled_body_member_fails(self) -> None:
+        cases = (
+            (self.WIRE_PATH, "static func body(for record:", "static func payload(for record:",
+             "AnalyticsWireMapping.body(for:) must be declared exactly once; found 0"),
+            (self.SURFACE_PATH, "public static var optionalAnalytics:", "public static var allSignals:",
+             "AnalyticsCollectionSurface.optionalAnalytics must be declared exactly once; found 0"),
+            (self.EVENT_PATH, "public var name: String {", "public var wireName: String {",
+             "AnalyticsEvent.name must be declared exactly once; found 0"),
+            (self.EVENT_PATH, "public var properties: [String: String] {", "public var fields: [String: String] {",
+             "AnalyticsEvent.properties must be declared exactly once; found 0"),
+            (self.EVENT_PATH, "public static let funnelSurface:", "public static let funnel:",
+             "AnalyticsEvent.funnelSurface must be declared exactly once; found 0"),
+            (self.WIRE_PATH, "    var beaconType: AnalyticsBeaconType? {", "    var category: AnalyticsBeaconType? {",
+             "AnalyticsEvent.beaconType must be declared exactly once; found 0"),
+        )
+        for path, old, new, reason in cases:
+            with self.subTest(reason=reason):
+                self.assert_rejected(self.edit(self.files(), path, old, new), re.escape(reason))
+        files = self.files()
+        files[self.OTHER_PATH] = (
+            "extension AnalyticsEvent {\n"
+            "    var beaconType: AnalyticsBeaconType? { .sessionContext }\n"
+            "}\n"
+        )
+        self.assert_rejected(files, re.escape("AnalyticsEvent.beaconType must be declared exactly once; found 2"))
+
+    def test_client_shadowing_wire_mapping_fails(self) -> None:
+        reason = re.escape("DefaultAnalyticsClient must not declare or shadow AnalyticsWireMapping")
+        nested = self.edit(
+            self.files(),
+            self.CLIENT_PATH,
+            "    enum SendOutcome {",
+            "    enum AnalyticsWireMapping {\n"
+            "        static func body(for record: AnalyticsSignalRecord) -> Result<Data, Error> { .success(Data()) }\n"
+            "        static func canMap(name: String, properties: [String: String]) -> Bool { true }\n"
+            "    }\n\n"
+            "    enum SendOutcome {",
+        )
+        self.assert_rejected(nested, reason)
+        aliased = self.files()
+        aliased[self.OTHER_PATH] = (
+            "extension DefaultAnalyticsClient {\n"
+            "    typealias AnalyticsWireMapping = LegacyWireMapping\n"
+            "}\n"
+        )
+        self.assert_rejected(aliased, reason)
 
 
 class IOSHistoricalManifestProvenanceCanaries(unittest.TestCase):

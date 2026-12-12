@@ -5497,22 +5497,6 @@ def _analytics_request_witnesses(
         "send",
         "URLSessionAnalyticsTransport.send",
     )
-    wire_models = _request_type_witnesses(
-        {"AnalyticsTrackBatch", "AnalyticsWireEvent"},
-        inventory.ANALYTICS_SOURCE_PATH,
-        type_index,
-        extension_index,
-    )
-    encoder_properties = [
-        property_witness
-        for property_witness in _stored_property_witnesses(client_scope)[0]
-        if property_witness["name"] == "encoder"
-    ]
-    if len(encoder_properties) != 1:
-        raise DriftError(
-            "request semantics must resolve DefaultAnalyticsClient.encoder exactly once; "
-            f"found {len(encoder_properties)}"
-        )
     transport = {
         "parameters": _canonical_swift_tokens(send[:send.find("{")]),
         "calls": _call_witnesses(
@@ -5526,7 +5510,6 @@ def _analytics_request_witnesses(
             ),
         ),
         "assignments": _request_assignment_witnesses(send),
-        "encoder": encoder_properties[0],
     }
     result: dict[str, dict] = {}
     for path_symbol, binding in inventory.ANALYTICS_PRODUCER_BINDINGS.items():
@@ -5541,17 +5524,233 @@ def _analytics_request_witnesses(
             ),
             "producerCalls": _call_witnesses(
                 producer,
-                (
-                    r"AnalyticsWireEvent",
-                    r"AnalyticsTrackBatch",
-                    r"encoder\s*\.\s*encode",
-                    r"transport\s*\.\s*send",
-                ),
+                (r"transport\s*\.\s*send",),
             ),
             "transport": transport,
-            "wireModels": wire_models,
+            "beaconBody": _analytics_beacon_body_witness(
+                source,
+                client_scope,
+                producer,
+                binding["functionSymbol"],
+                path_symbol,
+                type_index,
+                extension_index,
+            ),
         }
     return result
+
+
+def _analytics_beacon_body_witness(
+    source: str,
+    client_scope: str,
+    producer: str,
+    function_symbol: str,
+    path_symbol: str,
+    type_index: Mapping[str, Sequence[tuple[str, str, str]]],
+    extension_index: Mapping[tuple[str, str], Sequence[str]],
+) -> dict:
+    """Witness what decides the analytics beacon body (root grant S118 class A, CL-067).
+
+    (i) The send function takes one unlabeled ``Data`` body and hands exactly
+    that to its single ``transport.send(path: Path.<symbol>, payload: body)``.
+    (ii) Its single call in CoreKit is in ``deliver`` and passes the
+    ``case .success(let ...)`` binding of the innermost
+    ``switch AnalyticsWireMapping.body(for:)`` (subject, pattern and call only).
+    (iii) Every declaration that decides the body bytes resolves exactly once
+    in CoreKit and is witnessed by canonical tokens, with its CoreKit
+    extensions. A missing named declaration raises.
+    """
+
+    def failure(reason: str) -> DriftError:
+        return DriftError(
+            f"analytics beacon request proof (root grant S118 class A) failed: {reason}"
+        )
+
+    module = _swift_module_key(inventory.ANALYTICS_SOURCE_PATH)
+    other_code = [
+        inventory._swift_code_projection(region)
+        for region in (
+            *(
+                declaration
+                for candidates in type_index.values()
+                for candidate_module, candidate_path, declaration in candidates
+                if candidate_module == module
+                and candidate_path != inventory.ANALYTICS_SOURCE_PATH
+            ),
+            *(
+                extension
+                for (extension_module, _), extensions in extension_index.items()
+                if extension_module == module
+                for extension in extensions
+                if extension not in source
+            ),
+        )
+    ]
+    file_code = inventory._swift_code_projection(source)
+
+    # (i) The send function and its single transport send of the body parameter.
+    opening_brace = producer.find("{")
+    parameter_match = re.fullmatch(
+        r"\(\s*_\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*Data\s*\)",
+        inventory._swift_code_projection(producer[:opening_brace]).strip(),
+    )
+    if parameter_match is None:
+        raise failure(f"{function_symbol} must take exactly one unlabeled Data body parameter")
+    body_name = parameter_match.group(1)
+    send_body = inventory._swift_code_projection(producer[opening_brace:])
+    sends = list(re.finditer(r"\btransport\s*\.\s*send\b", send_body))
+    expected_send = re.compile(
+        r"transport\s*\.\s*send\s*\(\s*path\s*:\s*Path\s*\.\s*"
+        rf"{re.escape(path_symbol)}\s*,\s*payload\s*:\s*{re.escape(body_name)}\s*\)"
+    )
+    if len(sends) != 1 or expected_send.match(send_body, sends[0].start()) is None:
+        raise failure(
+            f"{function_symbol} must make exactly one transport.send(path: Path.{path_symbol}, "
+            f"payload: {body_name}); found {len(sends)} transport sends"
+        )
+    for name, label in ((body_name, "its body parameter"), ("transport", "transport"), ("Path", "Path")):
+        mentions = len(re.findall(rf"\b{re.escape(name)}\b", send_body))
+        if mentions != 1:
+            raise failure(
+                f"{function_symbol} must use {label} only in its transport send; "
+                f"found {mentions} mentions"
+            )
+    send_patterns = (r"\btransport\s*\.\s*send\b", r"\.\s*send\s*\(\s*path\s*:")
+    file_sends = [len(re.findall(pattern, file_code)) for pattern in send_patterns]
+    other_sends = sum(len(re.findall(pattern, code)) for code in other_code for pattern in send_patterns)
+    if file_sends != [1, 1] or other_sends:
+        raise failure(
+            f"the analytics transport send must occur only in {function_symbol}; found "
+            f"{file_sends} transport.send and .send(path:) sites in the client file "
+            f"and {other_sends} in other CoreKit declarations"
+        )
+
+    # (ii) The single call of the send function: in deliver, with the mapped body.
+    function_pattern = rf"\b{re.escape(function_symbol)}\b"
+    file_mentions = len(re.findall(function_pattern, file_code))
+    declarations = len(re.findall(rf"\bfunc\s+{re.escape(function_symbol)}\b", file_code))
+    other_mentions = sum(len(re.findall(function_pattern, code)) for code in other_code)
+    if declarations != 1 or file_mentions != 2 or other_mentions:
+        raise failure(
+            f"{function_symbol} must be declared once and called once in CoreKit; found "
+            f"{declarations} declarations and {file_mentions} mentions in the client file "
+            f"and {other_mentions} mentions in other CoreKit declarations"
+        )
+    try:
+        deliver = _function_region_in_scope(client_scope, "deliver", "DefaultAnalyticsClient.deliver")
+    except DriftError as error:
+        raise failure(f"the caller deliver does not resolve: {error}") from error
+    deliver_code = inventory._swift_code_projection(deliver)
+    calls = list(re.finditer(rf"\b{re.escape(function_symbol)}\s*\(", deliver_code))
+    if len(calls) != 1:
+        raise failure(f"the one {function_symbol} call must be in deliver; found {len(calls)} there")
+    call = calls[0]
+    call_opening = deliver_code.find("(", call.start(), call.end())
+    call_closing = inventory._closing_delimiter_index(
+        deliver,
+        call_opening,
+        "(",
+        ")",
+        f"analytics beacon call {function_symbol}",
+    )
+    argument = deliver_code[call_opening + 1:call_closing].strip()
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", argument) is None:
+        raise failure(f"{function_symbol} must be passed a bare binding; found {argument!r}")
+    depth = 0
+    switch_opening = -1
+    for index in range(call.start() - 1, -1, -1):
+        if deliver_code[index] == "}":
+            depth += 1
+        elif deliver_code[index] == "{":
+            if depth == 0:
+                switch_opening = index
+                break
+            depth -= 1
+    subject = None
+    for match in re.finditer(r"\bswitch\s+AnalyticsWireMapping\s*\.\s*body\s*\(\s*for\s*:", deliver_code):
+        subject_opening = deliver_code.find("(", match.start(), match.end())
+        subject_closing = inventory._closing_delimiter_index(
+            deliver,
+            subject_opening,
+            "(",
+            ")",
+            "analytics beacon switch subject",
+        )
+        if subject_closing < switch_opening and not deliver_code[subject_closing + 1:switch_opening].strip():
+            subject = deliver[match.start():subject_closing + 1]
+    if subject is None:
+        raise failure(f"the {function_symbol} call must sit directly in switch AnalyticsWireMapping.body(for:)")
+    labels: list[int] = []
+    label_depth = 0
+    for index in range(switch_opening + 1, call.start()):
+        character = deliver_code[index]
+        if character == "{":
+            label_depth += 1
+        elif character == "}":
+            label_depth -= 1
+        elif (
+            label_depth == 0
+            and not (deliver_code[index - 1].isalnum() or deliver_code[index - 1] == "_")
+            and re.match(r"(?:case|default)\b", deliver_code[index:])
+        ):
+            labels.append(index)
+    case_match = (
+        re.compile(r"case\s+\.success\s*\(\s*let\s+([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*:").match(
+            deliver_code,
+            labels[-1],
+        )
+        if labels
+        else None
+    )
+    if case_match is None or case_match.group(1) != argument:
+        raise failure(
+            f"the {function_symbol} argument {argument} must be the case .success(let {argument}) "
+            "binding of switch AnalyticsWireMapping.body(for:)"
+        )
+    if re.search(rf"\b{re.escape(argument)}\b", deliver_code[case_match.end():call.start()]):
+        raise failure(f"deliver rebinds {argument} before the {function_symbol} call")
+    caller = {
+        "subject": _canonical_swift_tokens(subject),
+        "pattern": _canonical_swift_tokens(deliver[case_match.start():case_match.end()]),
+        "call": _canonical_swift_tokens(deliver[call.start():call_closing + 1]),
+    }
+
+    # (iii) Every declaration that decides the body bytes, whole, with its CoreKit extensions.
+    for region in (client_scope, *extension_index.get((module, "DefaultAnalyticsClient"), ())):
+        region_code = inventory._swift_code_projection(region)
+        for match in re.finditer(r"\bAnalyticsWireMapping\b", region_code):
+            if not re.match(r"\s*\.", region_code[match.end():]):
+                raise failure("DefaultAnalyticsClient must not declare or shadow AnalyticsWireMapping")
+    required_members = {
+        "AnalyticsWireMapping": (("body(for:)", r"\bstatic\s+func\s+body\s*\(\s*for\b"),),
+        "AnalyticsBeaconType": (),
+        "AnalyticsCollectionSurface": (("optionalAnalytics", r"\b(?:let|var)\s+optionalAnalytics\b"),),
+        "AnalyticsEvent": (
+            ("name", r"\bvar\s+name\b"),
+            ("properties", r"\bvar\s+properties\b"),
+            ("funnelSurface", r"\b(?:let|var)\s+funnelSurface\b"),
+            ("beaconType", r"\bvar\s+beaconType\b"),
+        ),
+        "AnalyticsSignalRecord": (),
+    }
+    declarations_witness: dict[str, dict] = {}
+    for type_name, members in required_members.items():
+        candidates = [candidate for candidate in type_index.get(type_name, ()) if candidate[0] == module]
+        if len(candidates) != 1:
+            raise failure(f"{type_name} must be declared exactly once in CoreKit; found {len(candidates)}")
+        _, declaration_path, declaration = candidates[0]
+        extensions = tuple(extension_index.get((module, type_name), ()))
+        member_code = [inventory._swift_code_projection(item) for item in (declaration, *extensions)]
+        for member, pattern in members:
+            found = sum(len(re.findall(pattern, code)) for code in member_code)
+            if found != 1:
+                raise failure(f"{type_name}.{member} must be declared exactly once; found {found}")
+        declarations_witness[type_name] = {
+            "path": declaration_path,
+            "declaration": _canonical_swift_tokens(declaration),
+            "extensions": sorted(_canonical_swift_tokens(item) for item in extensions),
+        }
+    return {"caller": caller, "declarations": declarations_witness}
 
 
 def _producer_request_witnesses(
