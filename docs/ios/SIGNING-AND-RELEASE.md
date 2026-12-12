@@ -43,15 +43,15 @@ release workflow is inert until its secrets are configured. The Release Build an
 of CI — Required were added by W0-RECONCILE: wired and run locally; first GitHub run is W8's PR (Scheduled Guards: the first nightly
 or manual `full` run after W8). Like every CI — Required job, they run only while `pr-v2.yml` is enabled on GitHub.
 
-> **`CI / Required` is red wherever Native Contract Semantics runs (recorded by W0-RECONCILE,
-> 2026-09-27), and it runs only while `pr-v2.yml` is enabled on GitHub.** That required job runs `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`,
-> which exits 1 with `error: inventory generator changed; coordinated evidence regeneration is required`
-> at `ea093c9` and at W0-RECONCILE's head, so `CI / Required` fails on every run listed in the next
-> paragraph until an integrator re-pins `contracts/native-ios/v1`. The re-pin is planned as one
-> coordinated two-repository regeneration owned by a gated package, W8-CONTRACT-REPIN, which runs
-> first in wave 8, after wave 7 is verified and before W8's pull request opens. Until it lands,
-> Native Contract Semantics stays red. Requiring the check is still right; expect it red until then.
-> All of these runs happen only while `pr-v2.yml` is enabled on GitHub (RP-01, above).
+> **Native Contract Semantics, a job of `CI / Required`, runs only while `pr-v2.yml` is enabled on
+> GitHub (RP-01, above).** It runs `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`
+> and requires the exact pass line (83 operations / 93 producers / 29 matrix rows / 93 relations) and the verifier's policy digest.
+> W8-CONTRACT-REPIN (2026-12-12) committed what those numbers pin: `contracts/native-ios/v1/ios-source-inventory-manifest.json`
+> records iOS source revision `f74fe9ba7ea7e077d34ab8ecd719b88574107733` (H), committed alone as
+> `7e0d98cd51ae3087ecba3e1ed8f5994e38dca9de` (M), and `contracts/native-ios/v1/contract-bundle.json` records backend
+> `sourceRevision` `9e926d0a9a195592558d6a92349418c904365e68` (B) with `sourceRevisionPhase`
+> `committed_backend_branch`, which becomes `merged_backend` only when W8-TESTFLIGHT Phase C refreshes
+> the bundle after the backend merge.
 
 When Native Contract Semantics runs: it runs on every plan that sets `run_contract_semantics`, which
 `scripts/ci/plan.py` does on every force-full plan plus any pull request that changes Swift source
@@ -274,10 +274,8 @@ Configure branch protection so that one check gates merges. That check reports o
    fallback and never report on a pull request, so requiring them would block every merge.
 
    Runs happen only while `pr-v2.yml` is enabled on GitHub.
-   Until `contracts/native-ios/v1` is re-pinned, this one check is red on every run that selects
-   Native Contract Semantics (see the note in the [Overview](#overview)): that job fails with
-   `inventory generator changed`, and `CI / Required` fails with it. The re-pin is planned as
-   W8-CONTRACT-REPIN, first in wave 8 and before W8's pull request opens.
+   On every run that selects Native Contract Semantics, this one check fails if that job fails (see
+   the note in the [Overview](#overview) for what the job compares).
 4. Enable **Require pull request reviews before merging** (recommended: 1 review).
 5. Enable **Do not allow bypassing the above settings** to prevent force-pushing around CI.
 

@@ -613,7 +613,7 @@ runs select everything. Reinspect `pr-v2.yml` before relying on this summary.
 | Job in `pr-v2.yml` | Runs when | Guard scripts and checks it runs |
 |---|---|---|
 | Plan | Every run, including docs-only plans; required | `python3 -m unittest discover -s scripts/tests -p 'test_*.py'`, `scripts/ci/check_repository.py`, `scripts/concurrency-ratchet.sh`, `scripts/design-lint.sh`, `scripts/accessibility-custom-actions.sh` |
-| Native Contract Semantics | The plan sets `run_contract_semantics`: every force-full plan (push to `main`, merge queue, schedule, `full`/`benchmark`/`clean` dispatch, the `ci-full` label, or a change that forces a full plan, such as an `AGENTS.md` edit), and any change to Swift source under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or to the verifier or its policy file; required | `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`, whose output must be the exact pass line, then the pinned inventory counts (83 operations / 92 producers / 29 matrix rows / 92 relations) and the verifier's policy digest. **Fails at this revision; see below.** |
+| Native Contract Semantics | The plan sets `run_contract_semantics`: every force-full plan (push to `main`, merge queue, schedule, `full`/`benchmark`/`clean` dispatch, the `ci-full` label, or a change that forces a full plan, such as an `AGENTS.md` edit), and any change to Swift source under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or to the verifier or its policy file; required | `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`, whose output must be the exact pass line, then the pinned inventory counts (83 operations / 93 producers / 29 matrix rows / 93 relations) and the verifier's policy digest; what those counts pin is below |
 | Lint | The plan sets `run_lint`: every force-full plan and any change to a `.swift` file; required | Pinned, checksum-verified SwiftLint `swiftlint lint --strict --no-cache` over the whole checkout |
 | Packages (sharded) | The plan selects package tests; required | `scripts/ci/run_package_shard.py` builds each selected package under a separate build bound and runs the built tests under the per-package test bound. On the nightly schedule and on `full`/`benchmark` dispatches only, `--enable-code-coverage` too, then `scripts/ci/coverage_report.py` writes an informational coverage report (step summary and artifact; one row per package, measured or `not measured: <reason>`; no threshold; that step fails only on a missing, empty or unusable codecov JSON) |
 | App & UI | The plan sets `run_app_build` or `run_ui_tests`; required | Debug app build and the selected XCUITests; with `run_app_build` also `scripts/verify-wp-dev-01-compile-boundaries.sh` and the `SharedExtensionKit` suite |
@@ -628,14 +628,13 @@ conditions). Nothing is pushed before W8 (OD-02), so each is wired and run local
 GitHub run is W8's PR. Scheduled Guards never runs on a pull request: its first GitHub run is the
 first nightly or manual `full` run after W8.
 
-**Native Contract Semantics is red, so `CI / Required` is red on every run that selects it.**
-`python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree` exits 1 with
-`error: inventory generator changed; coordinated evidence regeneration is required` at `ea093c9`
-and at this revision (checked locally by W0-RECONCILE, 2026-09-27), so every run listed in the next
-paragraph fails `CI / Required` until an integrator re-pins `contracts/native-ios/v1`. The re-pin is
-planned as one coordinated two-repository regeneration owned by a gated package,
-W8-CONTRACT-REPIN, which runs first in wave 8, after wave 7 is verified and before W8's pull
-request opens. Until it lands, Native Contract Semantics stays red.
+**What `contracts/native-ios/v1` pins (W8-CONTRACT-REPIN, 2026-12-12).** `ios-source-inventory-manifest.json` records iOS source revision
+`f74fe9ba7ea7e077d34ab8ecd719b88574107733` (H) and holds 83 operations / 93 producers / 29 matrix rows / 93 relations;
+it was committed alone as `7e0d98cd51ae3087ecba3e1ed8f5994e38dca9de` (M). `contract-bundle.json`
+records backend `sourceRevision` `9e926d0a9a195592558d6a92349418c904365e68` (B) with
+`sourceRevisionPhase` `committed_backend_branch`; the phase becomes `merged_backend` only when
+W8-TESTFLIGHT Phase C refreshes the bundle after the backend merge. The Native Contract Semantics
+step compares the verifier's pass line and the manifest's counts with exactly these numbers.
 
 When Native Contract Semantics runs: every plan that sets `run_contract_semantics` runs it, and
 `scripts/ci/plan.py` sets it on every force-full plan plus any pull request that changes Swift
@@ -660,16 +659,19 @@ counts nothing outside that configuration and no test target. It takes about 16 
 Mac, which is why it is scheduled rather than run on every pull request.
 
 `.github/workflows/contract-drift.yml` is not part of `CI / Required`. It runs on pull requests that
-touch contract paths, weekly and on manual dispatch, and runs the `scripts/contracts/test_*.py`
-modules, `scripts/verify-backend-contract-provenance.sh`, `scripts/test-backend-contract-provenance.sh`
-and `scripts/refresh-fixtures.sh --check`. At this revision two of those modules fail:
-`test_verify_ios_incremental_contract_drift.py` (97 failures and 45 errors of 162 tests, most
-raising "inventory generator changed") and `test_compare_native_contract_surface.py` (1 failure of
-12 tests: semantic finding count 15, expected 14). Both give the same results at `ea093c9`. Contract
-Drift already ran `test_verify_ios_incremental_contract_drift.py` at `ea093c9`, so it was failing
-there too; `test_compare_native_contract_surface.py` ran in no workflow at `ea093c9` and is newly
-wired here. Expect Contract Drift to fail on every run until they are repaired (reported to the
-owner for routing to W7-CI-QUALITY). The three `scripts/contracts/test_*.py` steps run with
+touch contract paths, weekly and on manual dispatch. It checks out the backend at the bundle's
+recorded `sourceRevision` and runs `scripts/verify-backend-contract-provenance.sh`,
+`scripts/test-backend-contract-provenance.sh`, the backend's `npm run contract:native:check`, the three
+`scripts/contracts/test_*.py` modules (`test_generate_ios_native_inventory.py`,
+`test_verify_ios_incremental_contract_drift.py`, and `test_compare_native_contract_surface.py` with
+`CF_BACKEND_ROOT` set to that checkout), `scripts/refresh-fixtures.sh --check`, and the Models,
+Networking and SocialFeature suites. `scripts/refresh-fixtures.sh --check` generates the bundle twice
+and compares the committed one with that generation through
+`scripts/contracts/compare_contract_overlay.py`: it normalizes exactly one field,
+`.provenance.committedInputTree.trustedMainRevision`, after checking that both values are full
+lowercase 40-character SHAs (a format check only; whether the SHA names a current backend `main`
+commit is `scripts/verify-backend-contract-provenance.sh`'s claim), and compares every other byte.
+The three `scripts/contracts/test_*.py` steps run with
 `if: ${{ !cancelled() }}`, so each runs whatever the others did; the steps after them
 (`scripts/refresh-fixtures.sh --check` and the Models, Networking and SocialFeature suites) keep the
 default condition and are skipped while a canary module fails.
