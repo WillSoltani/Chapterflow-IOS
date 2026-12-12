@@ -197,7 +197,12 @@ if jq -r '.. | strings | select(test("^https?://"))' "$tmp_first" \
 fi
 
 if [[ "$mode" == "check" ]]; then
-  if [[ ! -f "$ios_bundle" ]] || ! cmp -s "$tmp_first" "$ios_bundle"; then
+  # The generator records the live trusted-main revision
+  # (.provenance.committedInputTree.trustedMainRevision), which moves whenever
+  # backend main moves. The compare normalizes that one field (both values must
+  # be full lowercase SHAs, the key must occur once) and requires every other
+  # byte to match (scripts/contracts/compare_contract_overlay.py).
+  if [[ ! -f "$ios_bundle" ]] || ! PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/scripts/contracts/compare_contract_overlay.py" "$ios_bundle" "$tmp_first"; then
     echo "error: committed iOS contract overlay has drifted from exact backend generation" >&2
     if [[ -f "$ios_bundle" ]]; then
       diff -u "$ios_bundle" "$tmp_first" || true
