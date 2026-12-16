@@ -27,9 +27,14 @@ jobs:
   verify-native-contract:
     name: Generate, compare, and consume backend contract
     runs-on: macos-15
-    # The exhaustive incremental verifier takes roughly 45 minutes locally and
-    # 30+ minutes on GitHub's macOS runner before the package lanes below run.
-    timeout-minutes: 75
+    # Measured 2026-12-15 on a local Mac at iOS c5cdb2b3, the timed steps run
+    # in sequence (uptime 1-minute load 5.5 when the verifier started, 2.1 to
+    # 22.8 at the step boundaries): canary modules 144 s, 11,858 s (the incremental
+    # verifier, 274 tests) and 0.3 s; refresh-fixtures.sh --check 125 s;
+    # swift test Models 15 s, Networking 35 s, SocialFeature 58 s.
+    # T = 12,235 s; timeout = ceil(1.5 * T / 60) = 306 minutes, under
+    # GitHub's 360-minute job ceiling.
+    timeout-minutes: 306
 
     steps:
       - name: Check out iOS
