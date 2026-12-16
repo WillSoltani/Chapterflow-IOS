@@ -49,7 +49,9 @@ final class QuizReviewHonestyJourneyTests: JourneyTestCase {
 
     /// How long the hermetic server holds the grade. If the swipe in (C) is ever
     /// measured landing after it, raise this; never loosen the assertion.
-    private static let gradingDelayMilliseconds = 4000
+    /// GitHub run 49878997560 measured the swipe finishing 5.04 s after submit
+    /// against 4.0 s, so this holds 8 s (pinned by test_ci_quiz_grading_window.py).
+    private static let gradingDelayMilliseconds = 8000
 
     // MARK: - A. The cooldown ticks and the gate opens by itself
 
