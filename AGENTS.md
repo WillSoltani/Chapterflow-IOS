@@ -628,7 +628,7 @@ conditions). Nothing is pushed before W8 (OD-02), so each is wired and run local
 GitHub run is W8's PR. Scheduled Guards never runs on a pull request: its first GitHub run is the
 first nightly or manual `full` run after W8.
 
-**What `contracts/native-ios/v1` pins (W8-CONTRACT-REPIN, 2026-12-12).** `ios-source-inventory-manifest.json` records iOS source revision
+**What `contracts/native-ios/v1` pins (W8-CONTRACT-REPIN, 2026-12-15).** `ios-source-inventory-manifest.json` records iOS source revision
 `f74fe9ba7ea7e077d34ab8ecd719b88574107733` (H) and holds 83 operations / 93 producers / 29 matrix rows / 93 relations;
 it was committed alone as `7e0d98cd51ae3087ecba3e1ed8f5994e38dca9de` (M). `contract-bundle.json`
 records backend `sourceRevision` `0ef87c9545f074009ddf08c0d1a48e64ae3e0e80` (B) with

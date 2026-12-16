@@ -46,7 +46,7 @@ or manual `full` run after W8). Like every CI — Required job, they run only wh
 > **Native Contract Semantics, a job of `CI / Required`, runs only while `pr-v2.yml` is enabled on
 > GitHub (RP-01, above).** It runs `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`
 > and requires the exact pass line (83 operations / 93 producers / 29 matrix rows / 93 relations) and the verifier's policy digest.
-> W8-CONTRACT-REPIN (2026-12-12) committed what those numbers pin: `contracts/native-ios/v1/ios-source-inventory-manifest.json`
+> W8-CONTRACT-REPIN (2026-12-15) committed what those numbers pin: `contracts/native-ios/v1/ios-source-inventory-manifest.json`
 > records iOS source revision `f74fe9ba7ea7e077d34ab8ecd719b88574107733` (H), committed alone as
 > `7e0d98cd51ae3087ecba3e1ed8f5994e38dca9de` (M), and `contracts/native-ios/v1/contract-bundle.json` records backend
 > `sourceRevision` `0ef87c9545f074009ddf08c0d1a48e64ae3e0e80` (B) with `sourceRevisionPhase`

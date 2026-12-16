@@ -32,6 +32,9 @@ jobs:
     # 22.8 at the step boundaries): canary modules 144 s, 11,858 s (the incremental
     # verifier, 274 tests) and 0.3 s; refresh-fixtures.sh --check 125 s;
     # swift test Models 15 s, Networking 35 s, SocialFeature 58 s.
+    # The 11,858 s is two runs summed (10,800 s cut at a local bound after 194
+    # tests, then 1,058 s for the other 80), an upper bound; the whole module
+    # took 11,225 s in one process at iOS 9053902f.
     # T = 12,235 s; timeout = ceil(1.5 * T / 60) = 306 minutes, under
     # GitHub's 360-minute job ceiling.
     timeout-minutes: 306
