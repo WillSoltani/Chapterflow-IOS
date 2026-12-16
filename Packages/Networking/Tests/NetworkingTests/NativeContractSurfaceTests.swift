@@ -4,10 +4,10 @@ import Testing
 
 // WP-CONTRACT-02: prove the live Networking producers are mechanically compared
 // against the backend route surface generated from and bound to the pinned
-// backend revision (e8ed5bbd6, wave-8/DEPLOYED), and that every mechanical drift is truthfully
+// backend revision (95f569cd4, wave-8/DEPLOYED), and that every mechanical drift is truthfully
 // recorded in the committed drift report — never silently claimed compatible.
 
-private let pinnedBackendRevision = "e8ed5bbd634dac9eed99bfce19a3db7861c4cdf7"
+private let pinnedBackendRevision = "95f569cd473ea491f4fd9d626865565260244bb6"
 
 // MARK: - Fixture models (decode only the fields these tests assert on)
 
@@ -125,7 +125,7 @@ private func concreteBackendPath(_ template: String, _ substitutions: [String: S
     return path
 }
 
-@Suite("Native contract surface (e8ed5bbd6)")
+@Suite("Native contract surface (95f569cd4)")
 struct NativeContractSurfaceTests {
 
     @Test("backend surface fixture is bound to the pinned revision")

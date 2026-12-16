@@ -44,9 +44,9 @@ from typing import Mapping
 
 SCHEMA_VERSION = "chapterflow-backend-route-surface-v1"
 BACKEND_REPOSITORY = "WillSoltani/ChapterFlow"
-# wave-8/DEPLOYED (deploy.yml run 45882403032): source AND last-verified-deployed
+# wave-8/DEPLOYED (deploy.yml run 49001732039): source AND last-verified-deployed
 # prod revision. Moved from ef6f6a7ee by W8-CONTRACT-REPIN (deployed delta).
-EXPECTED_BACKEND_REVISION = "e8ed5bbd634dac9eed99bfce19a3db7861c4cdf7"
+EXPECTED_BACKEND_REVISION = "95f569cd473ea491f4fd9d626865565260244bb6"
 BASELINE_REFERENCE = "ChapterFlow-S-Tier-Plan/state/waves/wave-8/DEPLOYED"
 ROUTE_ROOT = "app/app/api/book"
 

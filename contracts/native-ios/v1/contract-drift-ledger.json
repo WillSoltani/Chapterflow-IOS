@@ -426,7 +426,7 @@
    "iosManifestCommitM": "7e0d98cd51ae3087ecba3e1ed8f5994e38dca9de",
    "backendBundleCommitB": "9e926d0a9a195592558d6a92349418c904365e68",
    "backendSourceRevisionPhase": "committed_backend_branch",
-   "evidence": "contracts/native-ios/v1/ios-source-inventory-manifest.json pins iosSourceRevision H (83 operations / 93 producers / 29 matrix rows / 93 relations); contracts/native-ios/v1/contract-bundle.json pins provenance.sourceRevision B with phase committed_backend_branch; backend-route-surface.json and native-contract-drift-report.json were regenerated against the deployed backend e8ed5bbd634dac9eed99bfce19a3db7861c4cdf7, where quiz-check.post is no longer compared because the bundle no longer carries it.",
+   "evidence": "contracts/native-ios/v1/ios-source-inventory-manifest.json pins iosSourceRevision H (83 operations / 93 producers / 29 matrix rows / 93 relations); contracts/native-ios/v1/contract-bundle.json pins provenance.sourceRevision B with phase committed_backend_branch; backend-route-surface.json and native-contract-drift-report.json were regenerated against the deployed backend 95f569cd473ea491f4fd9d626865565260244bb6, where quiz-check.post is no longer compared because the bundle no longer carries it.",
    "note": "The keys above this one record the debt as it stood before the repin (currentJobState, regenerateWith, mergeSequencing and the rest); they are history, kept as written. The phase moves to merged_backend only when W8-TESTFLIGHT Phase C refreshes the bundle after the backend merge."
   }
  },

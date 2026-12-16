@@ -1,13 +1,13 @@
 {
   "backendRepository": "WillSoltani/ChapterFlow",
-  "backendRevision": "e8ed5bbd634dac9eed99bfce19a3db7861c4cdf7",
-  "backendRevisionTimestamp": "2026-11-26T13:35:46-05:00",
+  "backendRevision": "95f569cd473ea491f4fd9d626865565260244bb6",
+  "backendRevisionTimestamp": "2026-12-12T11:59:48-05:00",
   "baselineReference": "ChapterFlow-S-Tier-Plan/state/waves/wave-8/DEPLOYED",
   "deployedAssumption": "deployed_equals_source_pin",
   "deployedEvidence": "recorded_fact",
-  "expectedBackendRevision": "e8ed5bbd634dac9eed99bfce19a3db7861c4cdf7",
+  "expectedBackendRevision": "95f569cd473ea491f4fd9d626865565260244bb6",
   "generator": "scripts/contracts/generate_backend_route_surface.py",
-  "inScopeInputDigestSha256": "2e4ecb9fa3d88e9a37931ddafa71c014a60d5e7f0e25b1be68a78311c11e432c",
+  "inScopeInputDigestSha256": "5c47cd6f489aaef634971bd67fcb332ccf9cbd70522c3b4b462897920e216a69",
   "revisionMatchesPin": true,
   "routeRoot": "app/app/api/book",
   "routes": [
@@ -154,7 +154,7 @@
       },
       "routeTemplate": "/book/books/{bookId}/chapters/{chapterNumber}/audio",
       "sourcePath": "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts",
-      "sourceSha256": "ec614facf2239584cf1f8476953208e0d437c0efc1cb493843fa1efe21362b6e"
+      "sourceSha256": "8092b2de9487eea99f18a465a23f015548a75c80c52710a691175439da23e815"
     },
     {
       "exportedMethods": [
