@@ -15,12 +15,35 @@ the lane did. This module pins, for each job in WIRED:
   scanner over the window;
 * no `continue-on-error` on either step or on the job.
 
+The jobs in WIRED are pr-v2.yml `package-tests` and `app-and-ui`,
+nightly-device-lanes.yml `ipad` and `accessibility-matrix`, and contract-drift.yml
+`verify-native-contract` (OWNER_DECISIONS S110 W-2, S124 (e)).
+
+For contract-drift.yml `verify-native-contract` it also pins three things the
+generic check does not read (`contract_drift_problems`):
+
+* the scan step has `working-directory: ios`, because the job checks the iOS
+  repository out under `ios/` and SCAN_RUN names the scanner by a path relative
+  to the repository root;
+* the job's `runs-on` equals the `runs-on` of pr-v2.yml `package-tests`, read
+  from that workflow rather than written here, so the Swift steps run on the
+  same runner image as the package tests;
+* the step directly after "Check out iOS" (which must check out to `path: ios`)
+  is "Set up exact iOS toolchain" with
+  `uses: ./ios/.github/actions/setup-ios-ci`, so the Swift steps use the
+  Xcode 26 toolchain that action selects and not the image default.
+
+It does not prove that the runner image ships a report directory or that the
+selected toolchain compiles the packages; only a GitHub run shows that.
+
 The workflows are read with the plain-text parser of `test_ci_guard_inventory.py`
 (no YAML library), with its limits. The probe tests mutate the parsed committed
 workflows and assert each mutation is reported, so a removed step, condition,
-ordering or guard cannot pass unnoticed. The behaviour tests run the committed
-step scripts with bash and a stand-in `python3`; they do not run the scanner
-against this machine's report directories.
+ordering, guard, working directory, runner or toolchain step cannot pass
+unnoticed. The behaviour tests run the committed step scripts with bash and a
+stand-in `python3`, from the repository root (which stands in for `ios/` in
+Contract Drift); they do not run the scanner against this machine's report
+directories.
 """
 
 from __future__ import annotations
@@ -28,6 +51,7 @@ from __future__ import annotations
 import copy
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -59,6 +83,10 @@ SCAN_RUN = "\n".join(
 WIRED: dict[str, dict[str, tuple[str, ...]]] = {
     ".github/workflows/pr-v2.yml": {
         "package-tests": ("Run requested package shard",),
+        "app-and-ui": (
+            "Test the extension-safe shared sources",
+            "Run UI tests without rebuilding",
+        ),
     },
     ".github/workflows/nightly-device-lanes.yml": {
         "ipad": ("Run iPad journeys",),
@@ -67,7 +95,21 @@ WIRED: dict[str, dict[str, tuple[str, ...]]] = {
             "Run reduced accessibility matrix",
         ),
     },
+    ".github/workflows/contract-drift.yml": {
+        "verify-native-contract": (
+            "Consume canonical and compatible fixtures in Models",
+            "Verify endpoint requests, errors, inventory, and drift canary",
+            "Verify production social authority consumer",
+        ),
+    },
 }
+CONTRACT_WORKFLOW = ".github/workflows/contract-drift.yml"
+CONTRACT_JOB = "verify-native-contract"
+# The job whose runner the Contract Drift job must match.
+PACKAGE_RUNNER = (".github/workflows/pr-v2.yml", "package-tests")
+CHECKOUT_IOS = "Check out iOS"
+SETUP_NAME = "Set up exact iOS toolchain"
+SETUP_USES = "./ios/.github/actions/setup-ios-ci"
 
 
 def committed() -> dict[str, Workflow]:
@@ -127,6 +169,56 @@ def wiring_problems(workflows: dict[str, Workflow]) -> list[str]:
     return problems
 
 
+def _values(keys, name: str) -> list[str]:
+    return [value for key, value, _ in keys if key == name]
+
+
+def contract_drift_problems(workflows: dict[str, Workflow]) -> list[str]:
+    """The Contract Drift pins the generic wiring check does not read."""
+
+    problems: list[str] = []
+    where = f"{CONTRACT_WORKFLOW} job {CONTRACT_JOB}"
+    job = workflows[CONTRACT_WORKFLOW].jobs.get(CONTRACT_JOB)
+    if job is None:
+        return [f"{where}: job missing"]
+    names = [step.name for step in job.steps]
+
+    if names.count(SCAN_NAME) == 1:
+        scan_step = job.steps[names.index(SCAN_NAME)]
+        if _values(scan_step.keys, "working-directory") != ["ios"]:
+            problems.append(f"{where}: the scan step does not run in working-directory ios")
+    else:
+        problems.append(f"{where}: step {SCAN_NAME!r} missing or duplicated")
+
+    path, job_id = PACKAGE_RUNNER
+    reference = workflows[path].jobs.get(job_id)
+    expected = _values(reference.keys, "runs-on") if reference is not None else []
+    if len(expected) != 1 or not expected[0]:
+        problems.append(f"{path} job {job_id}: no single runs-on to match")
+    elif _values(job.keys, "runs-on") != expected:
+        problems.append(f"{where}: runs-on is not {expected[0]!r} (the {job_id} runner)")
+
+    if names.count(CHECKOUT_IOS) != 1:
+        problems.append(f"{where}: step {CHECKOUT_IOS!r} missing or duplicated")
+    else:
+        index = names.index(CHECKOUT_IOS)
+        if re.search(r"(?m)^          path: ios$", job.steps[index].body) is None:
+            problems.append(f"{where}: {CHECKOUT_IOS!r} does not check out to path ios")
+        following = job.steps[index + 1] if index + 1 < len(job.steps) else None
+        if (
+            following is None
+            or following.name != SETUP_NAME
+            or _values(following.keys, "uses") != [SETUP_USES]
+        ):
+            problems.append(
+                f"{where}: the step after {CHECKOUT_IOS!r} is not {SETUP_NAME!r} "
+                f"using {SETUP_USES}"
+            )
+    if names.count(SETUP_NAME) != 1:
+        problems.append(f"{where}: step {SETUP_NAME!r} missing or duplicated")
+    return problems
+
+
 def step_script(path: str, job_id: str, name: str) -> str:
     job = committed()[path].jobs[job_id]
     (step,) = [step for step in job.steps if step.name == name]
@@ -159,6 +251,92 @@ class CrashScanWiringTests(unittest.TestCase):
         self.assertEqual(scan.USER_REPORTS, Path("Library/Logs/DiagnosticReports"))
         self.assertIn(f'"$HOME/{scan.USER_REPORTS}"', REPORTS_GUARD)
         self.assertTrue((ROOT / "scripts/ci/crash_signature_scan.py").is_file())
+
+
+class ContractDriftRunnerTests(unittest.TestCase):
+    """Contract Drift scans from `ios/` and runs on the package-test runner
+    with the exact iOS toolchain."""
+
+    def test_contract_drift_scan_directory_runner_and_toolchain(self) -> None:
+        self.assertEqual(contract_drift_problems(committed()), [])
+
+    def test_the_scan_step_runs_in_the_ios_checkout(self) -> None:
+        steps = committed()[CONTRACT_WORKFLOW].jobs[CONTRACT_JOB].steps
+        (scan_step,) = [step for step in steps if step.name == SCAN_NAME]
+        self.assertEqual(_values(scan_step.keys, "working-directory"), ["ios"])
+
+    def test_the_runner_matches_the_package_tests_runner(self) -> None:
+        workflows = committed()
+        path, job_id = PACKAGE_RUNNER
+        expected = _values(workflows[path].jobs[job_id].keys, "runs-on")
+        self.assertEqual(len(expected), 1)
+        self.assertEqual(
+            _values(workflows[CONTRACT_WORKFLOW].jobs[CONTRACT_JOB].keys, "runs-on"), expected
+        )
+
+    def test_the_toolchain_is_set_up_directly_after_the_ios_checkout(self) -> None:
+        steps = committed()[CONTRACT_WORKFLOW].jobs[CONTRACT_JOB].steps
+        names = [step.name for step in steps]
+        self.assertEqual(names.count(CHECKOUT_IOS), 1)
+        following = steps[names.index(CHECKOUT_IOS) + 1]
+        self.assertEqual(following.name, SETUP_NAME)
+        self.assertEqual(_values(following.keys, "uses"), [SETUP_USES])
+
+
+class ContractDriftRunnerProbeTests(unittest.TestCase):
+    """Each revert of one Contract Drift pin is reported on its own."""
+
+    @staticmethod
+    def mutated(mutate) -> list[str]:
+        workflows = copy.deepcopy(committed())
+        mutate(workflows[CONTRACT_WORKFLOW].jobs[CONTRACT_JOB])
+        return contract_drift_problems(workflows)
+
+    @staticmethod
+    def step(job, name):
+        return next(step for step in job.steps if step.name == name)
+
+    def test_a_scan_step_outside_ios_is_reported(self) -> None:
+        for replacement in (None, "backend", "."):
+            def move(job, replacement=replacement):
+                scan_step = self.step(job, SCAN_NAME)
+                kept = [key for key in scan_step.keys if key[0] != "working-directory"]
+                if replacement is not None:
+                    kept.append(("working-directory", replacement, f"working-directory: {replacement}"))
+                scan_step.keys = kept
+            self.assertTrue(self.mutated(move), replacement)
+
+    def test_another_runner_is_reported(self) -> None:
+        for runner in ("macos-15", "macos-latest", "ubuntu-latest"):
+            def swap(job, runner=runner):
+                job.keys = [
+                    ("runs-on", runner, f"runs-on: {runner}") if key[0] == "runs-on" else key
+                    for key in job.keys
+                ]
+            self.assertTrue(self.mutated(swap), runner)
+
+    def test_a_missing_or_moved_toolchain_step_is_reported(self) -> None:
+        def drop(job):
+            job.steps = [step for step in job.steps if step.name != SETUP_NAME]
+
+        def move_last(job):
+            setup = self.step(job, SETUP_NAME)
+            job.steps = [step for step in job.steps if step is not setup] + [setup]
+
+        def other_action(job):
+            setup = self.step(job, SETUP_NAME)
+            setup.keys = [
+                ("uses", "./.github/actions/setup-ios-ci", "uses: ./.github/actions/setup-ios-ci")
+                if key[0] == "uses" else key
+                for key in setup.keys
+            ]
+
+        def other_checkout_path(job):
+            checkout = self.step(job, CHECKOUT_IOS)
+            checkout.body = checkout.body.replace("          path: ios\n", "          path: app\n")
+
+        for mutate in (drop, move_last, other_action, other_checkout_path):
+            self.assertTrue(self.mutated(mutate), mutate.__name__)
 
 
 class CrashScanWiringProbeTests(unittest.TestCase):

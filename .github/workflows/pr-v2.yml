@@ -677,6 +677,10 @@ jobs:
       ui_test_seconds: ${{ steps.ui-tests.outputs.duration }}
 
     steps:
+      - name: Mark package crash-watch window
+        shell: bash
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/chapterflow-package-crash-start"
+
       - name: Checkout exact revision
         id: checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -840,6 +844,17 @@ jobs:
           set -e
           echo "duration=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
           exit "$outcome"
+
+      # Like the package-tests scan: reads the diagnostic reports modified since
+      # the mark step (the job's first step) and fails on the O6.1 signature or
+      # on an unreadable report. A missing mark or user report directory fails it too.
+      - name: Scan package crash reports for O6.1
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          test -s "$RUNNER_TEMP/chapterflow-package-crash-start" || exit 2
+          test -d "$HOME/Library/Logs/DiagnosticReports" || exit 2
+          python3 scripts/ci/crash_signature_scan.py --since "$(cat "$RUNNER_TEMP/chapterflow-package-crash-start")"
 
       - name: Build unsigned simulator app
         id: app-build
