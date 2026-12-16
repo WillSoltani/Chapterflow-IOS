@@ -424,7 +424,7 @@
    "closedBy": "W8-CONTRACT-REPIN",
    "iosSourceRevisionH": "f74fe9ba7ea7e077d34ab8ecd719b88574107733",
    "iosManifestCommitM": "7e0d98cd51ae3087ecba3e1ed8f5994e38dca9de",
-   "backendBundleCommitB": "9e926d0a9a195592558d6a92349418c904365e68",
+   "backendBundleCommitB": "0ef87c9545f074009ddf08c0d1a48e64ae3e0e80",
    "backendSourceRevisionPhase": "committed_backend_branch",
    "evidence": "contracts/native-ios/v1/ios-source-inventory-manifest.json pins iosSourceRevision H (83 operations / 93 producers / 29 matrix rows / 93 relations); contracts/native-ios/v1/contract-bundle.json pins provenance.sourceRevision B with phase committed_backend_branch; backend-route-surface.json and native-contract-drift-report.json were regenerated against the deployed backend 95f569cd473ea491f4fd9d626865565260244bb6, where quiz-check.post is no longer compared because the bundle no longer carries it.",
    "note": "The keys above this one record the debt as it stood before the repin (currentJobState, regenerateWith, mergeSequencing and the rest); they are history, kept as written. The phase moves to merged_backend only when W8-TESTFLIGHT Phase C refreshes the bundle after the backend merge."
