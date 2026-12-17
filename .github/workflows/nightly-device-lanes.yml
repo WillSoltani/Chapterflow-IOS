@@ -20,6 +20,8 @@ jobs:
           persist-credentials: false
       - name: Set up exact iOS toolchain
         uses: ./.github/actions/setup-ios-ci
+        with:
+          create-placeholder-config: "true"
       - name: Select available iPad
         shell: bash
         run: |
@@ -74,6 +76,8 @@ jobs:
           persist-credentials: false
       - name: Set up exact iOS toolchain
         uses: ./.github/actions/setup-ios-ci
+        with:
+          create-placeholder-config: "true"
       - name: Mark package crash-watch window
         shell: bash
         run: date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/chapterflow-package-crash-start"

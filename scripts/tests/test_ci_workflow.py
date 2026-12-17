@@ -675,6 +675,22 @@ class ReleaseGateTests(unittest.TestCase):
                     failed = any("scheduled-guards:" in error for error in errors)
                     self.assertEqual(failed, observed != wanted, errors)
 
+    def test_nightly_device_jobs_create_the_placeholder_configuration(self) -> None:
+        # Both jobs build the app. Without Secrets.xcconfig, xcodebuild stops with
+        # "Unable to open base configuration reference file".
+        workflow = (ROOT / ".github/workflows/nightly-device-lanes.yml").read_text(
+            encoding="utf-8"
+        )
+        setups = workflow.split("uses: ./.github/actions/setup-ios-ci\n")[1:]
+        self.assertEqual(len(setups), 2)
+        for index, following in enumerate(setups):
+            with self.subTest(setup=index):
+                self.assertTrue(
+                    following.startswith(
+                        '        with:\n          create-placeholder-config: "true"\n'
+                    )
+                )
+
     def test_release_build_step_compiles_release_for_device(self) -> None:
         workflow = workflow_text()
         job = job_block("release-build", "scheduled-guards")
