@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import CoreKit
 
@@ -98,6 +99,21 @@ struct TaskSlotTests {
 
         await waitUntilTaskSlot(timeout: .seconds(5)) { completions.value == 1 }
         #expect(completions.value == 1)
+        // The slot must outlive the wait: its deinit cancels the survivor.
+        withExtendedLifetime(slot) {}
+    }
+
+    @Test("a main-actor stall longer than the timeout does not use up the wait")
+    @MainActor
+    func stallIsNotATimeout() async {
+        let done = Flag()
+        Task {
+            usleep(300_000)
+            try? await Task.sleep(for: .milliseconds(10))
+            done.value = true
+        }
+        await waitUntilTaskSlot(timeout: .milliseconds(100)) { done.value }
+        #expect(done.value)
     }
 
     @Test("the surviving replacement task is not spuriously cancelled")
@@ -168,13 +184,18 @@ struct TaskSlotTests {
 
 /// Local deterministic condition wait (no fixed sleep window); mirrors the
 /// anti-flake style of EngagementFeature's `waitUntil`.
+///
+/// The budget is counted in checks, not read from a clock. Package tests share one
+/// main actor, and a synchronous sibling can hold it for seconds on a loaded CI
+/// runner. A clock would charge that stall to work that never got a turn.
 @MainActor
 private func waitUntilTaskSlot(
     timeout: Duration = .seconds(5),
     _ condition: () -> Bool
 ) async {
-    let deadline = ContinuousClock.now.advanced(by: timeout)
-    while !condition() && ContinuousClock.now < deadline {
-        try? await Task.sleep(for: .milliseconds(2))
+    let interval = Duration.milliseconds(2)
+    for _ in 0..<Int(timeout / interval) {
+        if condition() { return }
+        try? await Task.sleep(for: interval)
     }
 }

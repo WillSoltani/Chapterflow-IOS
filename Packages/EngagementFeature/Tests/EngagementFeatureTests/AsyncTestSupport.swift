@@ -14,13 +14,18 @@ import Testing
 /// wait ends the instant the load actually completes and the subsequent
 /// assertions are unchanged, so this strengthens the tests without weakening
 /// any expectation.
+///
+/// The budget is counted in checks, not read from a clock. Package tests share one
+/// main actor, and a synchronous sibling can hold it for seconds on a loaded CI
+/// runner. A clock would charge that stall to work that never got a turn.
 @MainActor
 func waitUntil(
     timeout: Duration = .seconds(5),
     _ condition: () -> Bool
 ) async {
-    let deadline = ContinuousClock.now.advanced(by: timeout)
-    while !condition() && ContinuousClock.now < deadline {
-        try? await Task.sleep(for: .milliseconds(2))
+    let interval = Duration.milliseconds(2)
+    for _ in 0..<Int(timeout / interval) {
+        if condition() { return }
+        try? await Task.sleep(for: interval)
     }
 }

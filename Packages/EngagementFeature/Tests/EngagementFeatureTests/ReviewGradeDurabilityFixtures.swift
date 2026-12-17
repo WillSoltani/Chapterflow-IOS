@@ -243,11 +243,13 @@ actor ReviewsScriptedClient: APIClientProtocol {
 /// Waits until the client has accepted `count` deck requests.
 ///
 /// Bounded by a deadline that RECORDS A FAILURE rather than hanging: an
-/// unbounded gate would wedge the whole parallel suite silently.
+/// unbounded gate would wedge the whole parallel suite silently. The deadline is
+/// generous because a loaded CI runner can stall the suite for seconds; a satisfied
+/// wait returns at once.
 func waitForDeckRequests(
     _ client: ReviewsScriptedClient,
     atLeast count: Int,
-    timeout: Duration = .seconds(5),
+    timeout: Duration = .seconds(20),
     sourceLocation: SourceLocation = #_sourceLocation
 ) async {
     let deadline = ContinuousClock.now.advanced(by: timeout)

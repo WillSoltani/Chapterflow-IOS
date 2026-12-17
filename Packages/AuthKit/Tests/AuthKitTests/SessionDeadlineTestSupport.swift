@@ -83,7 +83,7 @@ final class ManualSessionClock: Clock, @unchecked Sendable {
 
     /// Suspends until `count` sleepers are parked, or gives up and records it.
     func waitForSleepers(_ count: Int) async {
-        for _ in 0..<400 {
+        for _ in 0..<4_000 { // 20 s: a stalled main actor must not read as "never"
             if pendingSleeperCount >= count { return }
             try? await Task.sleep(for: .milliseconds(5))
         }

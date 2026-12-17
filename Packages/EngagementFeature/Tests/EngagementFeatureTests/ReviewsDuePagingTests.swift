@@ -198,18 +198,20 @@ struct ReviewsDuePagingTests {
         return asked
     }
 
-    /// Bounded: records a failure instead of hanging the suite.
+    /// Bounded: records a failure instead of hanging the suite. The budget is
+    /// counted in checks, so a main-actor stall does not use it up: see `waitUntil`.
     private func waitFor(
         _ description: String,
         timeout: Duration = .seconds(10),
         _ condition: () -> Bool,
         sourceLocation: SourceLocation = #_sourceLocation
     ) async throws {
-        let deadline = ContinuousClock.now.advanced(by: timeout)
-        while ContinuousClock.now < deadline {
+        let interval = Duration.milliseconds(2)
+        for _ in 0..<Int(timeout / interval) {
             if condition() { return }
-            try await Task.sleep(nanoseconds: 1_000_000)
+            try await Task.sleep(for: interval)
         }
+        if condition() { return }
         Issue.record("Timed out waiting for \(description)", sourceLocation: sourceLocation)
     }
 
@@ -245,7 +247,9 @@ private actor DuePagingServer: APIClientProtocol {
     func cursorsSent() -> [String?] { cursors }
 
     func waitForDeckReads(atLeast count: Int, sourceLocation: SourceLocation = #_sourceLocation) async {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        // Generous, because this actor keeps polling while the main actor, which the
+        // awaited read needs, is stalled. A satisfied wait returns at once.
+        let deadline = ContinuousClock.now.advanced(by: .seconds(20))
         while ContinuousClock.now < deadline {
             if cursors.count >= count { return }
             try? await Task.sleep(for: .milliseconds(2))

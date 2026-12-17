@@ -521,8 +521,9 @@ private actor RefusingPostRepository: AudioRepository {
     /// The unbounded version of this gate (a `CheckedContinuation` nothing ever
     /// resumed) hung the whole AIFeature suite silently when the post it waited
     /// for stopped being made, instead of reporting the regression. A gate in a
-    /// parallel run must fail, not wait.
-    func waitUntilPostStarts(timeout: Duration = .seconds(5)) async {
+    /// parallel run must fail, not wait. The deadline is generous because this actor
+    /// keeps polling while the main actor, which the post needs, is stalled.
+    func waitUntilPostStarts(timeout: Duration = .seconds(20)) async {
         let deadline = ContinuousClock.now + timeout
         while !hasStarted, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(5))

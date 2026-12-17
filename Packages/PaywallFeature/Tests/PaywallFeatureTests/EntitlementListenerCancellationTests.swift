@@ -119,19 +119,24 @@ private final class ScriptedEntitlementSource: StoreKitServicing, Sendable {
     func currentTransactionID() async -> UInt64? { nil }
 }
 
-/// Waits for `condition`, with a deadline, and reports whether it came true.
+/// Waits for `condition`, with a bound, and reports whether it came true.
 ///
-/// The deadline is the point: teardown here is driven by a deallocation and an
+/// The bound is the point: teardown here is driven by a deallocation and an
 /// `isolated deinit` hop, which no continuation the test owns can be resumed
 /// from. A wait without its own bound would park the run instead of failing it.
+///
+/// The budget is counted in checks, not read from a clock. Package tests share one
+/// main actor, and a synchronous sibling can hold it for seconds on a loaded CI
+/// runner. A clock would charge that stall to work that never got a turn.
+@MainActor
 private func waitUntil(
     within timeout: Duration = .seconds(5),
     _ condition: @Sendable () -> Bool
 ) async -> Bool {
-    let deadline = ContinuousClock.now.advanced(by: timeout)
-    while ContinuousClock.now < deadline {
+    let interval = Duration.milliseconds(2)
+    for _ in 0..<Int(timeout / interval) {
         if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(2))
+        try? await Task.sleep(for: interval)
     }
     return condition()
 }

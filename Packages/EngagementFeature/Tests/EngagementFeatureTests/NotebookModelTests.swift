@@ -249,12 +249,11 @@ struct NotebookRefreshRetentionTests {
     }
 
     /// Polls the client rather than sleeping a fixed window, so the assertion
-    /// lands mid-request without a timing assumption.
+    /// lands mid-request without a timing assumption. Five seconds of checks, so a
+    /// main-actor stall does not use them up: see `waitUntil`.
     private func waitForRequestInFlight(_ client: ScriptedNotebookClient) async {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while true {
+        for _ in 0..<2_500 {
             if await client.isRequestInFlight() { return }
-            if ContinuousClock.now >= deadline { return }
             try? await Task.sleep(for: .milliseconds(2))
         }
     }

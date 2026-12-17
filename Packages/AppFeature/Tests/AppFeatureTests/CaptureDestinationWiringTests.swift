@@ -428,10 +428,10 @@ struct ColdLaunchCaptureDrainTests {
     }
 
     /// Bounded: it gives up and returns `false`, so the expectation FAILS rather
-    /// than the test hanging.
-    private func settles(within seconds: Double = 5, _ condition: @MainActor () -> Bool) async -> Bool {
-        let deadline = Date().addingTimeInterval(seconds)
-        while Date() < deadline {
+    /// than the test hanging. Five seconds of checks rather than of clock time, so a
+    /// sibling test that holds the main actor does not use them up.
+    private func settles(_ condition: @MainActor () -> Bool) async -> Bool {
+        for _ in 0..<500 {
             if condition() { return true }
             await Task.yield()
             try? await Task.sleep(for: .milliseconds(10))

@@ -56,10 +56,12 @@ struct SessionNotificationsHonestyTests {
         #expect(await stackEventually { settings.fetches == 1 }, "the activation pass never asked for the settings")
 
         let owner = harness.owner
+        // The GET never answers before this line, so any finite bound proves the point.
+        // Generous, because a sibling test can hold the main actor for seconds.
         let started = ContinuousClock.now
-        let outcome = await BoundedSettlement.run(within: .seconds(5)) { await owner.invalidate() }
+        let outcome = await BoundedSettlement.run(within: .seconds(30)) { await owner.invalidate() }
         #expect(outcome == .settled, "session end waited on a settings GET that never answered")
-        #expect(ContinuousClock.now - started < .seconds(5))
+        #expect(ContinuousClock.now - started < .seconds(30))
 
         // The GET answers after the session ended: the pass that owned it
         // schedules nothing and records no Snooze quiet hours.

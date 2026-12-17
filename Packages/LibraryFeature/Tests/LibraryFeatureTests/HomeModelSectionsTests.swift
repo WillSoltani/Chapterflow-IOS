@@ -154,8 +154,8 @@ struct HomeModelSectionsTests {
     }
 
     private func waitForToday(_ lane: HomeTodayLaneModel) async {
-        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
-        while ContinuousClock.now < deadline {
+        // Five seconds of checks, so a main-actor stall does not use them up.
+        for _ in 0..<2_500 {
             let settled = lane.dueReviews != .loading && lane.goal != .loading && lane.streakDays != .loading
             if settled { return }
             try? await Task.sleep(for: .milliseconds(2))

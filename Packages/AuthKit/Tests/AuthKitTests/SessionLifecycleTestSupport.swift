@@ -394,7 +394,7 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
     /// nobody ever resumes would park the whole run — and `.timeLimit` cannot
     /// rescue a wait that does not answer cancellation.
     func waitForFetchCallCount(_ count: Int) async {
-        for _ in 0..<400 {
+        for _ in 0..<4_000 { // 20 s: a stalled main actor must not read as "never"
             if fetchCallCount >= count { return }
             try? await Task.sleep(for: .milliseconds(5))
         }
@@ -430,7 +430,7 @@ actor ScriptedCognitoSessionClient: CognitoSessionClient {
     /// look identical at any single instant. Polling with a deadline tells them
     /// apart without parking the run.
     func waitForFetchCancellationCount(_ count: Int) async {
-        for _ in 0..<400 {
+        for _ in 0..<4_000 { // 20 s: a stalled main actor must not read as "never"
             if observedFetchCancellations >= count { return }
             try? await Task.sleep(for: .milliseconds(5))
         }

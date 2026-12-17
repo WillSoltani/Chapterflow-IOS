@@ -310,7 +310,8 @@ struct ReviewsModelStateTests {
 /// Waits for a condition the model reaches on its own detached task.
 ///
 /// Bounded by a deadline that RECORDS A FAILURE rather than hanging: an
-/// unbounded gate would wedge the whole parallel suite silently.
+/// unbounded gate would wedge the whole parallel suite silently. The budget is
+/// counted in checks: see `waitUntil` in `AsyncTestSupport`.
 @MainActor
 private func waitUntil(
     _ description: String,
@@ -318,11 +319,12 @@ private func waitUntil(
     _ condition: () -> Bool,
     sourceLocation: SourceLocation = #_sourceLocation
 ) async throws {
-    let deadline = ContinuousClock.now.advanced(by: timeout)
-    while ContinuousClock.now < deadline {
+    let interval = Duration.milliseconds(2)
+    for _ in 0..<Int(timeout / interval) {
         if condition() { return }
-        try await Task.sleep(nanoseconds: 1_000_000)
+        try await Task.sleep(for: interval)
     }
+    if condition() { return }
     Issue.record("Timed out waiting for \(description)", sourceLocation: sourceLocation)
 }
 
