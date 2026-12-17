@@ -75,9 +75,20 @@ whole of it:
   issue naming every moved colour**. The run is green and those two references
   are **uncovered on that lane**, which is said out loud in its output rather
   than implied by a tick. Every other reference suite
-  (`DesignSystemSnapshotTests`) keeps the strict form, which throws: those suites
-  are reached only by `macos-26`, where a moved palette means somebody changed
-  the runner image without re-recording, and silence would be worse than red.
+  (`DesignSystemSnapshotTests`, with one exception below) keeps the strict form,
+  which throws: those suites are reached only by `macos-26`, where a moved
+  palette means somebody changed the runner image without re-recording, and
+  silence would be worse than red.
+- **One exception, `cache-miss-action`: the palettes agree, the macOS builds do
+  not.** Recorded on 26.5, it differs by 5.929 % on GitHub's 26.7.3 runner (the
+  same 29,823 pixels in two runs). The changed region is the panel from edge to
+  edge, which is what a panel a few points shorter produces: changing its height
+  by 4 pt on the recording host gives 5.345 %. It goes through
+  `assertSystemDrawnSnapshot`, which is strict on the recording build. On any
+  other build a mismatch of at most twice the tolerance is a **known issue naming
+  both builds**, and a larger one still fails. So CI enforces these pixels only
+  beyond 10 %. The download button's frame (at least 44x44 pt) is enforced on
+  every host.
 
 So the claim this section makes, and the only one it makes: committed pixels are
 **enforced on the recording host, and skipped-with-a-named-known-issue

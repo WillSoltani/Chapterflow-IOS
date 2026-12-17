@@ -64,9 +64,9 @@ public struct CFSnapshotHostFingerprint: Sendable, Codable {
     public let platform: String
 
     /// Diagnostic context for a human reading a failure. Deliberately **not**
-    /// compared: an OS point release that leaves every colour where it was must
-    /// not fail a lane, and one that moves a colour is caught by `palette`
-    /// whatever the version string says.
+    /// compared by ``differences(from:)``: an OS point release that leaves every
+    /// colour where it was must not fail a lane, and one that moves a colour is
+    /// caught by `palette` whatever the version string says.
     public let osVersion: String
 
     /// `appearance/systemColourName` → `"r,g,b,a"` in sRGB, 8-bit channels and

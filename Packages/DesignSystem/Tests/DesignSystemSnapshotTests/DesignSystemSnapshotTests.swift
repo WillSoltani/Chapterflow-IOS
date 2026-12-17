@@ -172,7 +172,9 @@ struct DesignSystemSnapshotTests {
         let frame = try await ActionButtonFrame.measure(view, size: size)
         let button = try #require(frame, "no download button was drawn")
         #expect(button.width >= 44 && button.height >= 44, "the download button measures \(button) pt")
-        try assertSnapshot(view, named: "cache-miss-action", size: size, tolerance: 0.05)
+        // The frame above is checked on every host. The pixels are fully enforced on the
+        // macOS build that drew them, and only beyond twice the tolerance on any other.
+        try assertSystemDrawnSnapshot(view, named: "cache-miss-action", size: size, tolerance: 0.05)
     }
     #endif
 }
