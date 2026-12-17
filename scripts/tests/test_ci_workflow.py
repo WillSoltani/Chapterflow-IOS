@@ -221,6 +221,21 @@ def run_cache_classifier(
 
 
 class CIWorkflowTests(unittest.TestCase):
+    def test_aggregate_accepts_the_published_plan_and_rejects_a_wrong_digest(self) -> None:
+        published = plan.published_plan(plan_payload(app=True))
+        accepted = run_aggregate(
+            app=True, compile_boundary_result="success", payload=published
+        )
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+        wrong = copy.deepcopy(published)
+        wrong["changed_files"]["sha256"] = "0" * 64
+        rejected = run_aggregate(
+            app=True, compile_boundary_result="success", payload=wrong
+        )
+        self.assertEqual(rejected.returncode, 1)
+        self.assertIn("differing fields: changed_files", rejected.stderr)
+
     def test_contract_job_runs_current_worktree_verifier_once_on_ubuntu(self) -> None:
         workflow = workflow_text()
         contract_job = workflow.split("\n  contract-semantics:\n", 1)[1].split(

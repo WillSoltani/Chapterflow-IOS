@@ -1013,6 +1013,23 @@ def validate_plan(
     _validate_semantic_risk_floor(plan, allowed_packages, graph)
 
 
+def changed_files_digest(changed_files: Sequence[str]) -> dict[str, object]:
+    encoded = json.dumps(list(changed_files), separators=(",", ":")).encode("utf-8")
+    return {"count": len(changed_files), "sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+def published_plan(plan: dict[str, object]) -> dict[str, object]:
+    """The plan as a job output: a digest stands in for the changed paths.
+
+    CI / Required receives it in one environment variable, and Linux refuses to
+    start a process with an environment string over 128 KiB. The gate lists the
+    changed paths again from git and compares the digest. The plan file written
+    by ``--output`` keeps every path.
+    """
+
+    return {**plan, "changed_files": changed_files_digest(plan["changed_files"])}
+
+
 def write_github_outputs(path: Path, plan: dict[str, object]) -> None:
     output_values = {
         "docs_only": str(plan["docs_only"]).lower(),
@@ -1026,7 +1043,9 @@ def write_github_outputs(path: Path, plan: dict[str, object]) -> None:
         "package_matrix": json.dumps(plan["package_matrix"], separators=(",", ":")),
         "high_risk": str(plan["high_risk"]).lower(),
         "reason_codes": json.dumps(plan["reason_codes"], separators=(",", ":")),
-        "plan_json": json.dumps(plan, separators=(",", ":"), sort_keys=True),
+        "plan_json": json.dumps(
+            published_plan(plan), separators=(",", ":"), sort_keys=True
+        ),
     }
     with path.open("a", encoding="utf-8") as stream:
         for key, value in output_values.items():

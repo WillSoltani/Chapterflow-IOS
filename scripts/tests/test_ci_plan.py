@@ -822,6 +822,75 @@ class CIPlanTests(unittest.TestCase):
                     )
                 )
 
+    def test_published_plan_fits_one_linux_environment_value(self) -> None:
+        # Linux refuses to start a process with one environment string over
+        # 128 KiB. CI / Required receives plan_json that way, and a pull request
+        # with 1,802 changed files published 133,687 bytes.
+        paths = [
+            f"Packages/ReaderFeature/Sources/ReaderFeature/Generated/File{index:05}.swift"
+            for index in range(5_000)
+        ]
+        full = self.make_plan(paths)
+        self.assertGreater(len(json.dumps(full)), 128 * 1024)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "github-output.txt"
+            plan.write_github_outputs(output, full)
+            lines = output.read_text(encoding="utf-8").splitlines()
+        for line in lines:
+            with self.subTest(output=line.split("=", 1)[0]):
+                self.assertLess(len(line.encode("utf-8")), 16 * 1024)
+
+        raw = next(line for line in lines if line.startswith("plan_json="))
+        published = json.loads(raw.split("=", 1)[1])
+        self.assertEqual(published["changed_files"]["count"], len(paths))
+        self.assertEqual(
+            {key: value for key, value in published.items() if key != "changed_files"},
+            {key: value for key, value in full.items() if key != "changed_files"},
+        )
+
+    def test_required_gate_checks_the_published_changed_file_digest(self) -> None:
+        authority = self.make_plan([".github/workflows/pr-v2.yml", "docs/README.md"])
+        results = {
+            "plan": "success",
+            "contract-semantics": "success",
+            "contract-proof": json.dumps(required_gate.EXPECTED_CONTRACT_PROOF),
+            "lint": "success",
+            "package-tests": "success",
+            "app-and-ui": "success",
+            "compile-boundaries": "success",
+            "release-build": "success",
+            "scheduled-guards": "skipped",
+        }
+
+        def verify(payload: dict[str, object]) -> list[str]:
+            return required_gate.verify_required(
+                json.dumps(payload), results, self.all_packages, self.graph, authority
+            )
+
+        published = plan.published_plan(authority)
+        self.assertEqual(verify(published), [])
+        self.assertIsInstance(authority["changed_files"], list)
+
+        other = plan.published_plan(self.make_plan([".github/workflows/pr-v2.yml"]))
+        digest = published["changed_files"]
+        for name, changed_files in (
+            ("other-paths", other["changed_files"]),
+            ("count", {**digest, "count": digest["count"] + 1}),
+            ("sha256", {**digest, "sha256": "0" * 64}),
+            ("extra-key", {**digest, "note": "x"}),
+            ("empty", {}),
+            ("null", None),
+            ("hash-only", digest["sha256"]),
+        ):
+            with self.subTest(changed_files=name):
+                self.assertTrue(verify({**published, "changed_files": changed_files}))
+        without = {key: value for key, value in published.items() if key != "changed_files"}
+        self.assertTrue(verify(without))
+
+        for field, value in (("head_sha", "c" * 40), ("run_ui_tests", False)):
+            with self.subTest(forged_field=field):
+                self.assertTrue(verify({**published, field: value}))
+
     def test_markdown_only_selects_lightweight_validation(self) -> None:
         result = self.make_plan(["docs/ios/CI_PERFORMANCE_AND_OPTIMIZATION.md"])
         self.assertTrue(result["docs_only"])

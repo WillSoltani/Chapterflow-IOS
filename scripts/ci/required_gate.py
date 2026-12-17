@@ -125,6 +125,18 @@ def verify_required(
         errors.append(f"invalid independently recomputed plan: {error}")
         return errors
 
+    # The plan job publishes a digest of the changed paths (plan.published_plan).
+    # The recomputed paths replace it only when the digests are equal.
+    if isinstance(decoded.get("changed_files"), dict):
+        recomputed_files = authoritative_plan["changed_files"]
+        if decoded["changed_files"] != ci_plan.changed_files_digest(recomputed_files):
+            errors.append(
+                "plan does not match independently recomputed authority; "
+                "differing fields: changed_files"
+            )
+            return errors
+        decoded["changed_files"] = recomputed_files
+
     try:
         ci_plan.validate_plan(decoded, allowed_packages, graph)
     except ci_plan.PlanError as error:
