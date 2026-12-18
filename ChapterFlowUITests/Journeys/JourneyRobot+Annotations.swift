@@ -89,6 +89,11 @@ extension JourneyRobot {
         longPressReaderParagraph(file: file, line: line)
         waitUntil("the block context menu to offer Add Note", file: file, line: line) {
             self.contextAction("Add Note").exists && self.contextAction("Add Note").isHittable
+        } onTimeout: {
+            // Read once the wait has failed, one fact per line, so the failure
+            // says whether the reader was still up when the menu never came.
+            "Chapter position slider exists: \(self.positionScrubber.exists)\n"
+                + "Close reader exists: \(self.app.buttons["Close reader"].exists)"
         }
         contextAction("Add Note").tap()
 
