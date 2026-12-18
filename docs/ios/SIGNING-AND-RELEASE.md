@@ -49,9 +49,9 @@ or manual `full` run after W8). Like every CI — Required job, they run only wh
 > W8-CONTRACT-REPIN (2026-12-15) committed what those numbers pin: `contracts/native-ios/v1/ios-source-inventory-manifest.json`
 > records iOS source revision `f74fe9ba7ea7e077d34ab8ecd719b88574107733` (H), committed alone as
 > `7e0d98cd51ae3087ecba3e1ed8f5994e38dca9de` (M), and `contracts/native-ios/v1/contract-bundle.json` records backend
-> `sourceRevision` `0ef87c9545f074009ddf08c0d1a48e64ae3e0e80` (B) with `sourceRevisionPhase`
-> `committed_backend_branch`, which becomes `merged_backend` only when W8-TESTFLIGHT Phase C refreshes
-> the bundle after the backend merge.
+> `sourceRevision` `de94b4f4b14831cf98f0c4f20e074a47cd4adf69` (B2) with `sourceRevisionPhase`
+> `merged_backend`; W8-TESTFLIGHT Phase C re-pinned it after the backend merges
+> (2026-12-18).
 
 When Native Contract Semantics runs: it runs on every plan that sets `run_contract_semantics`, which
 `scripts/ci/plan.py` does on every force-full plan plus any pull request that changes Swift source

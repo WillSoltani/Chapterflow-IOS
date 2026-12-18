@@ -3,19 +3,19 @@
   "contractVersion": "1",
   "provenance": {
     "backendRepository": "WillSoltani/ChapterFlow",
-    "sourceRevision": "0ef87c9545f074009ddf08c0d1a48e64ae3e0e80",
+    "sourceRevision": "de94b4f4b14831cf98f0c4f20e074a47cd4adf69",
     "behaviorSourceRevision": "6a792cf2572f585e56ce5dbb181307955c1896a8",
     "behaviorSourceTimestamp": "2026-07-13T23:19:13-03:00",
-    "sourceRevisionPhase": "committed_backend_branch",
+    "sourceRevisionPhase": "merged_backend",
     "generatedAt": "2026-07-15T03:48:02-03:00",
     "generatorVersion": "chapterflow-native-contract-generator-v1",
     "generatorTreeDigest": "d908be5b9411ade01a518f3c5b0baca45d67213f11105cc1f83cce23dd6b812f",
     "committedInputTree": {
-      "sha256": "1c4ba8bef36bf237c9952cb07b396221779a1f4d6273c571cd2ab73679b69931",
+      "sha256": "7b658d85bb6e75761d77120947bbeedb292d6ea7f4b526568b13a4f83e61818c",
       "inputPathCount": 156,
       "expectedMissingPathCount": 3,
       "trustedMainRef": "refs/remotes/origin/main",
-      "trustedMainRevision": "95f569cd473ea491f4fd9d626865565260244bb6"
+      "trustedMainRevision": "ab06b8e6efd653e6726eda68ffd463425123b22a"
     },
     "syntheticDataOnly": true,
     "deployedRevision": null,
@@ -7081,10 +7081,10 @@
           "payload": {
             "kind": "json",
             "value": {
-              "currentTermsVersion": "2026-10-01",
+              "currentTermsVersion": "2027-01-15",
               "terms": {
                 "acceptedAt": "2026-10-01T09:00:00.000Z",
-                "version": "2026-10-01"
+                "version": "2027-01-15"
               },
               "conduct": {
                 "acceptedAt": null,
@@ -7160,7 +7160,7 @@
           {
             "path": "lib/legal-entity.ts",
             "role": "schema",
-            "sourceSha256": "72056ae9b422c6f9200064f97a2ef8334f4e87c030fe5931ba85d4e4581c5818"
+            "sourceSha256": "42d447e8dcbe2d62fd768fe11ab3842f8ed7a5566ae4a114a1c29d038a8b97a3"
           }
         ],
         "serializerProof": {
@@ -7192,7 +7192,7 @@
           "body": {
             "kind": "json",
             "value": {
-              "version": "2026-10-01",
+              "version": "2027-01-15",
               "documents": [
                 "terms",
                 "conduct"
@@ -7296,7 +7296,7 @@
           "body": {
             "kind": "json",
             "value": {
-              "version": "2026-10-01",
+              "version": "2027-01-15",
               "documents": [
                 "terms",
                 "conduct"
@@ -7318,7 +7318,7 @@
             "body": {
               "kind": "json",
               "value": {
-                "version": "2026-10-01",
+                "version": "2027-01-15",
                 "documents": [
                   "terms",
                   "conduct"
@@ -7340,14 +7340,14 @@
           "payload": {
             "kind": "json",
             "value": {
-              "currentTermsVersion": "2026-10-01",
+              "currentTermsVersion": "2027-01-15",
               "terms": {
                 "acceptedAt": "2026-10-01T12:00:00.000Z",
-                "version": "2026-10-01"
+                "version": "2027-01-15"
               },
               "conduct": {
                 "acceptedAt": "2026-10-01T12:00:00.000Z",
-                "version": "2026-10-01"
+                "version": "2027-01-15"
               },
               "requiresTermsAcceptance": false,
               "requiresConductAcceptance": false
@@ -7419,7 +7419,7 @@
           {
             "path": "lib/legal-entity.ts",
             "role": "schema",
-            "sourceSha256": "72056ae9b422c6f9200064f97a2ef8334f4e87c030fe5931ba85d4e4581c5818"
+            "sourceSha256": "42d447e8dcbe2d62fd768fe11ab3842f8ed7a5566ae4a114a1c29d038a8b97a3"
           }
         ],
         "serializerProof": {

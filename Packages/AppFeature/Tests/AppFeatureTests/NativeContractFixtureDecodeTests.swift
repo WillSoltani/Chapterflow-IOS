@@ -44,10 +44,10 @@ private let cases: [NativeContractCase] = [
         $0.reflection?.chapterN == 3 && $0.award?.awarded == true && $0.award?.amount == 5
     },
     fixtureCase("terms.get", TermsAcceptanceStatus.self) {
-        $0.currentTermsVersion == "2026-10-01" && $0.requiresConductAcceptance == true
+        $0.currentTermsVersion == "2027-01-15" && $0.requiresConductAcceptance == true
     },
     fixtureCase("terms.post", TermsAcceptanceStatus.self) {
-        $0.conduct?.version == "2026-10-01" && $0.requiresConductAcceptance == false
+        $0.conduct?.version == "2027-01-15" && $0.requiresConductAcceptance == false
     },
     fixtureCase("public-profile.get", PublicProfileResponse.self) { $0.profile.userId == "user-partner-synthetic" },
     fixtureCase("reflections.get", ReflectionsResponse.self) { $0.reflections.map(\.exampleId) == ["ex-cue-2"] },
