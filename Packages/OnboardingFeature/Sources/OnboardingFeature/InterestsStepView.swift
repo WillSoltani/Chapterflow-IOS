@@ -76,6 +76,7 @@ private struct InterestChip: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, .cfSpacing12)
             .padding(.horizontal, .cfSpacing12)
+            .cfTapTarget()
             .background(chipBackground, in: RoundedRectangle(cornerRadius: .cfRadius12))
             .overlay(
                 RoundedRectangle(cornerRadius: .cfRadius12)
