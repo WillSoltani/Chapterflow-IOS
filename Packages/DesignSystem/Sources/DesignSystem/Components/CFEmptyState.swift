@@ -80,6 +80,6 @@ public struct CFEmptyState: View {
     CFEmptyState(
         systemImage: "star.slash",
         title: "No Reviews Due",
-        description: "Great work — you're all caught up!"
+        description: "Great work — you're all caught up."
     )
 }

@@ -6,158 +6,94 @@ import CoreKit
 // MARK: - Seasonal Event fixtures
 
 extension SeasonalEvent {
-    static let preview = SeasonalEvent(
-        eventId: "summer-reading-2026",
-        title: "Summer Reading Challenge",
-        description: "Read 20 chapters this July and earn the Summer Scholar badge.",
-        startsAt: "2026-07-01T00:00:00Z",
-        endsAt: "2026-07-31T23:59:59Z",
-        targetChapters: 20,
-        dailyTarget: 1,
-        badge: BadgeItem(
-            badgeId: "summer-scholar",
-            name: "Summer Scholar",
-            description: "Completed the Summer 2026 reading challenge.",
-            category: "seasonal",
-            isEarned: false,
-            earnedAt: nil,
-            icon: "☀️"
-        ),
-        bonusIp: 500,
-        isActive: true,
-        hasJoined: false
+    private static let previewBadge = BadgeItem(
+        badgeId: "summer-scholar",
+        name: "Summer Scholar",
+        description: "Completed the Summer 2026 reading challenge.",
+        category: "seasonal",
+        isEarned: false,
+        earnedAt: nil,
+        icon: "sun"
     )
 
-    static let previewJoined = SeasonalEvent(
-        eventId: "summer-reading-2026",
-        title: "Summer Reading Challenge",
-        description: "Read 20 chapters this July and earn the Summer Scholar badge.",
-        startsAt: "2026-07-01T00:00:00Z",
-        endsAt: "2026-07-31T23:59:59Z",
-        targetChapters: 20,
-        dailyTarget: 1,
-        badge: BadgeItem(
-            badgeId: "summer-scholar",
-            name: "Summer Scholar",
-            description: "Completed the Summer 2026 reading challenge.",
-            category: "seasonal",
-            isEarned: false,
-            earnedAt: nil,
-            icon: "☀️"
-        ),
-        bonusIp: 500,
-        isActive: true,
-        hasJoined: true
-    )
+    static func preview(participation: EventProgress? = nil) -> SeasonalEvent {
+        SeasonalEvent(
+            eventId: "summer-reading-2026",
+            title: "Summer Reading Challenge",
+            description: "Read 20 chapters this July and earn the Summer Scholar badge.",
+            startsAt: "2026-07-01T00:00:00.000Z",
+            endsAt: "2026-07-31T23:59:59.000Z",
+            targetChapters: 20,
+            dailyTarget: 1,
+            badge: previewBadge,
+            bonusIp: 500,
+            participation: participation
+        )
+    }
 }
 
 extension EventProgress {
     static let previewInProgress = EventProgress(
         eventId: "summer-reading-2026",
-        chaptersCompleted: 7,
-        dailyChaptersCompleted: 1,
-        isCompleted: false,
-        joinedAt: "2026-07-03T08:00:00Z",
+        totalChaptersCompleted: 7,
+        dailyProgress: ["2026-07-10": ["c1"]],
+        completed: false,
+        joinedAt: "2026-07-03T08:00:00.000Z",
         completedAt: nil
     )
 
     static let previewCompleted = EventProgress(
         eventId: "summer-reading-2026",
-        chaptersCompleted: 20,
-        dailyChaptersCompleted: 2,
-        isCompleted: true,
-        joinedAt: "2026-07-01T10:00:00Z",
-        completedAt: "2026-07-28T15:30:00Z"
+        totalChaptersCompleted: 20,
+        dailyProgress: ["2026-07-28": ["c19", "c20"]],
+        completed: true,
+        joinedAt: "2026-07-01T10:00:00.000Z",
+        completedAt: "2026-07-28T15:30:00.000Z"
     )
 }
 
+#if DEBUG
 // MARK: - Preview SeasonalEventRepository
 
 extension SeasonalEventRepository {
     /// Active event, user has NOT yet joined.
     static var previewNotJoined: SeasonalEventRepository {
-        makeEventPreview(event: .preview, progress: nil)
+        makeEventPreview(event: .preview())
     }
 
     /// Active event, user joined and in progress.
     static var previewInProgress: SeasonalEventRepository {
-        makeEventPreview(event: .previewJoined, progress: .previewInProgress)
+        makeEventPreview(event: .preview(participation: .previewInProgress))
     }
 
     /// Active event, user completed the challenge.
     static var previewCompleted: SeasonalEventRepository {
-        let completedEvent = SeasonalEvent(
-            eventId: SeasonalEvent.previewJoined.eventId,
-            title: SeasonalEvent.previewJoined.title,
-            description: SeasonalEvent.previewJoined.description,
-            startsAt: SeasonalEvent.previewJoined.startsAt,
-            endsAt: SeasonalEvent.previewJoined.endsAt,
-            targetChapters: SeasonalEvent.previewJoined.targetChapters,
-            dailyTarget: SeasonalEvent.previewJoined.dailyTarget,
-            badge: BadgeItem(
-                badgeId: "summer-scholar",
-                name: "Summer Scholar",
-                description: "Completed the Summer 2026 reading challenge.",
-                category: "seasonal",
-                isEarned: true,
-                earnedAt: "2026-07-28T15:30:00Z",
-                icon: "☀️"
-            ),
-            bonusIp: SeasonalEvent.previewJoined.bonusIp,
-            isActive: SeasonalEvent.previewJoined.isActive,
-            hasJoined: SeasonalEvent.previewJoined.hasJoined
-        )
-        return makeEventPreview(event: completedEvent, progress: .previewCompleted)
+        makeEventPreview(event: .preview(participation: .previewCompleted))
     }
 
     /// No active event.
     static var previewNoEvent: SeasonalEventRepository {
-        makeEventPreview(event: nil, progress: nil)
+        makeEventPreview(event: nil)
     }
 
-    private static func makeEventPreview(
-        event: SeasonalEvent?,
-        progress: EventProgress?
-    ) -> SeasonalEventRepository {
+    private static func makeEventPreview(event: SeasonalEvent?) -> SeasonalEventRepository {
         let client = PreviewAPIClient { endpoint in
             switch endpoint.path {
             case "/book/events/active":
                 return try JSONCoding.encoder.encode(ActiveEventResponse(event: event))
             case let p where p.hasSuffix("/join"):
-                let joined = event.map { ev in
-                    SeasonalEvent(
-                        eventId: ev.eventId,
-                        title: ev.title,
-                        description: ev.description,
-                        startsAt: ev.startsAt,
-                        endsAt: ev.endsAt,
-                        targetChapters: ev.targetChapters,
-                        dailyTarget: ev.dailyTarget,
-                        badge: ev.badge,
-                        bonusIp: ev.bonusIp,
-                        isActive: ev.isActive,
-                        hasJoined: true
-                    )
-                }
-                let initProgress = EventProgress(
+                let participation = event?.participation ?? EventProgress(
                     eventId: event?.eventId ?? "",
-                    chaptersCompleted: 0,
-                    dailyChaptersCompleted: 0,
-                    isCompleted: false,
-                    joinedAt: "2026-07-03T10:00:00Z",
+                    totalChaptersCompleted: 0,
+                    dailyProgress: [:],
+                    completed: false,
+                    joinedAt: "2026-07-03T10:00:00.000Z",
                     completedAt: nil
                 )
-                return try JSONCoding.encoder.encode(JoinEventResponse(event: joined, progress: initProgress))
+                return try JSONCoding.encoder.encode(JoinEventResponse(participation: participation, isNew: true))
             case let p where p.hasSuffix("/progress"):
-                let prog = progress ?? EventProgress(
-                    eventId: event?.eventId ?? "",
-                    chaptersCompleted: 0,
-                    dailyChaptersCompleted: 0,
-                    isCompleted: false,
-                    joinedAt: nil,
-                    completedAt: nil
-                )
-                return try JSONCoding.encoder.encode(EventProgressResponse(progress: prog))
+                guard let participation = event?.participation else { throw AppError.notFound }
+                return try JSONCoding.encoder.encode(EventProgressResponse(progress: participation))
             default:
                 throw AppError.notFound
             }
@@ -197,3 +133,4 @@ extension SeasonalEventModel {
         )
     }
 }
+#endif

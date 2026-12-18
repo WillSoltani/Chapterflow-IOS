@@ -2,7 +2,10 @@ import SwiftUI
 import DesignSystem
 import Models
 
-/// A single shop item displayed as a card with an action button.
+/// One cosmetic in the shop, with the one action the server's facts allow:
+/// Buy, or a plain statement of why not (price above the balance, a tier gate,
+/// or a balance not stated yet). There is no Owned, Equipped or Equip state:
+/// the server sends no ownership and has no equip route.
 struct ShopItemCardView: View {
 
     let item: ShopItem
@@ -15,7 +18,7 @@ struct ShopItemCardView: View {
                 itemIcon
                 itemInfo
                 Spacer(minLength: .cfSpacing8)
-                actionButton
+                actionView
             }
         }
         .accessibilityElement(children: .combine)
@@ -44,14 +47,14 @@ struct ShopItemCardView: View {
                 .font(.cfBody.weight(.semibold))
                 .foregroundStyle(Color.cfLabel)
                 .lineLimit(1)
-            Text(item.description)
-                .font(.cfCaption)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .lineLimit(2)
-                .fixedSize(horizontal: false, vertical: true)
-            if item.cost > 0 {
-                costPill
+            if !item.description.isEmpty {
+                Text(item.description)
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            costPill
         }
     }
 
@@ -59,25 +62,19 @@ struct ShopItemCardView: View {
         HStack(spacing: .cfSpacing4) {
             Image(systemName: "bolt.fill")
                 .font(.system(size: 10, weight: .semibold))
-            Text("\(item.cost) FP")
+            Text("\(item.ipCost) IP")
                 .font(.cfCaption.weight(.medium))
         }
-        .foregroundStyle(action == .buyDisabled ? Color.cfTertiaryLabel : Color.cfAccent)
+        .foregroundStyle(action == .buy ? Color.cfAccent : Color.cfTertiaryLabel)
         .padding(.horizontal, .cfSpacing8)
         .padding(.vertical, .cfSpacing2)
-        .background(
-            Capsule().fill(
-                action == .buyDisabled
-                    ? Color.cfSecondaryFill
-                    : Color.cfAccent.opacity(0.1)
-            )
-        )
+        .background(Capsule().fill(action == .buy ? Color.cfAccent.opacity(0.1) : Color.cfSecondaryFill))
     }
 
-    // MARK: - Action button
+    // MARK: - Action
 
     @ViewBuilder
-    private var actionButton: some View {
+    private var actionView: some View {
         switch action {
         case .buy:
             Button(action: onTap) {
@@ -90,86 +87,40 @@ struct ShopItemCardView: View {
                     .clipShape(Capsule())
             }
             .accessibilityLabel("Buy \(item.name)")
-
-        case .buyDisabled:
-            Text("Buy")
-                .font(.cfCaption.weight(.semibold))
-                .padding(.horizontal, .cfSpacing12)
-                .padding(.vertical, .cfSpacing8)
-                .background(Color.cfSecondaryFill)
-                .foregroundStyle(Color.cfTertiaryLabel)
-                .clipShape(Capsule())
-                .accessibilityLabel("Not enough Flow Points to buy \(item.name)")
-
-        case .equip:
-            Button(action: onTap) {
-                Text("Equip")
-                    .font(.cfCaption.weight(.semibold))
-                    .padding(.horizontal, .cfSpacing12)
-                    .padding(.vertical, .cfSpacing8)
-                    .background(Color.cfAccent.opacity(0.15))
-                    .foregroundStyle(Color.cfAccent)
-                    .clipShape(Capsule())
-                    .overlay(Capsule().strokeBorder(Color.cfAccent.opacity(0.4), lineWidth: 1))
-            }
-            .accessibilityLabel("Equip \(item.name)")
-
-        case .equipped:
-            HStack(spacing: .cfSpacing4) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .semibold))
-                Text("Equipped")
-                    .font(.cfCaption.weight(.medium))
-            }
-            .padding(.horizontal, .cfSpacing12)
-            .padding(.vertical, .cfSpacing8)
-            .background(Color.green.opacity(0.1))
-            .foregroundStyle(Color.green)
-            .clipShape(Capsule())
-            .accessibilityLabel("\(item.name) is currently equipped")
-
-        case .owned:
-            HStack(spacing: .cfSpacing4) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .semibold))
-                Text("Owned")
-                    .font(.cfCaption.weight(.medium))
-            }
-            .padding(.horizontal, .cfSpacing12)
-            .padding(.vertical, .cfSpacing8)
-            .background(Color.cfSecondaryFill)
-            .foregroundStyle(Color.cfSecondaryLabel)
-            .clipShape(Capsule())
-            .accessibilityLabel("\(item.name) already purchased")
-
-        case .hidden:
-            EmptyView()
+        case .cannotAfford:
+            statusText(Text("Not enough IP"))
+        case .needsTier(let tier):
+            statusText(Text("\(tier.displayName) tier"))
+        case .balanceUnknown:
+            statusText(Text(verbatim: "—"))
         }
+    }
+
+    private func statusText(_ text: Text) -> some View {
+        text
+            .font(.cfCaption.weight(.medium))
+            .foregroundStyle(Color.cfTertiaryLabel)
+            .multilineTextAlignment(.trailing)
     }
 
     // MARK: - Helpers
 
     private var iconTint: Color {
         switch item.kind {
-        case .bonusBookUnlock:  return .blue
-        case .proPass7d:        return .yellow
-        case .proPass30d:       return Color(red: 1, green: 0.75, blue: 0)
-        case .theme:            return .purple
-        case .frame:            return .teal
-        case .seasonal:         return .pink
-        case .unknown:          return Color.cfTertiaryLabel
+        case .theme:    return .purple
+        case .frame:    return .teal
+        case .seasonal: return .pink
+        case .unknown:  return Color.cfTertiaryLabel
         }
     }
 
     private var accessibilityDescription: String {
-        let costText = item.cost > 0 ? ", costs \(item.cost) Flow Points" : ""
+        let base = "\(item.name), costs \(item.ipCost) Insight Points"
         switch action {
-        case .buy:        return "\(item.name)\(costText). Tap to buy."
-        case .buyDisabled: return "\(item.name)\(costText). Insufficient balance."
-        case .equip:      return "\(item.name). Owned. Tap to equip."
-        case .equipped:   return "\(item.name). Currently equipped."
-        case .owned:      return "\(item.name). Already owned."
-        case .hidden:     return "\(item.name)"
+        case .buy:            return "\(base). Tap to buy."
+        case .cannotAfford:   return "\(base). Not enough Insight Points."
+        case .needsTier(let tier): return "\(base). Requires the \(tier.displayName) tier."
+        case .balanceUnknown: return "\(base). Your balance isn't available yet."
         }
     }
 }
@@ -178,10 +129,9 @@ struct ShopItemCardView: View {
 
 #Preview("Shop item cards") {
     let items: [(ShopItem, ShopItemAction)] = [
-        (ShopItem(id: "1", kind: .bonusBookUnlock, name: "Bonus Book Unlock", description: "Add an extra book to your library", cost: 250, isOwned: false, isEquipped: nil, previewColor: nil), .buy),
-        (ShopItem(id: "2", kind: .proPass7d, name: "7-Day Pro Pass", description: "All Pro features for 7 days", cost: 1_500, isOwned: false, isEquipped: nil, previewColor: nil), .buyDisabled),
-        (ShopItem(id: "3", kind: .theme, name: "Midnight Blue", description: "Deep navy reader theme", cost: 500, isOwned: true, isEquipped: false, previewColor: "#1A3B6E"), .equip),
-        (ShopItem(id: "4", kind: .frame, name: "Gold Frame", description: "Elegant gold profile border", cost: 300, isOwned: true, isEquipped: true, previewColor: nil), .equipped),
+        (ShopItem(id: "obsidian", kind: .theme, name: "Obsidian", description: "Pure black tones with subtle geometric patterns.", ipCost: 400, meetsTierGate: true, affordable: true), .buy),
+        (ShopItem(id: "twilight", kind: .theme, name: "Twilight", description: "Deep purple-blue gradient panels.", ipCost: 500, meetsTierGate: true, affordable: false), .cannotAfford),
+        (ShopItem(id: "frame", kind: .frame, name: "Analyst Frame", description: "A frame for analysts.", ipCost: 150, tierGate: .analyst, meetsTierGate: false, affordable: false), .needsTier(.analyst)),
     ]
     return ScrollView {
         VStack(spacing: .cfSpacing12) {

@@ -1,8 +1,13 @@
 /// Classifies the raw backend `proSource` string for source-specific UI display.
 ///
-/// The paywall uses this to show "already Pro via web" messaging for non-Apple
-/// sources (Stripe, license, gift, etc.) and the App Store manage-subscription
-/// CTA only for Apple subscriptions.
+/// The paywall uses this to show "already Pro" messaging for non-Apple sources
+/// (Stripe, license, gift, etc.) and the App Store manage-subscription CTA only
+/// for Apple subscriptions.
+///
+/// A missing (`nil`) or unrecognised source is ``unknown``, never Apple (CL-120,
+/// W2-PAYWALL invariant 16): no App Store manage, refund or offer-code affordance
+/// is offered for a Pro the server did not attribute to Apple, and the raw server
+/// string is never displayed.
 enum ProSourceKind: Equatable {
     case apple
     case stripe
@@ -10,7 +15,8 @@ enum ProSourceKind: Equatable {
     case gift
     case flowPoints
     case admin
-    case other(String)
+    /// The server named no source, or one this client does not recognise.
+    case unknown
 
     init(rawSource: String?) {
         switch rawSource {
@@ -20,8 +26,7 @@ enum ProSourceKind: Equatable {
         case "gift_code":     self = .gift
         case "flow_points":   self = .flowPoints
         case "admin":         self = .admin
-        case let s?:          self = .other(s)
-        case nil:             self = .apple  // unknown — default to Apple CTAs
+        default:              self = .unknown
         }
     }
 
@@ -30,16 +35,17 @@ enum ProSourceKind: Equatable {
         return false
     }
 
-    /// Human-readable source label used in the "already Pro" banner.
+    /// Human-readable source label used in the "already Pro" banner and the
+    /// Subscription screen. Neutral for ``unknown``.
     var displayName: String {
         switch self {
-        case .apple:       return "Apple subscription"
-        case .stripe:      return "web subscription"
-        case .license:     return "license"
-        case .gift:        return "gift"
-        case .flowPoints:  return "Flow Points"
-        case .admin:       return "admin grant"
-        case .other:       return "subscription"
+        case .apple:       return String(localized: "Apple subscription")
+        case .stripe:      return String(localized: "web subscription")
+        case .license:     return String(localized: "license")
+        case .gift:        return String(localized: "gift")
+        case .flowPoints:  return String(localized: "Flow Points")
+        case .admin:       return String(localized: "admin grant")
+        case .unknown:     return String(localized: "ChapterFlow account")
         }
     }
 }

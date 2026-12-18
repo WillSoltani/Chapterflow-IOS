@@ -1,0 +1,119 @@
+name: Nightly Device Lanes
+
+on:
+  schedule:
+    - cron: "41 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ipad:
+    name: iPad journeys
+    runs-on: macos-26
+    timeout-minutes: 75
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Set up exact iOS toolchain
+        uses: ./.github/actions/setup-ios-ci
+        with:
+          create-placeholder-config: "true"
+      - name: Select available iPad
+        shell: bash
+        run: |
+          set -euo pipefail
+          device="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          runtimes = json.load(sys.stdin)["devices"]
+          candidates = [
+              dev["name"] for runtime in sorted(runtimes, reverse=True)
+              if ".iOS-" in runtime
+              for dev in runtimes[runtime]
+              if dev.get("isAvailable") and dev["name"].startswith("iPad ")
+          ]
+          if not candidates:
+              sys.exit("No available iPad simulator")
+          preferred = "iPad Pro 13-inch (M5)"
+          print(preferred if preferred in candidates else candidates[0])
+          ')"
+          printf 'Selected iPad simulator: %s\n' "$device"
+          printf 'CF_IPAD_DEVICE=%s\n' "$device" >> "$GITHUB_ENV"
+      - name: Mark package crash-watch window
+        shell: bash
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/chapterflow-package-crash-start"
+      - name: Run iPad journeys
+        env:
+          CF_IPAD_LOG: ${{ runner.temp }}/ipad-lane.log
+        run: scripts/ipad-ui-lane.sh
+      - name: Scan package crash reports for O6.1
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          test -s "$RUNNER_TEMP/chapterflow-package-crash-start" || exit 2
+          test -d "$HOME/Library/Logs/DiagnosticReports" || exit 2
+          python3 scripts/ci/crash_signature_scan.py --since "$(cat "$RUNNER_TEMP/chapterflow-package-crash-start")"
+      - name: Upload iPad diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: ipad-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ipad-lane.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  accessibility-matrix:
+    name: Accessibility matrix
+    runs-on: macos-26
+    timeout-minutes: 240
+    steps:
+      - name: Checkout exact revision
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Set up exact iOS toolchain
+        uses: ./.github/actions/setup-ios-ci
+        with:
+          create-placeholder-config: "true"
+      - name: Mark package crash-watch window
+        shell: bash
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/chapterflow-package-crash-start"
+      - name: Run standard accessibility matrix
+        shell: bash
+        env:
+          CF_AX_OUTPUT_DIR: ${{ runner.temp }}/ax-standard
+        run: scripts/accessibility-matrix.sh
+      - name: Run reduced accessibility matrix
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          CF_AX_OUTPUT_DIR: ${{ runner.temp }}/ax-reduced
+        run: scripts/accessibility-matrix.sh --reduced
+      - name: Scan package crash reports for O6.1
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          test -s "$RUNNER_TEMP/chapterflow-package-crash-start" || exit 2
+          test -d "$HOME/Library/Logs/DiagnosticReports" || exit 2
+          python3 scripts/ci/crash_signature_scan.py --since "$(cat "$RUNNER_TEMP/chapterflow-package-crash-start")"
+      - name: Upload accessibility certificates and result bundles
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: accessibility-matrix-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/ax-*/**/*.xcresult/
+            ${{ runner.temp }}/ax-*/**/certificate*.txt
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Upload accessibility diagnostics
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: accessibility-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ax-*/**/*.log
+          if-no-files-found: warn
+          retention-days: 14

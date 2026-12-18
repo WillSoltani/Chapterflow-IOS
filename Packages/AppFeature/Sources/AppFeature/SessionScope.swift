@@ -126,46 +126,16 @@ actor SessionBackgroundWorkBroker {
     var hasActiveScope: Bool { work != nil }
 }
 
-/// Lightweight presentation state with one explicit owner namespace.
-///
-/// Account stores use only the opaque namespace derived by `AccountContext`.
-/// Guest state has a separate public namespace and never falls back to the
-/// historical unprefixed keys that may contain a prior account's data.
-@MainActor
-struct SessionPresentationStores {
-    let keyValueStore: KeyValueStore
-    let preferences: AppPreferences
-    let dailyGoalStore: DailyGoalStore
-
-    static func account(
-        context: AccountContext,
-        defaults: UserDefaults? = nil
-    ) -> SessionPresentationStores {
-        make(prefix: "account.\(context.storageNamespace).", defaults: defaults)
-    }
-
-    static func guest(defaults: UserDefaults? = nil) -> SessionPresentationStores {
-        make(prefix: "guest.", defaults: defaults)
-    }
-
-    private static func make(
-        prefix: String,
-        defaults: UserDefaults?
-    ) -> SessionPresentationStores {
-        SessionPresentationStores(
-            keyValueStore: KeyValueStore(defaults: defaults, keyPrefix: prefix),
-            preferences: AppPreferences(defaults: defaults, keyPrefix: prefix),
-            dailyGoalStore: DailyGoalStore(defaults: defaults, keyPrefix: prefix)
-        )
-    }
-}
-
 @MainActor
 final class SessionPrivateGraph {
     let context: AccountContext
     let apiClient: any APIClientProtocol
     let persistence: AccountPersistenceResources
     let libraryRepository: any LibraryRepository
+    /// The same live repository as ``libraryRepository``, under the narrower
+    /// contract the widget-cover producer needs: read the cached catalog and
+    /// NOTHING else — no fetch, no revalidation (WP-COVER-03).
+    let widgetCoverCatalog: any CachedCoverCatalog
     let bookDetailRepository: any BookDetailRepository
     let socialRepository: any SocialRepository
     let aiRepository: any AIRepository
@@ -173,6 +143,15 @@ final class SessionPrivateGraph {
     let quizRepository: any QuizRepository
     let annotationRepository: any AnnotationRepository
     let reviewsRepository: ReviewsRepository
+    let notebookRepository: NotebookRepository
+    let captureAccountSync: CaptureAccountSync
+    /// The account's engagement read path — dashboard, streak, progress, badges,
+    /// flow points, tier — and, through `fetchDashboardSnapshot`, the ONLY
+    /// producer of the App Group snapshot the home-screen widgets and the streak
+    /// Live Activity read. Built here so its durable `CachedKeyValue` cache is
+    /// this account's container, its transport is this session's client, and its
+    /// goal store is this account's, never the process-global one.
+    let engagementRepository: EngagementRepository
     let keyValueStore: KeyValueStore
     let preferences: AppPreferences
     let dailyGoalStore: DailyGoalStore
@@ -181,12 +160,15 @@ final class SessionPrivateGraph {
     let settingsRepository: any SettingsRepository
     let storeKitService: StoreKitService
     let entitlementService: EntitlementService
-    let apnsManager: APNSRegistrationManager
-    let notificationSettingsModel: NotificationSettingsModel
-    let notificationInboxModel: NotificationInboxModel
+    /// APNs registration, settings, inbox and the one local-reminder owner.
+    let notifications: SessionNotifications
     let syncEngine: SyncEngine
     let downloadManager: DownloadManager
     let analytics: DefaultAnalyticsClient
+    /// Account-scoped analytics-consent service (CF-029 / PRIV-02). Owns the
+    /// persisted consent decision and drives `analytics.setConsent`; handed to
+    /// `SettingsModel` so the Privacy toggle reaches the live facade (WP-WIRE-02).
+    let privacyService: PrivacySettingsService
 
     let permit: SessionWorkPermit
     private let teardownPermit: SessionWorkPermit
@@ -243,18 +225,27 @@ final class SessionPrivateGraph {
         self.preferences = preferences
         dailyGoalStore = presentationStores.dailyGoalStore
 
-        libraryRepository = LiveLibraryRepository(
+        let liveLibraryRepository = LiveLibraryRepository(
             client: client,
             container: container,
             reachability: reachability
         )
+        libraryRepository = liveLibraryRepository
+        // One repository, two contracts — not a second catalog cache.
+        widgetCoverCatalog = liveLibraryRepository
         bookDetailRepository = LiveBookDetailRepository(client: client)
         socialRepository = try LiveSocialRepository(
             client: client,
             storageNamespace: context.storageNamespace,
-            workPermit: permit
+            workPermit: permit,
+            // Blocks and reports are durable user work: they are journaled into
+            // the shared mutation outbox and their server answers are read back
+            // from the outcome ledger, so a block still holds after a kill and a
+            // report is never called received before the server says it is.
+            container: container,
+            accountID: context.accountID
         )
-        aiRepository = LiveAIRepository(client: client, accountID: context.accountID)
+        aiRepository = LiveAIRepository(client: client, accountID: context.accountID, consentNamespace: context.storageNamespace, historyContainer: container)
         readerRepository = LiveReaderRepository(
             client: client,
             store: keyValueStore,
@@ -281,70 +272,109 @@ final class SessionPrivateGraph {
         reviewsRepository = ReviewsRepository(
             apiClient: client,
             modelContainer: container,
+            accountID: context.accountID,
+            workPermit: permit,
+            // Review grades are journaled by the repository and dispatched ONLY
+            // here. `PendingMutation` has one drainer; a second one in the
+            // feature would race this engine and apply a grade twice.
+            dispatchGrades: { [syncEngine, accountID = context.accountID] in
+                await syncEngine.drainPendingWork(userId: accountID)
+            },
+            // Offline, a grade is journaled and nothing is handed off: a drain
+            // pass spends one of the engine's eight terminal attempts on every
+            // queued row for this account, and quarantine has no way back.
+            isConnected: { [reachability] in reachability.isConnectedSync }
+        )
+        notebookRepository = NotebookRepository(
+            apiClient: client, accountId: context.accountID, modelContainer: container,
+            outbox: .syncEngine(syncEngine, accountID: context.accountID), workPermit: permit,
+            isConnected: { [reachability] in reachability.isConnectedSync }
+        )
+        captureAccountSync = CaptureAccountSync(context: context, container: container, permit: permit, syncEngine: syncEngine)
+        engagementRepository = EngagementRepository(
+            apiClient: client,
+            modelContainer: container,
+            // The identity half. `publishSharedState` reads the goal from THIS
+            // store; handing it the process-global `DailyGoalStore.shared`
+            // would publish one account's goal into another account's App Group
+            // snapshot (the WP-ID-01A defect class).
+            dailyGoalStore: presentationStores.dailyGoalStore,
+            // One writer per process — the same one the erase seal covers.
+            sharedState: SharedStateWriter.shared,
+            // The lifetime half. A snapshot resolved from cache after this
+            // session ends publishes nothing.
             workPermit: permit
         )
         onboardingRepository = LiveOnboardingRepository(apiClient: client)
         settingsRepository = LiveSettingsRepository(client: client)
 
-        let audioPlayer = AudioPlayer(repository: LiveAudioRepository(client: client))
-        audioPlayerModel = AudioPlayerModel(player: audioPlayer, preferences: preferences)
+        // The store and account identity are what make measured listening
+        // DURABLE (WP-AUDIO-02): an increment the server has not accepted is
+        // written to this account's SYNC-03 outbox and replayed by
+        // `MutationKind.listeningSession`. Without them every enqueue answers
+        // `false` and listening the server refused records zero minutes.
+        //
+        // `downloadedPlans` is the read-only window onto this account's
+        // downloads (WP-AUDIO-OFFLINE-01). Without it every chapter is fetched
+        // over the network, so a downloaded book cannot be listened to out of
+        // range; with it the player never asks the network for a chapter whose
+        // audio is already on the device. The store holds only the account's
+        // download file store and can write nothing through it — the manager
+        // built here remains the single owner of what is on disk, and is
+        // ASKED, never bypassed, for the one thing the files cannot answer:
+        // whether a book with no plan record is downloaded at all.
+        let downloadManager = DownloadManager(
+            resources: persistence,
+            apiClient: client,
+            preferences: preferences,
+            workPermit: permit
+        )
+        self.downloadManager = downloadManager
+        let audioPlayer = AudioPlayer(
+            repository: LiveAudioRepository(
+                client: client,
+                container: container,
+                accountID: context.accountID
+            ),
+            downloadedPlans: DownloadedAudioPlanStore(
+                fileStore: persistence.downloadFileStore,
+                // Unreadable counts as "could hold" (CL-089): never "download it".
+                holdsDownload: { [downloadManager, accountID = context.accountID] bookId in
+                    await downloadManager.couldHoldDownload(bookId: bookId, userId: accountID)
+                }
+            )
+        )
 
+        // Built before the player so the player's single "offer Listen"
+        // predicate (invariant 12) can read the server-confirmed entitlement.
         let storeKitService = StoreKitService(
             apiClient: client,
             config: StoreKitConfig.from(config),
             accountBinding: Self.storeKitAccountBinding(for: context)
         )
         self.storeKitService = storeKitService
-        entitlementService = EntitlementService(
+        let entitlementService = EntitlementService(
             storeKitService: storeKitService,
             apiClient: client,
             storeKitConfig: StoreKitConfig.from(config),
             store: keyValueStore
         )
-
-        #if os(iOS)
-        let authorizer: any NotificationAuthorizerProtocol = NotificationAuthorizer()
-        #else
-        let authorizer: any NotificationAuthorizerProtocol = SessionHostNotificationAuthorizer()
-        #endif
-        let teardownTokenProvider = AccountBoundSessionTokenProvider(
-            context: context,
-            session: session,
-            permit: teardownPermit
-        )
-        let teardownBaseAPIClient = apiClientFactory.make(
-            tokenProvider: teardownTokenProvider
-        )
-        let teardownClient = SessionScopedAPIClient(
-            base: teardownBaseAPIClient,
-            context: context,
-            session: session,
-            permit: teardownPermit
-        )
-        let registrationRepository = LiveDeviceRegistrationRepository(apiClient: teardownClient)
-        apnsManager = APNSRegistrationManager(
-            authorizer: authorizer,
-            repository: registrationRepository,
-            storageNamespace: context.storageNamespace
-        )
-        notificationSettingsModel = NotificationSettingsModel(
-            repository: LiveNotificationPreferencesRepository(apiClient: client),
-            authorizer: authorizer,
-            pendingStore: keyValueStore
-        )
-        notificationInboxModel = NotificationInboxModel(
-            repository: LiveNotificationInboxRepository(
-                apiClient: client,
-                storageNamespace: context.storageNamespace,
-                workPermit: permit
-            )
-        )
-        downloadManager = DownloadManager(
-            resources: persistence,
-            apiClient: client,
+        self.entitlementService = entitlementService
+        // No audio session is touched here (CL-020): the model takes it on the
+        // first accepted play. Listen is offered only to a server-confirmed Pro
+        // account — `isPro` is false until the backend says otherwise — while
+        // the served `audio_narration` kill switch is not false (OD-19).
+        audioPlayerModel = AudioPlayerModel(
+            player: audioPlayer,
             preferences: preferences,
-            workPermit: permit
+            offersListen: { [weak entitlementService] in RemoteKillSwitches.offersListen(isPro: entitlementService?.isPro ?? false, flags: RemoteKillSwitches.current) }
         )
+
+        notifications = SessionNotifications.make(.init(
+            context: context, session: session, permit: permit, teardownPermit: teardownPermit,
+            apiClientFactory: apiClientFactory, client: client, store: keyValueStore,
+            engagement: engagementRepository
+        ))
 
         let analyticsBaseURL = URL(string: config.apiBaseURL)
             ?? URL(string: "https://invalid.chapterflow.invalid")!
@@ -359,20 +389,48 @@ final class SessionPrivateGraph {
                 try? await analyticsTokenProvider.validToken()
             }
         )
-        analytics = try DefaultAnalyticsClient.makeDurable(
-            transport: analyticsTransport,
+        // Hydrate the live facade from the account's PERSISTED consent (PRIV-02):
+        // a returning reader who opted in starts collecting, everyone else stays
+        // deny-by-default. The same store backs the Settings toggle below, so the
+        // hydration read and later writes can never disagree (WP-WIRE-02).
+        let consentStore = UserDefaultsAnalyticsConsentStore()
+        let analyticsWiring = try AccountAnalyticsComposition.make(
             storageNamespace: context.storageNamespace,
-            workPermit: permit
+            store: consentStore,
+            makeClient: { consent in
+                try DefaultAnalyticsClient.makeDurable(
+                    transport: analyticsTransport,
+                    consent: consent,
+                    storageNamespace: context.storageNamespace,
+                    workPermit: permit
+                )
+            }
         )
+        analytics = analyticsWiring.analytics
+        privacyService = analyticsWiring.privacyService
     }
 
     func activate() async {
+        // WP-COVER-03: where the home-screen widget's cover comes from. The
+        // producer reads THIS session's cached catalog and the cover cache the
+        // shelves fill — two caches, no network — so it is this session's, and
+        // it is attached here, awaited, before `SessionCoordinator` installs
+        // the feature models that lift the seal a previous account's deletion
+        // left. This session's first card already has somewhere to get a cover.
+        await SharedStateWriter.shared.configure(
+            coverProducer: WidgetCoverProducer.production(catalog: widgetCoverCatalog),
+            owner: context.instanceID
+        )
         // APNs uses the teardown-bound client for both normal registration and
         // sign-out unregistration. Keep that permit active for the lifetime of
         // the scope, then quiesce it only after sign-out work completes.
         await teardownPermit.resume()
         entitlementService.start()
-        apnsManager.start()
+        notifications.activate()
+        // Background-session events, the held book, the storage cap (CL-023/088/087).
+        await downloadManager.activateForSession(userId: context.accountID) { [weak player = audioPlayerModel] in
+            player?.plan.map { [$0.bookId] } ?? []
+        }
         await syncEngine.start(userId: context.accountID)
         await backgroundBroker.install(backgroundWork)
         await analytics.flush()
@@ -383,9 +441,7 @@ final class SessionPrivateGraph {
         await entitlementService.pause()
         await downloadManager.pause()
         wasAudioPlaying = await audioPlayerModel.pauseForSessionBoundary()
-        _ = await apnsManager.handleSignOut()
-        await notificationSettingsModel.cancelAndReset()
-        notificationInboxModel.cancelAndReset()
+        await notifications.quiesce()
         await reviewsRepository.invalidate()
         await analytics.suspendForSessionBoundary()
         await syncEngine.stop()
@@ -398,7 +454,7 @@ final class SessionPrivateGraph {
         await entitlementService.resume()
         await downloadManager.resume()
         await analytics.resumeAfterSessionBoundary()
-        apnsManager.resume()
+        notifications.resume()
         await syncEngine.start(userId: context.accountID)
         await backgroundBroker.install(backgroundWork)
         await audioPlayerModel.resumeAfterSessionBoundary(
@@ -408,13 +464,19 @@ final class SessionPrivateGraph {
     }
 
     func invalidate() async {
+        // The cover producer holds this session's repository, and through it
+        // this account's container and client. Left attached to the
+        // process-wide writer it would answer after the scope was torn down —
+        // a signed-out account's store read on the next account's behalf
+        // (AGENTS §9) — so the session that attached it takes it away, the same
+        // shape as the capture fingerprint cleared at sign-out. Keyed by owner:
+        // a scope ending after the NEXT one attached detaches nothing.
+        await SharedStateWriter.shared.configure(coverProducer: nil, owner: context.instanceID)
         await teardownPermit.invalidate()
         await backgroundBroker.remove(scopeID: context.instanceID)
         await entitlementService.stop()
         await downloadManager.invalidate()
-        apnsManager.stopAndReset()
-        await notificationSettingsModel.cancelAndReset()
-        notificationInboxModel.cancelAndReset()
+        await notifications.invalidate()
         await syncEngine.stop()
         await audioPlayerModel.stopForSessionBoundary()
         #if os(iOS)
@@ -491,11 +553,3 @@ struct DefaultSessionScopeFactory {
         )
     }
 }
-
-#if !os(iOS)
-private struct SessionHostNotificationAuthorizer: NotificationAuthorizerProtocol {
-    func currentStatus() async -> NotificationPermissionStatus { .denied }
-    func requestAuthorization() async -> NotificationAuthorizationOutcome { .denied }
-    func requestProvisionalAuthorization() async -> NotificationAuthorizationOutcome { .denied }
-}
-#endif

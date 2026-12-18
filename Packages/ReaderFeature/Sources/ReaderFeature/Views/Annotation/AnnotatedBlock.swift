@@ -1,5 +1,6 @@
 import SwiftUI
 import DesignSystem
+import Persistence
 
 /// Wraps any reader block with annotation behaviour:
 /// - Long-press (context menu) → Highlight / Note / Copy / Ask about this / My Highlights
@@ -9,6 +10,10 @@ import DesignSystem
 /// Uses block-level anchoring: the anchor always spans the full block text
 /// (`startChar = 0, endChar = blockText.count`).  Character ranges survive
 /// every font-size and theme change by construction.
+///
+/// The block paints the colour of its most recently changed highlight, and
+/// "Change colour" recolours that highlight in place (CL-015). A highlight
+/// action that fails is shown here, on the block whose menu started it.
 struct AnnotatedBlock<Content: View>: View {
     let blockIndex: Int
     /// The plain-text representation of this block, used as the anchor snippet.
@@ -29,6 +34,22 @@ struct AnnotatedBlock<Content: View>: View {
             crossVariantBadge
             blockContent
         }
+        .alert(
+            annotationModel.failure?.title ?? "",
+            isPresented: showsBlockFailure
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(annotationModel.failure?.message ?? "")
+        }
+    }
+
+    /// True while the model holds a failure started from THIS block's menu.
+    private var showsBlockFailure: Binding<Bool> {
+        Binding(
+            get: { annotationModel.failure?.host == .block(blockIndex) },
+            set: { if !$0 { annotationModel.dismissFailure() } }
+        )
     }
 
     // MARK: - Sub-views
@@ -49,10 +70,9 @@ struct AnnotatedBlock<Content: View>: View {
     }
 
     private var blockContent: some View {
-        let highlights = annotationModel.activeHighlights(forBlock: blockIndex)
-        let color = highlights.compactMap { $0.colorRaw }
-            .compactMap { HighlightColor(rawValue: $0) }
-            .first?.swiftUIColor
+        let color = AnnotatedBlockPaint.colour(
+            among: annotationModel.activeHighlights(forBlock: blockIndex)
+        )?.swiftUIColor
 
         return content()
             .background(color ?? .clear, in: RoundedRectangle(cornerRadius: .cfRadius4))
@@ -70,11 +90,11 @@ struct AnnotatedBlock<Content: View>: View {
             Menu {
                 ForEach(HighlightColor.allCases) { color in
                     Button {
-                        annotationModel.createHighlight(
+                        annotationModel.chooseHighlightColour(
+                            color,
                             blockIndex: blockIndex,
                             blockText: blockText,
-                            blockType: blockType,
-                            color: color
+                            blockType: blockType
                         )
                     } label: {
                         Label(color.label, systemImage: "circle.fill")
@@ -87,9 +107,7 @@ struct AnnotatedBlock<Content: View>: View {
 
             if hasHighlight {
                 Button(role: .destructive) {
-                    for ann in highlights {
-                        annotationModel.deleteAnnotation(ann)
-                    }
+                    annotationModel.removeHighlights(onBlock: blockIndex)
                 } label: {
                     Label("Remove highlight", systemImage: "highlighter")
                 }
@@ -154,5 +172,23 @@ struct AnnotatedBlock<Content: View>: View {
         case "competitive": return "Competitive"
         default:            return raw.capitalized
         }
+    }
+}
+
+// MARK: - Paint precedence
+
+/// Which of a block's active highlights the block is painted with (CL-015).
+///
+/// `activeHighlights` keeps the model's order: oldest change first, and a
+/// recolour moves its row to the end. The block shows the LAST one, the most
+/// recently changed. Painting `.first` showed the original colour after every
+/// "Change colour" on a block that a pre-fix build had stacked two highlights on.
+enum AnnotatedBlockPaint {
+    static func paintedHighlight(among highlights: [LocalAnnotation]) -> LocalAnnotation? {
+        highlights.last { $0.colorRaw.flatMap(HighlightColor.init(rawValue:)) != nil }
+    }
+
+    static func colour(among highlights: [LocalAnnotation]) -> HighlightColor? {
+        paintedHighlight(among: highlights)?.colorRaw.flatMap(HighlightColor.init(rawValue:))
     }
 }

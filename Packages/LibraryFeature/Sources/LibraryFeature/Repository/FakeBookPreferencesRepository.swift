@@ -1,5 +1,6 @@
 import Models
 
+#if DEBUG
 /// In-memory ``BookPreferencesRepository`` for unit tests and SwiftUI previews.
 public actor FakeBookPreferencesRepository: BookPreferencesRepository {
     /// The most recently patched variant key; `nil` if not yet called.
@@ -16,3 +17,4 @@ public actor FakeBookPreferencesRepository: BookPreferencesRepository {
         lastPatchedVariantKey = variantKey
     }
 }
+#endif

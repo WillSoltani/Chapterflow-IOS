@@ -60,8 +60,27 @@ public struct SessionIdentity: Sendable, Equatable,
     }
 }
 
-public enum AuthProvider: String, Sendable, Equatable {
+/// The external identity providers that have a sign-in path: Cognito hosted-UI
+/// federation (OD-12). Each is offered only when the build configures it
+/// (``FederatedSignInAvailability``).
+public enum AuthProvider: String, Sendable, Equatable, CaseIterable {
     case apple
+    case google
+
+    /// The name Cognito gives this provider, in the app client's supported
+    /// identity providers and as the prefix of a federated user's username
+    /// (`SignInWithApple_…`, `Google_…`).
+    public var cognitoName: String {
+        switch self {
+        case .apple: "SignInWithApple"
+        case .google: "Google"
+        }
+    }
+
+    init?(cognitoName: String) {
+        guard let provider = Self.allCases.first(where: { $0.cognitoName == cognitoName }) else { return nil }
+        self = provider
+    }
 }
 
 /// Stable, privacy-safe failure used while an external provider is not configured.

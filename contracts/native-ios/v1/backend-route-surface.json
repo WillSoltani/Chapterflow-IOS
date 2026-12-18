@@ -1,0 +1,192 @@
+{
+  "backendRepository": "WillSoltani/ChapterFlow",
+  "backendRevision": "95f569cd473ea491f4fd9d626865565260244bb6",
+  "backendRevisionTimestamp": "2026-12-12T11:59:48-05:00",
+  "baselineReference": "ChapterFlow-S-Tier-Plan/state/waves/wave-8/DEPLOYED",
+  "deployedAssumption": "deployed_equals_source_pin",
+  "deployedEvidence": "recorded_fact",
+  "expectedBackendRevision": "95f569cd473ea491f4fd9d626865565260244bb6",
+  "generator": "scripts/contracts/generate_backend_route_surface.py",
+  "inScopeInputDigestSha256": "5c47cd6f489aaef634971bd67fcb332ccf9cbd70522c3b4b462897920e216a69",
+  "revisionMatchesPin": true,
+  "routeRoot": "app/app/api/book",
+  "routes": [
+    {
+      "exportedMethods": [
+        "DELETE",
+        "GET",
+        "PATCH",
+        "POST"
+      ],
+      "matrixRowId": "notebook",
+      "methods": {
+        "DELETE": {
+          "auth": "active_user",
+          "operationId": "notebook.delete",
+          "recorded": {
+            "queryKeys": [
+              "id",
+              "highlightId"
+            ],
+            "sourceRef": "app/app/api/book/me/notebook/route.ts:270-285",
+            "successEnvelopeKeys": [
+              "deleted"
+            ]
+          },
+          "successTransport": "book_ok_envelope"
+        },
+        "GET": {
+          "auth": "active_user",
+          "operationId": "notebook.get",
+          "recorded": {
+            "queryKeys": [
+              "bookId",
+              "chapter",
+              "search",
+              "limit",
+              "cursor"
+            ],
+            "sourceRef": "app/app/api/book/me/notebook/route.ts:69-186",
+            "successEnvelopeKeys": [
+              "entries",
+              "items",
+              "totalCount",
+              "nextCursor",
+              "hasMore"
+            ]
+          },
+          "successTransport": "book_ok_envelope"
+        },
+        "PATCH": {
+          "auth": "active_user",
+          "operationId": "notebook.patch",
+          "recorded": {
+            "bodyOptional": [
+              "color",
+              "snippet",
+              "anchor"
+            ],
+            "bodyRequired": [
+              "highlightId"
+            ],
+            "sourceRef": "app/app/api/book/me/notebook/route.ts:251-268",
+            "successEnvelopeKeys": [
+              "entry"
+            ]
+          },
+          "successTransport": "book_ok_envelope"
+        },
+        "POST": {
+          "auth": "active_user",
+          "operationId": "notebook.post",
+          "recorded": {
+            "bodyOptional": [
+              "bookTitle",
+              "chapterTitle",
+              "type"
+            ],
+            "bodyRequired": [
+              "bookId",
+              "chapterNumber",
+              "color",
+              "snippet",
+              "anchor"
+            ],
+            "sourceRef": "app/app/api/book/_lib/notebook-highlights-core.ts:178-192",
+            "successEnvelopeKeys": [
+              "entry"
+            ],
+            "successStatus": 201
+          },
+          "successTransport": "book_ok_envelope"
+        }
+      },
+      "routeTemplate": "/book/me/notebook",
+      "sourcePath": "app/app/api/book/me/notebook/route.ts",
+      "sourceSha256": "c9a97d54e3328d9e329d72537eb883ee26466801aae6aeb75b14b442af1e091e"
+    },
+    {
+      "exportedMethods": [
+        "POST"
+      ],
+      "matrixRowId": "ask-the-book",
+      "methods": {
+        "POST": {
+          "auth": "active_user",
+          "operationId": "ask-book.post",
+          "recorded": {
+            "bodyOptional": [
+              "history"
+            ],
+            "bodyRequired": [
+              "question"
+            ],
+            "sourceRef": "app/app/api/book/books/[bookId]/ask/route.ts:47-405",
+            "successEnvelopeKeys": []
+          },
+          "successTransport": "sse_stream"
+        }
+      },
+      "routeTemplate": "/book/books/{bookId}/ask",
+      "sourcePath": "app/app/api/book/books/[bookId]/ask/route.ts",
+      "sourceSha256": "f981a0b072ef237f232d4bcfac114750fe1fcdbd60202f69c8bf0bcc1f7d7691"
+    },
+    {
+      "exportedMethods": [
+        "GET"
+      ],
+      "matrixRowId": "audio-narration-plan",
+      "methods": {
+        "GET": {
+          "auth": "active_user",
+          "operationId": "audio-plan.get",
+          "recorded": {
+            "queryKeys": [
+              "mode",
+              "tone",
+              "variant"
+            ],
+            "sourceRef": "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:477",
+            "successEnvelopeKeys": []
+          },
+          "successTransport": "raw_json_body"
+        }
+      },
+      "routeTemplate": "/book/books/{bookId}/chapters/{chapterNumber}/audio",
+      "sourcePath": "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts",
+      "sourceSha256": "8092b2de9487eea99f18a465a23f015548a75c80c52710a691175439da23e815"
+    },
+    {
+      "exportedMethods": [
+        "POST"
+      ],
+      "matrixRowId": "quiz-submit",
+      "methods": {
+        "POST": {
+          "auth": "active_user",
+          "operationId": "quiz-submit.post",
+          "recorded": {
+            "bodyOptional": [
+              "attemptNumber",
+              "timeSpentSeconds",
+              "tone",
+              "timezone"
+            ],
+            "bodyRequired": [
+              "responses"
+            ],
+            "sourceRef": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/submit/route.ts:61-74",
+            "successEnvelopeKeys": [
+              "__learning_loop_payload__"
+            ]
+          },
+          "successTransport": "book_ok_envelope"
+        }
+      },
+      "routeTemplate": "/book/me/quiz/{bookId}/{chapterNumber}/submit",
+      "sourcePath": "app/app/api/book/me/quiz/[bookId]/[chapterNumber]/submit/route.ts",
+      "sourceSha256": "f8037bd69402abe02fffbfd92bed17fb018d1fd83bb91709dfd334d53ab09efd"
+    }
+  ],
+  "schemaVersion": "chapterflow-backend-route-surface-v1"
+}

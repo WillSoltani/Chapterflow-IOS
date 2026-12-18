@@ -1,9 +1,13 @@
 #if os(iOS)
 import Foundation
 import BackgroundTasks
+import CoreKit
 
 // BGAppRefreshTask is an ObjC class designed for cross-thread use; the
 // @unchecked Sendable conformance is safe here.
+// concurrency-invariant: the system task exposes no client-mutable state
+// beyond its own thread-safe callbacks (setTaskCompleted/expirationHandler),
+// so passing it across isolation domains introduces no data race.
 extension BGAppRefreshTask: @unchecked Sendable {}
 
 extension SessionManager {
@@ -13,32 +17,22 @@ extension SessionManager {
     /// This value must be listed in the app target's `Info.plist` under the
     /// `BGTaskSchedulerPermittedIdentifiers` key before the scheduler will
     /// honour the registration.
-    public nonisolated static let bgRefreshIdentifier = "com.chapterflow.ios.tokenRefresh"
+    public nonisolated static let bgRefreshIdentifier = BackgroundTaskIdentity.tokenRefresh.identifier
 
-    // BGTaskScheduler throws if the same identifier is registered twice.
-    // AppModel.init is called on every SwiftUI body evaluation (the @State
-    // initialValue is discarded after the first), so guard with a static flag.
-    nonisolated(unsafe) private static var bgRefreshRegistered = false
-
-    /// Registers the background app-refresh handler with `BGTaskScheduler`.
+    /// Attaches the token-refresh handler to the identifier
+    /// ``BackgroundTaskLaunchRegistrar`` registered at launch.
     ///
-    /// Call once at app launch. BGTaskScheduler throws an NSException if the
-    /// same identifier is registered twice, so this method is a no-op after
-    /// the first call.
-    public nonisolated func registerBackgroundRefresh() {
-        guard !Self.bgRefreshRegistered else { return }
-        Self.bgRefreshRegistered = true
-        BGTaskScheduler.shared.register(
-            forTaskWithIdentifier: Self.bgRefreshIdentifier,
-            using: nil
-        ) { [weak self] task in
-            guard let self, let refreshTask = task as? BGAppRefreshTask else {
-                task.setTaskCompleted(success: false)
+    /// It never registers with the system scheduler (NL-app-store-submission-17):
+    /// `ChapterFlowApp.init()` registers every identifier once, synchronously,
+    /// and `BGTaskScheduler` raises on a duplicate. Repeated calls re-attach.
+    public nonisolated func registerBackgroundRefresh(on registrar: BackgroundTaskLaunchRegistrar = .shared) {
+        registrar.attach(.tokenRefresh) { [weak self] run in
+            guard let self else {
+                registrar.schedule(.tokenRefresh)
+                run.complete(success: false)
                 return
             }
-            Task { @MainActor [weak self] in
-                self?.handleBackgroundRefresh(refreshTask)
-            }
+            await self.handleBackgroundRefresh(run)
         }
     }
 
@@ -57,19 +51,18 @@ extension SessionManager {
 
     // MARK: - Private
 
-    private func handleBackgroundRefresh(_ task: BGAppRefreshTask) {
+    private func handleBackgroundRefresh(_ run: BackgroundTaskRun) async {
         // Reschedule immediately so we don't miss the next window.
         scheduleBackgroundRefresh()
 
-        let work = Task {
-            do {
-                try await self.refresh()
-                task.setTaskCompleted(success: true)
-            } catch {
-                task.setTaskCompleted(success: false)
-            }
+        let work = Task { try await self.refresh() }
+        run.onExpiration { work.cancel() }
+        do {
+            try await work.value
+            run.complete(success: true)
+        } catch {
+            run.complete(success: false)
         }
-        task.expirationHandler = { work.cancel() }
     }
 }
 #endif

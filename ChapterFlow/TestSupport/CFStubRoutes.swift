@@ -2,6 +2,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import os
 
 // swiftlint:disable line_length
 /// Route table for ``CFStubURLProtocol``.
@@ -22,7 +23,23 @@ nonisolated enum CFStubRoutes {
 
     // MARK: - Lookup
 
-    nonisolated static func response(for path: String, method: String) -> Response? {
+    /// - Parameter query: the request's query string. The table itself matches
+    ///   path prefixes only; the query is read solely by the routes that the
+    ///   deployed server answers differently per query (``queryRoute(for:method:query:)``).
+    nonisolated static func response(for path: String, method: String, query: String? = nil) -> Response? {
+        if let refusal = reviewGradeRefusal(for: path, method: method) {
+            return refusal
+        }
+        if let failure = profileFailure(for: path, method: method) {
+            return failure
+        }
+        if let world = journeyWorldRoute(for: path, method: method) {
+            return world
+        }
+        if let answer = queryRoute(for: path, method: method, query: query) {
+            return answer
+        }
+
         if path.hasPrefix(artworkPathPrefix), path.hasSuffix(".png"), method == "GET" {
             return Response(
                 statusCode: 200,
@@ -52,6 +69,116 @@ nonisolated enum CFStubRoutes {
 
     static let artworkPathPrefix = "/covers/atomic-habits-"
 
+    /// `CF_STUB_REVIEW_GRADE_REFUSED=1` makes every review-grade POST answer 503.
+    ///
+    /// A grade is durable before it is sent, so "the session advanced" cannot
+    /// tell a reader whether the server took it. This flag is what a journey
+    /// uses to prove the app reports the difference rather than assuming it: the
+    /// grade stays in the outbox and the app must say so. Off by default, so no
+    /// other test's server changes.
+    private nonisolated static func reviewGradeRefusal(
+        for path: String,
+        method: String
+    ) -> Response? {
+        guard ProcessInfo.processInfo.environment["CF_STUB_REVIEW_GRADE_REFUSED"] == "1",
+              method == "POST",
+              path.hasPrefix("/book/me/reviews/") else { return nil }
+        let body = #"{"error":{"code":"service_unavailable","message":"Stub: grade refused"}}"#
+        return Response(
+            statusCode: 503,
+            body: body.data(using: .utf8) ?? Data(),
+            contentType: "application/json",
+            cachePolicy: .notAllowed
+        )
+    }
+
+    /// `CF_STUB_PROFILE_FAILS=1` makes the social profile read answer 503.
+    ///
+    /// Streak and Today's Goal are reached from the Profile tab, but they are
+    /// the reader's own engagement screens, not the social profile's. This is
+    /// the launch that proves they stay reachable when the profile cannot load
+    /// (CR1-ungated-branch-review-07). Off by default.
+    private nonisolated static func profileFailure(for path: String, method: String) -> Response? {
+        guard ProcessInfo.processInfo.environment["CF_STUB_PROFILE_FAILS"] == "1",
+              method == "GET",
+              path == "/book/me/profile" || path == "/book/me/badges" else { return nil }
+        let body = #"{"error":{"code":"service_unavailable","message":"Stub: profile unavailable"}}"#
+        return Response(
+            statusCode: 503,
+            body: body.data(using: .utf8) ?? Data(),
+            contentType: "application/json",
+            cachePolicy: .notAllowed
+        )
+    }
+
+    /// The W3-READER-LOOP journey worlds, each behind one opt-in env var only its
+    /// journeys set (`CF_STUB_READER_LOOP`, `CF_STUB_SOCIAL_SURFACES`; bodies and
+    /// meaning in `CFStubJourneyFixtures`). Exact paths, so a chapter row never
+    /// shadows its own `/quiz` under longest-prefix routing.
+    private nonisolated static func journeyWorldRoute(for path: String, method: String) -> Response? {
+        let environment = ProcessInfo.processInfo.environment
+        var body: String?
+        if environment[CFStubJourneyFixtures.readerLoopKey] == "1", method == "GET" {
+            body = CFStubJourneyFixtures.readerLoopBody(for: path)
+        }
+        if body == nil, environment[CFStubJourneyFixtures.socialSurfacesKey] == "1" {
+            body = socialSurfacesBody(for: path, method: method)
+        }
+        if body == nil, environment[CFStubJourneyFixtures.socialSurfacesKey] == "1", let stream = CFStubJourneyFixtures.reflectionFeedbackStream(for: path, method: method) {
+            return Response(statusCode: 200, body: Data(stream.utf8), contentType: "text/event-stream", cachePolicy: .notAllowed)
+        }
+        guard let body else { return nil }
+        return Response(statusCode: 200, body: Data(body.utf8), contentType: "application/json", cachePolicy: .notAllowed)
+    }
+
+    /// Whether THIS launch's reflection `POST` was answered: before it the `GET`
+    /// serves `[]`, after it the one item the journey typed. Locked: the URL
+    /// loading system answers on its own threads.
+    private static let reflectionSaved = OSAllocatedUnfairLock(initialState: false)
+
+    private nonisolated static func socialSurfacesBody(for path: String, method: String) -> String? {
+        if method == "GET", path == "/book/books/b-atomic-habits/chapters/1" {
+            return CFStubJourneyFixtures.chapterWithExamples
+        }
+        if method == "GET", path == "/book/users/\(CFStubJourneyFixtures.socialPartnerId)/profile" {
+            return CFStubJourneyFixtures.partnerPublicProfile
+        }
+        let prefix = "/book/me/reflections/b-atomic-habits/"
+        guard path.hasPrefix(prefix), let chapter = Int(path.dropFirst(prefix.count)) else { return nil }
+        switch method {
+        case "POST":
+            reflectionSaved.withLock { $0 = true }
+            return CFStubJourneyFixtures.reflectionPosted(chapter: chapter)
+        case "GET":
+            return reflectionSaved.withLock { $0 } ? CFStubJourneyFixtures.reflectionsAfterSave(chapter: chapter) : #"{"reflections":[]}"#
+        default:
+            return nil
+        }
+    }
+
+    /// Routes whose deployed answer depends on the query, which the prefix
+    /// table cannot see.
+    ///
+    /// `GET /book/me/reviews?mode=stats` is the due-review TOTAL; without this
+    /// it would receive the due deck, which has no `stats` key at all. The inbox
+    /// pages on `?cursor=`, and a scripted settings write answers per attempt
+    /// (`CFStubNotificationFixtures.scripted(path:method:query:)`).
+    private nonisolated static func queryRoute(for path: String, method: String, query: String?) -> Response? {
+        if let (status, body) = CFStubNotificationFixtures.scripted(path: path, method: method, query: query) {
+            return Response(statusCode: status, body: Data(body.utf8), contentType: "application/json", cachePolicy: .notAllowed)
+        }
+        guard method == "GET", path == "/book/me/reviews",
+              let query,
+              let items = URLComponents(string: "?" + query)?.queryItems,
+              items.contains(where: { $0.name == "mode" && $0.value == "stats" }) else { return nil }
+        return Response(
+            statusCode: 200,
+            body: reviewStats.data(using: .utf8) ?? Data(),
+            contentType: "application/json",
+            cachePolicy: .notAllowed
+        )
+    }
+
     // MARK: - Route table
 
     private struct Route: Hashable {
@@ -69,13 +196,15 @@ nonisolated enum CFStubRoutes {
         (Route(path: "/book/books", method: "GET"), { catalog }),
 
         // ── Book detail / state ───────────────────────────────────────────────
-        (Route(path: "/book/me/books/b-atomic-habits/start", method: "POST"), { emptyOK }),
-        (Route(path: "/book/me/books/b-atomic-habits/state", method: nil), { bookState }),
+        (Route(path: "/book/me/books/b-atomic-habits/start", method: "POST"),
+         { CFStubJourneyFixtures.bookStateStart }),
+        (Route(path: "/book/me/books/b-atomic-habits/state", method: nil),
+         { CFStubJourneyFixtures.bookStateGet }),
         (Route(path: "/book/me/books/b-atomic-habits/chapters/1/state", method: nil), { emptyOK }),
         (Route(path: "/book/books/b-atomic-habits", method: nil), { bookManifest }),
 
         // ── Chapter ───────────────────────────────────────────────────────────
-        (Route(path: "/book/books/b-atomic-habits/chapters/1", method: nil), { chapter }),
+        (Route(path: "/book/books/b-atomic-habits/chapters/1", method: nil), { CFStubJourneyFixtures.chapter }),
         (Route(path: "/book/books/b-atomic-habits/chapters/1/quiz", method: nil), { quiz }),
 
         // ── Quiz submission ───────────────────────────────────────────────────
@@ -90,19 +219,57 @@ nonisolated enum CFStubRoutes {
         (Route(path: "/book/me/progress", method: nil), { progress }),
         (Route(path: "/book/me/dashboard", method: nil), { dashboard }),
         (Route(path: "/book/me/streak", method: nil), { streak }),
+        // The Profile tab's own social data, in the DEPLOYED shapes. The streak
+        // and daily-goal entries do not depend on it (they are drawn in every
+        // profile phase). `/book/me/progress` above stays in its non-deployed
+        // shape, so the Books figure is honestly unknown in XCUI.
+        (Route(path: "/book/me/profile", method: nil), { ownProfile }),
+        (Route(path: "/book/me/badges", method: nil), { badges }),
+        (Route(path: "/book/me/tier", method: "GET"), { tier }),
+        (Route(path: "/book/me/flow-points", method: "GET"), { flowPoints }),
+        // GET only: a prefix route with no method would also answer the accept
+        // POST (`/book/me/pairs/accept/{code}`), the nudge POST and the pair
+        // DELETE with the list body. Longest-prefix wins, so the invite POST
+        // below is never shadowed by the list.
+        (Route(path: "/book/me/pairs", method: "GET"), { pairs }),
+        (Route(path: "/book/me/pairs/invite", method: "POST"), { pairInvite }),
         (Route(path: "/book/me/saved", method: nil), { savedBooks }),
-        (Route(path: "/book/me/reviews", method: nil), { emptyReviews }),
-        (Route(path: "/book/me/notifications", method: nil), { emptyNotifications }),
+        // The deck is empty unless a journey asks for one, so enabling the
+        // review journey cannot change what every other test sees.
+        (Route(path: "/book/me/reviews", method: nil), { dueReviewsIfRequested }),
+        // Longest-prefix wins, so the grade POST for a specific card beats the
+        // deck route above without depending on table order.
+        (Route(path: "/book/me/reviews/", method: "POST"), { CFStubJourneyFixtures.reviewGradeAccepted }),
+        (Route(path: "/book/me/notifications", method: nil), { CFStubNotificationFixtures.inbox(query: nil) }),
+
+        // ── Engagement surfaces (W2-SURFACES) ─────────────────────────────────
+        // Deployed shapes (`ef6f6a7ee`), bodies below. Longest prefix wins, and
+        // the longer item routes are listed before their shorter hubs anyway.
+        // Nothing here celebrates: the event is not completed, and the badge
+        // award (the first load treats it as already seen) is opt-in.
+        (Route(path: "/book/me/shop", method: "GET"), { engagementShop }),
+        (Route(path: "/book/me/journeys/j-habits/start", method: "POST"), { engagementJourneyStart }),
+        (Route(path: "/book/me/journeys/j-habits", method: "GET"), { engagementJourneyDetail }),
+        (Route(path: "/book/books/journeys", method: "GET"), { engagementJourneys }),
+        (Route(path: "/book/me/events/autumn-sprint/join", method: "POST"), { engagementEventJoin }),
+        (Route(path: "/book/me/events/autumn-sprint/progress", method: "GET"), { engagementEventProgress }),
+        (Route(path: "/book/events/active", method: "GET"), { engagementActiveEvent }),
+        (Route(path: "/book/me/commitments", method: "GET"), { engagementCommitments }),
+        (Route(path: "/book/me/commitments", method: "POST"), { engagementCommitmentCreated }),
+        (Route(path: "/book/me/books/b-atomic-habits/chapters/1/scenarios", method: "GET"), { engagementScenarios }),
+        (Route(path: "/book/moderation/reports", method: "POST"), { engagementReportReceived }),
 
         // ── Reading session ───────────────────────────────────────────────────
         (Route(path: "/book/me/reading-sessions", method: "POST"), { emptyOK }),
 
         // ── Entitlement / billing ─────────────────────────────────────────────
         (Route(path: "/book/me/entitlements", method: "GET"), { entitlementFree }),
-        (Route(path: "/book/me/billing/apple/verify", method: "POST"), { entitlementPro }),
+        (Route(path: "/book/me/billing/apple/verify", method: "POST"), { CFStubBillingFixtures.appleVerifyActive }),
 
         // ── Onboarding ───────────────────────────────────────────────────────
         (Route(path: "/book/me/onboarding", method: nil), { emptyOK }),
+        (Route(path: "/book/me/terms", method: "GET"), { #"{"currentTermsVersion":"uitest-terms","terms":{"acceptedAt":null,"version":null},"conduct":{"acceptedAt":null,"version":null},"requiresTermsAcceptance":true,"requiresConductAcceptance":true}"# }),
+        (Route(path: "/book/me/terms", method: "POST"), { #"{"currentTermsVersion":"uitest-terms","terms":{"acceptedAt":"2026-11-01T10:00:00.000Z","version":"uitest-terms"},"conduct":{"acceptedAt":"2026-11-01T10:00:00.000Z","version":"uitest-terms"},"requiresTermsAcceptance":false,"requiresConductAcceptance":false}"# }),
 
         // ── Search index ─────────────────────────────────────────────────────
         (Route(path: "/book/search-index", method: nil), { searchIndex }),
@@ -112,7 +279,7 @@ nonisolated enum CFStubRoutes {
         (Route(path: "/book/me/devices", method: nil), { emptyOK }),
 
         // ── Settings ─────────────────────────────────────────────────────────
-        (Route(path: "/book/me/settings", method: nil), { settings }),
+        (Route(path: "/book/me/settings", method: nil), { CFStubNotificationFixtures.settings }),
     ]
 
     // MARK: - Response bodies
@@ -130,10 +297,6 @@ nonisolated enum CFStubRoutes {
     {"books":[{"bookId":"b-atomic-habits","title":"Atomic Habits","author":"James Clear","categories":["Productivity"],"tags":["habits"],"cover":{"emoji":"⚛️","color":"#2D6A4F"},"coverImage":"\(artworkURL)","variantFamily":"EMH","status":"published","latestVersion":3,"currentPublishedVersion":3,"updatedAt":"2024-01-15T10:00:00.000Z"},{"bookId":"b-deep-work","title":"Deep Work","author":"Cal Newport","categories":["Productivity"],"tags":["focus"],"cover":{"emoji":"🎯","color":"#1B4332"},"variantFamily":"PBC","status":"published","latestVersion":2,"currentPublishedVersion":2,"updatedAt":"2024-02-01T09:00:00.000Z"}]}
     """
     }
-
-    private static let bookState = """
-    {"state":{"bookId":"b-atomic-habits","currentChapterNumber":1,"currentChapterId":"ch-ah-1","completedChapterIds":[],"unlockedChapterIds":["ch-ah-1"],"chapterScores":{},"lastReadChapterId":null},"applicationStates":{}}
-    """
 
     private static var bookManifest: String {
         """
@@ -187,16 +350,79 @@ nonisolated enum CFStubRoutes {
         return output as Data
     }()
 
-    private static let chapter = """
-    {"chapter":{"chapterId":"ch-ah-1","number":1,"title":"The Surprising Power of Atomic Habits","readingTimeMinutes":20,"activeVariant":"medium","availableVariants":["easy","medium","hard"],"contentVariants":{"medium":{"chapterBreakdown":{"gentle":"Small habits compound remarkably over time.","direct":"1% improvements compound to 37× gains over a year.","competitive":"Master the art of marginal gains to dominate your field."},"keyTakeaways":[{"point":{"gentle":"Small changes lead to big results.","direct":"1% daily improvement compounds to 37× gains.","competitive":"Marginally superior habits create exponentially better outcomes."}}],"oneMinuteRecap":{"gentle":"Habits matter more than you think.","direct":"1% improvements compound dramatically over time.","competitive":"Your habits are your competitive edge."},"activationPrompt":{"gentle":"What small habit could you improve today?","direct":"Identify one habit to improve by 1% this week.","competitive":"Which habit gives you the biggest competitive edge right now?"},"selfCheckPrompts":[{"gentle":"Can you name one habit you could improve by 1%?","direct":"Can you name one habit you could improve by 1%?","competitive":"Can you name one habit you could improve by 1%?"},{"gentle":"How do small improvements compound over time?","direct":"How do small improvements compound over time?","competitive":"How do small improvements compound over time?"}],"reflectionPrompts":[{"gentle":"What tiny change could transform your performance?","direct":"What tiny change could transform your performance?","competitive":"What tiny change could transform your performance?"},{"gentle":"Where are you accepting mediocrity in your daily habits?","direct":"Where are you accepting mediocrity in your daily habits?","competitive":"Where are you accepting mediocrity in your daily habits?"}]}},"examples":[],"implementationPlan":null,"reviewCards":[{"cardId":"card-1","front":"What happens when you improve 1% every day for a year?","back":{"gentle":"You become 37× better.","direct":"37× improvement through compounding.","competitive":"37× gains — the compound effect of marginal superiority."}}],"keyTakeawayCard":{"cardId":"ktc-1","front":"The core insight of Atomic Habits","back":{"gentle":"Small habits matter enormously over time.","direct":"1% better every day = 37× better in a year.","competitive":"Marginal daily gains compound into massive competitive advantages."}},"v21Extras":null},"progress":{"progressRev":1,"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[],"bestScoreByChapter":{},"preferredVariant":"medium"}}
-    """
-
+    /// `GET /book/books/{bookId}/chapters/{n}/quiz` — a **fresh, unanswered
+    /// attempt**, in the shape the deployed route actually returns.
+    ///
+    /// Read from the deployed backend at `ef6f6a7ee`:
+    /// `app/app/api/book/books/[bookId]/chapters/[chapterNumber]/quiz/route.ts`
+    /// answers with `buildQuizClientSession(...)` under a `quiz` key. For a
+    /// reader with no stored quiz state and no attempts
+    /// (`attemptsCount = 0`, `quizState = null`, `latestAttempt = null`) that
+    /// builder emits, exactly: `status: "ready"`, `attemptNumber: 1`
+    /// (`max(1, attemptsCount + 1)`), `nextAttemptNumber: 1`
+    /// (`attemptsCount + 1`, non-null because the chapter is not passed),
+    /// `attemptsCount: 0`, `failureStreak: 0`, `cooldownSeconds: 0`,
+    /// `nextAttemptAvailableAt: null`, `highestScorePercent: 0`,
+    /// `unlockedNextChapter: false`, `result: null`, `history: []`, and
+    /// questions whose `selectedChoiceId` is `null` with **no**
+    /// `correctChoiceId` and **no** `isCorrect` — the answer key is withheld
+    /// from a `ready` attempt (quiz-session.ts, "H3 — answer-key leak"). It
+    /// omits `latestAttemptAt`, and it emits neither `sessionId` nor `bookId`
+    /// nor `tone`; the client reads none of the three off this session, and
+    /// inventing them here is what let the fixture drift in the first place.
+    ///
+    /// **AX-02-F6.** The payload this replaces carried `sessionId`, `bookId`
+    /// and `questions` and none of the attempt identity, so
+    /// `QuizModel.sessionCanSubmit` — which requires `attemptNumber > 0`,
+    /// `status == .ready` and `nextAttemptNumber == attemptNumber` — was false
+    /// for every attempt, `QuizView.primaryAction` took its `.refresh` branch
+    /// before the answers or connectivity were consulted, and the sticky
+    /// control offered `Refresh quiz from the server` in every state. No client
+    /// could submit this quiz, so the graded surface was unreachable on the one
+    /// lane that controls the server. The fields below are the deployed ones,
+    /// not the minimum that makes the branch flip.
+    ///
+    /// The `progress` envelope is the route's own too: it projects exactly
+    /// `currentChapterNumber`, `unlockedThroughChapterNumber` and
+    /// `completedChapters`.
     private static let quiz = """
-    {"quiz":{"sessionId":"session-uitest-1","bookId":"b-atomic-habits","chapterNumber":1,"questions":[{"questionId":"q1","prompt":"What is the result of improving 1% every day for a year?","choices":[{"choiceId":"c1a","text":"You become approximately 37× better"},{"choiceId":"c1b","text":"You improve by 365%"},{"choiceId":"c1c","text":"You double your performance"},{"choiceId":"c1d","text":"You improve by 100%"}]},{"questionId":"q2","prompt":"What does the book call the accumulation of tiny 1% improvements?","choices":[{"choiceId":"c2a","text":"The aggregation of marginal gains"},{"choiceId":"c2b","text":"The compound effect"},{"choiceId":"c2c","text":"The habit loop"},{"choiceId":"c2d","text":"Kaizen"}]}]},"progress":{"progressRev":1,"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[],"bestScoreByChapter":{},"preferredVariant":"medium"}}
+    {"quiz":{"chapterId":"ch-ah-1","chapterNumber":1,"title":"The Surprising Power of Atomic Habits","passingScorePercent":80,"status":"ready","attemptNumber":1,"nextAttemptNumber":1,"attemptsCount":0,"failureStreak":0,"cooldownSeconds":0,"nextAttemptAvailableAt":null,"highestScorePercent":0,"unlockedNextChapter":false,"questions":[{"questionId":"q1","prompt":"What is the result of improving 1% every day for a year?","choices":[{"choiceId":"c1a","text":"You become approximately 37× better"},{"choiceId":"c1b","text":"You improve by 365%"},{"choiceId":"c1c","text":"You double your performance"},{"choiceId":"c1d","text":"You improve by 100%"}],"selectedChoiceId":null},{"questionId":"q2","prompt":"What does the book call the accumulation of tiny 1% improvements?","choices":[{"choiceId":"c2a","text":"The aggregation of marginal gains"},{"choiceId":"c2b","text":"The compound effect"},{"choiceId":"c2c","text":"The habit loop"},{"choiceId":"c2d","text":"Kaizen"}],"selectedChoiceId":null}],"result":null,"history":[]},"progress":{"currentChapterNumber":1,"unlockedThroughChapterNumber":1,"completedChapters":[]}}
     """
 
+    /// `POST /book/me/quiz/{bookId}/{n}/submit` — the server’s grade for a
+    /// **first attempt answered correctly**, in the shape the deployed route
+    /// actually returns.
+    ///
+    /// Read from the deployed backend at `ef6f6a7ee`:
+    /// `app/app/api/book/me/quiz/[bookId]/[chapterNumber]/submit/route.ts`
+    /// answers with `completeLearningLoop(...)`, whose payload is the same
+    /// `{quiz, progress}` envelope as the GET — `buildQuizClientSession`
+    /// re-projected over the just-stored attempt — and **not** a flat result
+    /// object. For a passing first attempt on a two-question quiz that projects
+    /// `status: "passed"`, `attemptNumber: 1`, `nextAttemptNumber: null`,
+    /// `attemptsCount: 1`, `highestScorePercent: 100`,
+    /// `unlockedNextChapter: true`, every question carrying its
+    /// `selectedChoiceId`, `correctChoiceId` and `isCorrect` (the answer key is
+    /// revealed only once the attempt is no longer `ready`), and a `result`
+    /// summary of `{attemptNumber, scorePercent, correctAnswers, totalQuestions,
+    /// passed, submittedAt}` that is also the single `history` row. The
+    /// `progress` envelope advances with the pass, exactly as
+    /// `buildProgressAfterQuizPass` leaves it.
+    ///
+    /// **Surfaced by the AX-02-F6 fix, and the same defect one step on.** The
+    /// payload this replaces was the flat legacy shape — `passed`,
+    /// `scorePercent`, `questionResults`, `cooldownSeconds`,
+    /// `nextEligibleAttemptAt`, `unlockedNextChapter` — which
+    /// `QuizAttemptResult` still decodes, but which carries **no
+    /// `correctCount` and no `totalQuestions`**. Both therefore defaulted to
+    /// `0`, and `QuizResultView` announced a graded pass as
+    /// `Quiz passed. Score: 100 percent. 0 of 0 correct. Next chapter unlocked`
+    /// — a count the fixture never stated, displayed as though it had been
+    /// measured. It was unreachable before this package because no client could
+    /// submit this quiz at all; the journey reached it on the first run that
+    /// got past the submit.
     private static let quizResult = """
-    {"passed":true,"scorePercent":100,"questionResults":[{"questionId":"q1","correctChoiceId":"c1a","isCorrect":true},{"questionId":"q2","correctChoiceId":"c2a","isCorrect":true}],"cooldownSeconds":0,"nextEligibleAttemptAt":null,"unlockedNextChapter":true}
+    {"quiz":{"chapterId":"ch-ah-1","chapterNumber":1,"title":"The Surprising Power of Atomic Habits","passingScorePercent":80,"status":"passed","attemptNumber":1,"nextAttemptNumber":null,"attemptsCount":1,"failureStreak":0,"cooldownSeconds":0,"nextAttemptAvailableAt":null,"highestScorePercent":100,"unlockedNextChapter":true,"latestAttemptAt":"2026-01-01T00:00:00.000Z","questions":[{"questionId":"q1","prompt":"What is the result of improving 1% every day for a year?","choices":[{"choiceId":"c1a","text":"You become approximately 37× better"},{"choiceId":"c1b","text":"You improve by 365%"},{"choiceId":"c1c","text":"You double your performance"},{"choiceId":"c1d","text":"You improve by 100%"}],"selectedChoiceId":"c1a","correctChoiceId":"c1a","isCorrect":true},{"questionId":"q2","prompt":"What does the book call the accumulation of tiny 1% improvements?","choices":[{"choiceId":"c2a","text":"The aggregation of marginal gains"},{"choiceId":"c2b","text":"The compound effect"},{"choiceId":"c2c","text":"The habit loop"},{"choiceId":"c2d","text":"Kaizen"}],"selectedChoiceId":"c2a","correctChoiceId":"c2a","isCorrect":true}],"result":{"attemptNumber":1,"scorePercent":100,"correctAnswers":2,"totalQuestions":2,"passed":true,"submittedAt":"2026-01-01T00:00:00.000Z"},"history":[{"attemptNumber":1,"scorePercent":100,"correctAnswers":2,"totalQuestions":2,"passed":true,"submittedAt":"2026-01-01T00:00:00.000Z"}]},"progress":{"currentChapterNumber":2,"unlockedThroughChapterNumber":2,"completedChapters":[1]}}
     """
 
     private static let checkResult = """
@@ -215,13 +441,118 @@ nonisolated enum CFStubRoutes {
     {"books":[]}
     """
 
-    private static let dashboard = """
-    {"streakDays":3,"totalBooksCompleted":0,"totalChaptersCompleted":0,"totalReadingTimeMinutes":45,"flowPoints":120,"currentTier":"Explorer","recentActivity":[]}
+    /// `GET /book/me/dashboard` — the DEPLOYED web aggregate, no `dashboard`
+    /// key: backend `ef6f6a7ee` `app/app/api/book/me/dashboard/route.ts:131-148`.
+    ///
+    /// `readingDays` is the only source of reading minutes that route has. Rows
+    /// are `_lib/book-metrics-repo.ts:133-159` (`{userId, dayKey, totalActiveMs,
+    /// updatedAt, lastActivityAt}`) and `dayKey` is `yyyy-MM-dd` in UTC
+    /// (`me/reading-sessions/route.ts:28-35,59`), so the one row here is keyed to
+    /// the CURRENT UTC day, computed when the request is answered: 720000 ms,
+    /// which the app must state as 12 minutes. `entitlement` is `null` and the
+    /// other collections are empty arrays, both values the route can send.
+    ///
+    /// `CF_STUB_READING_HISTORY_OFF=1` is the reader who turned reading history
+    /// off: the route then sends `settings.privacy.saveReadingHistory: false`
+    /// and forces `readingDays` to `[]` (`route.ts:124-140`), and the app must
+    /// say the minutes are unknown, not zero.
+    private static var dashboard: String {
+        let historyOff = ProcessInfo.processInfo.environment["CF_STUB_READING_HISTORY_OFF"] == "1"
+        let day = utcDayKey(Date())
+        let rows = historyOff ? "" : """
+        {"userId":"uitest-user-123","dayKey":"\(day)","totalActiveMs":720000,"updatedAt":"\(day)T00:00:01.000Z","lastActivityAt":"\(day)T00:00:01.000Z"}
+        """
+        return """
+        {"catalog":[],"entitlement":null,"profile":null,"settings":{"privacy":{"saveReadingHistory":\(!historyOff)}},"progress":[],"bookStates":[],"chapterStates":[],"saved":[],"readingDays":[\(rows)],"badgeAwards":[],"insightPointsBalance":120,"partial":false,"warnings":[]}
+        """
+    }
+
+    /// `yyyy-MM-dd` for `date` in UTC, the server's reading-day key space.
+    private static func utcDayKey(_ date: Date) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC") ?? .current
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
+    }
+
+    /// `GET /book/me/profile` (and the `PATCH` answer) — the DEPLOYED shape,
+    /// `buildProfileResponse`, `me/profile/route.ts:272-293`, `identity` from
+    /// `_lib/identity.ts:44-56` (`source:"profile"`). No figure and no avatar
+    /// emoji: the route sends neither. The name is what journeys look for.
+    private static let ownProfile = """
+    {"profile":{"displayName":"Journey Reader"},"identity":{"sub":"stub-reader","email":null,"emailVerified":false,"displayName":"Journey Reader","authDisplayName":null,"profileDisplayName":"Journey Reader","givenName":null,"familyName":null,"preferredUsername":null,"source":"profile"},"inferredLocation":null,"updatedAt":"2026-07-09T10:00:00.000Z"}
     """
 
-    private static let streak = """
-    {"currentStreak":3,"longestStreak":7,"lastStreakDate":"2024-01-15T00:00:00.000Z","streakGoal":7,"todayCompleted":false}
+    /// `GET /book/me/badges` — the DEPLOYED `{awards}` body
+    /// (`me/badges/route.ts:29-35`, rows `_lib/book-metrics-repo.ts:161-187`):
+    /// none, unless `CF_STUB_BADGE_EARNED=1` (one award, named by the catalog).
+    private static var badges: String {
+        guard ProcessInfo.processInfo.environment["CF_STUB_BADGE_EARNED"] == "1" else { return #"{"awards":[]}"# }
+        return #"{"awards":[{"userId":"uitest-user-123","badgeId":"first-chapter","earnedAt":"2026-09-20T10:00:00.000Z","updatedAt":"2026-09-20T10:00:00.000Z"}]}"#
+    }
+
+    /// `GET /book/me/tier` — the DEPLOYED body, `me/tier/route.ts:23-34`,
+    /// fields from `computeTierProgress`, `_lib/tier-repo.ts:394-420`, and the
+    /// first two of the five `TIER_DEFINITIONS` (`:27-75`).
+    private static let tier = """
+    {"currentTier":"reader","currentTierDisplay":"Reader","loopsCompleted":1,"avgQuizScore":80,"categoriesExplored":1,"nextTier":{"name":"analyst","displayName":"Analyst","loopsRequired":25,"loopsRemaining":24,"loopsPercent":4,"avgScoreRequired":70,"avgScoreMet":true,"categoriesRequired":2,"categoriesRemaining":1,"categoriesPercent":50},"tiers":[{"name":"reader","displayName":"Reader","loopsRequired":0,"avgScoreRequired":0,"categoriesRequired":0,"identityStatement":"I'm engaging with ideas","reached":true},{"name":"analyst","displayName":"Analyst","loopsRequired":25,"avgScoreRequired":70,"categoriesRequired":2,"identityStatement":"I understand what I read","reached":false}]}
     """
+
+    /// `GET /book/me/flow-points` — the DEPLOYED body,
+    /// `me/flow-points/route.ts:83-133` (the Profile reads `summary.balance`).
+    private static let flowPoints = """
+    {"summary":{"balance":120,"lifetimeEarned":120,"lifetimeSpent":0,"rewardReadyCount":0,"nextReward":null},"rewards":[],"recentTransactions":[],"referral":{"code":"STUBREF1","path":"/ref/STUBREF1","pendingInvites":0,"activatedInvites":0,"proInvites":0,"activationPointsEarned":0,"proPointsEarned":0},"waysToEarn":[]}
+    """
+
+    /// `GET /book/me/pairs` — the DEPLOYED body, `me/pairs/route.ts:10-21`: no
+    /// active pair, so the partners list is empty and offers an invite.
+    ///
+    /// `CF_STUB_PARTNER_HIDDEN=1` is the partner who turned every toggle off:
+    /// one active pair in the V1-02 shape (``CFStubJourneyFixtures/pairsPartnerHidden``),
+    /// which the partner journey must show as hidden, never as 0. Off by default.
+    /// `CF_STUB_SOCIAL_SURFACES=1` is one active pair whose partner shares their
+    /// figures, the pair the carried social journeys open a profile from.
+    private static var pairs: String {
+        if ProcessInfo.processInfo.environment[CFStubJourneyFixtures.socialSurfacesKey] == "1" {
+            return CFStubJourneyFixtures.pairsSocialSurfaces
+        }
+        guard ProcessInfo.processInfo.environment["CF_STUB_PARTNER_HIDDEN"] == "1" else {
+            return #"{"pair":null,"partner":null}"#
+        }
+        return CFStubJourneyFixtures.pairsPartnerHidden
+    }
+
+    /// `POST /book/me/pairs/invite` — the DEPLOYED body,
+    /// `me/pairs/invite/route.ts:23-27`. Journeys look for this `inviteCode`.
+    private static let pairInvite = """
+    {"inviteCode":"STUB2345","inviteUrl":"https://app.chapterflow.ca/pair/STUB2345","expiresAt":"2099-01-01T00:00:00.000Z"}
+    """
+
+    /// `GET /book/me/streak` — the DEPLOYED flat body:
+    /// `app/app/api/book/me/streak/route.ts:29-43` (`shieldsHeld` from
+    /// `streak.streakShieldsHeld`; `nextMilestone` from `STREAK_MILESTONES`,
+    /// `_lib/streak-repo.ts:35-44`, which counts 3 days as a milestone).
+    ///
+    /// `lastActiveDate` is a FIXED PAST day on purpose. The milestone overlay is
+    /// mounted in the authenticated shell now, and a streak that was active
+    /// "today" would be eligible to cover the screen in every journey; a past
+    /// date never is. `currentStreak` 3 is also not a client milestone
+    /// (`streakMilestoneDays`).
+    private static let streak = """
+    {"currentStreak":3,"longestStreak":7,"lastActiveDate":"2024-01-15","shieldsHeld":1,"consistencyScore":40,"nextMilestone":{"days":7,"ip":50,"daysRemaining":4},"milestonesReached":[3]}
+    """
+
+    /// `GET /book/me/reviews?mode=stats` — the DEPLOYED body:
+    /// `app/app/api/book/me/reviews/route.ts:27-31` returns `{stats}` from
+    /// `getReviewStats` (`_lib/fsrs-repo.ts:290-317`). `dueCards` is the total
+    /// due count, so it agrees with the deck ``dueReviewsIfRequested`` serves:
+    /// none by default, both cards of a journey deck when one is requested.
+    private static var reviewStats: String {
+        guard ProcessInfo.processInfo.environment["CF_STUB_REVIEWS_DUE"] == "1" else {
+            return #"{"stats":{"totalCards":0,"dueCards":0,"avgRetrievability":0,"bookIds":[]}}"#
+        }
+        return #"{"stats":{"totalCards":2,"dueCards":2,"avgRetrievability":0.89,"bookIds":["b-atomic-habits"]}}"#
+    }
 
     private static let savedBooks = """
     {"savedBookIds":[]}
@@ -231,20 +562,32 @@ nonisolated enum CFStubRoutes {
     {"reviews":[],"nextDueAt":null}
     """
 
-    private static let emptyNotifications = """
-    {"notifications":[]}
-    """
+    /// `CF_STUB_REVIEWS_DUE=1` serves a two-card journey deck; every other
+    /// launch keeps the empty deck the rest of the suite was written against.
+    ///
+    /// The refusal journey gets a deck of its own (`CF_STUB_REVIEW_GRADE_REFUSED`),
+    /// because it is the one journey that deliberately ends with grades still on
+    /// the device — see ``CFStubJourneyFixtures/reviewsDeckRefused``. Two
+    /// journeys grading the same card ids would make each one's result depend on
+    /// which ran first.
+    private static var dueReviewsIfRequested: String {
+        let environment = ProcessInfo.processInfo.environment
+        guard environment["CF_STUB_REVIEWS_DUE"] == "1" else { return emptyReviews }
+        return environment["CF_STUB_REVIEW_GRADE_REFUSED"] == "1"
+            ? CFStubJourneyFixtures.reviewsDeckRefused
+            : CFStubJourneyFixtures.reviewsDeckDue
+    }
+
+    // The W2-SURFACES engagement bodies (`engagementShop` … `engagementReportReceived`)
+    // live in `CFStubJourneyFixtures.swift`, unchanged, so this file stays under
+    // swiftlint's 600-line limit.
 
     private static let entitlementFree = """
-    {"entitlement":{"plan":"FREE","proStatus":null,"proSource":null,"freeBookSlots":2,"unlockedBookIds":["b-atomic-habits"],"unlockedBooksCount":1,"remainingFreeStarts":1,"currentPeriodEnd":null,"cancelAtPeriodEnd":null,"licenseKey":null,"licenseExpiresAt":null},"paywall":{"price":"$9.99/month","pricingTiers":[{"id":"pro_monthly","name":"Monthly","price":"$9.99","period":"month","isPopular":false},{"id":"pro_annual","name":"Annual","price":"$79.99","period":"year","isPopular":true}],"benefits":["Unlimited books","All depth variants","Priority support"]}}
+    {"entitlement":{"plan":"FREE","proStatus":null,"proSource":null,"freeBookSlots":2,"unlockedBookIds":["b-atomic-habits"],"unlockedBooksCount":1,"remainingFreeStarts":1,"currentPeriodEnd":null,"cancelAtPeriodEnd":null,"licenseKey":null,"licenseExpiresAt":null},"paywall":{"price":"$7.99/month","pricingTiers":[{"id":"pro_monthly","name":"Monthly","price":"$7.99","period":"month","isPopular":false},{"id":"pro_annual","name":"Annual","price":"$44.99","period":"year","isPopular":true}],"benefits":["Unlimited books","All depth variants","Priority support"]}}
     """
 
     private static let entitlementPro = """
     {"entitlement":{"plan":"PRO","proStatus":"active","proSource":"apple","freeBookSlots":999,"unlockedBookIds":[],"unlockedBooksCount":0,"remainingFreeStarts":999,"currentPeriodEnd":"2027-01-01T00:00:00Z","cancelAtPeriodEnd":false,"licenseKey":null,"licenseExpiresAt":null},"paywall":null}
-    """
-
-    private static let settings = """
-    {"tone":"direct","depthVariant":"medium","notificationsEnabled":true,"reminderTime":"09:00","timezone":"America/Toronto"}
     """
 
     private static let emptyOK = """

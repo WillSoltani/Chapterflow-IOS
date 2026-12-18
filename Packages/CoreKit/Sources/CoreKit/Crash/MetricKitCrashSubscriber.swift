@@ -10,6 +10,9 @@ import MetricKit
 /// diagnostic payloads at most once per day, on the day after the events
 /// occurred. Payloads are forwarded as non-fatal captures so they can be
 /// joined to Sentry issues.
+/// concurrency-invariant: all stored properties are immutable `let`s set at init
+/// (`reporter`, `analytics`, `log`); MetricKit invokes the subscriber callbacks
+/// serially, so there is no mutable shared state to guard.
 public final class MetricKitCrashSubscriber: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
 
     private let reporter: any CrashReporter

@@ -1,15 +1,20 @@
 import SwiftUI
 import DesignSystem
 import Models
+import Networking
 import CoreKit
 
 // MARK: - CommitmentReflectionView
 
 /// Full-screen sheet shown at follow-up time — prompts the user to reflect on
-/// their commitment and select an outcome (helped / partly / didn't help).
+/// their commitment (10–1000 characters) and select an outcome (helped / partly
+/// / didn't help), or to skip it.
 ///
-/// On success the server marks the commitment `done` and updates the chapter's
-/// application-axis badge (server-authoritative).
+/// "Submit" sends `{action:"complete", followThroughReflection, outcome}` and
+/// "Skip" sends `{action:"skip"}`; the status shown afterwards is the server's.
+/// Offline, nothing is saved and the reflection stays in the editor. A follow-up
+/// the server saved without adding its Insight Points stays open saying so,
+/// with Submit and Skip disabled and a Done button (V8-05).
 public struct CommitmentReflectionView: View {
 
     let commitment: Commitment
@@ -21,14 +26,29 @@ public struct CommitmentReflectionView: View {
     @State private var reflectionText: String = ""
     @State private var errorMessage: String?
     @State private var isSubmitting: Bool = false
+    /// The server saved the follow-up but its Insight Points were not added (V8-05).
+    @State private var isSavedWithoutPoints: Bool = false
 
     private var canSubmit: Bool {
-        selectedOutcome != nil && !reflectionText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        selectedOutcome != nil && CommitmentReflection(reflectionText).check == .ok
     }
 
     public init(commitment: Commitment, model: CommitmentsModel) {
         self.commitment = commitment
         self.model = model
+    }
+
+    /// The sheet as it stands after `result` (previews and tests).
+    init(commitment: Commitment, model: CommitmentsModel, showing result: CommitmentWriteResult) {
+        self.init(commitment: commitment, model: model)
+        switch Self.outcome(for: result) {
+        case .close:
+            break
+        case .savedWithoutPoints:
+            _isSavedWithoutPoints = State(initialValue: true)
+        case .message(let text):
+            _errorMessage = State(initialValue: text)
+        }
     }
 
     public var body: some View {
@@ -38,13 +58,19 @@ public struct CommitmentReflectionView: View {
                     commitmentCard
                     outcomeSection
                     reflectionSection
-                    if let errorMessage {
+                    if isSavedWithoutPoints {
+                        savedWithoutPointsSection
+                    } else if let errorMessage {
                         Text(errorMessage)
                             .font(.cfFootnote)
                             .foregroundStyle(Color.red)
                             .multilineTextAlignment(.center)
                     }
                     submitButton
+                    Button("Skip this commitment") { Task { await submit(action: .skip) } }
+                        .buttonStyle(.bordered)
+                        .disabled(isSubmitting || isSavedWithoutPoints)
+                        .accessibilityHint("Closes this commitment without a reflection")
                 }
                 .padding(.cfSpacing16)
             }
@@ -55,8 +81,11 @@ public struct CommitmentReflectionView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Later") { dismiss() }
-                        .accessibilityLabel("Dismiss and reflect later")
+                    // Saved already: nothing is left to do later; Done closes it.
+                    if !isSavedWithoutPoints {
+                        Button("Later") { dismiss() }
+                            .accessibilityLabel("Dismiss and reflect later")
+                    }
                 }
             }
         }
@@ -76,8 +105,7 @@ public struct CommitmentReflectionView: View {
                         .foregroundStyle(Color.cfLabel)
                 }
                 Divider()
-                labeledRow(label: "IF", value: commitment.ifStatement)
-                labeledRow(label: "THEN", value: commitment.thenStatement)
+                labeledRow(label: "PLAN", value: commitment.plan)
             }
             .padding(.cfSpacing4)
         }
@@ -134,6 +162,22 @@ public struct CommitmentReflectionView: View {
                 .clipShape(RoundedRectangle(cornerRadius: .cfRadius12))
                 .font(.cfBody)
                 .accessibilityLabel("Reflection text")
+            reflectionCount
+        }
+    }
+
+    @ViewBuilder
+    private var reflectionCount: some View {
+        let count = reflectionText.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count
+        switch CommitmentReflection(reflectionText).check {
+        case .tooLong:
+            Text("Too long: \(count) of \(CommitmentReflection.bounds.upperBound) characters. Shorten it to submit.")
+                .font(.cfCaption)
+                .foregroundStyle(Color.red)
+        case .ok, .tooShort:
+            Text("\(count) of \(CommitmentReflection.bounds.upperBound) characters (at least \(CommitmentReflection.bounds.lowerBound))")
+                .font(.cfCaption)
+                .foregroundStyle(Color.cfTertiaryLabel)
         }
     }
 
@@ -141,7 +185,7 @@ public struct CommitmentReflectionView: View {
 
     private var submitButton: some View {
         Button {
-            Task { await submit() }
+            Task { await submit(action: .complete) }
         } label: {
             if isSubmitting {
                 ProgressView()
@@ -155,27 +199,95 @@ public struct CommitmentReflectionView: View {
             }
         }
         .buttonStyle(.borderedProminent)
-        .disabled(!canSubmit || isSubmitting)
+        .disabled(!canSubmit || isSubmitting || isSavedWithoutPoints)
         .accessibilityLabel("Submit reflection and outcome")
+    }
+
+    // MARK: - Saved without points (V8-05)
+
+    /// The server saved the follow-up but could not add its Insight Points
+    /// (503 `points_award_contended` after the write, then a fresh read that
+    /// lists it completed). Said in place; Done closes the sheet.
+    private var savedWithoutPointsSection: some View {
+        VStack(spacing: .cfSpacing12) {
+            HStack(alignment: .firstTextBaseline, spacing: .cfSpacing8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Color.cfAccent)
+                    .accessibilityHidden(true)
+                Text("Follow-up saved. We couldn't add your Insight Points this time.")
+                    .font(.cf(.footnote))
+                    .foregroundStyle(Color.cfLabel)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("commitment.reflection.savedWithoutPoints")
+            Button {
+                dismiss()
+            } label: {
+                Text("Done")
+                    .font(.cf(.headline))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .accessibilityIdentifier("commitment.reflection.done")
+        }
     }
 
     // MARK: - Submit
 
-    private func submit() async {
-        guard let outcome = selectedOutcome else { return }
+    private func submit(action: CommitmentFollowUpAction) async {
+        if action == .complete, selectedOutcome == nil { return }
         isSubmitting = true
         errorMessage = nil
-        let trimmed = reflectionText.trimmingCharacters(in: .whitespacesAndNewlines)
-        do {
-            _ = try await model.submitReflection(
-                commitmentId: commitment.id,
-                reflection: trimmed,
-                outcome: outcome
-            )
+        let result = await model.followUp(
+            commitmentId: commitment.id,
+            action: action,
+            reflection: action == .complete ? reflectionText : nil,
+            outcome: action == .complete ? selectedOutcome : nil
+        )
+        isSubmitting = false
+        switch Self.outcome(for: result) {
+        case .close:
             dismiss()
-        } catch {
-            isSubmitting = false
-            errorMessage = "Failed to submit reflection. Please try again."
+        case .savedWithoutPoints:
+            isSavedWithoutPoints = true
+        case .message(let text):
+            errorMessage = text
+        }
+    }
+
+    // MARK: - Result
+
+    /// What the sheet does with a follow-up's result.
+    enum Outcome: Equatable {
+        /// Saved: the sheet closes and the server's re-read list shows it.
+        case close
+        /// Saved, points not added: said in place, Submit and Skip disabled (V8-05).
+        case savedWithoutPoints
+        /// Stays open with this line; the reflection stays in the editor.
+        case message(String)
+    }
+
+    /// Every result named. "Not saved" only where the app knows it was not:
+    /// offline, a refusal, a failure, or a fresh read that still lists it active.
+    static func outcome(for result: CommitmentWriteResult) -> Outcome {
+        switch result {
+        case .saved, .savedDetailsUnreadable:
+            // Saved either way: the server's list is re-read and shows it (V2-10).
+            return .close
+        case .savedPointsNotAdded:
+            return .savedWithoutPoints
+        case .followUpUnconfirmed:
+            return .message(String(
+                localized: "We couldn't confirm your follow-up was saved. Refresh your commitments before trying again."
+            ))
+        case .notSavedOffline:
+            return .message("Not saved — you're offline. Your reflection is kept; try again when you're connected.")
+        case .refused(let refusal):
+            return .message(refusal.message)
+        case .failed(let message):
+            return .message("Not saved. \(message)")
         }
     }
 }
@@ -259,6 +371,7 @@ private struct OutcomeButton: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Reflection — light") {
     CommitmentReflectionView(
         commitment: Commitment.preview,
@@ -274,6 +387,22 @@ private struct OutcomeButton: View {
     .preferredColorScheme(.dark)
 }
 
+#Preview("Reflection — saved, points not added") {
+    CommitmentReflectionView(
+        commitment: Commitment.preview,
+        model: CommitmentsModel.preview,
+        showing: .savedPointsNotAdded(Commitment.previewDone)
+    )
+}
+
+#Preview("Reflection — follow-up unconfirmed") {
+    CommitmentReflectionView(
+        commitment: Commitment.preview,
+        model: CommitmentsModel.preview,
+        showing: .followUpUnconfirmed
+    )
+}
+
 #Preview("Reflection — XXL") {
     CommitmentReflectionView(
         commitment: Commitment.preview,
@@ -281,3 +410,4 @@ private struct OutcomeButton: View {
     )
     .dynamicTypeSize(.accessibility2)
 }
+#endif

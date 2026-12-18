@@ -12,9 +12,9 @@ public enum NotificationAuthorizationOutcome: Sendable, Equatable {
 
 /// Testable interface over UNUserNotificationCenter authorization.
 ///
-/// Both `NotificationPrimingCoordinator` (priming) and the future P9.1 APNs
-/// registration call this — never call `UNUserNotificationCenter` directly for
-/// permission decisions.
+/// `APNSRegistrationManager` and `NotificationSettingsModel` read permission
+/// through it. Onboarding's `NotificationPromptCoordinator` owns the one system
+/// prompt.
 public protocol NotificationAuthorizerProtocol: Sendable {
     func currentStatus() async -> NotificationPermissionStatus
     func requestAuthorization() async -> NotificationAuthorizationOutcome

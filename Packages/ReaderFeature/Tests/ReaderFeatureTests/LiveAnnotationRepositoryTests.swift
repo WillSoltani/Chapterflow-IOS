@@ -215,7 +215,9 @@ struct LiveAnnotationRepositoryTests {
             type: "note",
             content: "private note"
         )
-        let request = NotebookEntryRequest(
+        // The fixture must be the shape legacy rows actually hold on disk —
+        // `PendingAnnotationUpload.requestJSON` predates the current wire body.
+        let request = LegacyAnnotationUploadRequest(
             bookId: "book-a",
             chapterId: "chapter-a",
             type: "note",
@@ -258,7 +260,7 @@ struct LiveAnnotationRepositoryTests {
             content: "private note"
         ))
         let malformed = "not-json::PRIVATE_BYTES"
-        let missingRequest = NotebookEntryRequest(
+        let missingRequest = LegacyAnnotationUploadRequest(
             bookId: "book-a",
             chapterId: "chapter-a",
             type: "bookmark"
@@ -379,15 +381,15 @@ private func makeAnnotationContainer(allowsSave: Bool = true) throws -> ModelCon
         let storeURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
             .appendingPathExtension("store")
-        _ = try ModelContainer(
+        _ = try ModelStoreOpener.open(
             for: schema,
             configurations: ModelConfiguration(schema: schema, url: storeURL)
         )
         let readOnly = ModelConfiguration(schema: schema, url: storeURL, allowsSave: false)
-        return try ModelContainer(for: schema, configurations: readOnly)
+        return try ModelStoreOpener.open(for: schema, configurations: readOnly)
     }
     let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-    return try ModelContainer(for: schema, configurations: configuration)
+    return try ModelStoreOpener.open(for: schema, configurations: configuration)
 }
 
 private let testAnchor = AnnotationAnchor(

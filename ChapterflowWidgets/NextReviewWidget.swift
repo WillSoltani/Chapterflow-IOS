@@ -31,19 +31,21 @@ struct ReviewProvider: TimelineProvider {
 // MARK: - Small View
 
 struct ReviewSmallView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedReviewCount
 
-    private var dueLabel: String {
+    /// A `LocalizedStringKey`: the previous `String` reached `Text` verbatim,
+    /// so this widget's headline was never in the extension's catalog.
+    private var dueLabel: LocalizedStringKey {
         let n = snapshot.dueReviewCount
         if n == 0 { return "All caught up!" }
-        return n == 1 ? "1 card due" : "\(n) cards due"
+        return "^[\(n) card](inflect: true) due"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
                 Image(systemName: "brain.fill")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.callout.weight(.semibold))
                     .foregroundStyle(Color.cfWidgetAccent)
                 Spacer()
                 if snapshot.dueReviewCount > 0 {
@@ -59,7 +61,7 @@ struct ReviewSmallView: View {
             Spacer()
 
             Text("\(snapshot.dueReviewCount)")
-                .font(.system(size: 38, weight: .bold, design: .rounded))
+                .font(.widgetHeroNumeral)
                 .foregroundStyle(snapshot.dueReviewCount > 0 ? Color.primary : Color.secondary)
                 .minimumScaleFactor(0.6)
                 .lineLimit(1)
@@ -71,17 +73,16 @@ struct ReviewSmallView: View {
 
             if snapshot.dueReviewCount > 0 {
                 Spacer(minLength: .wS8)
-                // Interactive button: opens the app directly to the review session
-                Button(intent: StartReviewControlIntent()) {
-                    Label("Review Now", systemImage: "arrow.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, .wS8)
-                        .padding(.vertical, 4)
-                        .background(Color.cfWidgetAccent, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Start review session — \(snapshot.dueReviewCount) cards due")
+                // Not a button: a small widget has one tap target, and its
+                // `.widgetURL` opens Reviews. A control intent here would
+                // only open the app and route nowhere.
+                Label("Review Now", systemImage: "arrow.right")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, .wS8)
+                    .padding(.vertical, 4)
+                    .background(Color.cfWidgetAccent, in: Capsule())
+                    .accessibilityHidden(true)
             }
         }
         .padding(.wS16)
@@ -93,16 +94,16 @@ struct ReviewSmallView: View {
 // MARK: - Lock Screen Views
 
 struct ReviewAccessoryCircularView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedReviewCount
 
     var body: some View {
         ZStack {
             AccessoryWidgetBackground()
             VStack(spacing: 1) {
                 Image(systemName: "brain.fill")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.caption2.weight(.semibold))
                 Text("\(snapshot.dueReviewCount)")
-                    .font(.system(size: 14, weight: .bold, design: .rounded))
+                    .font(.widgetNumeral(.subheadline))
                     .minimumScaleFactor(0.6)
                     .lineLimit(1)
             }
@@ -111,7 +112,7 @@ struct ReviewAccessoryCircularView: View {
 }
 
 struct ReviewAccessoryRectangularView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedReviewCount
 
     var body: some View {
         HStack(spacing: .wS4) {
@@ -120,10 +121,14 @@ struct ReviewAccessoryRectangularView: View {
                 .foregroundStyle(Color.cfWidgetAccent)
             if snapshot.dueReviewCount == 0 {
                 Text("All reviews done")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
             } else {
-                Text("\(snapshot.dueReviewCount) \(snapshot.dueReviewCount == 1 ? "card" : "cards") due")
-                    .font(.system(size: 13, weight: .semibold))
+                Text("^[\(snapshot.dueReviewCount) card](inflect: true) due")
+                    .font(.footnote.weight(.semibold))
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
             }
             Spacer()
         }
@@ -131,14 +136,15 @@ struct ReviewAccessoryRectangularView: View {
 }
 
 struct ReviewAccessoryInlineView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedReviewCount
 
     var body: some View {
         let count = snapshot.dueReviewCount
-        Label(
-            count == 0 ? "No reviews due" : "\(count) review\(count == 1 ? "" : "s") due",
-            systemImage: "brain.fill"
-        )
+        if count == 0 {
+            Label("No reviews due", systemImage: "brain.fill")
+        } else {
+            Label("^[\(count) review](inflect: true) due", systemImage: "brain.fill")
+        }
     }
 }
 
@@ -164,21 +170,23 @@ struct NextReviewEntryView: View {
     @Environment(\.widgetFamily) var family
 
     var body: some View {
-        if !entry.snapshot.isAccountDataAvailable {
-            WidgetAccountDataUnavailableView()
-        } else {
+        // Not this account's, or a due count the server did not confirm:
+        // unknown is drawn as unavailable, never as "0 due" or "All caught up".
+        if let reviews = entry.snapshot.confirmedReviews {
             switch family {
             case .systemSmall:
-                ReviewSmallView(snapshot: entry.snapshot)
+                ReviewSmallView(snapshot: reviews)
             case .accessoryCircular:
-                ReviewAccessoryCircularView(snapshot: entry.snapshot)
+                ReviewAccessoryCircularView(snapshot: reviews)
             case .accessoryRectangular:
-                ReviewAccessoryRectangularView(snapshot: entry.snapshot)
+                ReviewAccessoryRectangularView(snapshot: reviews)
             case .accessoryInline:
-                ReviewAccessoryInlineView(snapshot: entry.snapshot)
+                ReviewAccessoryInlineView(snapshot: reviews)
             default:
-                ReviewSmallView(snapshot: entry.snapshot)
+                ReviewSmallView(snapshot: reviews)
             }
+        } else {
+            WidgetAccountDataUnavailableView()
         }
     }
 }

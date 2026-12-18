@@ -4,6 +4,7 @@ import Models
 import Networking
 import Persistence
 
+#if DEBUG
 // MARK: - Preview helpers
 
 private actor PreviewSKService: StoreKitServicing {
@@ -18,8 +19,8 @@ private actor PreviewSKService: StoreKitServicing {
 
     func loadProducts() async throws -> [Product] { [] }
     func purchase(_ product: Product) async throws -> PurchaseResult { .userCancelled }
-    func restorePurchases() async throws {}
-    func verifyCurrentEntitlements() async throws {}
+    func restorePurchases() async throws -> RestoreResult { .nothingToRestore }
+    func verifyCurrentEntitlements() async throws -> [StoreKitTransactionOutcome] { [] }
     func currentSubscriptionStatus() async throws -> SubscriptionStatus { status }
     func currentTransactionID() async -> UInt64? { transactionID }
 }
@@ -57,12 +58,14 @@ private func previewModel(
     model.inject(detailState: state, transactionID: transactionID)
     return model
 }
+#endif
 
 private let futureDate = "2025-12-31T00:00:00Z"
 private let pastDate = "2024-01-01T00:00:00Z"
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Apple — Active") {
     SubscriptionManagementView(
         model: previewModel(
@@ -225,3 +228,14 @@ private let pastDate = "2024-01-01T00:00:00Z"
         model: previewModel(plan: .free)
     )
 }
+
+#Preview("Plan not confirmed") {
+    // No seed and no answer: the CL-049 unknown state with Retry, never Free.
+    SubscriptionManagementView(
+        model: SubscriptionManagementModel(
+            storeKitService: PreviewSKService(),
+            apiClient: MockAPIClient()
+        )
+    )
+}
+#endif

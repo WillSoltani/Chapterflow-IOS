@@ -21,12 +21,28 @@ public extension CGFloat {
     static let cfSpacing64: CGFloat = 64
 
     // MARK: Corner radii
+    //
+    // This numeric-named scale predates the ratified role-based radius scale
+    // (``CFCornerRadius``, Layout+CF.swift) and conflicts with it: the spec's
+    // corner-radius scale is exactly `4/8/12/16` + `.capsule`, "nothing else"
+    // (DESIGN_LANGUAGE_SPEC §Materials, elevation, radius) — `cfRadius20`/
+    // `cfRadius24` fall outside that scale outright, and even the matching
+    // values (4/8/12/16) duplicate a competing, non-semantic naming surface.
+    // Unlike `CGFloat.cfSpacing*` (explicitly kept as a compatible spelling by
+    // the `Space` enum's doc comment), nothing keeps this scale — deprecated
+    // in place (zero behavior change) in favor of `CFCornerRadius`.
 
+    @available(*, deprecated, message: "Use CFCornerRadius.badge — conflicts with the ratified corner-radius scale (DESIGN_LANGUAGE_SPEC §Materials, elevation, radius).")
     static let cfRadius4:  CGFloat = 4
+    @available(*, deprecated, message: "Use CFCornerRadius.cover — conflicts with the ratified corner-radius scale (DESIGN_LANGUAGE_SPEC §Materials, elevation, radius).")
     static let cfRadius8:  CGFloat = 8
+    @available(*, deprecated, message: "Use CFCornerRadius.control — conflicts with the ratified corner-radius scale (DESIGN_LANGUAGE_SPEC §Materials, elevation, radius).")
     static let cfRadius12: CGFloat = 12
+    @available(*, deprecated, message: "Use CFCornerRadius.card — conflicts with the ratified corner-radius scale (DESIGN_LANGUAGE_SPEC §Materials, elevation, radius).")
     static let cfRadius16: CGFloat = 16
+    @available(*, deprecated, message: "20pt is outside the ratified corner-radius scale (DESIGN_LANGUAGE_SPEC says exactly 4/8/12/16 + .capsule, \"nothing else\") — reassess this call site against CFCornerRadius.card (16) or a capsule shape.")
     static let cfRadius20: CGFloat = 20
+    @available(*, deprecated, message: "24pt is outside the ratified corner-radius scale (DESIGN_LANGUAGE_SPEC says exactly 4/8/12/16 + .capsule, \"nothing else\") — reassess this call site against CFCornerRadius.card (16) or a capsule shape.")
     static let cfRadius24: CGFloat = 24
 
     // MARK: Icon sizes

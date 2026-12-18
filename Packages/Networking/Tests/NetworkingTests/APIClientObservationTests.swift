@@ -16,7 +16,7 @@ extension NetworkingTests {
         let clock = SteppingObservationClock()
         let (client, _) = TestFactory.clientWithObserver(
             observer: spy,
-            observationNow: clock.now
+            clock: clock
         )
 
         let _: BooksResponse = try await client.send(Endpoints.getBooks())

@@ -4,6 +4,8 @@ import Foundation
 import LibraryFeature
 import Models
 import Persistence
+import SocialFeature
+import SwiftUI
 import Testing
 @testable import AppFeature
 
@@ -45,20 +47,46 @@ struct AppModelTests {
         #expect(model.pendingPairAcceptCode == "XYZ")
     }
 
-    @Test("gift URL routes exact code to profile")
-    func giftURLRoutesToProfile() async throws {
-        let (model, _) = try await makeActiveRouteModel()
-        model.handle(url: URL(string: "chapterflow://gift/GIFTCODE")!)
-        #expect(model.selectedTab == .profile)
-        #expect(model.pendingGiftCode == "GIFTCODE")
+    /// OD-11 removed in-app gift redemption (W1 invariant 17): a gift link, in
+    /// either form, selects no tab, leaves nothing pending and presents nothing,
+    /// for a signed-in reader and for one the app would otherwise send to sign-in.
+    @Test("gift URL leaves no pending state and presents nothing", arguments: [
+        "chapterflow://gift/GIFTCODE",
+        "https://app.chapterflow.ca/gift/GIFTCODE",
+    ])
+    func giftURLLeavesNoPendingStateAndPresentsNothing(_ string: String) async throws {
+        try await expectInertLink(string)
     }
 
-    @Test("referral URL routes exact code to profile")
-    func referralURLRoutesToProfile() async throws {
-        let (model, _) = try await makeActiveRouteModel()
-        model.handle(url: URL(string: "chapterflow://ref/ALICE42")!)
-        #expect(model.selectedTab == .profile)
-        #expect(model.pendingReferralCode == "ALICE42")
+    /// OD-11 cut referrals: same rule for a referral link.
+    @Test("referral URL leaves no pending state and presents nothing", arguments: [
+        "chapterflow://ref/ALICE42",
+        "https://app.chapterflow.ca/ref/ALICE42",
+    ])
+    func referralURLLeavesNoPendingStateAndPresentsNothing(_ string: String) async throws {
+        try await expectInertLink(string)
+    }
+
+    private func expectInertLink(_ string: String) async throws {
+        let url = try #require(URL(string: string))
+
+        let (active, _) = try await makeActiveRouteModel()
+        active.selectedTab = .library
+        active.handle(url: url)
+        #expect(active.selectedTab == .library, "\(string) selected a tab")
+        #expect(active.pendingNavigationRequest == nil, "\(string) left a pending request")
+        #expect(active.pendingPairAcceptCode.isEmpty)
+        #expect(active.libraryRouter.isAtRoot)
+        #expect(!active.showPaywall)
+        #expect(!active.showNotificationInbox)
+        #expect(!active.showAuthGate)
+
+        let (signedOut, _) = makeSignedOutRouteModel()
+        signedOut.handle(url: url)
+        #expect(signedOut.selectedTab == .home, "\(string) selected a tab while signed out")
+        #expect(signedOut.pendingNavigationRequest == nil, "\(string) was held for sign-in")
+        #expect(!signedOut.showAuthGate, "\(string) asked a signed-out reader to sign in")
+        #expect(!signedOut.showPaywall)
     }
 
     @Test("paywall URL presents the paywall")
@@ -68,20 +96,25 @@ struct AppModelTests {
         #expect(model.showPaywall)
     }
 
-    @Test("journey URL retains the safe Home fallback")
-    func journeyURLRoutesToHome() async throws {
+    // CL-057: these two pinned the defect (a bare tab switch to Home). A
+    // journey link opens that journey's detail; an event link opens the
+    // running event, both on the Profile stack (EngagementRoutingTests).
+    @Test("journey URL opens that journey's detail on Profile")
+    func journeyURLOpensJourneyDetail() async throws {
         let (model, _) = try await makeActiveRouteModel()
         model.selectedTab = .library
         model.handle(url: URL(string: "chapterflow://journey/j-summer")!)
-        #expect(model.selectedTab == .home)
+        #expect(model.selectedTab == .profile)
+        #expect(model.profileRouter.path == NavigationPath([ProfileRoute.journey(id: "j-summer")]))
     }
 
-    @Test("event URL retains the safe Home fallback")
-    func eventURLRoutesToHome() async throws {
+    @Test("event URL opens the running event on Profile")
+    func eventURLOpensTheEvent() async throws {
         let (model, _) = try await makeActiveRouteModel()
         model.selectedTab = .library
         model.handle(url: URL(string: "chapterflow://event/ev-nov")!)
-        #expect(model.selectedTab == .home)
+        #expect(model.selectedTab == .profile)
+        #expect(model.profileRouter.path == NavigationPath([ProfileRoute.event(id: "ev-nov")]))
     }
 
     @Test("unrecognised chapterflow path leaves state unchanged")
@@ -127,14 +160,6 @@ struct AppModelUniversalLinkTests {
         model.handle(url: URL(string: "https://app.chapterflow.ca/pair/accept/XYZ")!)
         #expect(model.selectedTab == .profile)
         #expect(model.pendingPairAcceptCode == "XYZ")
-    }
-
-    @Test("Universal Link gift preserves exact code")
-    func universalLinkGiftRoutesToProfile() async throws {
-        let (model, _) = try await makeActiveRouteModel()
-        model.handle(url: URL(string: "https://app.chapterflow.ca/gift/GIFTCODE")!)
-        #expect(model.selectedTab == .profile)
-        #expect(model.pendingGiftCode == "GIFTCODE")
     }
 
     @Test("Universal Link paywall presents paywall")
@@ -374,9 +399,9 @@ struct AppModelExactRouteRegressionTests {
     func firstPendingRequestWins() {
         let (model, _) = makeSignedOutRouteModel()
         model.handle(deepLink: .chapter(bookId: "first", chapter: 4))
-        model.handle(deepLink: .gift(code: "SECOND"))
+        model.handle(deepLink: .pairAccept(code: "SECOND"))
         #expect(model.pendingNavigationRequest == .chapter(bookId: "first", chapter: 4))
-        #expect(model.pendingGiftCode == nil)
+        #expect(model.pendingPairAcceptCode.isEmpty)
     }
 
     @Test("sign-out clears pending private navigation and tab routes")
@@ -454,14 +479,6 @@ let privateRouteCases: [PrivateRouteCase] = [
         deepLink: .pairAccept(code: "PAIR-42"),
         request: .pairAccept(code: "PAIR-42")
     ),
-    PrivateRouteCase(
-        deepLink: .gift(code: "GIFT-42"),
-        request: .gift(code: "GIFT-42")
-    ),
-    PrivateRouteCase(
-        deepLink: .referral(code: "REF-42"),
-        request: .referral(code: "REF-42")
-    ),
     PrivateRouteCase(deepLink: .notifications, request: .notifications),
     PrivateRouteCase(deepLink: .paywall, request: .paywall),
 ]
@@ -473,8 +490,6 @@ private enum RouteScopeBuildError: Error {
 private struct NavigationConsumptionSnapshot: Equatable {
     let selectedTab: AppTab
     let pairCode: String
-    let giftCode: String?
-    let referralCode: String
     let showsNotifications: Bool
     let showsPaywall: Bool
 
@@ -482,8 +497,6 @@ private struct NavigationConsumptionSnapshot: Equatable {
     init(model: AppModel) {
         selectedTab = model.selectedTab
         pairCode = model.pendingPairAcceptCode
-        giftCode = model.pendingGiftCode
-        referralCode = model.pendingReferralCode
         showsNotifications = model.showNotificationInbox
         showsPaywall = model.showPaywall
     }
@@ -492,29 +505,31 @@ private struct NavigationConsumptionSnapshot: Equatable {
 @MainActor
 private func assertConsumed(_ request: AppNavigationRequest, by model: AppModel) {
     switch request {
+    case .home:
+        #expect(model.selectedTab == .home)
+    case .profile(let route):
+        #expect(model.selectedTab == .profile)
+        #expect(model.profileRouter.path == (route.map { NavigationPath([$0]) } ?? NavigationPath()))
     case .review:
         #expect(model.selectedTab == .reviews)
     case .pairAccept(let code):
         #expect(model.selectedTab == .profile)
         #expect(model.pendingPairAcceptCode == code)
-    case .gift(let code):
-        #expect(model.selectedTab == .profile)
-        #expect(model.pendingGiftCode == code)
-    case .referral(let code):
-        #expect(model.selectedTab == .profile)
-        #expect(model.pendingReferralCode == code)
     case .notifications:
         #expect(model.selectedTab == .home)
         #expect(model.showNotificationInbox)
     case .paywall:
         #expect(model.showPaywall)
-    case .book, .chapter:
-        Issue.record("Private-route table must not include book/chapter")
+    case .library(.personal):
+        #expect(model.selectedTab == .library)
+        #expect(model.libraryRouter.isAtRoot)
+    case .book, .chapter, .library(.browse):
+        Issue.record("Private-route table must not include book/chapter or the public catalogue")
     }
 }
 
 @MainActor
-private func makeSignedOutRouteModel() -> (model: AppModel, session: SessionManager) {
+func makeSignedOutRouteModel() -> (model: AppModel, session: SessionManager) {
     let session = SessionManager(tokenStore: InMemoryTokenStore())
     let model = makeTestAppModel(
         session: session,
@@ -533,7 +548,7 @@ private func makeActiveRouteModel(
 }
 
 @MainActor
-private func activate(
+func activate(
     model: AppModel,
     session: SessionManager,
     subject: String

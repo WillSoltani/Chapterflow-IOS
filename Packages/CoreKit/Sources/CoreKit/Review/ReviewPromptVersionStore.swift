@@ -14,7 +14,10 @@ public protocol ReviewPromptVersionStore: Sendable {
     func setLastPromptedVersion(_ version: String)
 }
 
+#if DEBUG
 /// A simple in-memory ``ReviewPromptVersionStore`` for tests and previews.
+/// concurrency-invariant: `storedVersion` is only ever read or written while
+/// `lock` (an `NSLock`) is held, so concurrent access is serialized.
 public final class InMemoryReviewPromptVersionStore: ReviewPromptVersionStore, @unchecked Sendable {
     private let lock = NSLock()
     private var storedVersion: String?
@@ -33,3 +36,4 @@ public final class InMemoryReviewPromptVersionStore: ReviewPromptVersionStore, @
         storedVersion = version
     }
 }
+#endif

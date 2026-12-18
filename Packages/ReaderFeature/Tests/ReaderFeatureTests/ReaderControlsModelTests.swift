@@ -328,6 +328,48 @@ struct ReaderControlsModelTests {
         #expect(saved?.toneKeyRaw == "gentle")
     }
 
+    /// CL-053, invariant 28: the reader owns depth and tone only. Its save is a
+    /// read-modify-write of this book's stored record, so the learning mode and
+    /// audio default that Book Detail's sheet stored earlier survive a depth or
+    /// tone change. At the base the reader wrote a fresh record, which reset both
+    /// to their defaults (`reading`, `false`).
+    @Test("a reader depth or tone change keeps the stored learning mode and audio default")
+    @MainActor func readerDepthChangeKeepsStoredLearningModeAndAudio() throws {
+        let chapter = try makeChapter()
+        let store = makeStore("persist-keeps-other-fields")
+        let key = BookReadingPreferences.storageKey(for: "book-p-3")
+        try store.set(
+            BookReadingPreferences(
+                variantKeyRaw: "medium",
+                toneKeyRaw: "direct",
+                learningMode: "listening",
+                audioNarrationEnabled: true
+            ),
+            forKey: key
+        )
+        let model = ReaderControlsModel(
+            chapter: chapter,
+            bookId: "book-p-3",
+            variantFamily: .emh,
+            preferences: makePrefs("persist-keeps-other-fields"),
+            store: store
+        )
+
+        model.switchVariant(.hard, currentTopIndex: 0)
+        let afterDepth = try #require(store.value(BookReadingPreferences.self, forKey: key))
+        #expect(afterDepth.variantKeyRaw == "hard")
+        #expect(afterDepth.toneKeyRaw == "direct")
+        #expect(afterDepth.learningMode == "listening", "a reader depth save reset the stored learning mode")
+        #expect(afterDepth.audioNarrationEnabled, "a reader depth save reset the stored audio default")
+
+        model.switchTone(.competitive, currentTopIndex: 0)
+        let afterTone = try #require(store.value(BookReadingPreferences.self, forKey: key))
+        #expect(afterTone.variantKeyRaw == "hard")
+        #expect(afterTone.toneKeyRaw == "competitive")
+        #expect(afterTone.learningMode == "listening", "a reader tone save reset the stored learning mode")
+        #expect(afterTone.audioNarrationEnabled, "a reader tone save reset the stored audio default")
+    }
+
     // MARK: - UI state
 
     @Test("toggleFocusMode hides toolbar")

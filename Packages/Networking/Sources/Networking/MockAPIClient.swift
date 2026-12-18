@@ -1,6 +1,7 @@
 import Foundation
 import CoreKit
 
+#if DEBUG
 /// An in-memory ``APIClientProtocol`` for previews and unit tests, so feature
 /// packages can be exercised without a live network.
 ///
@@ -20,6 +21,24 @@ public actor MockAPIClient: APIClientProtocol {
 
     /// Every endpoint the mock has been asked to send, in order.
     public private(set) var recordedEndpoints: [Endpoint] = []
+
+    /// The paths sent through ``sendBypassingCache(_:)``, in order. They are in
+    /// ``recordedEndpoints`` too; this says which of them had to reach the origin.
+    public private(set) var cacheBypassingPaths: [String] = []
+
+    #if DEBUG
+    // The stream stub is a test double: Release keeps the protocol default
+    // (``EventStreamFailure/unsupported``) and grows no test-double surface.
+    /// The paths sent through ``streamEvents(_:)``, in order (also in ``recordedEndpoints``).
+    public private(set) var streamedPaths: [String] = []
+
+    private struct StreamStub {
+        let events: [ServerSentEvent]
+        let failure: AppError?
+    }
+
+    private var streamRoutes: [String: StreamStub] = [:]
+    #endif
 
     public init() {}
 
@@ -56,6 +75,45 @@ public actor MockAPIClient: APIClientProtocol {
         }
     }
 
+    public func sendBypassingCache<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        cacheBypassingPaths.append(endpoint.path)
+        return try await send(endpoint)
+    }
+
+    #if DEBUG
+    /// Stubs ``streamEvents(_:)`` for `path`: the events in order, then the
+    /// stream finishes, or fails with `failure` when one is given (an SSE body
+    /// that stopped, a 429 before any event).
+    public func setStreamStub(_ events: [ServerSentEvent], failure: AppError? = nil, for path: String) {
+        streamRoutes[path] = StreamStub(events: events, failure: failure)
+    }
+
+    /// Records the endpoint, then replays the path's stream stub. An unstubbed
+    /// path fails with `.notFound`, as ``send(_:)`` does.
+    public nonisolated func streamEvents(_ endpoint: Endpoint) -> AsyncThrowingStream<ServerSentEvent, any Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                guard let stub = await self.recordStream(endpoint) else {
+                    continuation.finish(throwing: AppError.notFound)
+                    return
+                }
+                for event in stub.events {
+                    guard !Task.isCancelled else { break }
+                    continuation.yield(event)
+                }
+                continuation.finish(throwing: stub.failure)
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func recordStream(_ endpoint: Endpoint) -> StreamStub? {
+        recordedEndpoints.append(endpoint)
+        streamedPaths.append(endpoint.path)
+        return streamRoutes[endpoint.path]
+    }
+    #endif
+
     public func sendData(_ endpoint: Endpoint) async throws -> Data {
         recordedEndpoints.append(endpoint)
         guard let stub = routes[endpoint.path] ?? fallback else {
@@ -67,3 +125,4 @@ public actor MockAPIClient: APIClientProtocol {
         }
     }
 }
+#endif

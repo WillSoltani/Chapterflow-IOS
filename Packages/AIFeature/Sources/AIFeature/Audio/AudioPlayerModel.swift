@@ -2,6 +2,7 @@
 @preconcurrency import MediaPlayer
 import SwiftUI
 import Models
+import Networking
 import Persistence
 
 /// `@MainActor @Observable` model that drives the audio player UI.
@@ -9,9 +10,11 @@ import Persistence
 /// Owns the ``AudioPlayer`` actor and translates its `AsyncStream` of
 /// ``AudioPlaybackUpdate`` events into observable published properties.
 /// Also manages:
-/// - `AVAudioSession` category and interruption/route-change handling.
+/// - The audio session, through ``AudioSessionControlling``: taken on the first
+///   accepted play, given back when nothing is left to play, and its
+///   interruption/route-change/media-reset events (`AudioPlayerModel+AudioSession.swift`).
 /// - `MPNowPlayingInfoCenter` (lock screen / Control Center metadata).
-/// - `MPRemoteCommandCenter` (headphones, CarPlay, lock-screen transport).
+/// - `MPRemoteCommandCenter` (headphone and lock-screen transport).
 /// - Sleep timer (delegates to ``AudioPlayer``).
 /// - Auto-advance configuration.
 /// - Session event posting for streak/reading-time.
@@ -28,13 +31,9 @@ public final class AudioPlayerModel {
     public private(set) var isPlaying: Bool = false
     public private(set) var plan: AudioNarrationPlan?
     public private(set) var sleepTimer: SleepTimerOption = .off
-    public private(set) var isDownloaded: Bool = false
 
     /// Playback speed mirrored from `AVQueuePlayer.rate` (set via ``setRate(_:)``).
     public private(set) var rate: Float = 1.0
-
-    /// Whether this model's mini-player bar should be shown above the tab bar.
-    public var showMiniPlayer: Bool { plan != nil && phase != .idle }
 
     // MARK: - Dependencies
 
@@ -42,38 +41,112 @@ public final class AudioPlayerModel {
     private let preferences: AppPreferences
     private var offlineDirectory: URL?
 
+    /// The audio session seam (CL-020, CL-085). Stored here because `@Observable`
+    /// cannot resolve stored state declared in another file (see `lastPlayRequest`).
+    let audioSession: any AudioSessionControlling
+    /// Whether THIS player took the session, so only a player that took it gives it back.
+    @ObservationIgnored var isAudioSessionActive = false
+    /// Whether playback was running when the current interruption began.
+    @ObservationIgnored var resumesAfterInterruption = false
+
+    /// The single "offer Listen" predicate (invariant 12): every in-app Listen
+    /// control asks ``offersListen`` and nothing else, so one switch (the OD-19
+    /// kill switch) can withdraw them all. Injected by the composition root —
+    /// AIFeature does not know what an entitlement is. The default is `false`:
+    /// an entitlement nobody has confirmed is not Pro (unknown is not empty).
+    private let offersListenPredicate: @MainActor () -> Bool
+    public var offersListen: Bool { offersListenPredicate() }
+
+    /// The last chapter this model was asked to play, kept so a failure can be
+    /// retried with the same identity. See ``retryLastPlay()``, which is in
+    /// `AudioPlayerModel+FailureSurface.swift` with the rest of the failure
+    /// bar's questions (this file is at its 600-line budget).
+    ///
+    /// The property and its type stay HERE, together: `@Observable` rewrites
+    /// every stored property through a macro expansion that cannot resolve a
+    /// nested type declared in an extension in another file. Splitting them
+    /// compiles this package and then fails the app target.
+    var lastPlayRequest: PlayRequest?
+
+    /// One `play(...)` request, remembered verbatim.
+    struct PlayRequest: Sendable, Equatable {
+        let bookId: String
+        let chapterNumber: Int
+        let offlineDirectory: URL?
+        let startAt: Double
+    }
+
     // MARK: - Session tracking
 
-    private var sessionId: String?
-    private var listeningStartTime: Double = 0
-    private var sessionHeartbeatTask: Task<Void, Never>?
+    var sessionId: String?
+
+    /// Identity of THIS player's listening accounting, minted once and never
+    /// shared — the rule `ReadingSessionController.localSessionId` follows for
+    /// reading. A durable outbox row is keyed on book + chapter + this + the
+    /// accrual token, and the accrual's token counter restarts at 1: anything
+    /// constant here (`"local"`, the book id, a per-chapter `sessionId`) would
+    /// give two sittings the SAME row id, and the second would be reported
+    /// durable while its measured listening was dropped. Deliberately not
+    /// ``sessionId``, re-minted per `play()`: this bank is not chapter-scoped.
+    let listeningIdentity = UUID().uuidString
+
+    /// Measured listening time not yet accepted by the server.
+    ///
+    /// This is WALL-CLOCK elapsed *active* listening, never media position: the
+    /// deployed route adds `deltaMs` straight onto the daily total the product
+    /// reports as minutes read (`app/app/api/book/_lib/book-metrics-repo.ts:111`),
+    /// so anything the listener did not spend would be invented reading time.
+    /// Media position runs at `rate`× and jumps on a seek; wall clock neither.
+    var listeningAccrual = ReadingSessionAccrual()
+
+    /// The NET-02 clock seam. Production uses the real wall clock.
+    let listeningClock: @Sendable () -> Date
+
+    var sessionHeartbeatTask: Task<Void, Never>?
     private var playerUpdatesTask: Task<Void, Never>?
-    private var audioSessionSetupTask: Task<Void, Never>?
-    private var interruptionTask: Task<Void, Never>?
-    private var routeChangeTask: Task<Void, Never>?
+    /// The audio-session event loop (interruptions, route changes, media-services
+    /// reset), cancelled and cleared on both boundary paths like every observer here.
+    var interruptionTask: Task<Void, Never>?
+    /// One observer per lifecycle notification after which this process may not
+    /// run again — plural because a single name is not enough (see
+    /// `AudioPlayerModel+Platform.setupInterruptionObservers()`).
+    var lifecycleFlushTasks: [Task<Void, Never>] = []
     private var prefetchTask: Task<Void, Never>?
-    private var sessionEventTasks: [UUID: Task<Void, Never>] = [:]
-    private var remoteCommandTargets: [(command: MPRemoteCommand, target: Any)] = []
+    var sessionEventTasks: [UUID: Task<Void, Never>] = [:]
+    var remoteCommandTargets: [(command: MPRemoteCommand, target: Any)] = []
     private var lifecycleGeneration: UInt64 = 0
     private var isPausedForSessionBoundary = false
     private var isStoppedForSessionBoundary = false
     @ObservationIgnored
     var beforeResumeActivationForTest: (@MainActor @Sendable () async -> Void)?
 
-    private var acceptsSessionWork: Bool {
+    var acceptsSessionWork: Bool {
         !isPausedForSessionBoundary && !isStoppedForSessionBoundary
     }
 
     // MARK: - Init
 
-    public init(player: AudioPlayer, preferences: AppPreferences) {
+    /// Constructing the model touches no audio session: it is taken on the first
+    /// accepted play (CL-020), so opening the account scope silences nothing.
+    ///
+    /// - Parameters:
+    ///   - listeningClock: the NET-02 wall-clock seam used to measure
+    ///     listening time. Tests inject a controllable clock; production does not.
+    ///   - audioSession: the session seam; tests inject a recorder.
+    ///   - offersListen: the single "offer Listen" predicate (see ``offersListen``).
+    public init(
+        player: AudioPlayer,
+        preferences: AppPreferences,
+        listeningClock: @escaping @Sendable () -> Date = { Date() },
+        audioSession: any AudioSessionControlling = SystemAudioSessionController(),
+        offersListen: @escaping @MainActor () -> Bool = { false }
+    ) {
         self.player = player
         self.preferences = preferences
+        self.listeningClock = listeningClock
+        self.audioSession = audioSession
+        self.offersListenPredicate = offersListen
         self.rate = Float(preferences.audioSpeed)
-        audioSessionSetupTask = Task { @MainActor [weak self] in
-            guard !Task.isCancelled, let self, self.acceptsSessionWork else { return }
-            self.setupAudioSession()
-        }
         playerUpdatesTask = Task { [weak self] in
             await self?.observePlayerUpdates()
         }
@@ -96,8 +169,31 @@ public final class AudioPlayerModel {
         startAt: Double = 0
     ) async {
         guard acceptsSessionWork else { return }
+        // Stop the clock BEFORE the load. `play()` runs on every chapter change,
+        // and the plan fetch that follows is a round trip in which nothing of
+        // the NEW chapter is audible. The actor's own stop (`rebuildQueue`
+        // announces one) lands on the FAR side of that fetch, and reaches this
+        // model through an `AsyncStream` at that. Parking here is what keeps the
+        // fetch itself out of the credited interval: it banks the true tail and
+        // never clears, on a route that adds every millisecond it is handed
+        // (`book-metrics-repo.ts:111`). A load that FAILS leaves the previous
+        // chapter audible and resumes it again below.
+        parkListening()
         let generation = lifecycleGeneration
         self.offlineDirectory = offlineDirectory
+        // Remembered so the failure this may end in is ACTIONABLE: the user's
+        // "Try again" replays exactly this request rather than dropping them
+        // back at a bar with no chapter in it (AGENTS §14).
+        lastPlayRequest = PlayRequest(
+            bookId: bookId,
+            chapterNumber: chapterNumber,
+            offlineDirectory: offlineDirectory,
+            startAt: startAt
+        )
+        // The session is taken on this accepted play and not before (CL-020); a
+        // failure surfaces as a failure phase before any accrual can start.
+        guard await activateAudioSession(),
+              generation == lifecycleGeneration, acceptsSessionWork else { return }
         phase = .loading
         sessionId = UUID().uuidString
         do {
@@ -114,51 +210,75 @@ public final class AudioPlayerModel {
             guard generation == lifecycleGeneration, acceptsSessionWork else {
                 throw CancellationError()
             }
-            await player.play()
+            let started = await player.play()
             guard generation == lifecycleGeneration, acceptsSessionWork else {
                 throw CancellationError()
             }
-            postSessionEvent("start", seconds: nil)
-            startHeartbeat()
+            // Only a play the actor ACCEPTED may start crediting — the same rule
+            // `togglePlayPause` states below, and the one this caller used to be
+            // exempt from. ``AudioPlayer/play()`` refuses to announce playback
+            // when the queue holds nothing (a chapter whose segment list came
+            // back empty, a rebuild that produced no items) and returns `false`
+            // there, emitting nothing; starting the wall clock and the 30 s
+            // reporting loop anyway invented listening for a chapter that never
+            // made a sound, under a mini-player showing a PLAY glyph and a lock
+            // screen at rate 0, on a route that performs an unconditional
+            // `ADD totalActiveMs` (`book-metrics-repo.ts:111`) and reads no
+            // idempotency key. A "start" itself carries no increment, and the
+            // deployed route accepts none (`reading-sessions/route.ts:52`) —
+            // measuring is the whole of what happens here.
+            if started {
+                beginListening()
+                startHeartbeat()
+            } else {
+                deactivateAudioSession()  // nothing is queued, so nothing is audible
+            }
+            // Adopted, not awaited: this load was awaited, so the actor's own
+            // state is authoritative NOW, and a chapter played from a download
+            // reaches this line before the stream subscription has run at all
+            // (see `AudioPlayerModel+PlayerStream.swift`). `handle` is the same
+            // path the stream drives, so a later announcement changes nothing.
+            let loaded = await player.currentState
+            if let loadedPlan = loaded.plan {
+                handle(.planLoaded(loadedPlan, loaded.timeline))
+            }
+            if started { handle(.playingChanged(true)) }
+            // Gated in the actor (CL-083): only a DOWNLOADED next chapter is
+            // queued here; a streamed one waits until the listener has earned it.
             prefetchTask?.cancel()
             prefetchTask = Task { [player] in await player.prefetchNextChapter() }
         } catch {
             if generation == lifecycleGeneration, acceptsSessionWork,
                !(error is CancellationError) {
-                phase = .error(error.localizedDescription)
+                // Named, not swallowed. A connectivity failure gets its own
+                // phase because its remedy is different, and BOTH failures are
+                // now shown: the mini-player used to gate on a loaded plan, so
+                // a failed load left the tapped Listen producing nothing at all.
+                phase = AudioPlayerPhase.forFailure(error)
+                if isPlaying {
+                    // Only a plan that ARRIVES rebuilds the queue, so a failed
+                    // load leaves the previous chapter audible. `parkListening()`
+                    // above stopped the clock for a silent load; this one is not
+                    // silent, and measuring it as zero loses real listening on
+                    // exactly the offline commute this package protects. It is
+                    // reported against the chapter actually loaded, not the one
+                    // that failed (``AudioPlayer/remoteListeningContext``).
+                    resumeListening()
+                    startHeartbeat()
+                } else {
+                    deactivateAudioSession()  // nothing is audible (CL-020)
+                }
             }
         }
     }
 
-    public func togglePlayPause() async {
-        guard acceptsSessionWork else { return }
-        if isPlaying {
-            await player.pause()
-            postSessionEvent("pause", seconds: currentGlobalTime - listeningStartTime)
-        } else {
-            await player.play()
-            listeningStartTime = currentGlobalTime
-            postSessionEvent("resume", seconds: nil)
-        }
-    }
-
-    public func seek(to globalTime: Double) async {
-        guard acceptsSessionWork else { return }
-        await player.seek(to: globalTime)
-    }
-
-    public func skipForward() async {
-        guard acceptsSessionWork else { return }
-        await player.skipForward()
-    }
-
-    public func skipBackward() async {
-        guard acceptsSessionWork else { return }
-        await player.skipBackward()
-    }
+    // `togglePlayPause()`, `seek(to:)`, `skipForward()` and `skipBackward()`
+    // live in `AudioPlayerModel+AudioSession.swift` (this file is at its 600-line
+    // budget); they write none of this model's published state.
 
     public func setRate(_ newRate: Float) async {
         guard acceptsSessionWork else { return }
+        observeListening()
         rate = newRate
         preferences.audioSpeed = Double(newRate)
         await player.setRate(newRate)
@@ -170,25 +290,35 @@ public final class AudioPlayerModel {
         await player.setSleepTimer(option)
     }
 
-    /// Downloads all segments to `directory` for offline playback.
-    public func downloadChapter(
-        bookId: String,
-        chapterNumber: Int,
-        to directory: URL,
-        progress: (@Sendable (Double) -> Void)? = nil
-    ) async throws {
-        guard acceptsSessionWork else { throw CancellationError() }
-        let generation = lifecycleGeneration
-        try await player.downloadChapter(
-            bookId: bookId,
-            chapterNumber: chapterNumber,
-            to: directory,
-            progress: progress
-        )
-        guard generation == lifecycleGeneration, acceptsSessionWork else {
-            throw CancellationError()
-        }
-        isDownloaded = true
+    // MARK: - Failure surface
+    //
+    // Everything the failure bar ASKS — ``showMiniPlayer``, ``canRetryPlayback``,
+    // ``canDismissPlaybackFailure`` — and the retry it offers are in
+    // `AudioPlayerModel+FailureSurface.swift`. The one member below stays because
+    // it WRITES this model's published state, whose setters are `private(set)`
+    // and therefore reachable only from this file.
+
+    /// Dismisses a failed player, returning it to `.idle` so the bar goes away.
+    ///
+    /// Without this a single failed Listen left "Audio unavailable" pinned above
+    /// the tab bar in EVERY tab for the rest of the session, with no control
+    /// that could remove it — the mini-player shows on `phase != .idle` and no
+    /// path but a successful load ever left a failure phase. A user who has read
+    /// the message and does not want to retry must be able to put it away.
+    ///
+    /// Refused unless ``canDismissPlaybackFailure`` — it is not a second stop
+    /// button, and it must never be able to hide audio that is playing.
+    /// Measured listening is untouched — the accrual keeps whatever it banked,
+    /// and the chapter is forgotten only because there is nothing left on
+    /// screen to retry from.
+    public func dismissPlaybackFailure() {
+        guard acceptsSessionWork, canDismissPlaybackFailure else { return }
+        stopHeartbeat()
+        parkListening()
+        phase = .idle
+        plan = nil
+        lastPlayRequest = nil
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
     }
 
     /// Reversibly quiesces all playback entry points and joins the retained
@@ -201,21 +331,20 @@ public final class AudioPlayerModel {
 
         lifecycleGeneration &+= 1
         isPausedForSessionBoundary = true
+        parkListening()
         stopHeartbeat()
 
         var tasks: [Task<Void, Never>] = []
         if let task = playerUpdatesTask { tasks.append(task) }
-        if let task = audioSessionSetupTask { tasks.append(task) }
         if let task = interruptionTask { tasks.append(task) }
-        if let task = routeChangeTask { tasks.append(task) }
+        tasks.append(contentsOf: lifecycleFlushTasks)
         if let task = prefetchTask { tasks.append(task) }
         tasks.append(contentsOf: sessionEventTasks.values)
         tasks.forEach { $0.cancel() }
 
         playerUpdatesTask = nil
-        audioSessionSetupTask = nil
         interruptionTask = nil
-        routeChangeTask = nil
+        lifecycleFlushTasks.removeAll(keepingCapacity: false)
         prefetchTask = nil
         sessionEventTasks.removeAll(keepingCapacity: false)
         detachRemoteCommands()
@@ -245,10 +374,7 @@ public final class AudioPlayerModel {
         isPausedForSessionBoundary = false
         let resumedGeneration = lifecycleGeneration
 
-        audioSessionSetupTask = Task { @MainActor [weak self] in
-            guard !Task.isCancelled, let self, self.acceptsSessionWork else { return }
-            self.setupAudioSession()
-        }
+        // No session activation here: only the play below, if there is one, takes it.
         playerUpdatesTask = Task { [weak self] in
             await self?.observePlayerUpdates()
         }
@@ -263,11 +389,19 @@ public final class AudioPlayerModel {
             updateNowPlaying(plan: plan, time: currentGlobalTime, timeline: timeline)
         }
         if shouldResumePlayback {
-            await player.play()
+            guard await activateAudioSession(),
+                  resumedGeneration == lifecycleGeneration, acceptsSessionWork else { return }
+            let resumed = await player.play()
             guard resumedGeneration == lifecycleGeneration, acceptsSessionWork else { return }
+            // The boundary pause keeps the plan and the queue, so this play is
+            // normally honoured — but "normally" is not evidence, and the four
+            // lines below state playback on four surfaces at once (the model,
+            // the lock screen, the accrual and the 30 s reporting loop). If the
+            // actor refused, all four would be claims about silence.
+            guard resumed else { return }
             isPlaying = true
             updateNowPlayingPlayingState(true)
-            listeningStartTime = currentGlobalTime
+            resumeListening()
             startHeartbeat()
         }
     }
@@ -280,24 +414,23 @@ public final class AudioPlayerModel {
     /// than once.
     public func stopForSessionBoundary() async {
         lifecycleGeneration &+= 1
+        parkListening()
         isPausedForSessionBoundary = true
         isStoppedForSessionBoundary = true
 
         var tasks: [Task<Void, Never>] = []
         if let task = sessionHeartbeatTask { tasks.append(task) }
         if let task = playerUpdatesTask { tasks.append(task) }
-        if let task = audioSessionSetupTask { tasks.append(task) }
         if let task = interruptionTask { tasks.append(task) }
-        if let task = routeChangeTask { tasks.append(task) }
+        tasks.append(contentsOf: lifecycleFlushTasks)
         if let task = prefetchTask { tasks.append(task) }
         tasks.append(contentsOf: sessionEventTasks.values)
         tasks.forEach { $0.cancel() }
 
         sessionHeartbeatTask = nil
         playerUpdatesTask = nil
-        audioSessionSetupTask = nil
         interruptionTask = nil
-        routeChangeTask = nil
+        lifecycleFlushTasks.removeAll(keepingCapacity: false)
         prefetchTask = nil
         sessionEventTasks.removeAll(keepingCapacity: false)
 
@@ -306,6 +439,13 @@ public final class AudioPlayerModel {
         await player.stopForSessionBoundary()
         for task in tasks { await task.value }
 
+        // Every post that was on the wire has now answered, so the accrual holds
+        // exactly what nothing has recorded. It belongs to the LEAVING account,
+        // so it is written to that account's own outbox and never transmitted
+        // here — a request made now would be authorized as whoever signs in
+        // next. The row drains when account A signs back in.
+        await persistUnpostedListening()
+
         phase = .idle
         currentGlobalTime = 0
         timeline = .init(durations: [])
@@ -313,28 +453,26 @@ public final class AudioPlayerModel {
         isPlaying = false
         plan = nil
         sleepTimer = .off
-        isDownloaded = false
         rate = 1.0
         offlineDirectory = nil
+        // Not something the next account may retry into.
+        lastPlayRequest = nil
         sessionId = nil
-        listeningStartTime = 0
+        // The account is gone, so nothing may stay in memory to be posted with
+        // the NEXT account's credentials. What was measured has already been
+        // offered to account A's own outbox above; anything the outbox refused
+        // is unrecoverable and is dropped rather than credited to the next user.
+        listeningAccrual = ReadingSessionAccrual()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-
-        #if canImport(UIKit)
-        try? AVAudioSession.sharedInstance().setActive(
-            false,
-            options: .notifyOthersOnDeactivation
-        )
-        #endif
+        resumesAfterInterruption = false
+        deactivateAudioSession()
     }
 
     // MARK: - Observer loop
-
-    private func observePlayerUpdates() async {
-        for await update in await player.updates() {
-            handle(update)
-        }
-    }
+    //
+    // `observePlayerUpdates()` lives in `AudioPlayerModel+PlayerStream.swift`
+    // (this file is at its 600-line budget) with the note on why an AWAITED
+    // load adopts the actor's snapshot instead of waiting for the stream.
 
     func handle(_ update: AudioPlaybackUpdate) {
         guard acceptsSessionWork else { return }
@@ -351,10 +489,27 @@ public final class AudioPlayerModel {
             updateNowPlayingTime(globalTime)
 
         case .playingChanged(let playing):
+            // The actor is authoritative for playback intent, so this is also
+            // the authoritative edge for "is the user listening right now?" —
+            // an interruption or an unplugged headphone stops crediting here.
+            if playing != isPlaying {
+                if playing { resumeListening() } else { parkListening() }
+            }
             isPlaying = playing
+            if playing {
+                // Every path that starts audio restarts reporting, not just
+                // `play()`: a chapter boundary stops the heartbeat
+                // (`.chapterEnded` below) and the actor then auto-advances on
+                // its own, so without this the rest of the session measured time
+                // nothing ever posted. `startHeartbeat()` cancels the previous
+                // loop, so repeated play/pause cannot stack two loops.
+                startHeartbeat()
+            }
             updateNowPlayingPlayingState(playing)
 
         case .rateChanged(let r):
+            // Re-anchor: banked time is wall clock, so rate never scales it.
+            observeListening()
             rate = r
 
         case .segmentChanged(let idx):
@@ -362,232 +517,77 @@ public final class AudioPlayerModel {
 
         case .chapterEnded:
             isPlaying = false
-            postSessionEvent("end", seconds: currentGlobalTime - listeningStartTime)
+            parkListening()
+            postAccruedListening("end")
             stopHeartbeat()
 
-        case .error(let msg):
-            phase = .error(msg)
+        case .playbackEnded:
+            // Nothing is queued to play: give the session back (CL-020).
             isPlaying = false
+            parkListening()
+            deactivateAudioSession()
+
+        case .error(let msg):
+            endPlayback(in: .error(msg))
+
+        case .failed(let failurePhase):
+            // The offline phases a mid-chapter connectivity loss lands in, and a
+            // refresh that could not be made (CL-084): terminal on exactly the
+            // same terms as `.error`.
+            endPlayback(in: failurePhase)
 
         case .recovering:
+            // A presigned URL expired: the actor is refetching the plan and
+            // rebuilding the queue, and nothing is audible until it announces
+            // playback again. Both consequences are honesty, not polish. The
+            // player must not claim to be playing — the lock screen would show a
+            // running chapter over silence — and the accrual must stop, or a
+            // slow refetch is folded into the next post and added to the daily
+            // total (`book-metrics-repo.ts:111`) as time never spent.
             phase = .recovering
+            isPlaying = false
+            parkListening()
+            updateNowPlayingPlayingState(false)
         }
     }
 
-    // MARK: - Session heartbeat
-
-    private func startHeartbeat() {
+    /// Terminal: the end of a session. Bank what was heard, offer it once, stop
+    /// measuring. Left measuring, a dead player kept offering 30 s every 30 s for
+    /// as long as the app stayed foregrounded, on a route that adds every
+    /// delivery (`book-metrics-repo.ts:111`).
+    ///
+    /// Treating it as terminal is only SAFE because the emitter stops the
+    /// transport first: `handleItemFailure(error:)` pauses the `AVQueuePlayer`
+    /// and clears the actor's playback intent BEFORE it announces, so
+    /// `.playingChanged(false)` arrives just ahead of this and parks the accrual
+    /// at the last audible instant. Nothing here guesses at the player's state.
+    /// Nothing is audible after it, so the session is given back (CL-020).
+    func endPlayback(in failurePhase: AudioPlayerPhase) {
+        phase = failurePhase
+        isPlaying = false
+        parkListening()
+        postAccruedListening("end")
         stopHeartbeat()
-        listeningStartTime = currentGlobalTime
-        sessionHeartbeatTask = Task {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
-                guard !Task.isCancelled, self.acceptsSessionWork else { break }
-                let elapsed = self.currentGlobalTime - self.listeningStartTime
-                self.postSessionEvent("heartbeat", seconds: elapsed)
-                self.listeningStartTime = self.currentGlobalTime
-            }
-        }
+        updateNowPlayingPlayingState(false)
+        deactivateAudioSession()
     }
 
-    private func stopHeartbeat() {
-        sessionHeartbeatTask?.cancel()
-        sessionHeartbeatTask = nil
-    }
-
-    private func postSessionEvent(_ event: String, seconds: Double?) {
-        guard acceptsSessionWork else { return }
-        let taskID = UUID()
-        sessionEventTasks[taskID] = Task { @MainActor [weak self, player, sessionId] in
-            await player.postListeningSession(
-                event: event,
-                sessionId: sessionId,
-                listeningSeconds: seconds
-            )
-            self?.sessionEventTasks.removeValue(forKey: taskID)
-        }
-    }
-
-    // MARK: - Interruption / route change
-
-    private func setupInterruptionObservers() {
-        #if canImport(UIKit)
-        // Interruptions (phone calls etc.)
-        interruptionTask = Task { [weak self] in
-            for await notification in NotificationCenter.default.notifications(
-                named: AVAudioSession.interruptionNotification
-            ) {
-                guard let self, self.acceptsSessionWork else { break }
-                guard let info = notification.userInfo,
-                      let typeValue = info[AVAudioSessionInterruptionTypeKey] as? UInt,
-                      let type = AVAudioSession.InterruptionType(rawValue: typeValue)
-                else { continue }
-
-                if type == .began {
-                    await self.player.pause()
-                } else if type == .ended {
-                    let optionsValue = info[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-                    let opts = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-                    if opts.contains(.shouldResume) {
-                        await self.player.play()
-                    }
-                }
-            }
-        }
-
-        // Route changes (headphones unplugged → pause)
-        routeChangeTask = Task { [weak self] in
-            for await notification in NotificationCenter.default.notifications(
-                named: AVAudioSession.routeChangeNotification
-            ) {
-                guard let self, self.acceptsSessionWork else { break }
-                guard let info = notification.userInfo,
-                      let reasonValue = info[AVAudioSessionRouteChangeReasonKey] as? UInt,
-                      let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue)
-                else { continue }
-
-                if reason == .oldDeviceUnavailable {
-                    await self.player.pause()
-                }
-            }
-        }
-        #endif
-    }
-
-    // MARK: - MPNowPlayingInfoCenter
-
-    private func updateNowPlaying(
-        plan: AudioNarrationPlan,
-        time: Double,
-        timeline: AudioTimeline
-    ) {
-        var info: [String: Any] = [:]
-        info[MPMediaItemPropertyTitle] = plan.chapterTitle ?? "Chapter \(plan.chapterNumber)"
-        info[MPMediaItemPropertyAlbumTitle] = plan.bookTitle ?? ""
-        info[MPMediaItemPropertyPlaybackDuration] = timeline.totalDuration
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
-        info[MPNowPlayingInfoPropertyPlaybackRate] = Double(rate)
-
-        #if canImport(UIKit)
-        if let artwork = makeArtworkImage(emoji: plan.coverEmoji, colorHex: plan.coverColor) {
-            info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(
-                boundsSize: CGSize(width: 600, height: 600)
-            ) { _ in artwork }
-        }
-        #endif
-
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-    }
-
-    private func updateNowPlayingTime(_ time: Double) {
-        guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = time
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-    }
-
-    private func updateNowPlayingPlayingState(_ playing: Bool) {
-        guard var info = MPNowPlayingInfoCenter.default().nowPlayingInfo else { return }
-        info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? Double(rate) : 0.0
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-    }
-
-    // MARK: - MPRemoteCommandCenter
-
-    private func setupRemoteCommands() {
-        guard acceptsSessionWork, remoteCommandTargets.isEmpty else { return }
-        let center = MPRemoteCommandCenter.shared()
-
-        let playTarget = center.playCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.player.play()
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.playCommand, playTarget))
-
-        let pauseTarget = center.pauseCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.player.pause()
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.pauseCommand, pauseTarget))
-
-        let toggleTarget = center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.togglePlayPause()
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.togglePlayPauseCommand, toggleTarget))
-
-        center.skipForwardCommand.preferredIntervals = [15]
-        let skipForwardTarget = center.skipForwardCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.skipForward()
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.skipForwardCommand, skipForwardTarget))
-
-        center.skipBackwardCommand.preferredIntervals = [15]
-        let skipBackwardTarget = center.skipBackwardCommand.addTarget { [weak self] _ in
-            guard let self else { return .commandFailed }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.skipBackward()
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.skipBackwardCommand, skipBackwardTarget))
-
-        let positionTarget = center.changePlaybackPositionCommand.addTarget { [weak self] event in
-            guard let self, let e = event as? MPChangePlaybackPositionCommandEvent else {
-                return .commandFailed
-            }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.seek(to: e.positionTime)
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.changePlaybackPositionCommand, positionTarget))
-
-        center.changePlaybackRateCommand.supportedPlaybackRates = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0]
-        let rateTarget = center.changePlaybackRateCommand.addTarget { [weak self] event in
-            guard let self, let e = event as? MPChangePlaybackRateCommandEvent else {
-                return .commandFailed
-            }
-            Task { @MainActor [weak self] in
-                guard let self, self.acceptsSessionWork else { return }
-                await self.setRate(Float(e.playbackRate))
-            }
-            return .success
-        }
-        remoteCommandTargets.append((center.changePlaybackRateCommand, rateTarget))
-    }
-
-    private func detachRemoteCommands() {
-        for entry in remoteCommandTargets {
-            entry.command.removeTarget(entry.target)
-        }
-        remoteCommandTargets.removeAll(keepingCapacity: false)
-    }
+    // MARK: - OS integration lives in AudioPlayerModel+Platform.swift
+    //
+    // `setupInterruptionObservers()`, the Now Playing writers and
+    // `setupRemoteCommands()` / `detachRemoteCommands()` are there with the rest
+    // of the OS-integration surface; they are lock-screen metadata and system
+    // notifications only, and neither measures nor posts listening time. Every
+    // registration they make is balanced by the two boundary paths above, which
+    // cancel and clear `interruptionTask` and every `lifecycleFlushTasks` /
+    // `remoteCommandTargets` entry before this
+    // model is released — which is why those handles stay here.
 
     /// Deterministic package-test evidence that every retained lifecycle task
     /// and command target has been detached.
     var hasRetainedSessionWorkForTest: Bool {
         sessionHeartbeatTask != nil || playerUpdatesTask != nil ||
-            audioSessionSetupTask != nil || interruptionTask != nil ||
-            routeChangeTask != nil || prefetchTask != nil ||
+            interruptionTask != nil || !lifecycleFlushTasks.isEmpty || prefetchTask != nil ||
             !sessionEventTasks.isEmpty || !remoteCommandTargets.isEmpty
     }
 }

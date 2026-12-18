@@ -6,13 +6,14 @@ import Persistence
 /// Full-screen Now Playing view for the audio narration player.
 ///
 /// Shows artwork, chapter info, gapless scrubber, transport controls,
-/// speed, sleep timer, and AirPlay. Presented as a sheet from the
-/// ``MiniPlayerBar``.
+/// speed, sleep timer, and AirPlay. Presented full screen from the
+/// ``MiniPlayerBar`` — in the tab shell and inside the reader.
 public struct NowPlayingView: View {
 
     // MARK: - Dependencies
 
     @Environment(AudioPlayerModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
 
     // MARK: - Local state
 
@@ -32,8 +33,8 @@ public struct NowPlayingView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    // Drag handle
-                    dragHandle
+                    // The way out (see `closeButton`).
+                    closeButton
 
                     // Artwork
                     artworkSection
@@ -44,6 +45,14 @@ public struct NowPlayingView: View {
                     metaSection
                         .padding(.horizontal, .cfSpacing24)
                         .padding(.bottom, .cfSpacing24)
+
+                    // What the player is actually doing — preparing,
+                    // reconnecting, or failed. Read by NOTHING before
+                    // WP-AUDIO-OFFLINE-01: this screen rendered a scrubber and a
+                    // play button over a player that had stopped with an error,
+                    // so a failure here was invisible (AGENTS §3, §14).
+                    statusSection
+                        .padding(.horizontal, .cfSpacing24)
 
                     // Scrubber
                     scrubberSection
@@ -89,12 +98,30 @@ public struct NowPlayingView: View {
             .ignoresSafeArea()
     }
 
-    private var dragHandle: some View {
-        Capsule()
-            .fill(Color.cfTertiaryLabel.opacity(0.4))
-            .frame(width: 36, height: 4)
-            .padding(.top, .cfSpacing12)
-            .accessibilityHidden(true)
+    /// Closes Now Playing.
+    ///
+    /// This screen is a full-screen cover, which no swipe dismisses, and it
+    /// used to draw a sheet's drag handle in place of a control — so a listener
+    /// who opened it (from the reader too, since CL-021) had no way back to the
+    /// app. The handle promised a gesture that did not exist; this button is
+    /// the way out it implied.
+    private var closeButton: some View {
+        HStack {
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.cf(.headline))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Close Now Playing")
+            Spacer()
+        }
+        .padding(.horizontal, .cfSpacing12)
+        .padding(.top, .cfSpacing8)
     }
 
     private var artworkSection: some View {
@@ -120,6 +147,77 @@ public struct NowPlayingView: View {
             Text(model.plan?.bookTitle ?? "")
                 .font(.cfSubheadline)
                 .foregroundStyle(Color.cfSecondaryLabel)
+            sourceBadge
+        }
+    }
+
+    /// "Downloaded" — shown only when every segment in the queue is a file on
+    /// this device, because that is the only claim the model can measure. It is
+    /// what tells a listener their audio will survive losing the connection.
+    @ViewBuilder
+    private var sourceBadge: some View {
+        if let badge = model.playbackSource.badgeText {
+            HStack(spacing: .cfSpacing4) {
+                if let symbol = model.playbackSource.badgeSymbolName {
+                    Image(systemName: symbol)
+                        .font(.cfCaption2)
+                        .accessibilityHidden(true)
+                }
+                Text(badge)
+                    .font(.cfCaption2)
+            }
+            .foregroundStyle(Color.cfSecondaryLabel)
+            .padding(.horizontal, .cfSpacing8)
+            .padding(.vertical, .cfSpacing4)
+            .background(Color.cfSecondaryFill, in: Capsule())
+            .padding(.top, .cfSpacing4)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    /// The player's own voice: preparing, reconnecting, or a failure with the
+    /// one action that can answer it.
+    ///
+    /// Nothing is rendered while a chapter is simply playing — ``AudioPlayerPhase``
+    /// returns no message for `.ready`, so the screen stays as quiet as it was.
+    @ViewBuilder
+    private var statusSection: some View {
+        if let status = model.phase.statusMessage {
+            VStack(spacing: .cfSpacing8) {
+                HStack(spacing: .cfSpacing8) {
+                    if let symbol = model.phase.statusSymbolName {
+                        Image(systemName: symbol)
+                            .font(.cfSubheadline)
+                            .accessibilityHidden(true)
+                    }
+                    Text(status)
+                        .font(.cfSubheadline)
+                        .multilineTextAlignment(.leading)
+                }
+                .foregroundStyle(
+                    model.phase.isFailure ? Color.cfLabel : Color.cfSecondaryLabel
+                )
+                // A retry that provably cannot replay anything is worse than no
+                // button at all (AGENTS §3), so the same gate the mini-player
+                // keys on decides whether this exists.
+                if model.phase.isFailure, model.canRetryPlayback {
+                    Button {
+                        Task { await model.retryLastPlay() }
+                    } label: {
+                        Text("Try again")
+                            .font(.cfSubheadline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(Color.cfAccent)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, .cfSpacing12)
+            .padding(.horizontal, .cfSpacing16)
+            .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: CFCornerRadius.card))
+            .padding(.bottom, .cfSpacing16)
         }
     }
 
@@ -164,6 +262,10 @@ public struct NowPlayingView: View {
         }
     }
 
+    // Every control below keeps a 44×44 pt target (`.contentShape` makes the
+    // padding and frame hit-testable, which is also what VoiceOver and the
+    // accessibility matrix measure): the glyphs alone measured 36×39 (skips),
+    // 26×25 (sleep) and 41×36 (speed) when the matrix first reached this screen.
     private var transportControls: some View {
         HStack(spacing: .cfSpacing40) {
             // Skip back 15s
@@ -173,6 +275,8 @@ public struct NowPlayingView: View {
                 Image(systemName: "gobackward.15")
                     .font(.system(size: 30, weight: .medium))
                     .foregroundStyle(Color.cfLabel)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Skip back 15 seconds")
 
@@ -199,6 +303,8 @@ public struct NowPlayingView: View {
                 Image(systemName: "goforward.15")
                     .font(.system(size: 30, weight: .medium))
                     .foregroundStyle(Color.cfLabel)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Skip forward 15 seconds")
         }
@@ -216,7 +322,9 @@ public struct NowPlayingView: View {
                     .foregroundStyle(Color.cfLabel)
                     .padding(.horizontal, .cfSpacing12)
                     .padding(.vertical, .cfSpacing8)
+                    .frame(minWidth: 44, minHeight: 44)
                     .background(Color.cfSecondaryBackground, in: Capsule())
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Playback speed: \(model.rate.formattedSpeed)")
 
@@ -229,6 +337,8 @@ public struct NowPlayingView: View {
                 Image(systemName: model.sleepTimer == .off ? "moon" : "moon.fill")
                     .font(.system(size: 22))
                     .foregroundStyle(model.sleepTimer == .off ? Color.cfSecondaryLabel : Color.cfAccent)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(model.sleepTimer == .off ? "Sleep timer off" : "Sleep timer: \(model.sleepTimer.displayName)")
 
@@ -290,6 +400,7 @@ private extension Color {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Now Playing — loading") {
     let model = AudioPlayerModel(
         player: AudioPlayer(repository: FakeAudioRepository()),
@@ -308,3 +419,4 @@ private extension Color {
         .environment(model)
         .preferredColorScheme(.dark)
 }
+#endif

@@ -50,7 +50,7 @@
     },
     "DesignSystem": {
       "dependencies": [],
-      "manifest_sha256": "55384399e6e4df3beaf6822a13cd8194c9cdd391947838c2e93db1df253560a3"
+      "manifest_sha256": "8f3500ee9b305124dfcc434f1f2bff973d2fb65e73a646d030ae4f812a670bf6"
     },
     "EngagementFeature": {
       "dependencies": [
@@ -58,9 +58,10 @@
         "DesignSystem",
         "Models",
         "Networking",
-        "Persistence"
+        "Persistence",
+        "SyncEngine"
       ],
-      "manifest_sha256": "48fdb8b55c22516a1295720cf7635530280251846f89067e744ba10b3e3cd34f"
+      "manifest_sha256": "be6d445ff8847be7bae634b72d37e41b77c757578d754f45b1cca5f554d10e3f"
     },
     "Fixtures": {
       "dependencies": [
@@ -73,12 +74,13 @@
         "AIFeature",
         "CoreKit",
         "DesignSystem",
+        "EngagementFeature",
         "Fixtures",
         "Models",
         "Networking",
         "Persistence"
       ],
-      "manifest_sha256": "dae3871a2c8e60fceb63c65bc38f70f9e59f9f4fd363c66ef32e6b79959b3c18"
+      "manifest_sha256": "15537183f32b2c48040b384ab33bec19a0dca4ae6bca536a6478b51ebffdaa77"
     },
     "Models": {
       "dependencies": [],
@@ -142,9 +144,10 @@
         "DesignSystem",
         "Models",
         "Networking",
-        "Persistence"
+        "Persistence",
+        "SyncEngine"
       ],
-      "manifest_sha256": "669c91081cc8e5cc3cf4537f3596de4d85d9aa8ef7f05ff2b167f65f6ce6f113"
+      "manifest_sha256": "85eb0f552e818c3f4d11b97958fc7e27dae34e6e90a7921d8998d594cd2e198b"
     },
     "SettingsFeature": {
       "dependencies": [
@@ -164,9 +167,10 @@
         "CoreKit",
         "DesignSystem",
         "Models",
-        "Networking"
+        "Networking",
+        "Persistence"
       ],
-      "manifest_sha256": "aac916e5630002ec0bdcb8fe291717b7e9a7b682f644343c708fb7271dc397e0"
+      "manifest_sha256": "8d77fda5f07614127e4607ed1f596e2814cdf19905684e661cbfa7d735c47bf6"
     },
     "SyncEngine": {
       "dependencies": [

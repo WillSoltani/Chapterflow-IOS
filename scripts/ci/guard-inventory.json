@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "description": "Every scripts/*.sh is either invoked by a step of a pull-request-triggered or scheduled workflow, or listed here. scripts/tests/test_ci_guard_inventory.py enumerates scripts/*.sh and fails on any script in neither set, on a listed script that is also wired, and on a listed script that no longer exists.",
+  "manual_only": {
+    "scripts/l10n-pseudo-run.sh": {
+      "reason": "Interactive: builds, installs and launches the app in a simulator under a pseudolanguage for a person to inspect; it asserts nothing a workflow could gate on.",
+      "owner": "CL-174 (W7-A11Y-DESIGN)"
+    },
+    "scripts/verify-wp-id-01a-identity-boundaries.sh": {
+      "reason": "Needs rg (ripgrep), which the hosted macOS runner does not provide to this workflow (contract-drift.yml installs it for its own job only); every clause passes at the W4-WIDGETS-INTENTS head (29 PASS, 0 ERROR at b8ffe41), so wiring it is a CI change: add a ripgrep install step and run it as a required step.",
+      "owner": "W7-CI-QUALITY (wires it; W5-SIGNIN-ACCOUNT runs it locally until then)"
+    }
+  },
+  "invoked_by_wired_script": {
+    "scripts/l10n-extract.sh": "scripts/l10n-verify.sh"
+  }
+}

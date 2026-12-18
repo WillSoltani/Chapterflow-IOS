@@ -7,6 +7,8 @@ import Sentry
 /// code works through the ``CrashReporter`` protocol obtained via
 /// ``CrashReporterFactory/make(dsn:environment:)``. No symbol from the Sentry
 /// SDK is visible outside this file.
+/// concurrency-invariant: holds no mutable stored state; every method forwards
+/// to `SentrySDK`, whose API is documented thread-safe. Nothing to synchronize.
 final class SentryCrashReporter: CrashReporter, @unchecked Sendable {
 
     init(dsn: String, environment: String) {
@@ -17,20 +19,13 @@ final class SentryCrashReporter: CrashReporter, @unchecked Sendable {
             options.attachStacktrace = true
             // Never forward PII to Sentry servers automatically.
             options.sendDefaultPii = false
-            // Belt-and-suspenders: scrub anything that slipped through.
+            // Re-run the redaction pass before the event leaves, over exactly
+            // the fields `cleanEvent` lists: message, exceptions, tags,
+            // contexts, request, user, breadcrumbs and extras.
             options.beforeSend = { event in
                 SentryCrashReporter.cleanEvent(event)
                 return event
             }
-        }
-    }
-
-    func setUser(id: String?) {
-        if let id {
-            let user = Sentry.User(userId: id)
-            SentrySDK.setUser(user)
-        } else {
-            SentrySDK.setUser(nil)
         }
     }
 
@@ -59,10 +54,51 @@ final class SentryCrashReporter: CrashReporter, @unchecked Sendable {
         }
     }
 
-    // MARK: - Private
+    // MARK: - beforeSend scrub (CL-143)
 
-    /// Scrubs PII from a Sentry `Event` in the `beforeSend` callback.
-    private static func cleanEvent(_ event: Event) {
+    /// Runs the redaction pass (``PIIScrubber``, `Logging/DiagnosticRedaction.swift`)
+    /// over these event fields, and only these, before the event leaves:
+    /// - each breadcrumb's `message` and string `data` values, and string `extra` values;
+    /// - `message`: formatted, raw (`message`) and `params`;
+    /// - each of `exceptions`: `type` and `value`;
+    /// - `tags` values;
+    /// - every string leaf of `context`, through nested dictionaries and arrays;
+    /// - `request`: `url`, `queryString` and header values;
+    /// - `user`: `email`, `username`, `name` and `ipAddress`.
+    /// It adds nothing to the event: no account identifier is attached (OD-15).
+    /// Internal rather than private only so `SentryEventScrubTests` can drive it.
+    static func cleanEvent(_ event: Event) {
+        scrubBreadcrumbsAndExtra(event)
+        if let message = event.message {
+            let scrubbed = SentryMessage(formatted: PIIScrubber.scrub(message.formatted))
+            scrubbed.message = message.message.map { PIIScrubber.scrub($0) }
+            scrubbed.params = message.params?.map { PIIScrubber.scrub($0) }
+            event.message = scrubbed
+        }
+        for exception in event.exceptions ?? [] {
+            exception.type = PIIScrubber.scrub(exception.type)
+            exception.value = PIIScrubber.scrub(exception.value)
+        }
+        if let tags = event.tags {
+            event.tags = PIIScrubber.scrub(tags)
+        }
+        if let context = event.context {
+            event.context = context.mapValues { section in section.mapValues(scrubLeaves) }
+        }
+        if let request = event.request {
+            request.url = request.url.map { PIIScrubber.scrub($0) }
+            request.queryString = request.queryString.map { PIIScrubber.scrub($0) }
+            request.headers = request.headers.map { PIIScrubber.scrub($0) }
+        }
+        if let user = event.user {
+            user.email = user.email.map { PIIScrubber.scrub($0) }
+            user.username = user.username.map { PIIScrubber.scrub($0) }
+            user.name = user.name.map { PIIScrubber.scrub($0) }
+            user.ipAddress = user.ipAddress.map { PIIScrubber.scrub($0) }
+        }
+    }
+
+    private static func scrubBreadcrumbsAndExtra(_ event: Event) {
         event.breadcrumbs = event.breadcrumbs?.map { crumb in
             if let msg = crumb.message { crumb.message = PIIScrubber.scrub(msg) }
             if let data = crumb.data {
@@ -84,6 +120,20 @@ final class SentryCrashReporter: CrashReporter, @unchecked Sendable {
                     result[pair.key] = pair.value
                 }
             }
+        }
+    }
+
+    /// A context value with every string leaf scrubbed; other leaves unchanged.
+    private static func scrubLeaves(_ value: Any) -> Any {
+        switch value {
+        case let string as String:
+            return PIIScrubber.scrub(string)
+        case let dictionary as [String: Any]:
+            return dictionary.mapValues(scrubLeaves)
+        case let array as [Any]:
+            return array.map(scrubLeaves)
+        default:
+            return value
         }
     }
 }

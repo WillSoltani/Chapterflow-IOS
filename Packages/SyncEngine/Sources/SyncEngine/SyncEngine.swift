@@ -6,59 +6,28 @@ import Networking
 import Persistence
 import os
 
-enum MutationFailureCode: String, Sendable, Equatable {
-    case authentication = "sync.failure.authentication"
-    case verifierUnavailable = "sync.failure.verifier_unavailable"
-    case rateLimited = "sync.failure.rate_limited"
-    case forbidden = "sync.failure.forbidden"
-    case offline = "sync.failure.offline"
-    case invalidInput = "sync.failure.invalid_input"
-    case notFound = "sync.failure.not_found"
-    case server = "sync.failure.server"
-    case responseDecoding = "sync.failure.response_decoding"
-    case unknown = "sync.failure.unknown"
-
-    init(error: Error) {
-        guard let appError = error as? AppError else {
-            self = .unknown
-            return
-        }
-        switch appError {
-        case .unauthenticated, .reauthRequired:
-            self = .authentication
-        case .verifierUnavailable:
-            self = .verifierUnavailable
-        case .rateLimited:
-            self = .rateLimited
-        case .forbidden:
-            self = .forbidden
-        case .offline:
-            self = .offline
-        case .invalidInput:
-            self = .invalidInput
-        case .notFound:
-            self = .notFound
-        case .server:
-            self = .server
-        case .decoding:
-            self = .responseDecoding
-        }
-    }
-}
+// MARK: - Dispatch outcome vocabulary
+//
+// `DispatchOutcomeClass` (WP-SYNC-03 / AMEND-SYNC-03) is defined in Packages/
+// Persistence. It moved there when outcomes became durable: this engine RECORDS
+// what the server said (``MutationOutcomeLedger``) and the feature that owns the
+// work reads it back, and those two packages do not import each other. One
+// vocabulary, written and read verbatim.
 
 // MARK: - SyncEngine
 
 /// Drains the offline write outbox when connectivity is restored.
 ///
 /// **Responsibilities:**
-/// - Drain ``PendingMutation`` entries IN ORDER on reconnect, app foreground,
-///   or BGAppRefresh, with exponential backoff retry.
+/// - Drain every ``PendingMutation`` entry IN ORDER on reconnect, app foreground,
+///   or BGAppRefresh. A pass that leaves drainable rows starts the next one by
+///   itself after a bounded backoff (`SyncEngine+Retrigger.swift`).
 /// - Accept server truth for gating fields: the client NEVER pushes unlocks or
 ///   completions; it pushes cursor, notes, highlights, grades, and sessions and
 ///   PULLS gating truth from the server.
-/// - Idempotent quiz replay: a quiz taken offline stays "pending grading" until
-///   its submit returns an authoritative applied outcome.
-/// - Expose observable ``SyncStatus`` for a subtle UI indicator.
+/// - Never replay a quiz: a quiz taken offline stays durable in
+///   ``CachedQuizState`` and is resubmitted explicitly by the reader.
+/// - Expose observable ``SyncStatus`` for the Settings sync section.
 ///
 /// Start the engine after authentication by calling ``start(userId:)``.
 /// Stop it on sign-out with ``stop()``.
@@ -66,7 +35,7 @@ public actor SyncEngine {
 
     // MARK: - Public interface
 
-    /// Observable status for the sync-status UI indicator.
+    /// Observable status for the Settings sync section.
     ///
     /// Updated on `@MainActor` by the drain loop; bind directly in SwiftUI.
     public nonisolated let status: SyncStatus
@@ -75,12 +44,13 @@ public actor SyncEngine {
 
     let apiClient: any APIClientProtocol
     let store: SyncStore
+    /// Every dispatch retry wait and the per-snapshot deadline run on this clock.
+    let clock: any Clock<Duration>
 
     // MARK: - State
 
-    /// In-memory ownership of quiz session IDs within a single drain pass.
-    /// The same row may retry; a distinct row with the same key is ambiguous.
-    var activeQuizSessionOwners: [String: String] = [:]
+    /// The closed code of the pause that ended the current pass (auth or local auth).
+    var pauseCode: MutationFailureCode = .authentication
 
     /// The current drain task, if any.
     private var drainTask: Task<Void, Never>?
@@ -91,19 +61,36 @@ public actor SyncEngine {
     private var monitorTaskID: UUID?
 
     /// Invalidates callbacks from an earlier start/stop lifecycle.
-    private var lifecycleID = UUID()
+    var lifecycleID = UUID()
 
     /// `false` while stopped or while a replacement lifecycle is joining old work.
-    private var acceptsDrainTriggers = true
+    var acceptsDrainTriggers = true
 
-    private let logger = Logger(subsystem: "com.chapterflow.ios", category: "SyncEngine")
+    /// The armed wait for the next pass (`SyncEngine+Retrigger.swift`).
+    var retriggerTask: Task<Void, Never>?
+    var retriggerTaskID: UUID?
+
+    /// Consecutive passes that left drainable rows; picks the next wait.
+    var failedPassStreak = 0
+
+    /// Whether the last path update had a route. Assumed until a monitor says
+    /// otherwise. Without one a wait would only spend attempts, so none is armed
+    /// and the path's return starts the next pass.
+    var hasNetworkPath = true
+
+    let logger = Logger(subsystem: "com.chapterflow.ios", category: "SyncEngine")
 
     // MARK: - Init
 
-    public init(apiClient: any APIClientProtocol, container: ModelContainer) {
+    public init(
+        apiClient: any APIClientProtocol,
+        container: ModelContainer,
+        clock: any Clock<Duration> = ContinuousClock()
+    ) {
         self.apiClient = apiClient
         self.store = SyncStore(modelContainer: container)
         self.status = SyncStatus()
+        self.clock = clock
     }
 
     // MARK: - Lifecycle
@@ -117,10 +104,12 @@ public actor SyncEngine {
         self.lifecycleID = lifecycleID
         acceptsDrainTriggers = false
 
+        await cancelAndJoinRetrigger()
         await cancelAndJoinMonitor()
         await cancelAndJoinDrain()
 
         guard self.lifecycleID == lifecycleID else { return }
+        failedPassStreak = 0
         acceptsDrainTriggers = true
         startNetworkMonitor(userId: userId, lifecycleID: lifecycleID)
         // Trigger an eager drain in case mutations accumulated while offline.
@@ -143,6 +132,7 @@ public actor SyncEngine {
         monitor?.cancel()
         drain?.cancel()
 
+        await cancelAndJoinRetrigger()
         await monitor?.value
         await drain?.value
 
@@ -152,10 +142,51 @@ public actor SyncEngine {
         if let drainID {
             finishDrain(id: drainID)
         }
-        if self.lifecycleID == lifecycleID {
-            activeQuizSessionOwners.removeAll()
-        }
     }
+
+    // MARK: - Quarantine visibility
+
+    /// The number of quarantined (terminal, held) mutations for a user; `nil` when
+    /// the journal cannot be read: unknown, never zero.
+    ///
+    /// These rows are never deleted and never retried automatically. The Settings
+    /// surface reads ``SyncStatus/quarantinedCount``, which each pass publishes.
+    public func quarantinedMutationCount(userId: String) async -> Int? {
+        try? await store.countQuarantinedMutations(userId: userId)
+    }
+
+    /// The one unsaved-writes count the Notebook renders for `userId`: that
+    /// account's notebook-family rows (highlight, note, bookmark, capture and
+    /// Ask-note writes, notebook deletes, and the Notebook's saved toggles) that
+    /// are quarantined or failed.
+    /// Throws when the journal cannot be read: unknown, never zero.
+    public func notebookUnsavedWriteCount(userId: String) async throws -> Int {
+        try await store.countNotebookFamilyUnsaved(userId: userId)
+    }
+
+    /// How many of those rows a retry could land: failed rows, and rows held at
+    /// the retry ceiling. The Notebook offers Try Again only when this is > 0.
+    public func notebookRetryableWriteCount(userId: String) async throws -> Int {
+        try await store.countNotebookFamilyRetryable(userId: userId)
+    }
+
+    /// The Notebook's Try Again: re-arms every notebook-family row a retry could
+    /// land (``notebookRetryableWriteCount(userId:)``) and hands them to the
+    /// next pass (``drainPendingWork(userId:)``). This engine stays the only
+    /// dispatcher; the rows keep their `mutationId`.
+    public func retryNotebookWrites(userId: String) async {
+        guard acceptsDrainTriggers else { return }
+        do {
+            try await store.rearmNotebookFamilyForRetry(userId: userId)
+        } catch {
+            logger.error("SyncEngine: could not re-arm notebook writes for retry")
+        }
+        await drainPendingWork(userId: userId)
+    }
+
+    /// The attempts after which a failing row is held instead of retried (the
+    /// terminal-error policy every journaled write follows).
+    public static var terminalRetryCeiling: Int { SyncStore.defaultTerminalRetryCeiling }
 
     // MARK: - Drain trigger
 
@@ -192,17 +223,42 @@ public actor SyncEngine {
         }
     }
 
-    private func triggerDrain(userId: String, lifecycleID: UUID) {
+    /// Hands durable work to the engine and waits for the pass that carries it.
+    ///
+    /// For a feature that OWNS durable user work but must not dispatch it: it
+    /// journals the row, calls this, and reads the journal back to learn what
+    /// happened. ``PendingMutation`` has exactly one dispatcher — this engine —
+    /// so a feature that also POSTed its own rows would race this drain and
+    /// double-apply them.
+    ///
+    /// Unlike ``drainAndWait(userId:)`` this NEVER cancels a pass that is already
+    /// running: a request already on the wire is left to finish, so a row can
+    /// never be replayed after its POST may already have been applied. A pass
+    /// already in flight may have snapshotted the journal before the caller's row
+    /// was written, so that pass is joined first and a fresh one then started.
+    public func drainPendingWork(userId: String) async {
+        guard acceptsDrainTriggers else { return }
+        if drainTask != nil {
+            await waitForCurrentDrain()
+        }
+        guard acceptsDrainTriggers, !Task.isCancelled else { return }
+        triggerDrain(userId: userId, lifecycleID: lifecycleID)
+        await waitForCurrentDrain()
+    }
+
+    func triggerDrain(userId: String, lifecycleID: UUID) {
         guard acceptsDrainTriggers,
               self.lifecycleID == lifecycleID,
               drainTask == nil else { return }
 
+        cancelRetrigger()
         let taskID = UUID()
         drainTaskID = taskID
         drainTask = Task { [weak self] in
             guard let self else { return }
-            await self.drain(userId: userId)
+            let end = await self.drain(userId: userId)
             await self.finishDrain(id: taskID)
+            await self.passEnded(end, userId: userId, lifecycleID: lifecycleID)
         }
     }
 
@@ -220,8 +276,6 @@ public actor SyncEngine {
         guard drainTaskID == id else { return }
         drainTask = nil
         drainTaskID = nil
-        // Reset local duplicate ownership so the next drain pass starts fresh.
-        activeQuizSessionOwners.removeAll()
     }
 
     /// Waits for the currently tracked drain without changing its lifecycle.
@@ -238,11 +292,24 @@ public actor SyncEngine {
         let taskID = UUID()
         monitorTaskID = taskID
         monitorTask = Task { [weak self] in
-            for await path in Self.networkPathStream(monitor: monitor) where path.status == .satisfied {
+            for await path in Self.networkPathStream(monitor: monitor) {
                 guard !Task.isCancelled else { break }
-                await self?.triggerDrain(userId: userId, lifecycleID: lifecycleID)
+                await self?.networkPathChanged(
+                    isSatisfied: path.status == .satisfied, userId: userId, lifecycleID: lifecycleID
+                )
             }
             await self?.finishMonitor(id: taskID)
+        }
+    }
+
+    /// A route coming back starts a pass. A route going away cancels the armed
+    /// wait: the pass that wait would start could only fail and spend attempts.
+    func networkPathChanged(isSatisfied: Bool, userId: String, lifecycleID: UUID) {
+        hasNetworkPath = isSatisfied
+        if isSatisfied {
+            triggerDrain(userId: userId, lifecycleID: lifecycleID)
+        } else {
+            cancelRetrigger()
         }
     }
 
@@ -268,160 +335,6 @@ public actor SyncEngine {
             monitor.pathUpdateHandler = { path in continuation.yield(path) }
             monitor.start(queue: DispatchQueue(label: "com.chapterflow.sync.monitor"))
             continuation.onTermination = { _ in monitor.cancel() }
-        }
-    }
-
-    // MARK: - Drain loop
-
-    private func drain(userId: String) async {
-        let snapshots: [SyncMutationSnapshot]
-        do {
-            try Task.checkCancellation()
-            snapshots = try await store.fetchPendingMutations(userId: userId)
-            try Task.checkCancellation()
-        } catch is CancellationError {
-            return
-        } catch {
-            let failureCode = MutationFailureCode(error: error)
-            logger.error(
-                "SyncEngine: failed to fetch pending mutations: \(failureCode.rawValue, privacy: .public)"
-            )
-            await updateStatus(phase: .error, pendingCount: 0, error: failureCode.rawValue)
-            return
-        }
-
-        let retainedCount = (try? await store.countPendingMutations(userId: userId))
-            ?? snapshots.count
-        guard !Task.isCancelled else { return }
-        guard !snapshots.isEmpty else {
-            let phase: SyncPhase = retainedCount == 0 ? .idle : .error
-            await updateStatus(phase: phase, pendingCount: retainedCount)
-            return
-        }
-
-        let total = snapshots.count
-        await updateStatus(phase: .syncing, pendingCount: retainedCount)
-        logger.info("SyncEngine: draining \(total) mutation(s)")
-
-        var remaining = retainedCount
-        for snapshot in snapshots {
-            do {
-                try Task.checkCancellation()
-                try await store.markInflight(mutationId: snapshot.mutationId)
-                try Task.checkCancellation()
-            } catch is CancellationError {
-                return
-            } catch {
-                logger.warning("SyncEngine: could not mark mutation inflight")
-            }
-
-            do {
-                try Task.checkCancellation()
-                let outcome = try await withAsyncRetry(
-                    maxAttempts: 3,
-                    initialDelay: .milliseconds(500),
-                    multiplier: 2.0,
-                    shouldRetry: { ($0 as? AppError)?.isRetryable ?? false }
-                ) { [self] in
-                    try await self.dispatchMutation(snapshot)
-                }
-                try Task.checkCancellation()
-                let didDelete = try await resolveDispatchOutcome(outcome, for: snapshot)
-                try Task.checkCancellation()
-                if didDelete {
-                    remaining -= 1
-                    await updateStatus(phase: .syncing, pendingCount: remaining)
-                    logger.info("SyncEngine: applied mutation")
-                }
-            } catch is CancellationError {
-                return
-            } catch let error as AppError {
-                if error.isAuthenticationFailure {
-                    // Stop the drain — user needs to re-authenticate before we retry.
-                    logger.warning("SyncEngine: auth failure during drain, stopping")
-                    await recordFailure(snapshot: snapshot, error: error)
-                    await updateStatus(
-                        phase: .error,
-                        pendingCount: remaining,
-                        error: MutationFailureCode.authentication.rawValue
-                    )
-                    break
-                }
-                await recordFailure(snapshot: snapshot, error: error)
-            } catch {
-                await recordFailure(snapshot: snapshot, error: error)
-            }
-        }
-
-        await publishFinalDrainStatus(userId: userId, fallbackCount: remaining)
-    }
-
-    private func publishFinalDrainStatus(userId: String, fallbackCount: Int) async {
-        guard !Task.isCancelled else { return }
-        let finalCount = (try? await store.countPendingMutations(userId: userId)) ?? fallbackCount
-        guard !Task.isCancelled else { return }
-        let finalPhase: SyncPhase = finalCount == 0 ? .idle : .error
-        await updateStatus(phase: finalPhase, pendingCount: finalCount)
-
-        if finalCount == 0 {
-            let now = Date()
-            await MainActor.run { status.lastSyncedDate = now }
-            logger.info("SyncEngine: drain complete — outbox empty")
-        } else {
-            logger.warning("SyncEngine: drain finished with \(finalCount) unsynced mutation(s)")
-        }
-    }
-
-    // MARK: - Failure handling
-
-    @discardableResult
-    func resolveDispatchOutcome(
-        _ outcome: MutationDispatchOutcome,
-        for snapshot: SyncMutationSnapshot
-    ) async throws -> Bool {
-        try Task.checkCancellation()
-        switch outcome {
-        case .applied, .alreadyApplied:
-            return try await store.deleteMutation(mutationId: snapshot.mutationId)
-        case .quarantined(let reason):
-            try await store.markQuarantined(
-                mutationId: snapshot.mutationId,
-                reason: reason
-            )
-            logger.warning(
-                "SyncEngine: quarantined mutation: \(reason.safeCode, privacy: .public)"
-            )
-            return false
-        }
-    }
-
-    private func recordFailure(snapshot: SyncMutationSnapshot, error: Error) async {
-        guard !(error is CancellationError), !Task.isCancelled else { return }
-        let failureCode = MutationFailureCode(error: error)
-        logger.error(
-            "SyncEngine: mutation failed: \(failureCode.rawValue, privacy: .public)"
-        )
-        do {
-            try Task.checkCancellation()
-            try await store.markFailed(
-                mutationId: snapshot.mutationId,
-                failureCode: failureCode
-            )
-        } catch is CancellationError {
-            return
-        } catch {
-            logger.error("SyncEngine: could not record mutation failure")
-        }
-    }
-
-    // MARK: - Status update
-
-    private func updateStatus(phase: SyncPhase, pendingCount: Int, error: String? = nil) async {
-        let p = phase; let c = pendingCount; let e = error
-        await MainActor.run {
-            status.phase = p
-            status.pendingCount = c
-            status.lastError = e
         }
     }
 }

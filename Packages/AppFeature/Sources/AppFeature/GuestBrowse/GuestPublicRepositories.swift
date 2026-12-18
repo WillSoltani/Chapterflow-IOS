@@ -3,6 +3,12 @@ import LibraryFeature
 import Models
 
 /// Public-only guest facade. It never constructs or reaches an account graph.
+///
+/// The private lanes answer empty rather than throwing, and that is NOT the
+/// fabricate-empty-when-offline shape `LiveLibraryRepository` must avoid: for a
+/// guest there is no account, so "no progress" and "no saved books" are the
+/// permanent, knowable truth of this composition, not an unreachable server.
+/// Nothing cached can be erased by it — a guest never confirmed a private set.
 struct GuestPublicLibraryRepository: LibraryRepository {
     let base: any LibraryRepository
 
@@ -24,6 +30,30 @@ struct GuestPublicLibraryRepository: LibraryRepository {
     func getSearchIndex() async throws -> SearchIndexResponse {
         try await base.getSearchIndex()
     }
+
+    // MARK: - Provenance
+
+    // A facade that forwards only the plain reads inherits the protocol's
+    // `.unknown` default and silently erases the provenance of the caching
+    // repository underneath it. The data is still an unrevalidated offline
+    // cache — the wrapper just stops saying so, and a signed-out user on a
+    // plane is shown months-old results as if they were current (AGENTS §13).
+    // Public data is public whether or not there is an account, so these
+    // forward verbatim.
+
+    func loadSearchIndex() async throws -> LibraryPayload<SearchIndexResponse> {
+        try await base.loadSearchIndex()
+    }
+
+    func loadCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
+        try await base.loadCatalog()
+    }
+
+    // A guest's pull-to-refresh must reach the origin exactly as a member's
+    // does; the protocol default would make it a cache-first read.
+    func refreshCatalog() async throws -> LibraryPayload<[BookCatalogItem]> {
+        try await base.refreshCatalog()
+    }
 }
 
 /// Public book metadata remains available to guests; every private operation
@@ -40,7 +70,7 @@ struct GuestPublicBookDetailRepository: BookDetailRepository {
         throw AppError.unauthenticated
     }
 
-    func startBook(id: String) async throws -> BookStateResponse {
+    func startBook(id: String) async throws -> StartBookResponse {
         _ = id
         throw AppError.unauthenticated
     }

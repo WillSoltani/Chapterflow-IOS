@@ -1,0 +1,80 @@
+import XCTest
+
+/// W1-AUDIO-DOWNLOADS (CL-021) — a reader can start narration from the reader
+/// and control it there.
+///
+/// Before this package `AudioPlayerModel.play` had no in-app caller: nothing
+/// assigned `ReaderModel.onListen`, no other control existed, and the root
+/// mini-player sits UNDER the reader's full-screen cover. This journey drives the
+/// product's own controls end to end: open a book, start reading, tap Listen in
+/// the reader, find the transport inside the reader, and open Now Playing from
+/// it to see the chapter playing.
+///
+/// Hermetic: `CF_STUB_AUDIO=1` makes the stub server answer the plan route with
+/// the deployed raw-plan shape whose segments are `file://` URLs to audio the app
+/// generates on the simulator, and the entitlement route with a Pro account.
+/// Nothing reaches the billable route or the network.
+///
+/// **Was skipped until the wave-1 integration wiring (CL-021).** The reader cover
+/// did not inherit the player: `AppRootView` injects it with `.environment(…)` on the
+/// tab view INSIDE the `.fullScreenCover` modifier (`AppRootView.swift:385`),
+/// and a presentation takes its environment from where the presenting modifier
+/// sits, not from views nested inside it. So `ReadingFlowView`'s
+/// `@Environment(AudioPlayerModel.self)` read `nil` and offered no Listen — this
+/// journey, run at `86c6be2`, timed out waiting for it. The fix is one line in
+/// `AppRootView.swift`, which W1-AUDIO-DOWNLOADS could not edit (W1-SOCIAL-CONTRACT
+/// owned it that wave): `.environment(model.sessionCoordinator.audioPlayerModel)`
+/// on the `ReadingFlowView(…)` built inside the reader's `.fullScreenCover`,
+/// added with this flag flipped at wave-1 integration. Measured before that at
+/// `aad7f59` plus the line: iPhone 17 Pro / iOS 26.5, 1 passed, 0 skipped.
+///
+/// **On iPad it was blocked upstream of audio.** With the same line, iPad Pro
+/// 13-inch (M5) timed out after 20 s waiting for Book Detail at `aad7f59`: the
+/// catalog could not open a book on iPad (`IPAD-JOURNEY-DETAIL-ENTRY`), and this
+/// journey skipped on `IPadContextJourneyTests.runsJourneysBlockedByDetailEntry`.
+/// W1-CATALOG-CONTRACT closed that defect and deleted the constant (`cc202e9`,
+/// docs/ios/IPAD-SUPPORT.md), so the journey no longer skips on iPad.
+@MainActor
+final class AudioListenJourneyTests: JourneyTestCase {
+
+    /// Flipped to `true` in the commit that added the `AppRootView` line above.
+    static let readerCoverReceivesThePlayer = true
+
+    override var journeyLaunchEnvironment: [String: String] {
+        [JourneyRobot.stubAudioEnvironmentKey: "1"]
+    }
+
+    func testListenFromReaderShowsPlayingTransport() throws {
+        guard Self.readerCoverReceivesThePlayer else {
+            throw XCTSkip(
+                """
+                DEFERRED wiring (W1-AUDIO-DOWNLOADS, CL-021): the reader's \
+                .fullScreenCover does not inherit the AudioPlayerModel that \
+                AppRootView injects inside it (AppRootView.swift:385), so \
+                ReadingFlowView offers no Listen. Needed: \
+                .environment(model.sessionCoordinator.audioPlayerModel) on the \
+                ReadingFlowView built in that cover (AppRootView.swift:414 at \
+                86c6be2), then flip readerCoverReceivesThePlayer.
+                """
+            )
+        }
+        robot.waitForShell()
+        robot.openBookFromCatalog()
+        robot.startReading()
+
+        robot.startNarrationFromReader()
+
+        // The transport is inside the reader: the reader's own content is still
+        // on screen with it.
+        robot.waitForReadyReaderTransport()
+        XCTAssertTrue(
+            robot.positionScrubber.exists,
+            "the transport appeared, but not inside the reader"
+        )
+
+        robot.openNowPlayingFromReaderTransport()
+
+        // Now Playing is a full-screen cover: it must have a way back.
+        robot.closeNowPlaying()
+    }
+}

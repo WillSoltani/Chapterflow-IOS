@@ -25,8 +25,10 @@ public struct CFSkeleton: View {
             .opacity(animating ? 0.35 : 0.7)
             .onAppear {
                 guard !reduceMotion else { return }
+                // duration 0.6 with autoreverses → 1.2s full up/down cycle,
+                // meeting the spec's ≤1.2s shimmer cycle (DESIGN_LANGUAGE_SPEC §State treatments).
                 withAnimation(
-                    .easeInOut(duration: 0.9).repeatForever(autoreverses: true)
+                    .easeInOut(duration: 0.6).repeatForever(autoreverses: true)
                 ) {
                     animating = true
                 }

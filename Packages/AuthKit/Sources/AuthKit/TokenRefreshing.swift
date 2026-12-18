@@ -7,6 +7,7 @@ public protocol TokenRefreshing: Sendable {
     func performRefresh() async throws -> StoredTokens
 }
 
+#if DEBUG
 /// Stub for use in previews and unit tests.
 /// Pass `shouldFail: true` to simulate a refresh failure.
 public struct StubTokenRefresher: TokenRefreshing {
@@ -39,3 +40,4 @@ public struct StubTokenRefresher: TokenRefreshing {
         )
     }
 }
+#endif

@@ -1,4 +1,6 @@
 #if os(iOS)
+import DesignSystem
+
 import SwiftUI
 
 // MARK: - AuthTextField
@@ -92,6 +94,7 @@ public struct AuthSecureField: View {
                     Image(systemName: isVisible ? "eye.slash" : "eye")
                         .foregroundStyle(.secondary)
                         .frame(width: 24, height: 24)
+                        .cfTapTarget()
                 }
                 .accessibilityLabel(isVisible ? "Hide password" : "Show password")
             }
@@ -176,7 +179,9 @@ public struct CFTextButton: View {
 
     public var body: some View {
         Button(action: action) {
-            Text(title).font(.subheadline)
+            Text(title)
+                .font(.subheadline)
+                .cfTapTarget()
         }
         .accessibilityLabel(title)
     }
@@ -201,6 +206,8 @@ public struct VerificationCodeField: View {
                 .opacity(0)
                 .frame(width: 1, height: 1)
                 .focused($isFocused)
+                .accessibilityLabel("Verification code")
+                .accessibilityValue(Text(verbatim: code.map(String.init).joined(separator: " ")))
                 .onChange(of: code) {
                     code = String(code.filter(\.isNumber).prefix(6))
                 }
@@ -227,9 +234,8 @@ public struct VerificationCodeField: View {
                 }
             }
             .onTapGesture { isFocused = true }
+            .accessibilityHidden(true)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Verification code, \(code.count) of 6 digits entered")
         .onAppear { isFocused = true }
     }
 }
@@ -240,13 +246,29 @@ public struct VerificationCodeField: View {
 public struct CFToast: View {
     let message: String
     let isError: Bool
+    private let onDismiss: (() -> Void)?
 
     public init(_ message: String, isError: Bool = false) {
+        self.init(message, isError: isError, onDismiss: nil)
+    }
+
+    init(_ message: String, isError: Bool, onDismiss: (() -> Void)?) {
         self.message = message
         self.isError = isError
+        self.onDismiss = onDismiss
     }
 
     public var body: some View {
+        VStack(spacing: .cfSpacing4) {
+            messageBanner
+            if let onDismiss {
+                Button(action: onDismiss) { Text("Dismiss").cfTapTarget() }
+                    .buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private var messageBanner: some View {
         Text(message)
             .font(.subheadline)
             .foregroundStyle(isError ? .white : Color.primary)
@@ -258,7 +280,11 @@ public struct CFToast: View {
                     .fill(isError ? Color.red : Color(uiColor: .secondarySystemBackground))
                     .shadow(color: .black.opacity(0.12), radius: 8, y: 2)
             )
-            .accessibilityLabel(isError ? "Error: \(message)" : message)
+            .accessibilityLabel(Self.spokenText(message, isError: isError))
+    }
+
+    static func spokenText(_ message: String, isError: Bool) -> String {
+        isError ? String(localized: "Error: \(message)") : message
     }
 }
 
@@ -266,17 +292,37 @@ private struct CFToastModifier: ViewModifier {
     let message: String?
     let isError: Bool
 
+    @Environment(\.cfAnnouncer) private var announcer
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverRunning
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var presenter = CFMessagePresenter()
+
+    private var sourceMessage: CFTransientMessage? {
+        message.map { text in
+            CFTransientMessage(text: text, isError: isError, spokenText: CFToast.spokenText(text, isError: isError))
+        }
+    }
+
     func body(content: Content) -> some View {
         ZStack(alignment: .bottom) {
             content
-            if let message {
-                CFToast(message, isError: isError)
-                    .padding(.bottom, 24)
-                    .padding(.horizontal, 24)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            if let displayed = presenter.displayed {
+                CFToast(
+                    displayed.text,
+                    isError: displayed.isError,
+                    onDismiss: presenter.offersDismiss ? { presenter.dismiss() } : nil
+                )
+                .padding(.bottom, .cfSpacing24)
+                .padding(.horizontal, .cfSpacing24)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(.spring(response: 0.4), value: message)
+        .cfAnimation(Motion.standard, value: presenter.displayed, reduceMotion: reduceMotion)
+        .onChange(of: sourceMessage, initial: true) { _, newMessage in
+            if let announcement = presenter.sourceChanged(to: newMessage, voiceOverRunning: voiceOverRunning) {
+                announcer.post(announcement)
+            }
+        }
     }
 }
 

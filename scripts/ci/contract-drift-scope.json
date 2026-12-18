@@ -1,0 +1,319 @@
+{
+  "bundleOperationCount": 83,
+  "compared": [
+    "ask-book.post",
+    "audio-plan.get",
+    "notebook.delete",
+    "notebook.get",
+    "notebook.patch",
+    "notebook.post",
+    "quiz-submit.post"
+  ],
+  "generatedBy": "scripts/contracts/compare_native_contract_surface.py",
+  "uncovered": [
+    {
+      "operationId": "account-deactivate.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "account-delete.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "analytics-beacon.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "apple-verify.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "badges.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "block-user.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "blocked-user.delete",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "blocked-users.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "book-detail.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "book-state.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "book-state.patch",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "catalog.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "chapter.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "commitment.patch",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "commitment.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "commitments.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "concept-graph.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "dashboard.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "depth-recommendation.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "device-register.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "device-unregister.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "entitlements.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "event-join.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "event-progress.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "export.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "flow-points-redeem.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "flow-points.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "gift-claim.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "gift-create.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "gift-preview.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "journey-start.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "journeys.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "mobile-config.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "moderation-report.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "notifications-read-all.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "notifications.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "onboarding-complete.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "onboarding-progress.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "onboarding-progress.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "own-profile.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "own-profile.patch",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "pair-accept.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "pair-invite.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "pair-nudge.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "pair.delete",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "pair.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "pairs.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "progress.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "public-profile.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "quiz-event.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "quiz.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "reading-session.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "referral-apply.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "referral-profile.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "reflection-feedback.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "reflection.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "reflections.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "review-grade.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "reviews.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "saved-toggle.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "saved.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "scenario.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "scenarios.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "search-index.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "seasonal-event.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "settings.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "settings.patch",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "share-event.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "shop-purchase.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "shop.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "start-book.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "streak.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "terms.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "terms.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "tier.post",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    },
+    {
+      "operationId": "user-journey.get",
+      "reason": "Outside the pinned backend route surface for this comparison lane."
+    }
+  ]
+}

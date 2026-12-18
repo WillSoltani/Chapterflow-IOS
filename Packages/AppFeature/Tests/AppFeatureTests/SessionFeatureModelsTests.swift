@@ -154,11 +154,13 @@ struct SessionFeatureModelsTests {
 
     @Test("owner access is checked against the active scope generation")
     func ownerAccessChecksScopeGeneration() throws {
+        // WP-ARCH-02b carved the session feature-model ownership out of AppModel
+        // into SessionCoordinator; the generation guard now lives there.
         let source = try String(
             contentsOf: packageRoot
                 .appending(path: "Sources")
                 .appending(path: "AppFeature")
-                .appending(path: "AppModel.swift"),
+                .appending(path: "SessionCoordinator.swift"),
             encoding: .utf8
         )
 

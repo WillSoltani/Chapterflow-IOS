@@ -82,11 +82,48 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
         second = inventory.build_draft_manifest(REPO_ROOT, SOURCE_MAPPING)
 
         self.assertEqual(inventory.serialize_manifest(first), inventory.serialize_manifest(second))
+        # 83/92 -> 82/91 (WP-CONTRACT-04): the quiz-check.post producer and its
+        # mapping record were removed together — the producer targeted a route
+        # the deployed backend does not serve and had no caller. matrixRowCount
+        # holds at 29 because quiz.get and quiz-event.post still occupy the
+        # quiz-load-check-events row.
+        # 82/91 -> 82/92 (W0-ENGAGE02 reopen): getReviewStats became a second
+        # producer of the existing reviews.get operation (mode=stats), so the
+        # operation count holds and producers/relations move by exactly one.
+        # 82/92 -> 83/93 (W1-SOCIAL-CONTRACT, CL-005 iOS half): patchMyProfile
+        # is the one producer of the new own-profile.patch operation
+        # (PATCH /book/me/profile), so operations, producers and relations each
+        # move by exactly one. matrixRowCount holds at 29 because the record
+        # joins the existing profile-social row.
+        # 83/93 -> 84/94 (W2-SURFACES stage 1, 2026-10-01): purchaseShopItem is
+        # the one producer of the new shop-purchase.post operation
+        # (POST /book/me/shop, matrixRowId null), so operations, producers and
+        # relations each move by exactly one and matrixRowCount holds at 29.
+        # 84/94 -> 82/92 (W2-SURFACES stage 2, 2026-10-01): getCommitment (no
+        # item GET exists on the server) and postEventProgress (the progress
+        # route is GET-only; progress is server-derived, OD-07) were deleted with
+        # their records. Each was its operation's only producer, so operations
+        # and producers/relations each move by two; matrixRowCount holds at 29
+        # (the commitments row keeps three operations, event-progress.post had
+        # no row).
+        # 82/92 -> 81/91 (W4-SETTINGS-ANALYTICS stage 1, CL-067):
+        # DefaultAnalyticsClient.Path.track was deleted with its record
+        # analytics-track.post:defaultanalyticsclient-path-track (no native
+        # signal is one of the track route's seven reader-funnel events; every
+        # signal goes to the beacon). It was its operation's only producer and
+        # had no matrix row, so operations and producers/relations each move by
+        # one and matrixRowCount holds at 29.
+        # 81/91 -> 83/93 (W6-TERMS-ONBOARDING stage 1, NL-app-store-submission-09):
+        # Endpoints.getTermsStatus and Endpoints.postTermsAcceptance
+        # (GET/POST /book/me/terms) are the only producers of the new
+        # operations terms.get and terms.post, mapped in the existing onboarding
+        # row, so operations and producers/relations each move by two and
+        # matrixRowCount holds at 29.
         self.assertEqual(first["operationKeyCount"], 83)
-        self.assertEqual(first["producerVariantCount"], 92)
+        self.assertEqual(first["producerVariantCount"], 93)
         self.assertEqual(first["matrixRowCount"], 29)
-        self.assertEqual(first["relationalRecordCount"], 92)
-        self.assertEqual(len(first["records"]), 92)
+        self.assertEqual(first["relationalRecordCount"], 93)
+        self.assertEqual(len(first["records"]), 93)
         self.assertEqual(len(first["matrixRows"]), 29)
         self.assertEqual(
             {item["path"] for item in first["sourceInputs"]},
@@ -99,6 +136,66 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
 
         lines = inventory.canonical_record_bytes(first["records"])
         self.assertEqual(first["relationalRecordSha256"], hashlib.sha256(lines).hexdigest())
+
+    def test_review_stats_producer_is_a_mapped_endpoint_factory(self) -> None:
+        definition = (
+            "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+            "Endpoints+Engagement.swift"
+        )
+        snapshot_sources = (
+            "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+            "EngagementSnapshotSources.swift"
+        )
+        records = [
+            record
+            for record in self.mapping["records"]
+            if record["operationVariantId"] == "reviews.get:getreviewstats"
+        ]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(
+            {field: records[0][field] for field in ("operationId", "method", "routeTemplate", "matrixRowId")},
+            {
+                "operationId": "reviews.get",
+                "method": "GET",
+                "routeTemplate": "/book/me/reviews",
+                "matrixRowId": "fsrs-reviews",
+            },
+        )
+        self.assertEqual(records[0]["producerSourcePath"], definition)
+        reviews_producers = sorted(
+            record["producerSymbol"]
+            for record in self.mapping["records"]
+            if record["operationId"] == "reviews.get"
+        )
+        self.assertEqual(reviews_producers, ["getReviewStats", "getReviews"])
+        self.assertIn(
+            ("endpoint_factory", "getReviewStats", definition),
+            inventory.discover_producers(self.sources),
+        )
+
+        # Declared outside an endpoint-definition file (where it first landed),
+        # the factory is an unclassified producer that discovery refuses.
+        candidate = copy.deepcopy(self.sources)
+        factory = candidate.pop(definition)
+        candidate[snapshot_sources] = candidate[snapshot_sources] + b"\n" + factory
+        with self.assertRaisesRegex(
+            inventory.InventoryError,
+            r"unclassified direct Endpoint producer: .*EngagementSnapshotSources\.swift",
+        ):
+            inventory.discover_producers(candidate)
+        # A mapping that drops the record no longer meets the census (91 since
+        # W4-SETTINGS-ANALYTICS deleted the analytics track producer; 93 since
+        # W6-TERMS-ONBOARDING added the two /book/me/terms producers).
+        self.assert_mapping_rejected(
+            lambda candidate: candidate["records"].remove(
+                next(
+                    record
+                    for record in candidate["records"]
+                    if record["operationVariantId"] == "reviews.get:getreviewstats"
+                )
+            ),
+            "must contain exactly 93 producer records",
+        )
 
     def test_duplicate_record_is_rejected(self) -> None:
         self.assert_mapping_rejected(
@@ -119,28 +216,26 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
         )
 
         def mutate(candidate) -> None:
-            track = next(record for record in candidate["records"] if record["operationId"] == "analytics-track.post")
+            # Re-anchored from the retired track record (W4-SETTINGS-ANALYTICS):
+            # the beacon and another single-producer POST swap relations.
+            other = next(record for record in candidate["records"] if record["operationId"] == "account-delete.post")
             beacon = next(record for record in candidate["records"] if record["operationId"] == "analytics-beacon.post")
-            before = {field: track[field] for field in relation_fields}
+            before = {field: other[field] for field in relation_fields}
             for field in relation_fields:
-                track[field] = beacon[field]
+                other[field] = beacon[field]
                 beacon[field] = before[field]
-            track["operationVariantId"] = f"{track['operationId']}:{track['stableVariantSuffix']}"
+            other["operationVariantId"] = f"{other['operationId']}:{other['stableVariantSuffix']}"
             beacon["operationVariantId"] = f"{beacon['operationId']}:{beacon['stableVariantSuffix']}"
 
         self.assert_mapping_rejected(mutate, "route.*source path")
 
     def test_count_preserving_analytics_symbol_reassignment_is_rejected(self) -> None:
-        relation_fields = ("producerSymbol", "stableVariantSuffix")
-
         def mutate(candidate) -> None:
-            track = next(record for record in candidate["records"] if record["operationId"] == "analytics-track.post")
+            # Re-anchored from the retired track record (W4-SETTINGS-ANALYTICS):
+            # the beacon record claims the deleted Path.track symbol.
             beacon = next(record for record in candidate["records"] if record["operationId"] == "analytics-beacon.post")
-            before = {field: track[field] for field in relation_fields}
-            for field in relation_fields:
-                track[field] = beacon[field]
-                beacon[field] = before[field]
-            track["operationVariantId"] = f"{track['operationId']}:{track['stableVariantSuffix']}"
+            beacon["producerSymbol"] = "DefaultAnalyticsClient.Path.track"
+            beacon["stableVariantSuffix"] = "defaultanalyticsclient-path-track"
             beacon["operationVariantId"] = f"{beacon['operationId']}:{beacon['stableVariantSuffix']}"
 
         self.assert_mapping_rejected(mutate, "analytics producer symbol.*source path expression")
@@ -150,9 +245,9 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
 
         def mutate(candidate) -> None:
             source = candidate[path].decode("utf-8")
-            old = 'Endpoint(method: .get, path: "/book/me/commitments/\\(id)", requiresAuth: true)'
+            old = 'Endpoint(method: .get, path: "/book/me/commitments", requiresAuth: true)'
             new = (
-                'Endpoint(method: .post, path: "/book/me/commitments/\\(id)", requiresAuth: true) '
+                'Endpoint(method: .post, path: "/book/me/commitments", requiresAuth: true) '
                 '// method: .get'
             )
             self.assertEqual(source.count(old), 1)
@@ -165,10 +260,10 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
 
         def mutate(candidate) -> None:
             source = candidate[path].decode("utf-8")
-            old = 'Endpoint(method: .get, path: "/book/me/commitments/\\(id)", requiresAuth: true)'
+            old = 'Endpoint(method: .get, path: "/book/me/commitments", requiresAuth: true)'
             new = (
                 'Endpoint(method: .get, path: "/book/me/commitments/wrong", requiresAuth: true) '
-                '// "/book/me/commitments/\\(id)"'
+                '// "/book/me/commitments"'
             )
             self.assertEqual(source.count(old), 1)
             candidate[path] = source.replace(old, new).encode("utf-8")
@@ -180,10 +275,10 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
 
         def mutate(candidate) -> None:
             source = candidate[path].decode("utf-8")
-            old = 'static let track = "/book/me/analytics/track"'
+            old = 'static let beacon = "/book/me/analytics/beacon"'
             new = (
-                'static let track = "/book/me/analytics/wrong" '
-                '// "/book/me/analytics/track"'
+                'static let beacon = "/book/me/analytics/wrong" '
+                '// "/book/me/analytics/beacon"'
             )
             self.assertEqual(source.count(old), 1)
             candidate[path] = source.replace(old, new).encode("utf-8")
@@ -227,25 +322,25 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
 
         def mutate(candidate) -> None:
             source = candidate[path].decode("utf-8")
-            old = "transport.send(path: Path.track"
-            self.assertEqual(source.count(old), 2)
+            old = "transport.send(path: Path.beacon"
+            self.assertEqual(source.count(old), 1)
             candidate[path] = source.replace(
                 old,
-                "transport.send(path: Path.beacon",
+                'transport.send(path: "/book/me/analytics/beacon"',
             ).encode("utf-8")
 
-        self.assert_sources_rejected(mutate, "Path.track must feed all flush transport sends")
+        self.assert_sources_rejected(mutate, "Path.beacon must feed all sendMapped transport sends")
 
     def test_analytics_method_witness_must_be_on_the_sent_request(self) -> None:
         path = inventory.ANALYTICS_SOURCE_PATH
 
         def mutate(candidate) -> None:
             source = candidate[path].decode("utf-8")
-            old = "_ = try await session.data(for: request)"
+            old = "let (data, response) = try await session.data(for: request)"
             new = (
                 "var actualRequest = request\n"
                 '        actualRequest.httpMethod = "GET"\n'
-                "        _ = try await session.data(for: actualRequest)"
+                "        let (data, response) = try await session.data(for: actualRequest)"
             )
             self.assertEqual(source.count(old), 1)
             candidate[path] = source.replace(old, new).encode("utf-8")
@@ -272,11 +367,11 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
 
         def mutate(candidate) -> None:
             source = candidate[path].decode("utf-8")
-            old = "public func flush() async {\n        guard let ticket = try? workPermit.begin()"
+            old = "func sendMapped(_ body: Data) async -> SendOutcome {\n        do {"
             new = (
-                "public func flush() async {\n"
-                '        let Path = (track: "/book/wrong", beacon: "/book/wrong")\n'
-                "        guard let ticket = try? workPermit.begin()"
+                "func sendMapped(_ body: Data) async -> SendOutcome {\n"
+                '        let Path = (beacon: "/book/wrong", unused: 0)\n'
+                "        do {"
             )
             self.assertEqual(source.count(old), 1)
             candidate[path] = source.replace(old, new).encode("utf-8")
@@ -360,7 +455,7 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
             old = (
                 "let endpoint = Endpoint(\n"
                 "                method: .post,\n"
-                '                path: "/book/me/books/\\(ticket.bookId)/chapters/'
+                '                path: "/book/me/books/\\(ticket.bookId.pathSegment)/chapters/'
                 '\\(ticket.chapterNumber)/scenarios",\n'
                 "                httpBody: bodyData\n"
                 "            )"
@@ -370,7 +465,7 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
                 "{ ticket, bodyData in\n"
                 "                Endpoint(\n"
                 "                    method: .post,\n"
-                '                    path: "/book/me/books/\\(ticket.bookId)/chapters/'
+                '                    path: "/book/me/books/\\(ticket.bookId.pathSegment)/chapters/'
                 '\\(ticket.chapterNumber)/scenarios",\n'
                 "                    httpBody: bodyData\n"
                 "                )\n"
@@ -950,7 +1045,7 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
         baseline = inventory.validate_inventory_source(self.mapping, self.sources)
         candidate = copy.deepcopy(self.mapping)
         record = next(
-            item for item in candidate["records"] if item["operationId"] == "commitment.get"
+            item for item in candidate["records"] if item["operationId"] == "commitments.get"
         )
         record["matrixRowId"] = "catalog"
         moved = inventory.validate_inventory_source(candidate, self.sources)
@@ -965,44 +1060,44 @@ class IOSNativeInventoryCanaries(unittest.TestCase):
 
     def test_method_mutation_is_rejected(self) -> None:
         def mutate(candidate) -> None:
-            record = next(record for record in candidate["records"] if record["operationId"] == "commitment.get")
+            record = next(record for record in candidate["records"] if record["operationId"] == "commitments.get")
             record["method"] = "POST"
 
         self.assert_mapping_rejected(mutate, "method.*source expression")
 
     def test_route_mutation_is_rejected(self) -> None:
         def mutate(candidate) -> None:
-            record = next(record for record in candidate["records"] if record["operationId"] == "commitment.get")
+            record = next(record for record in candidate["records"] if record["operationId"] == "commitments.get")
             record["routeTemplate"] = "/book/me/commitments/{otherId}/history"
 
         self.assert_mapping_rejected(mutate, "route.*source path")
 
     def test_symbol_mutation_is_rejected(self) -> None:
         def mutate(candidate) -> None:
-            record = next(record for record in candidate["records"] if record["operationId"] == "commitment.get")
-            record["producerSymbol"] = "getOtherCommitment"
-            record["stableVariantSuffix"] = "getothercommitment"
-            record["operationVariantId"] = "commitment.get:getothercommitment"
+            record = next(record for record in candidate["records"] if record["operationId"] == "commitments.get")
+            record["producerSymbol"] = "getOtherCommitments"
+            record["stableVariantSuffix"] = "getothercommitments"
+            record["operationVariantId"] = "commitments.get:getothercommitments"
 
         self.assert_mapping_rejected(mutate, "discovered producer set|producer symbol")
 
     def test_source_path_mutation_is_rejected(self) -> None:
         def mutate(candidate) -> None:
-            record = next(record for record in candidate["records"] if record["operationId"] == "commitment.get")
+            record = next(record for record in candidate["records"] if record["operationId"] == "commitments.get")
             record["producerSourcePath"] = "Packages/Networking/Sources/Networking/Endpoint+Missing.swift"
 
         self.assert_mapping_rejected(mutate, "source file is missing|discovered producer set")
 
     def test_source_method_expression_mutation_is_rejected(self) -> None:
         def mutate(candidate) -> None:
-            record = next(record for record in candidate["records"] if record["operationId"] == "commitment.get")
+            record = next(record for record in candidate["records"] if record["operationId"] == "commitments.get")
             record["sourceMethodExpression"] = "method: .post"
 
         self.assert_mapping_rejected(mutate, "source method expression")
 
     def test_source_path_expression_mutation_is_rejected(self) -> None:
         def mutate(candidate) -> None:
-            record = next(record for record in candidate["records"] if record["operationId"] == "commitment.get")
+            record = next(record for record in candidate["records"] if record["operationId"] == "commitments.get")
             record["sourcePathExpression"] = '"/book/me/commitments/\\(otherId)/history"'
 
         self.assert_mapping_rejected(mutate, "source path expression|route.*source path")

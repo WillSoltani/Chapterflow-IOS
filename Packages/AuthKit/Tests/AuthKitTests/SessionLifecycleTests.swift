@@ -417,26 +417,6 @@ struct RefreshFlightTests {
         #expect(try store.load() == original)
     }
 
-    @Test("authoritative refresh repairs a throwing token mirror")
-    func refreshRepairsThrowingMirror() async throws {
-        let refreshed = makeSessionTokens(marker: "repaired")
-        let store = ThrowingLoadTokenStore(tokens: makeSessionTokens(), loadFailures: 1)
-        let client = ScriptedCognitoSessionClient(
-            session: .init(isSignedIn: true, tokens: refreshed),
-            user: .init(userId: subjectA, username: "reader", email: nil)
-        )
-        let session = SessionManager(
-            authService: AuthService(
-                config: makeAuthConfig(), tokenStore: store, sessionClient: client
-            ),
-            testIdentity: try makeIdentity()
-        )
-
-        #expect(try await session.validToken() == refreshed.idToken)
-        #expect(store.snapshot == refreshed)
-        #expect(await client.refreshCallCount == 1)
-    }
-
     @Test("synchronous mirror read never exposes another session identity")
     func currentTokenRejectsCrossAccountMirror() async throws {
         let store = InMemoryTokenStore(tokens: makeSessionTokens(subject: subjectA))
@@ -509,22 +489,33 @@ struct StepUpLifecycleTests {
 @Suite("Provider and hermetic boundaries")
 @MainActor
 struct ProviderBoundaryTests {
-    @Test("unavailable Apple path cannot write a token mirror or sign in")
-    func appleFailsClosed() async throws {
+    /// Replaces `appleFailsClosed`, whose `signInWithApple` stub was deleted
+    /// (APPLE-STUB, CL-163). The property it pinned still holds, now for every
+    /// provider and through both entry points: an unconfigured provider cannot
+    /// write a token mirror, sign in, or reach the session client.
+    @Test("an unconfigured provider fails closed without touching the mirror or the session client",
+          arguments: AuthProvider.allCases)
+    func unconfiguredProviderFailsClosed(_ provider: AuthProvider) async throws {
         let store = InMemoryTokenStore()
         let client = ScriptedCognitoSessionClient(
             session: .init(isSignedIn: false, tokens: nil),
             user: .init(userId: subjectA, username: "reader", email: nil)
         )
         let service = AuthService(config: makeAuthConfig(), tokenStore: store, sessionClient: client)
-        let sentinelCode = Data("sentinel-authorization-code".utf8)
+        let session = SessionManager(authService: service)
+        #expect(service.federatedSignIn.providers.isEmpty)
 
-        await #expect(throws: AuthProviderError.unavailable(.apple)) {
-            try await service.signInWithApple(authorizationCode: sentinelCode, name: nil)
+        await #expect(throws: AuthProviderError.unavailable(provider)) {
+            _ = try await service.signIn(with: provider)
+        }
+        await #expect(throws: AuthProviderError.unavailable(provider)) {
+            try await session.signIn(with: provider)
         }
 
         #expect(try store.load() == nil)
+        #expect(session.authState == .unknown)
         #expect(await client.totalSessionCallCount == 0)
+        #expect(await client.hostedUIProviders.isEmpty)
     }
 
     @Test("hermetic bypass requires bypass, stub, and hermetic flags", arguments: [

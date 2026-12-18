@@ -1,6 +1,7 @@
 import Models
 import CoreKit
 
+#if DEBUG
 /// In-memory ``BookDetailRepository`` for unit tests and SwiftUI previews.
 ///
 /// Seed it with fixture data and configure operation-specific errors to exercise
@@ -9,7 +10,7 @@ public actor FakeBookDetailRepository: BookDetailRepository {
 
     private let manifestStub: BookManifest
     private let stateStub: BookStateGetResponse?
-    private let startStateStub: BookStateResponse?
+    private let startReplyStub: StartBookResponse?
     private let entitlementStub: EntitlementResponse
     private let forcedError: AppError?
     private let stateError: AppError?
@@ -20,7 +21,7 @@ public actor FakeBookDetailRepository: BookDetailRepository {
         manifest: BookManifest,
         state: BookStateGetResponse? = nil,
         stateError: AppError? = nil,
-        startState: BookStateResponse? = nil,
+        startReply: StartBookResponse? = nil,
         startError: AppError? = nil,
         entitlement: EntitlementResponse,
         entitlementError: AppError? = nil,
@@ -29,7 +30,7 @@ public actor FakeBookDetailRepository: BookDetailRepository {
         self.manifestStub = manifest
         self.stateStub = state
         self.stateError = stateError
-        self.startStateStub = startState
+        self.startReplyStub = startReply
         self.startError = startError
         self.entitlementStub = entitlement
         self.entitlementError = entitlementError
@@ -48,22 +49,13 @@ public actor FakeBookDetailRepository: BookDetailRepository {
         return state
     }
 
-    public func startBook(id: String) async throws -> BookStateResponse {
+    /// Answers like the deployed route (`start/route.ts:37-51`): a confirmed
+    /// start naming the manifest's first chapter, and no reading state.
+    public func startBook(id: String) async throws -> StartBookResponse {
         if let e = forcedError { throw e }
         if let e = startError { throw e }
-        if let startStateStub { return startStateStub }
-        return BookStateResponse(
-            state: BookUserBookState(
-                currentChapterId: manifestStub.chapters.first?.chapterId,
-                completedChapterIds: [],
-                unlockedChapterIds: manifestStub.chapters.prefix(1).map(\.chapterId),
-                chapterScores: [:],
-                chapterCompletedAt: [:],
-                lastReadChapterId: nil,
-                lastOpenedAt: nil
-            ),
-            applicationStates: nil
-        )
+        if let startReplyStub { return startReplyStub }
+        return StartBookResponse(currentChapterNumber: manifestStub.chapters.first?.number)
     }
 
     public func getEntitlements() async throws -> EntitlementResponse {
@@ -72,3 +64,4 @@ public actor FakeBookDetailRepository: BookDetailRepository {
         return entitlementStub
     }
 }
+#endif

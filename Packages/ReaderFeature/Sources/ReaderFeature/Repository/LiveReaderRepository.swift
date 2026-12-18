@@ -24,6 +24,10 @@ private final class ReaderPositionStore {
     }
 }
 
+/// Raised when a durable write has nowhere to go — no offline store is attached.
+/// Callers must treat the write as uncommitted rather than assume success.
+struct ReaderPersistenceUnavailable: Error {}
+
 // MARK: - Live implementation
 
 /// Production `ReaderRepository` — cache-first, offline-capable.
@@ -33,19 +37,29 @@ private final class ReaderPositionStore {
 ///   online. Throws ``AppError/offline`` when no cache and the device is offline.
 /// - `getBookState`: reads from ``CachedBookState`` first; background-fetches when
 ///   online.
-/// - Cursor patches are queued as ``MutationKind/progressCursor`` when offline.
-/// - Session events (heartbeat, start, end) are fire-and-forget; silently dropped
-///   when offline.
+/// - Cursor patches are queued as ``MutationKind/progressCursor`` when offline or
+///   when a retryable transport/service failure means the write did not land.
+/// - Reading time is reported as a delta and reports what the server recorded, so
+///   an unrecorded delta stays with the caller instead of vanishing.
 ///
 public struct LiveReaderRepository: ReaderRepository, Sendable {
     private let client: any APIClientProtocol
     private let positionStore: ReaderPositionStore
     private let container: ModelContainer?
-    private let reachability: ReachabilityService
+    /// Point-in-time connectivity check. Production binds this to the shared
+    /// ``ReachabilityService``; tests bind it to a literal so the online *and*
+    /// offline branches are selectable without a real network path — an
+    /// `NWPathMonitor` that has not yet delivered its first update reports
+    /// "offline", which otherwise makes the online branches untestable.
+    /// Mirrors `LiveLibraryRepository` / `LiveQuizRepository`.
+    private let isConnected: @Sendable () -> Bool
     private let accountID: String
     private let workPermit: SessionWorkPermit
     private let logger = Logger(subsystem: "com.chapterflow.ios", category: "ReaderRepository")
 
+    /// - Parameter connectivityCheck: overrides the reachability probe. Tests
+    ///   inject a deterministic path status; production leaves it `nil` and the
+    ///   shared ``ReachabilityService`` answers.
     @MainActor
     public init(
         client: any APIClientProtocol,
@@ -53,39 +67,72 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         container: ModelContainer? = nil,
         reachability: ReachabilityService,
         accountID: String,
-        workPermit: SessionWorkPermit = SessionWorkPermit()
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        connectivityCheck: (@Sendable () -> Bool)? = nil
+    ) {
+        self.init(
+            client: client,
+            store: store,
+            container: container,
+            isConnected: connectivityCheck ?? { reachability.isConnectedSync },
+            accountID: accountID,
+            workPermit: workPermit
+        )
+    }
+
+    /// Designated initializer. Internal so tests can drive both connectivity
+    /// branches directly; production goes through the ``ReachabilityService`` overload.
+    @MainActor
+    init(
+        client: any APIClientProtocol,
+        store: KeyValueStore,
+        container: ModelContainer?,
+        isConnected: @escaping @Sendable () -> Bool,
+        accountID: String,
+        workPermit: SessionWorkPermit
     ) {
         self.client = client
         self.positionStore = ReaderPositionStore(store)
         self.container = container
-        self.reachability = reachability
+        self.isConnected = isConnected
         self.accountID = accountID
         self.workPermit = workPermit
     }
 
     // MARK: - Chapter loading
 
+    /// The chapter with the progress it opened with. With no measured progress
+    /// (cached without it, and offline) there is nothing honest to put in
+    /// `ChapterResponse.progress`, so this throws ``AppError/offline``; the
+    /// reader opens through ``openChapter(bookId:n:mode:)`` and reads it cached.
     public func getChapter(bookId: String, n: Int, mode: String?) async throws -> ChapterResponse {
+        let opened = try await openChapter(bookId: bookId, n: n, mode: mode)
+        guard let progress = opened.progress else {
+            guard let server = await opened.serverProgress?.value else { throw AppError.offline }
+            return ChapterResponse(chapter: opened.chapter, progress: server)
+        }
+        return ChapterResponse(chapter: opened.chapter, progress: progress)
+    }
+
+    public func openChapter(bookId: String, n: Int, mode: String?) async throws -> ReaderChapterOpen {
         let ticket = try workPermit.begin()
         // Cache-first: serve any cached chapter immediately.
         if let cached = try loadCachedChapter(bookId: bookId, n: n) {
-            if reachability.isConnectedSync {
-                Task {
-                    try? await fetchAndCacheChapter(
-                        bookId: bookId,
-                        n: n,
-                        mode: mode,
-                        ticket: ticket
-                    )
-                }
-            }
-            return cached
+            // Online, the open's one chapter GET revalidates in the background;
+            // its progress is handed to the reader instead of being discarded.
+            let serverProgress: Task<BookProgress?, Never>? = isConnected() ? Task {
+                try? await fetchAndCacheChapter(bookId: bookId, n: n, mode: mode, ticket: ticket).progress
+            } : nil
+            return ReaderChapterOpen(chapter: cached.chapter, progress: cached.progress, serverProgress: serverProgress)
         }
-        guard reachability.isConnectedSync else { throw AppError.offline }
-        return try await fetchAndCacheChapter(bookId: bookId, n: n, mode: mode, ticket: ticket)
+        guard isConnected() else { throw AppError.offline }
+        let response = try await fetchAndCacheChapter(bookId: bookId, n: n, mode: mode, ticket: ticket)
+        return ReaderChapterOpen(chapter: response.chapter, progress: response.progress)
     }
 
-    private func loadCachedChapter(bookId: String, n: Int) throws -> ChapterResponse? {
+    /// The cached chapter and its cached progress; progress is `nil` when none
+    /// was cached. It is never made up.
+    private func loadCachedChapter(bookId: String, n: Int) throws -> (chapter: Chapter, progress: BookProgress?)? {
         guard let container else { return nil }
         let ctx = ModelContext(container)
         // Use the composite rowId (has @Attribute(.unique) → SQLite index) instead of
@@ -94,10 +141,7 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         let rowId = CachedChapter.makeRowId(userId: uid, bookId: bookId, number: n)
         let descriptor = FetchDescriptor<CachedChapter>(predicate: #Predicate { $0.rowId == rowId })
         guard let row = try ctx.fetch(descriptor).first else { return nil }
-        let chapter = try row.toDomain()
-        let progress = try loadCachedProgress(bookId: bookId, userId: uid, ctx: ctx)
-            ?? .placeholder(chapterNumber: n)
-        return ChapterResponse(chapter: chapter, progress: progress)
+        return (try row.toDomain(), try loadCachedProgress(bookId: bookId, userId: uid, ctx: ctx))
     }
 
     // userId is threaded from the caller so both reads hit the same indexed rowId format.
@@ -188,9 +232,16 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
 
     // MARK: - Cursor patch
 
+    /// Advances the server cursor, or durably queues the advance.
+    ///
+    /// Throws only when the advance is neither applied nor persisted for later
+    /// convergence. A dropped connection or an unhealthy service is queued as a
+    /// ``MutationKind/progressCursor`` mutation on the book's causal stream, so
+    /// the reader's place converges on reconnect instead of being lost — a
+    /// transient failure never silently discards a reading position (AGENTS §15).
     public func patchBookCursor(bookId: String, chapterId: String) async throws {
         let ticket = try workPermit.begin()
-        guard reachability.isConnectedSync else {
+        guard isConnected() else {
             // Queue cursor update for sync when back online.
             try workPermit.commit(ticket) {
                 try enqueueCursorMutation(bookId: bookId, chapterId: chapterId)
@@ -198,11 +249,24 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
             return
         }
         let endpoint = try Endpoints.patchBookCursor(bookId: bookId, chapterId: chapterId)
-        let _: BookStateResponse = try await client.send(endpoint)
+        do {
+            let _: BookStateResponse = try await client.send(endpoint)
+        } catch let error as AppError where error.isRetryable {
+            do {
+                try workPermit.commit(ticket) {
+                    try enqueueCursorMutation(bookId: bookId, chapterId: chapterId)
+                }
+            } catch {
+                // Nowhere durable to put it: report the failure so the caller
+                // keeps treating the advance as uncommitted and retries.
+                logger.error("Cursor advance could not be queued for later sync.")
+                throw AppError.offline
+            }
+        }
     }
 
     private func enqueueCursorMutation(bookId: String, chapterId: String) throws {
-        guard let container else { return }
+        guard let container else { throw ReaderPersistenceUnavailable() }
         let ctx = ModelContext(container)
         let uid = accountID
         struct CursorPayload: Codable {
@@ -218,53 +282,210 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         try ctx.save()
     }
 
-    // MARK: - Session lifecycle
+    // MARK: - Queued writes
 
+    /// Counts this account's outbox rows that are still waiting on the network.
+    ///
+    /// Quarantined rows are excluded — they are held for operator recovery and
+    /// will not drain on reconnect, so counting them in the offline pill would
+    /// promise a sync that is not coming. A store that cannot be read answers
+    /// `0`: the screen then makes no claim about queued work rather than a false
+    /// one (`ReaderRepository.pendingWriteCount`).
+    public func pendingWriteCount() async -> Int {
+        guard let container else { return 0 }
+        let uid = accountID
+        let quarantined = MutationStatus.quarantined.rawValue
+        let descriptor = FetchDescriptor<PendingMutation>(
+            predicate: #Predicate { $0.userId == uid && $0.statusRaw != quarantined }
+        )
+        let ctx = ModelContext(container)
+        return (try? ctx.fetchCount(descriptor)) ?? 0
+    }
+
+    // MARK: - Reading time
+
+    /// Mints the session identity locally — the deployed route never returns one
+    /// (`reading-sessions/route.ts:135`), so waiting on the server for it left
+    /// `sessionId` permanently nil. No request is sent: a session "start" has no
+    /// elapsed time, and the route only accepts an increment of at least 1 ms.
     public func startReadingSession(bookId: String, chapterId: String) async -> String? {
-        guard reachability.isConnectedSync else { return nil }
+        UUID().uuidString
+    }
+
+    public func postReadingHeartbeat(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await postReadingIncrement(
+            event: "heartbeat",
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            post: post
+        )
+    }
+
+    public func endReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost?
+    ) async -> Bool {
+        guard let post else { return false }
+        return await postReadingIncrement(
+            event: "end",
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            post: post
+        )
+    }
+
+    /// Sends one measured increment. Returns `true` only on a server-accepted
+    /// post, so the caller keeps unrecorded time banked instead of discarding it.
+    private func postReadingIncrement(
+        event: String,
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        // Offline is not a failure to record — the increment stays banked and is
+        // posted, still carrying its original `occurredAt`, once connectivity returns.
+        guard isConnected() else { return false }
+        // Nothing has gone on the wire yet, so this increment is provably
+        // unrecorded: hand it back rather than treating it as possibly recorded.
+        guard !Task.isCancelled else { return false }
         do {
             let endpoint = try Endpoints.postReadingSessionEvent(
-                event: "start",
+                event: event,
                 bookId: bookId,
                 chapterId: chapterId,
-                sessionId: nil
+                sessionId: sessionId,
+                increment: post.increment
             )
-            let response: ReadingSessionResponse = try await client.send(endpoint)
-            return response.sessionId
+            // The key is the interval's outbox `mutationId` (ReadingSessionKey),
+            // the key the SYNC-03 drain sends for the same interval, so the live
+            // post and the drain never carry one interval under two keys
+            // (CL-018). The deployed route still reads no Idempotency-Key and
+            // ADDs every delivery (`book-metrics-repo.ts:111`; OPEN drift
+            // reading-sessions.post/idempotency): not sending twice stays the
+            // client's job — the accrual's single-flight latch — until W8
+            // deploys backend main's `runIdempotent` on this key.
+            let _: ReadingSessionAcceptedResponse = try await client.send(
+                endpoint,
+                idempotencyKey: ReadingSessionKey.mutationId(
+                    bookId: bookId, chapterId: chapterId, sessionId: sessionId ?? "local", token: post.token
+                )
+            )
+            return true
+        } catch is CancellationError {
+            // **Cancellation is not rejection** (AGENTS §9). The server may have
+            // committed it and the deployed route dedupes nothing, so "accepted"
+            // retires the interval as possibly recorded — on every path, the
+            // background's staged row included (ReadingTimeHandOff): losing the
+            // tail of one window is a smaller lie than inflating a reader's
+            // minutes. Caveat: a response lost AFTER the server committed it (a
+            // dropped connection) still reads as a rejection and is re-sent
+            // under the same key, which only W8's deployed dedupe makes harmless.
+            logger.debug("Reading increment cancelled in flight; not re-sent.")
+            return true
+        } catch let error as URLError where error.code == .cancelled {
+            // Defensive: a client that does not normalise cancellation.
+            logger.debug("Reading increment cancelled in flight; not re-sent.")
+            return true
         } catch {
-            logger.debug("Reading session start failed (suppressed): \(error.localizedDescription)")
-            return nil
+            logger.debug("Reading increment post failed (suppressed): \(error.localizedDescription)")
+            return false
         }
     }
 
-    public func postReadingHeartbeat(bookId: String, chapterId: String, sessionId: String?) async {
-        guard reachability.isConnectedSync else { return }
+    /// The SYNC-03 outbox row for one unaccepted increment.
+    ///
+    /// Field-for-field the JSON shape of `SyncEngine.ReadingSessionPayload`,
+    /// reconstructed here because the reader must not depend on the sync
+    /// package (the cursor path does the same). Both sides use a plain coder, so
+    /// `occurredAt` and the measured zone (H6) round-trip exactly.
+    private struct ReadingSessionOutboxPayload: Codable {
+        let event: String
+        let bookId: String
+        let chapterId: String
+        let sessionId: String?
+        let deltaMs: Int
+        let occurredAt: Date?
+        let timezone: String?
+    }
+
+    public func enqueueUnpostedReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        guard let container else { return false }
+        // Deterministic identity, and the live post's key too (ReadingSessionKey):
+        // re-offering the same interval (a retried teardown, a relaunch that
+        // replays the same accrual token) must not add a second increment.
+        let mutationId = ReadingSessionKey.mutationId(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, token: post.token
+        )
         do {
-            let endpoint = try Endpoints.postReadingSessionEvent(
-                event: "heartbeat",
-                bookId: bookId,
-                chapterId: chapterId,
-                sessionId: sessionId
+            let ctx = ModelContext(container)
+            var existing = FetchDescriptor<PendingMutation>(
+                predicate: #Predicate { $0.mutationId == mutationId }
             )
-            let _: ReadingSessionResponse = try await client.send(endpoint)
+            existing.fetchLimit = 1
+            if try ctx.fetch(existing).isEmpty == false { return true }
+            let mutation = try PendingMutation.make(
+                mutationId: mutationId,
+                userId: accountID,
+                kind: .readingSession,
+                payload: ReadingSessionOutboxPayload(
+                    event: "end",
+                    bookId: bookId,
+                    chapterId: chapterId,
+                    sessionId: sessionId,
+                    deltaMs: post.deltaMs,
+                    occurredAt: post.occurredAt,
+                    timezone: post.timezone
+                )
+            )
+            ctx.insert(mutation)
+            try ctx.save()
+            return true
         } catch {
-            logger.debug("Reading heartbeat failed (suppressed): \(error.localizedDescription)")
+            // Not durable, so the caller must keep the time banked rather than
+            // report it recorded.
+            logger.debug("Reading increment enqueue failed: \(error.localizedDescription)")
+            return false
         }
     }
 
-    public func endReadingSession(bookId: String, chapterId: String, sessionId: String?) async {
-        guard reachability.isConnectedSync else { return }
-        do {
-            let endpoint = try Endpoints.postReadingSessionEvent(
-                event: "end",
-                bookId: bookId,
-                chapterId: chapterId,
-                sessionId: sessionId
-            )
-            let _: ReadingSessionResponse = try await client.send(endpoint)
-        } catch {
-            logger.debug("Reading session end failed (suppressed): \(error.localizedDescription)")
-        }
+    /// The staged row is the outbox row itself, under the live post's key.
+    public func stageReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        await enqueueUnpostedReadingSession(bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post)
+    }
+
+    /// Deletes the staged row once its live post was accepted. A row the drain
+    /// holds `inflight` is the drain's: it is sending it under this same key.
+    public func retireStagedReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async {
+        guard let container else { return }
+        let mutationId = ReadingSessionKey.mutationId(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, token: post.token
+        )
+        let inflight = MutationStatus.inflight.rawValue
+        let ctx = ModelContext(container)
+        let rows = (try? ctx.fetch(FetchDescriptor<PendingMutation>(
+            predicate: #Predicate { $0.mutationId == mutationId && $0.statusRaw != inflight }
+        ))) ?? []
+        rows.forEach(ctx.delete)
+        try? ctx.save()
     }
 
     // MARK: - Book state
@@ -272,12 +493,12 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
     public func getBookState(bookId: String) async throws -> BookStateResponse {
         let ticket = try workPermit.begin()
         if let cached = try loadCachedBookState(bookId: bookId) {
-            if reachability.isConnectedSync {
+            if isConnected() {
                 Task { try? await fetchAndCacheBookState(bookId: bookId, ticket: ticket) }
             }
             return cached
         }
-        guard reachability.isConnectedSync else { throw AppError.offline }
+        guard isConnected() else { throw AppError.offline }
         return try await fetchAndCacheBookState(bookId: bookId, ticket: ticket)
     }
 
@@ -339,6 +560,14 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
         try await client.send(Endpoints.getBook(id: bookId))
     }
 
+    /// Bypasses `URLCache`: this read exists to see a change the server just made.
+    public func fetchBookProgress(bookId: String) async throws -> BookProgress? {
+        let ticket = try workPermit.begin()
+        let rows: ReaderProgressRows = try await client.sendBypassingCache(Endpoints.getProgressOverview())
+        try workPermit.validate(ticket)
+        return try rows.progress(for: bookId)
+    }
+
     // MARK: - Position persistence
 
     @MainActor
@@ -363,24 +592,8 @@ public struct LiveReaderRepository: ReaderRepository, Sendable {
     }
 }
 
-// MARK: - BookProgress placeholder
-
-private extension BookProgress {
-    static func placeholder(chapterNumber: Int) -> BookProgress {
-        BookProgress(
-            currentChapterNumber: chapterNumber,
-            unlockedThroughChapterNumber: chapterNumber,
-            completedChapters: [],
-            bestScoreByChapter: [:],
-            preferredVariant: nil,
-            progressRev: nil
-        )
-    }
-}
-
-// MARK: - Response types
-
-/// Response from `POST /book/me/reading-sessions`.
-struct ReadingSessionResponse: Decodable, Sendable {
-    let sessionId: String?
-}
+// Response types
+//
+// `POST /book/me/reading-sessions` answers `{ readingDay, trackedMinutesToday }`
+// — see ``ReadingSessionAcceptedResponse`` in Networking. The former local
+// `ReadingSessionResponse { sessionId }` decoded a key the route never emits.

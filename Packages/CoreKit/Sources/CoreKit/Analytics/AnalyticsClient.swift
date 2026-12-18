@@ -4,11 +4,12 @@ import Foundation
 ///
 /// `track`/`beacon` are intentionally non-`async` and non-throwing: analytics is
 /// best-effort and must never surface an error to the UI or block a user action.
-/// Delivery happens on a background task; failures are logged and dropped.
+/// Delivery happens on a background task; an event leaves the queue only after
+/// the server answered 2xx, or after a 4xx the server will never accept.
 public protocol AnalyticsClient: Sendable {
-    /// Records a typed funnel event. Buffered and delivered in batches.
+    /// Records a typed funnel event. Queued, then delivered one request per event.
     func track(_ event: AnalyticsEvent)
-    /// Sends a lightweight named beacon immediately (best-effort), e.g. for
+    /// Records a registered named signal and flushes at once, e.g. for
     /// moments where the app may be about to background/terminate.
     func beacon(_ name: String, properties: [String: String])
     /// Forces any buffered events to be delivered now.
@@ -23,9 +24,38 @@ public extension AnalyticsClient {
 /// default client stays free of any `Networking` dependency and is trivially
 /// testable with a spy.
 public protocol AnalyticsTransport: Sendable {
-    /// POSTs `payload` to `path` (relative to the API base). May throw; the
-    /// caller treats all failures as best-effort drops.
+    /// POSTs `payload` to `path` (relative to the API base). Returns only when
+    /// the server answered 2xx and accepted the event; every other outcome
+    /// throws (``AnalyticsTransportError`` for an HTTP status or a decline),
+    /// and the client never counts a throw as delivery (CL-067).
     func send(path: String, payload: Data) async throws
+}
+
+/// Why a transport did not deliver an analytics request.
+public enum AnalyticsTransportError: Error, Equatable, Sendable {
+    /// The server answered with this non-2xx status.
+    case httpStatus(Int)
+    /// The response was not an HTTP response.
+    case notHTTP
+    /// The server answered 2xx with `"accepted": false` (`beacon/route.ts:88-96`:
+    /// the account is not opted in server-side, or no analytics table exists).
+    /// The event is resolved, never re-sent, and consent is not changed.
+    case declined
+}
+
+/// What the client counted while delivering, for tests and the debug menu.
+/// None of these is ever counted as delivered except ``delivered``.
+public struct AnalyticsDeliveryStats: Sendable, Equatable {
+    /// Requests the server answered 2xx and accepted.
+    public internal(set) var delivered = 0
+    /// Beacons answered 2xx with `"accepted": false`: resolved, never re-sent.
+    public internal(set) var declined = 0
+    /// Events dropped after a non-retryable 4xx (not 401, 408 or 429).
+    public internal(set) var rejected = 0
+    /// Records with no deployed-valid request: discarded, never sent.
+    public internal(set) var unmappable = 0
+
+    public init() {}
 }
 
 /// Privacy-safe failures raised while opening required account-owned analytics storage.
@@ -39,57 +69,13 @@ public enum AnalyticsDurableStorageFailure: Error, Equatable, Sendable {
     case requiredAccountDirectory
 }
 
-// MARK: - Wire models
-
-/// One analytics event as sent to the backend.
-struct AnalyticsWireEvent: Codable, Sendable, Equatable {
-    let name: String
-    let properties: [String: String]
-    let timestamp: Date
-}
-
-/// Durable queue identity kept separate from the backend wire contract.
-struct QueuedAnalyticsEvent: Codable, Sendable, Equatable {
-    let id: UUID
-    let event: AnalyticsWireEvent
-
-    private enum CodingKeys: String, CodingKey {
-        case id, name, properties, timestamp
-    }
-
-    init(id: UUID = UUID(), event: AnalyticsWireEvent) {
-        self.id = id
-        self.event = event
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decodeIfPresent(UUID.self, forKey: .id) ?? UUID()
-        event = try AnalyticsWireEvent(
-            name: container.decode(String.self, forKey: .name),
-            properties: container.decode([String: String].self, forKey: .properties),
-            timestamp: container.decode(Date.self, forKey: .timestamp)
-        )
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var container = encoder.container(keyedBy: CodingKeys.self)
-        try container.encode(id, forKey: .id)
-        try container.encode(event.name, forKey: .name)
-        try container.encode(event.properties, forKey: .properties)
-        try container.encode(event.timestamp, forKey: .timestamp)
-    }
-}
-
-/// The batched payload for `POST /book/me/analytics/track`.
-struct AnalyticsTrackBatch: Encodable, Sendable {
-    let events: [AnalyticsWireEvent]
-}
-
 // MARK: - Default client
 
-/// The production `AnalyticsClient`: buffers events and flushes them in batches,
-/// never throwing to callers. Honors an analytics opt-out.
+/// The production `AnalyticsClient`: queues events and delivers each one as
+/// the single request ``AnalyticsWireMapping`` maps it to, never throwing to
+/// callers. Enforces the account's analytics consent at a
+/// single choke point — optional events are collected only while consent is
+/// `.granted` (default `.denied`) and are dropped, never queued, otherwise.
 ///
 /// When initialised with a `diskQueue`, events are persisted to disk immediately
 /// on every `track()` call and survive process kills / crashes. On next launch,
@@ -99,9 +85,11 @@ struct AnalyticsTrackBatch: Encodable, Sendable {
 /// When `diskQueue` is `nil` (the default), the client uses an in-memory buffer —
 /// suitable for tests and SwiftUI Previews.
 public actor DefaultAnalyticsClient: AnalyticsClient {
-    /// Relative API paths for the two analytics endpoints.
+    /// Relative API path of the one analytics route the native signals use.
+    /// No native signal is one of the seven reader-funnel events
+    /// `POST /book/me/analytics/track` accepts, so nothing is sent there
+    /// (``AnalyticsWireMapping``).
     enum Path {
-        static let track = "/book/me/analytics/track"
         static let beacon = "/book/me/analytics/beacon"
     }
 
@@ -115,32 +103,34 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
 
     // In-memory fallback used when diskQueue is nil.
     private var memoryBuffer: [QueuedAnalyticsEvent] = []
-    private var optedOut: Bool
+    /// The consent choke point (CF-029): optional events are collected only
+    /// while this is `.granted`. Default `.denied` so nothing is collected
+    /// before the account explicitly opts in.
+    private var consent: AnalyticsConsent
     private var sessionSuspended = false
     private var pendingWork: [UUID: Task<Void, Never>] = [:]
     private var isFlushInProgress = false
     private var flushRequested = false
     private var flushWaiters: [CheckedContinuation<Void, Never>] = []
-
-    private let encoder: JSONEncoder = {
-        let e = JSONEncoder()
-        e.dateEncodingStrategy = .iso8601
-        return e
-    }()
+    /// What delivery counted (never `delivered` for a non-2xx).
+    public private(set) var deliveryStats = AnalyticsDeliveryStats()
 
     /// Public initializer with in-memory buffering only. Use
-    /// ``makeDurable(transport:batchSize:optedOut:storageNamespace:)``
+    /// ``makeDurable(transport:batchSize:consent:storageNamespace:workPermit:)``
     /// for the disk-backed production path.
+    ///
+    /// Consent defaults to `.denied`: a freshly constructed facade collects
+    /// nothing until `setConsent(.granted)` is called.
     public init(
         transport: AnalyticsTransport,
+        consent: AnalyticsConsent = .denied,
         batchSize: Int = 20,
-        optedOut: Bool = false,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
         now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.transport = transport
         self.batchSize = max(1, batchSize)
-        self.optedOut = optedOut
+        self.consent = consent
         self.workPermit = workPermit
         self.now = now
         self.diskQueue = nil
@@ -150,15 +140,15 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     /// (`DiskQueue` is internal so it cannot appear in a `public` signature).
     init(
         transport: AnalyticsTransport,
+        consent: AnalyticsConsent = .denied,
         batchSize: Int = 20,
-        optedOut: Bool = false,
         now: @escaping @Sendable () -> Date = { Date() },
         diskQueue: DiskQueue?,
         workPermit: SessionWorkPermit = SessionWorkPermit()
     ) {
         self.transport = transport
         self.batchSize = max(1, batchSize)
-        self.optedOut = optedOut
+        self.consent = consent
         self.now = now
         self.diskQueue = diskQueue
         self.workPermit = workPermit
@@ -172,8 +162,8 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     /// the app lifecycle to drain any events from the previous session.
     public static func makeDurable(
         transport: AnalyticsTransport,
+        consent: AnalyticsConsent = .denied,
         batchSize: Int = 20,
-        optedOut: Bool = false,
         storageNamespace: String,
         workPermit: SessionWorkPermit = SessionWorkPermit()
     ) throws -> DefaultAnalyticsClient {
@@ -191,8 +181,8 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
 
         return try makeDurable(
             transport: transport,
+            consent: consent,
             batchSize: batchSize,
-            optedOut: optedOut,
             storageNamespace: storageNamespace,
             applicationSupportDirectory: applicationSupport,
             workPermit: workPermit
@@ -202,8 +192,8 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     /// Deterministic filesystem seam used by package tests.
     static func makeDurable(
         transport: AnalyticsTransport,
+        consent: AnalyticsConsent = .denied,
         batchSize: Int = 20,
-        optedOut: Bool = false,
         storageNamespace: String,
         applicationSupportDirectory: URL,
         workPermit: SessionWorkPermit = SessionWorkPermit()
@@ -230,8 +220,8 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
         )
         return DefaultAnalyticsClient(
             transport: transport,
+            consent: consent,
             batchSize: batchSize,
-            optedOut: optedOut,
             diskQueue: queue,
             workPermit: workPermit
         )
@@ -259,18 +249,25 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
         Task { await self.scheduleBeacon(name: name, properties: properties, ticket: ticket) }
     }
 
-    // MARK: - Opt-out
+    // MARK: - Consent
 
-    /// Toggles analytics collection. When opting out, buffered events (memory
-    /// and disk) are discarded so nothing already queued is sent.
-    public func setOptedOut(_ value: Bool) async {
-        optedOut = value
-        if value {
-            memoryBuffer.removeAll()
-            if let ticket = try? workPermit.begin() {
-                _ = try? await diskQueue?.clear(permit: workPermit, ticket: ticket)
-            }
+    /// The single consent choke point (CF-029). Optional events are collected
+    /// only while consent is `.granted`. Revoking consent discards buffered
+    /// events (memory and disk) so nothing already queued is sent; subsequent
+    /// optional events are dropped, never buffered.
+    public func setConsent(_ value: AnalyticsConsent) async {
+        consent = value
+        guard value == .denied else { return }
+        memoryBuffer.removeAll()
+        if let ticket = try? workPermit.begin() {
+            _ = try? await diskQueue?.clear(permit: workPermit, ticket: ticket)
         }
+    }
+
+    /// Back-compatible opt-out shim expressed in terms of consent: opting out
+    /// denies consent, opting back in grants it.
+    public func setOptedOut(_ value: Bool) async {
+        await setConsent(value ? .denied : .granted)
     }
 
     /// Stops this account-owned client without deleting its durable queue.
@@ -304,14 +301,21 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     }
 
     private func record(_ event: AnalyticsEvent, ticket: UInt64) async {
-        guard !Task.isCancelled, !optedOut, !sessionSuspended else { return }
+        await record(name: event.name, properties: event.properties, ticket: ticket)
+    }
+
+    private func record(name: String, properties: [String: String], ticket: UInt64) async {
+        guard !Task.isCancelled, consent == .granted, !sessionSuspended else { return }
         guard (try? workPermit.validate(ticket)) != nil else { return }
-        let wireEvent = AnalyticsWireEvent(
-            name: event.name,
-            properties: event.properties,
-            timestamp: now()
+        // A name with no deployed-valid request is counted here, never stored.
+        guard AnalyticsWireMapping.canMap(name: name, properties: properties) else {
+            deliveryStats.unmappable += 1
+            log.error("analytics signal has no deployed request; discarded (\(self.deliveryStats.unmappable) so far)")
+            return
+        }
+        let queuedEvent = QueuedAnalyticsEvent(
+            signal: AnalyticsSignalRecord(name: name, properties: properties, timestamp: now())
         )
-        let queuedEvent = QueuedAnalyticsEvent(event: wireEvent)
 
         if let diskQueue {
             do {
@@ -342,7 +346,7 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
 
     public func flush() async {
         guard let ticket = try? workPermit.begin() else { return }
-        guard !Task.isCancelled, !optedOut, !sessionSuspended else { return }
+        guard !Task.isCancelled, consent == .granted, !sessionSuspended else { return }
         guard (try? workPermit.validate(ticket)) != nil else { return }
         if isFlushInProgress {
             flushRequested = true
@@ -355,55 +359,13 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
         isFlushInProgress = true
         flushRequested = false
 
+        let snapshot: [QueuedAnalyticsEvent]
         if let diskQueue {
-            guard let queuedBatch = try? await diskQueue.snapshot(
-                permit: workPermit,
-                ticket: ticket
-            ) else {
-                await finishFlushCycle(ticket: ticket)
-                return
-            }
-            guard !queuedBatch.isEmpty else {
-                await finishFlushCycle(ticket: ticket)
-                return
-            }
-            let batch = queuedBatch.map(\.event)
-            do {
-                let payload = try encoder.encode(AnalyticsTrackBatch(events: batch))
-                try await transport.send(path: Path.track, payload: payload)
-                if !Task.isCancelled {
-                    try await diskQueue.removeDelivered(
-                        queuedBatch,
-                        permit: workPermit,
-                        ticket: ticket
-                    )
-                }
-            } catch is CancellationError {
-                // The snapshot remains durable across a session boundary.
-            } catch {
-                // The snapshot remains durable until a successful delivery.
-                log.error("track flush retained \(batch.count) event(s)")
-            }
+            snapshot = (try? await diskQueue.snapshot(permit: workPermit, ticket: ticket)) ?? []
         } else {
-            guard !memoryBuffer.isEmpty else {
-                await finishFlushCycle(ticket: ticket)
-                return
-            }
-            let queuedBatch = memoryBuffer
-            let batch = queuedBatch.map(\.event)
-            do {
-                let payload = try encoder.encode(AnalyticsTrackBatch(events: batch))
-                try await transport.send(path: Path.track, payload: payload)
-                try workPermit.commit(ticket) {
-                    let deliveredIDs = Set(queuedBatch.map(\.id))
-                    memoryBuffer.removeAll { deliveredIDs.contains($0.id) }
-                }
-            } catch is CancellationError {
-                // The snapshot remains in memory across a reversible boundary.
-            } catch {
-                log.error("track flush retained \(batch.count) event(s): \(error.localizedDescription)")
-            }
+            snapshot = memoryBuffer
         }
+        await deliver(snapshot, ticket: ticket)
 
         await finishFlushCycle(ticket: ticket)
     }
@@ -413,7 +375,7 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     private func finishFlushCycle(ticket: UInt64) async {
         let shouldRepeat = flushRequested &&
             !Task.isCancelled &&
-            !optedOut &&
+            consent == .granted &&
             !sessionSuspended &&
             (try? workPermit.validate(ticket)) != nil
         isFlushInProgress = false
@@ -429,19 +391,100 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
         waiters.forEach { $0.resume() }
     }
 
+    /// Delivers `snapshot` in order, one request per event (CL-067).
+    ///
+    /// An event is removed from the queue only when it is resolved: a 2xx
+    /// (delivered, or declined by a beacon's `"accepted": false`), a
+    /// non-retryable 4xx (dropped and counted, never delivered) or no
+    /// deployed-valid request (discarded and counted). Offline, a missing
+    /// token, 401, 408, 429 and 5xx keep it and every later event queued, in
+    /// order, for the next flush. Consent is re-checked before every request,
+    /// so an opt-out in the middle of a flush stops it before the next send.
+    private func deliver(_ snapshot: [QueuedAnalyticsEvent], ticket: UInt64) async {
+        for queued in snapshot {
+            guard !Task.isCancelled, consent == .granted, !sessionSuspended,
+                  (try? workPermit.validate(ticket)) != nil else { return }
+            switch AnalyticsWireMapping.body(for: queued.signal) {
+            case .failure:
+                deliveryStats.unmappable += 1
+                log.error("queued analytics record has no deployed request; discarded")
+            case .success(let body):
+                switch await sendMapped(body) {
+                case .delivered:
+                    deliveryStats.delivered += 1
+                case .declined:
+                    deliveryStats.declined += 1
+                case .rejected:
+                    deliveryStats.rejected += 1
+                    log.error("analytics event rejected by the server; dropped (\(self.deliveryStats.rejected) so far)")
+                case .retained:
+                    log.error("analytics delivery retained the queue")
+                    return
+                case .cancelled:
+                    return
+                }
+            }
+            guard resolve(queued, ticket: ticket) else { return }
+            await removeFromDisk(queued, ticket: ticket)
+        }
+    }
+
+    /// What one request did with its event.
+    enum SendOutcome {
+        case delivered, declined, rejected, retained, cancelled
+    }
+
+    /// The one analytics send: a mapped body to the beacon route. No native
+    /// signal is one of the seven reader-funnel events of
+    /// `POST /book/me/analytics/track` (``AnalyticsWireMapping``).
+    func sendMapped(_ body: Data) async -> SendOutcome {
+        do {
+            try await transport.send(path: Path.beacon, payload: body)
+            return Task.isCancelled ? .cancelled : .delivered
+        } catch is CancellationError {
+            return .cancelled
+        } catch AnalyticsTransportError.declined {
+            return .declined
+        } catch {
+            return Self.isPermanentRejection(error) ? .rejected : .retained
+        }
+    }
+
+    /// A 4xx the server will answer the same way on every retry. 401 (token),
+    /// 408 (timeout) and 429 (rate limit) are transient and keep the event.
+    static func isPermanentRejection(_ error: any Error) -> Bool {
+        guard case .httpStatus(let status) = error as? AnalyticsTransportError else { return false }
+        return (400..<500).contains(status) && ![401, 408, 429].contains(status)
+    }
+
+    /// Removes one resolved event from the in-memory buffer; `false` when the
+    /// session boundary invalidated this flush.
+    private func resolve(_ queued: QueuedAnalyticsEvent, ticket: UInt64) -> Bool {
+        guard diskQueue == nil else { return true }
+        do {
+            try workPermit.commit(ticket) {
+                memoryBuffer.removeAll { $0.id == queued.id }
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    private func removeFromDisk(_ queued: QueuedAnalyticsEvent, ticket: UInt64) async {
+        guard let diskQueue else { return }
+        do {
+            try await diskQueue.removeDelivered([queued], permit: workPermit, ticket: ticket)
+        } catch {
+            log.error("analytics queue removal failed")
+        }
+    }
+
+    /// Records a registered named signal and flushes the queue at once.
     func deliverBeacon(name: String, properties: [String: String]) async {
         guard let ticket = try? workPermit.begin() else { return }
-        guard !Task.isCancelled, !optedOut, !sessionSuspended else { return }
-        guard (try? workPermit.validate(ticket)) != nil else { return }
-        do {
-            let event = AnalyticsWireEvent(name: name, properties: properties, timestamp: now())
-            let payload = try encoder.encode(event)
-            try await transport.send(path: Path.beacon, payload: payload)
-        } catch is CancellationError {
-            return
-        } catch {
-            log.error("analytics beacon dropped")
-        }
+        await record(name: name, properties: properties, ticket: ticket)
+        await flush()
     }
 
     /// Current number of in-memory buffered events (test seam + debug menu).
@@ -456,7 +499,7 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
     }
 
     private func scheduleRecord(_ event: AnalyticsEvent, ticket: UInt64) {
-        guard !optedOut, !sessionSuspended else { return }
+        guard consent == .granted, !sessionSuspended else { return }
         guard (try? workPermit.validate(ticket)) != nil else { return }
         let id = UUID()
         let task = Task { [weak self] in
@@ -472,7 +515,7 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
         properties: [String: String],
         ticket: UInt64
     ) {
-        guard !optedOut, !sessionSuspended else { return }
+        guard consent == .granted, !sessionSuspended else { return }
         guard (try? workPermit.validate(ticket)) != nil else { return }
         let id = UUID()
         let task = Task { [weak self] in
@@ -492,9 +535,11 @@ public actor DefaultAnalyticsClient: AnalyticsClient {
 
 /// The default `AnalyticsTransport`, posting JSON to the API with a Bearer token.
 ///
-/// Kept deliberately minimal (no envelope decoding, no retries) because
-/// analytics delivery is best-effort. Lives in `CoreKit` to avoid a dependency
-/// on `Networking` (which itself depends on `CoreKit`).
+/// Kept deliberately minimal (no envelope decoding, no retries): it returns
+/// only on a 2xx and throws ``AnalyticsTransportError/httpStatus(_:)`` on every
+/// other status, so the client never mistakes a rejection for delivery
+/// (CL-067). Lives in `CoreKit` to avoid a dependency on `Networking` (which
+/// itself depends on `CoreKit`).
 public struct URLSessionAnalyticsTransport: AnalyticsTransport {
     private let baseURL: URL
     private let session: URLSession
@@ -524,7 +569,14 @@ public struct URLSessionAnalyticsTransport: AnalyticsTransport {
         }
         request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         request.httpBody = payload
-        _ = try await session.data(for: request)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw AnalyticsTransportError.notHTTP }
+        guard (200..<300).contains(http.statusCode) else {
+            throw AnalyticsTransportError.httpStatus(http.statusCode)
+        }
+        if AnalyticsWireMapping.isDeclined(responseBody: data) {
+            throw AnalyticsTransportError.declined
+        }
     }
 }
 

@@ -32,10 +32,14 @@ struct TokenStoreTests {
         #expect(store.configuration.accessibility == .afterFirstUnlockThisDeviceOnly)
     }
 
-    @Test("default configuration includes the App Group access group")
-    func defaultConfigAppGroup() {
+    @Test("default configuration keeps tokens in the app-private Keychain group")
+    func defaultConfigIsAppPrivate() {
+        // D2-AUTH-KEYCHAIN = NO_EXTENSION_TOKEN_SHARING: tokens must never live in
+        // the App Group Keychain that extensions can read. `nil` = the app's
+        // default (application-identifier) private access group.
         let store = TokenStore()
-        #expect(store.configuration.accessGroup == AppGroup.identifier)
+        #expect(store.configuration.accessGroup == nil)
+        #expect(store.configuration.accessGroup != AppGroup.identifier)
     }
 
     @Test("afterFirstUnlockThisDeviceOnly maps to the correct CFString constant")
@@ -122,18 +126,12 @@ struct TokenStoreTests {
 
 @Suite("PersistenceSchema")
 struct PersistenceSchemaTests {
-    @Test("migration plan is well-formed with V1 → V2 → V3 → V4 → V5 → V6 → V7 → V8 stages")
+    @Test("migration plan is well-formed: frozen V8 then frozen V9, one stage")
     func migrationPlan() {
-        #expect(PersistenceMigrationPlan.schemas.count == 8)
-        #expect(PersistenceMigrationPlan.stages.count == 7)
-        #expect(PersistenceSchemaV1.versionIdentifier == Schema.Version(1, 0, 0))
-        #expect(PersistenceSchemaV2.versionIdentifier == Schema.Version(2, 0, 0))
-        #expect(PersistenceSchemaV3.versionIdentifier == Schema.Version(3, 0, 0))
-        #expect(PersistenceSchemaV4.versionIdentifier == Schema.Version(4, 0, 0))
-        #expect(PersistenceSchemaV5.versionIdentifier == Schema.Version(5, 0, 0))
-        #expect(PersistenceSchemaV6.versionIdentifier == Schema.Version(6, 0, 0))
-        #expect(PersistenceSchemaV7.versionIdentifier == Schema.Version(7, 0, 0))
-        #expect(PersistenceSchemaV8.versionIdentifier == Schema.Version(8, 0, 0))
+        #expect(PersistenceMigrationPlan.schemas.count == 2)
+        #expect(PersistenceMigrationPlan.stages.count == 1)
+        #expect(FrozenSchemaV8.versionIdentifier == Schema.Version(8, 0, 0))
+        #expect(FrozenSchemaV9.versionIdentifier == Schema.Version(9, 0, 0))
     }
 }
 

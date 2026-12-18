@@ -14,6 +14,8 @@ let package = Package(
         .package(path: "../DesignSystem"),
         .package(path: "../Persistence"),
         .package(path: "../Networking"),
+        // Test-only: the durable reading-time proof drains the real outbox.
+        .package(path: "../SyncEngine"),
     ],
     targets: [
         .target(
@@ -31,9 +33,11 @@ let package = Package(
             dependencies: [
                 "ReaderFeature",
                 .product(name: "CoreKit", package: "CoreKit"),
+                .product(name: "DesignSystemSnapshotSupport", package: "DesignSystem"),
                 .product(name: "Models", package: "Models"),
                 .product(name: "Networking", package: "Networking"),
                 .product(name: "Persistence", package: "Persistence"),
+                .product(name: "SyncEngine", package: "SyncEngine"),
             ]
         ),
     ]

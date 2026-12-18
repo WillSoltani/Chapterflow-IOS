@@ -1,18 +1,25 @@
+import CoreKit
 import Foundation
 import Testing
 @testable import AIFeature
 import Models
+import Networking
 import Persistence
 
 @Suite("Audio session boundary", .serialized)
 struct AudioSessionBoundaryTests {
     @Test("player reset is idempotent and clears account playback state")
     func playerResetIsIdempotent() async throws {
-        let plan = AudioNarrationPlan.makeFake(
+        // Local assets: the load below succeeds, so every segment is inserted
+        // into the actor's real `AVQueuePlayer` (see `AudioTransportFixtures` —
+        // remote URLs make it do real DNS and HTTP from inside the suite).
+        let fixture = try AudioTransportFixtures.silentPlan(
             bookId: "account-a-book",
             chapterNumber: 3,
             segmentDurations: [10, 20]
         )
+        defer { fixture.cleanUp() }
+        let plan = fixture.plan
         let player = AudioPlayer(repository: FakeAudioRepository(plan: plan))
 
         try await player.loadChapter(bookId: plan.bookId, chapterNumber: plan.chapterNumber)
@@ -103,7 +110,14 @@ struct AudioSessionBoundaryTests {
         #expect(model.currentSegmentIndex == 0)
         #expect(model.isPlaying == false)
         #expect(model.sleepTimer == .off)
-        #expect(model.isDownloaded == false)
+        // `isDownloaded` was asserted here and the property no longer exists.
+        // Its only writer was `downloadChapter`, which this package removed as
+        // unreachable production surface (AGENTS §3) — a second writer into the
+        // store `DownloadManager` owns — so the flag could only ever read
+        // `false`. The retry request that replaced it as cleared-at-teardown
+        // state is asserted instead: it names the LEAVING account's chapter, and
+        // the next account must not be able to replay it.
+        #expect(model.canRetryPlayback == false)
         #expect(model.showMiniPlayer == false)
         #expect(model.hasRetainedSessionWorkForTest == false)
         #expect(await player.hasAccountPlaybackStateForTest == false)
@@ -180,12 +194,16 @@ struct AudioSessionBoundaryTests {
 
     @Test("reversible pause uses actor-authoritative playback intent")
     @MainActor
-    func reversiblePauseUsesAuthoritativePlaybackIntent() async {
+    func reversiblePauseUsesAuthoritativePlaybackIntent() async throws {
         let suite = "AudioSessionBoundaryTests.authority.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
 
-        let player = AudioPlayer(repository: FakeAudioRepository())
+        // Local assets: the chapter load below succeeds, so its segments are
+        // inserted into the actor's real `AVQueuePlayer`.
+        let fixture = try AudioTransportFixtures.silentPlan()
+        defer { fixture.cleanUp() }
+        let player = AudioPlayer(repository: FakeAudioRepository(plan: fixture.plan))
         let model = AudioPlayerModel(
             player: player,
             preferences: AppPreferences(defaults: defaults, keyPrefix: "account-a.")
@@ -200,6 +218,14 @@ struct AudioSessionBoundaryTests {
 
         // Conversely, an actor-accepted play wins even before its stream update
         // reaches the model, and a failed sign-out resumes it exactly once.
+        //
+        // The chapter load is what makes this an ACCEPTED play rather than a
+        // requested one: `play()` refuses — and announces nothing — when no
+        // chapter is loaded and the queue is empty, because that announcement is
+        // what starts billing listening time against silence. The assertions
+        // below are unchanged; only the fixture now reaches the state they
+        // describe.
+        try await player.loadChapter(bookId: "b-atomic-habits", chapterNumber: 1)
         await player.play()
         let actualPlaybackResult = await model.pauseForSessionBoundary()
         #expect(actualPlaybackResult)
@@ -282,14 +308,6 @@ private actor BlockingAudioRepository: AudioRepository {
         fetchRelease = nil
     }
 
-    func downloadSegment(
-        remoteURL: URL,
-        segmentId: String,
-        to directory: URL
-    ) async throws -> URL {
-        directory.appending(path: "\(segmentId).mp3")
-    }
-
     nonisolated func localURL(for segmentId: String, in directory: URL) -> URL? { nil }
 
     func postAudioSessionEvent(
@@ -297,6 +315,19 @@ private actor BlockingAudioRepository: AudioRepository {
         bookId: String,
         chapterNumber: Int,
         sessionId: String?,
-        listeningSeconds: Double?
+        increment: KeyedListeningIncrement
     ) async throws {}
+
+    /// Durability is not what this double exercises; it records nothing and
+    /// says so, so a caller that trusted a `true` here would keep the time
+    /// banked rather than report it recorded.
+    func enqueueUnpostedListeningSession(
+        bookId: String,
+        chapterNumber: Int,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        false
+    }
+
 }

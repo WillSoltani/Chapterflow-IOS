@@ -108,6 +108,7 @@ public struct ForgotPasswordView: View {
     }
 }
 
+#if DEBUG
 #Preview("Forgot Password — request") {
     NavigationStack {
         ForgotPasswordView(model: previewAuthFlowModel())
@@ -124,4 +125,5 @@ public struct ForgotPasswordView: View {
             }
     }
 }
+#endif
 #endif // os(iOS)

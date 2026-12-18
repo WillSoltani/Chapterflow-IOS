@@ -26,18 +26,35 @@ concurrency:
 jobs:
   verify-native-contract:
     name: Generate, compare, and consume backend contract
-    runs-on: macos-15
-    # The exhaustive incremental verifier takes roughly 45 minutes locally and
-    # 30+ minutes on GitHub's macOS runner before the package lanes below run.
-    timeout-minutes: 75
+    runs-on: macos-26
+    # Measured 2026-12-15 on a local Mac at iOS c5cdb2b3, the timed steps run
+    # in sequence (uptime 1-minute load 5.5 when the verifier started, 2.1 to
+    # 22.8 at the step boundaries): canary modules 144 s, 11,858 s (the incremental
+    # verifier, 274 tests) and 0.3 s; refresh-fixtures.sh --check 125 s;
+    # swift test Models 15 s, Networking 35 s, SocialFeature 58 s.
+    # The 11,858 s is two runs summed (10,800 s cut at a local bound after 194
+    # tests, then 1,058 s for the other 80), an upper bound; the whole module
+    # took 11,225 s in one process at iOS 9053902f.
+    # T = 12,235 s; timeout = ceil(1.5 * T / 60) = 306 minutes, under
+    # GitHub's 360-minute job ceiling.
+    timeout-minutes: 306
 
     steps:
+      - name: Mark package crash-watch window
+        shell: bash
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/chapterflow-package-crash-start"
+
       - name: Check out iOS
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           path: ios
           fetch-depth: 0
           persist-credentials: false
+
+      # The Swift steps below need the Xcode 26 toolchain (Swift 6.2), not the
+      # runner image's default Xcode.
+      - name: Set up exact iOS toolchain
+        uses: ./ios/.github/actions/setup-ios-ci
 
       - name: Resolve pinned backend contract source
         id: backend_source
@@ -109,17 +126,32 @@ jobs:
           HOMEBREW_NO_AUTO_UPDATE: "1"
         run: brew install ripgrep
 
+      # The three canary modules are independent of one another: each runs
+      # whatever an earlier canary did (short of a cancelled run), so a known
+      # red module cannot stop the next from running. They also run after a
+      # failed setup step above; that failure already fails the job. The steps
+      # after them keep the default condition, so a red canary skips them.
       - name: Verify iOS-owned relational inventory canaries
+        if: ${{ !cancelled() }}
         working-directory: ios
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 scripts/contracts/test_generate_ios_native_inventory.py
 
       - name: Verify incremental iOS contract drift canaries
+        if: ${{ !cancelled() }}
         working-directory: ios
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: python3 scripts/contracts/test_verify_ios_incremental_contract_drift.py
+
+      - name: Verify native contract surface comparison canaries
+        if: ${{ !cancelled() }}
+        working-directory: ios
+        env:
+          CF_BACKEND_ROOT: ${{ github.workspace }}/backend
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: python3 scripts/contracts/test_compare_native_contract_surface.py
 
       - name: Regenerate twice and compare the committed iOS bundle
         working-directory: ios
@@ -163,6 +195,19 @@ jobs:
             --scratch-path "${RUNNER_TEMP}/chapterflow-contract/social" \
             --parallel
 
+      # Reads the diagnostic reports modified since the mark step (the job's
+      # first step) and fails on the O6.1 signature or on an unreadable report.
+      # A missing mark or user report directory fails it too. The iOS checkout
+      # is under ios/, where the scanner path resolves.
+      - name: Scan package crash reports for O6.1
+        working-directory: ios
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          test -s "$RUNNER_TEMP/chapterflow-package-crash-start" || exit 2
+          test -d "$HOME/Library/Logs/DiagnosticReports" || exit 2
+          python3 scripts/ci/crash_signature_scan.py --since "$(cat "$RUNNER_TEMP/chapterflow-package-crash-start")"
+
       - name: Contract summary
         if: always()
         env:
@@ -173,9 +218,9 @@ jobs:
             echo "### Native contract drift"
             echo "- Source: backend-generated synthetic bundle"
             echo "- Live production routes called: no"
-            echo "- Expected inventory: 83 operations / 92 native producers / 29 matrix rows"
+            echo "- Expected inventory: 83 operations / 93 native producers / 29 matrix rows"
             echo "- Pinned source: ${PINNED_BACKEND_REVISION:-unavailable} (${PINNED_BACKEND_PHASE:-unavailable})"
-            echo "- Coverage: 0 full / 61 partial / 22 blocked"
-            echo "- Native proof: request factories 6/92; success consumers 24/61"
-            echo "- Authority proof: 52 structural fixtures; 4 production consumers; 0 blocked/unproven"
+            echo "- Coverage: 0 full / 73 partial / 10 blocked"
+            echo "- Native proof: request factories 6/93; success consumers 24/73"
+            echo "- Authority proof: 63 structural fixtures; 4 production consumers; 0 blocked/unproven"
           } >> "$GITHUB_STEP_SUMMARY"

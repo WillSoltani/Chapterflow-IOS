@@ -15,9 +15,9 @@ import plan as ci_plan
 EXPECTED_CONTRACT_PROOF = {
     "schema_version": 1,
     "operations": 83,
-    "producers": 92,
+    "producers": 93,
     "matrix_rows": 29,
-    "relations": 92,
+    "relations": 93,
     "policy_digest_valid": True,
 }
 
@@ -28,7 +28,18 @@ RESULT_ENVIRONMENTS = {
     "package-tests": "PACKAGE_RESULT",
     "app-and-ui": "APP_RESULT",
     "compile-boundaries": "COMPILE_BOUNDARY_RESULT",
+    "release-build": "RELEASE_BUILD_RESULT",
+    "scheduled-guards": "SCHEDULED_GUARDS_RESULT",
 }
+
+
+def scheduled_guards_required(plan: Mapping[str, object]) -> bool:
+    """The Scheduled Guards job runs on the nightly schedule and on a manual
+    full dispatch (its `if:` in pr-v2.yml), and on no other run."""
+
+    return plan.get("event") == "schedule" or (
+        plan.get("event") == "workflow_dispatch" and plan.get("mode") == "full"
+    )
 
 
 def authoritative_plan_from_environment(
@@ -114,6 +125,18 @@ def verify_required(
         errors.append(f"invalid independently recomputed plan: {error}")
         return errors
 
+    # The plan job publishes a digest of the changed paths (plan.published_plan).
+    # The recomputed paths replace it only when the digests are equal.
+    if isinstance(decoded.get("changed_files"), dict):
+        recomputed_files = authoritative_plan["changed_files"]
+        if decoded["changed_files"] != ci_plan.changed_files_digest(recomputed_files):
+            errors.append(
+                "plan does not match independently recomputed authority; "
+                "differing fields: changed_files"
+            )
+            return errors
+        decoded["changed_files"] = recomputed_files
+
     try:
         ci_plan.validate_plan(decoded, allowed_packages, graph)
     except ci_plan.PlanError as error:
@@ -153,6 +176,10 @@ def verify_required(
         "lint": decoded["run_lint"],
         "package-tests": bool(affected),
         "app-and-ui": decoded["run_app_build"] or decoded["run_ui_tests"],
+        # The Release device build is planned exactly when the app build is;
+        # a green App & UI job never stands in for it.
+        "release-build": decoded["run_app_build"],
+        "scheduled-guards": scheduled_guards_required(decoded),
     }
     for job, is_required in expected.items():
         wanted = "success" if is_required else "skipped"
@@ -169,7 +196,7 @@ def verify_required(
         else:
             if proof != EXPECTED_CONTRACT_PROOF:
                 errors.append(
-                    "contract-semantics: proof output does not match 83/92/29/92 "
+                    "contract-semantics: proof output does not match 83/93/29/93 "
                     "with a valid policy digest"
                 )
     elif proof_raw:
@@ -226,6 +253,8 @@ def main() -> int:
         "package-tests",
         "app-and-ui",
         "compile-boundaries",
+        "release-build",
+        "scheduled-guards",
     ):
         print(f"{job}: {results.get(job) or 'missing'}")
 

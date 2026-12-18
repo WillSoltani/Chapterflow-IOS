@@ -1,3 +1,6 @@
+#if canImport(AppKit)
+import AppKit
+#endif
 /// DesignSystem snapshot / render tests.
 ///
 /// ## Generating reference images
@@ -125,4 +128,87 @@ struct DesignSystemSnapshotTests {
             tolerance: 0.05
         )
     }
+
+    #if canImport(AppKit)
+    // MARK: - V0-05: the enlarged action buttons, pinned
+
+    // W4-DESIGN-COPY raised the CFEmptyState action and the CacheMissView
+    // download button to a 44x44 pt label frame and viewed the pixels; nothing
+    // was committed. These two pin them: the committed reference (default type
+    // size, light, at most 5 % tolerance — the SF Symbol and multi-line text
+    // anti-alias the way `empty-state` above does) and a frame measured from a
+    // fresh render. AX sizes are not pinned: `.glass` renders nondeterministically
+    // there (W4-DESIGN-COPY.report.md, V0-05 row).
+
+    @Test("V0-05: the CFEmptyState action button is pinned and measures at least 44x44 pt")
+    @MainActor
+    func emptyStateActionButtonIsPinned() async throws {
+        let view = CFEmptyState(
+            systemImage: "tray",
+            title: "Nothing to review",
+            description: "You're all caught up.",
+            actionLabel: "Browse Library"
+        ) {}
+        .frame(width: 393)
+        .background(Color.cfBackground)
+        .environment(\.colorScheme, .light)
+        .dynamicTypeSize(.large)
+        let size = CGSize(width: 393, height: 320)
+        let frame = try await ActionButtonFrame.measure(view, size: size)
+        let button = try #require(frame, "no action button was drawn")
+        #expect(button.width >= 44 && button.height >= 44, "the action button measures \(button) pt")
+        try assertSnapshot(view, named: "empty-state-action", size: size, tolerance: 0.05)
+    }
+
+    @Test("V0-05: the CacheMissView download button is pinned and measures at least 44x44 pt")
+    @MainActor
+    func cacheMissDownloadButtonIsPinned() async throws {
+        let view = CacheMissView(title: "Chapter not available offline", onDownload: {})
+            .frame(width: 393)
+            .background(Color.cfBackground)
+            .environment(\.colorScheme, .light)
+            .dynamicTypeSize(.large)
+        let size = CGSize(width: 393, height: 320)
+        let frame = try await ActionButtonFrame.measure(view, size: size)
+        let button = try #require(frame, "no download button was drawn")
+        #expect(button.width >= 44 && button.height >= 44, "the download button measures \(button) pt")
+        // The frame above is checked on every host. The pixels are fully enforced on the
+        // macOS build that drew them, and only beyond twice the tolerance on any other.
+        try assertSystemDrawnSnapshot(view, named: "cache-miss-action", size: size, tolerance: 0.05)
+    }
+    #endif
 }
+
+#if canImport(AppKit)
+/// Measures the native key and focus views of the sole action in a hosted
+/// empty state. The glass style can draw only its title when flattened by
+/// ImageRenderer, so pixel bounds cannot measure its interaction region.
+@MainActor
+private enum ActionButtonFrame {
+    static func measure(_ view: some View, size: CGSize) async throws -> CGSize? {
+        _ = NSApplication.shared
+        let host = NSHostingView(rootView: view.frame(width: size.width, height: size.height))
+        let window = NSWindow(
+            contentRect: CGRect(origin: .zero, size: size),
+            styleMask: [.titled], backing: .buffered, defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.orderFront(nil)
+        defer {
+            window.orderOut(nil)
+            window.contentView = nil
+        }
+
+        for _ in 0..<20 {
+            host.layoutSubtreeIfNeeded()
+            let frames = host.subviews.map(\.frame).filter { !$0.isEmpty }
+            if let frame = frames.first, frames.allSatisfy({ $0 == frame }) {
+                return frame.size
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return nil
+    }
+}
+#endif

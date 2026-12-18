@@ -7,9 +7,20 @@ import CoreKit
 
 /// Hub view for the Reviews tab.
 ///
-/// Shows today's due-card count, a "Start Session" CTA, and a pending-sync
-/// badge when offline grades are waiting to be uploaded. Presents
-/// ``ReviewSessionView`` as a full-screen cover when the user starts a session.
+/// Shows today's due-card count, a "Start Session" CTA, and — separately from
+/// that count — the grades this device is still holding for the server.
+/// Presents ``ReviewSessionView`` as a full-screen cover when the user starts
+/// a session.
+///
+/// Four outcomes are rendered as four different things, per
+/// DESIGN_LANGUAGE_SPEC §State treatments: cards are due; nothing is due;
+/// the deck is unknown because the device is offline; the load failed. "No
+/// cards due" and "we could not load your cards" never look alike.
+///
+/// A *fifth* case is deliberately not one of those four: a refresh that fails
+/// over a deck already on screen. That keeps the hero and adds an inline banner
+/// — the full-screen failure is reserved for a load with nothing behind it, so
+/// a transient 500 can never erase a deck the app still holds (AGENTS §15).
 public struct ReviewsView: View {
 
     @State private var model: ReviewsModel
@@ -23,9 +34,24 @@ public struct ReviewsView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: .cfSpacing24) {
+                    if model.isShowingCachedDeck {
+                        OfflineBannerView(
+                            isOffline: true,
+                            pendingCount: model.pendingGradeCount
+                        )
+                    }
+                    if let failure = model.refreshFailure, showsRefreshBanner(for: failure) {
+                        refreshFailureBanner(failure)
+                    }
                     heroSection
                     if model.pendingGradeCount > 0 {
                         pendingBadge
+                    }
+                    if model.heldGradeCount > 0 {
+                        heldBadge
+                    }
+                    if model.legacyHeldGradeCount > 0 {
+                        legacyHeldBadge
                     }
                     actionSection
                 }
@@ -38,6 +64,7 @@ public struct ReviewsView: View {
             #endif
             .background(Color.cfGroupedBackground.ignoresSafeArea())
             .refreshable { await model.refresh() }
+            .accessibilityAction(named: Text("Refresh")) { Task { await model.refresh() } }
             .task { model.load() }
             #if os(iOS)
             .fullScreenCover(isPresented: $showingSession) {
@@ -57,113 +84,56 @@ public struct ReviewsView: View {
 
     // MARK: - Hero section
 
-    @ViewBuilder
+    /// The four deck answers live in ``ReviewsHeroView`` so they can be
+    /// rendered side by side and proved to not look alike (WP-SNAPSHOT-01).
     private var heroSection: some View {
-        switch model.loadState {
-        case .idle, .loading:
-            loadingHero
-        case .loaded(let dueCount, let nextDue):
-            loadedHero(dueCount: dueCount, nextDue: nextDue)
-        case .error(let error):
-            errorHero(error)
+        ReviewsHeroView(loadState: model.loadState) {
+            Task { await model.refresh() }
         }
     }
 
-    private var loadingHero: some View {
-        CFCard {
-            VStack(spacing: .cfSpacing16) {
-                CFSkeleton()
-                    .frame(width: 80, height: 80)
-                    .clipShape(Circle())
-                CFSkeleton()
-                    .frame(width: 120, height: 24)
-                    .clipShape(Capsule())
-                CFSkeleton()
-                    .frame(width: 180, height: 16)
-                    .clipShape(Capsule())
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, .cfSpacing24)
-        }
+    // MARK: - Refresh failure
+
+    /// A refresh that failed over a deck that is still on screen.
+    ///
+    /// The count above stays exactly where it was and this says, inline, that it
+    /// may not be current. ``errorHero(_:)`` is reserved for a load with nothing
+    /// behind it: a transient failure must not erase a deck the app still holds
+    /// (AGENTS §15).
+    /// One banner per fact. ``OfflineBannerView`` above already says the deck is
+    /// the cached one and how much is waiting to sync, so an offline refresh
+    /// failure underneath it would be the same sentence twice.
+    private func showsRefreshBanner(for error: AppError) -> Bool {
+        if case .offline = error { return !model.isShowingCachedDeck }
+        return true
     }
 
-    private func loadedHero(dueCount: Int, nextDue: Date?) -> some View {
-        CFCard {
-            VStack(spacing: .cfSpacing16) {
-                ZStack {
-                    Circle()
-                        .fill(Color.cfAccent.opacity(0.12))
-                        .frame(width: 80, height: 80)
-                    Image(systemName: dueCount > 0 ? "star.fill" : "checkmark.seal.fill")
-                        .font(.system(size: 36))
-                        .foregroundStyle(dueCount > 0 ? Color.cfAccent : .green)
-                }
-
-                VStack(spacing: .cfSpacing4) {
-                    if dueCount > 0 {
-                        Text("\(dueCount)")
-                            .font(.cfLargeTitle)
-                            .foregroundStyle(Color.cfLabel)
-                        Text(dueCount == 1 ? "card due today" : "cards due today")
-                            .font(.cfSubheadline)
-                            .foregroundStyle(Color.cfSecondaryLabel)
-                    } else {
-                        Text("All caught up!")
-                            .font(.cfTitle2)
-                            .foregroundStyle(Color.cfLabel)
-                        if let nextDue {
-                            Text("Next review \(nextDue.formatted(.relative(presentation: .named)))")
-                                .font(.cfSubheadline)
-                                .foregroundStyle(Color.cfSecondaryLabel)
-                        } else {
-                            Text("No upcoming reviews")
-                                .font(.cfSubheadline)
-                                .foregroundStyle(Color.cfSecondaryLabel)
-                        }
-                    }
-                }
+    private func refreshFailureBanner(_ error: AppError) -> some View {
+        let isOffline: Bool = { if case .offline = error { return true }; return false }()
+        return CFInlineStateView(
+            state: CFInlineState(
+                kind: isOffline ? .offline : .error,
+                title: isOffline ? "Showing Your Saved Deck" : "Couldn't Refresh Your Cards",
+                message: isOffline
+                    ? "You're offline. This is the deck already on this device, so it may be out of date."
+                    : "\(error.reviewsMessage) The count below is the one already on this device."
+            ),
+            retryAction: CFInlineRetryAction("Try Again") {
+                Task { await model.refresh() }
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, .cfSpacing24)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(dueCount > 0
-            ? "\(dueCount) \(dueCount == 1 ? "card" : "cards") due today"
-            : "All caught up. \(nextDue.map { "Next review \($0.formatted(.relative(presentation: .named)))" } ?? "No upcoming reviews")"
         )
     }
 
-    private func errorHero(_ error: AppError) -> some View {
-        CFCard {
-            VStack(spacing: .cfSpacing12) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 32))
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                    .accessibilityHidden(true)
-                Text("Couldn't load reviews")
-                    .font(.cfSubheadline)
-                    .foregroundStyle(Color.cfLabel)
-                Text(error.localizedDescription)
-                    .font(.cfCaption)
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                    .multilineTextAlignment(.center)
-                Button("Try Again") { Task { await model.refresh() } }
-                    .font(.cfSubheadline)
-                    .tint(Color.cfAccent)
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, .cfSpacing24)
-        }
-    }
+    // MARK: - Pending / held grade badges
 
-    // MARK: - Offline pending badge
-
+    /// Graded here, not yet acknowledged. Deliberately worded as work in
+    /// transit, never as a completed review.
     private var pendingBadge: some View {
         HStack(spacing: .cfSpacing8) {
             Image(systemName: "arrow.up.circle")
                 .foregroundStyle(Color.cfAccent)
                 .accessibilityHidden(true)
-            Text("\(model.pendingGradeCount) grade\(model.pendingGradeCount == 1 ? "" : "s") pending upload")
+            Text("^[\(model.pendingGradeCount) grade](inflect: true) saved on this device, waiting to sync")
                 .font(.cfFootnote)
                 .foregroundStyle(Color.cfSecondaryLabel)
             Spacer()
@@ -171,43 +141,154 @@ public struct ReviewsView: View {
         .padding(.horizontal, .cfSpacing12)
         .padding(.vertical, .cfSpacing8)
         .background(Color.cfAccent.opacity(0.08), in: RoundedRectangle(cornerRadius: .cfRadius8))
-        .accessibilityLabel("\(model.pendingGradeCount) offline \(model.pendingGradeCount == 1 ? "grade" : "grades") pending upload")
+        .accessibilityLabel("^[\(model.pendingGradeCount) grade](inflect: true) saved on this device, waiting to sync")
+    }
+
+    /// Held after repeated failures. Surfaced rather than allowed to vanish.
+    private var heldBadge: some View {
+        HStack(spacing: .cfSpacing8) {
+            Image(systemName: "exclamationmark.arrow.trianglehead.2.clockwise.rotate.90")
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .accessibilityHidden(true)
+            // Phrased so nothing but the counted noun has to agree: pronoun and
+            // verb agreement ("It's"/"They're") cannot be expressed in a
+            // catalog at all, so it was a permanent English-only branch.
+            Text("This device still holds ^[\(model.heldGradeCount) grade](inflect: true) that couldn't be sent.")
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfSecondaryLabel)
+            Spacer()
+        }
+        .padding(.horizontal, .cfSpacing12)
+        .padding(.vertical, .cfSpacing8)
+        .background(Color.cfSecondaryFill.opacity(0.5), in: RoundedRectangle(cornerRadius: .cfRadius8))
+        .accessibilityLabel("^[\(model.heldGradeCount) grade](inflect: true) could not be sent, still saved on this device")
+    }
+
+    /// Grades queued by an app version that predates account scoping.
+    ///
+    /// Worded as work held ON THIS DEVICE, never as "your grades": the legacy
+    /// table carries no account, so this number may belong to a reader who is not
+    /// the one signed in — which is exactly why the rows are held rather than
+    /// replayed. Saying "your N grades" would show account B the depth of account
+    /// A's old queue.
+    private var legacyHeldBadge: some View {
+        HStack(spacing: .cfSpacing8) {
+            Image(systemName: "archivebox")
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .accessibilityHidden(true)
+            // Four separate agreements in one sentence became one counted noun.
+            // The wording is deliberately number-agnostic after that noun so it
+            // stays true for one grade and for many, in any language.
+            Text("This device still holds ^[\(model.legacyHeldGradeCount) review grade](inflect: true) from an earlier version. Without an account to match, none of it is sent.")
+                .font(.cfFootnote)
+                .foregroundStyle(Color.cfSecondaryLabel)
+            Spacer()
+        }
+        .padding(.horizontal, .cfSpacing12)
+        .padding(.vertical, .cfSpacing8)
+        .background(Color.cfSecondaryFill.opacity(0.5), in: RoundedRectangle(cornerRadius: .cfRadius8))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("This device still holds ^[\(model.legacyHeldGradeCount) review grade](inflect: true) from an earlier version. Without an account to match, none of it is sent.")
     }
 
     // MARK: - Action section
 
+    /// The server's due count and the cards a session can actually ask are two
+    /// different numbers: a grade this device has made and the server has not
+    /// acknowledged keeps its card in the count (it is still owed) while
+    /// withholding it from the session (asking it again would grade it twice).
+    ///
+    /// When that leaves nothing to ask, the CTA must not sit there enabled — a
+    /// tap would do nothing visible at all, which is an unwired control
+    /// (AGENTS §3, §14). It is disabled and the reason is written underneath.
     @ViewBuilder
     private var actionSection: some View {
-        if case .loaded(let dueCount, _) = model.loadState, dueCount > 0 {
-            Button {
-                model.startSession()
-            } label: {
-                Text("Start Review Session")
-                    .font(.cfHeadline)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, .cfSpacing16)
+        if case .loaded(let dueCount, _, _) = model.loadState, dueCount > 0 {
+            VStack(spacing: .cfSpacing8) {
+                Button {
+                    model.startSession()
+                } label: {
+                    Text("Start Review Session")
+                        .font(.cf(.headline))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, .cfSpacing16)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(Color.cfAccent)
+                .disabled(model.isLoading || model.isRefreshing || isStartBlocked)
+                .accessibilityLabel(
+                    isStartBlocked
+                        ? "Start a review session"
+                        : "Start a review session with \(model.reviewableCardCount) cards"
+                )
+                .accessibilityHint(startBlockedMessage ?? "")
+
+                if let message = startBlockedMessage {
+                    Text(message)
+                        .font(.cfFootnote)
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityHidden(true)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.cfAccent)
-            .disabled(model.isLoading)
-            .accessibilityLabel("Start a review session with \(dueCount) due cards")
+        }
+    }
+
+    /// Whether a session has anything it could ask right now.
+    private var isStartBlocked: Bool { model.reviewableCardCount == 0 }
+
+    /// Why the session cannot start, in the reader's terms. The model's own
+    /// answer (set by a tap that found nothing) wins; otherwise it is derived
+    /// from the deck already applied, so the button never reads as ready and
+    /// unexplained.
+    private var startBlockedMessage: String? {
+        if let unavailable = model.sessionUnavailable {
+            return Self.copy(for: unavailable)
+        }
+        guard isStartBlocked else { return nil }
+        return Self.copy(
+            for: model.pendingGradeCount > 0
+                ? .gradesWaitingToSync(count: model.pendingGradeCount)
+                : .nothingToAnswer
+        )
+    }
+
+    /// These reach the reader through `Text(message)`, which renders a `String`
+    /// verbatim — so before this they were user-facing copy that no catalog
+    /// ever saw. `AttributedString(localized:)` is the `String`-returning form
+    /// that still applies grammar agreement (`String(localized:)` does not),
+    /// and each case is one whole sentence rather than two concatenated halves.
+    private static func copy(for unavailable: ReviewsModel.SessionUnavailable) -> String {
+        switch unavailable {
+        case .gradesWaitingToSync(let count):
+            let sentence = AttributedString(
+                localized: "You've answered every card due today. ^[\(count) grade](inflect: true) still waiting to sync — the count above updates once the server has them."
+            )
+            return String(sentence.characters)
+        case .nothingToAnswer:
+            return String(
+                localized: "You've answered every card due today. The count above updates once we can reach the server again."
+            )
         }
     }
 }
 
 // MARK: - AppError description
 
-private extension AppError {
-    var localizedDescription: String {
+// Module-internal (was file-private) so ``ReviewsHeroView`` — the extracted
+// hero, still the only other caller — can keep using the same copy. No wider.
+extension AppError {
+    /// Human copy for a failed deck load. Raw codes, domains and server strings
+    /// never reach the primary UI (DESIGN_LANGUAGE_SPEC §State treatments).
+    var reviewsMessage: String {
         switch self {
-        case .offline:           return "You're offline. Pull to refresh when you reconnect."
+        case .offline:           return "You're offline. We'll try again when you reconnect."
         case .unauthenticated,
-             .reauthRequired:    return "Please sign in again."
-        case .rateLimited:       return "Too many requests. Please wait and try again."
-        case .notFound:          return "Reviews not found."
-        case .decoding:          return "Received unexpected data from the server."
-        case .server(_, let msg, _): return msg
-        default:                 return "Something went wrong."
+             .reauthRequired:    return "Please sign in again to see your cards."
+        case .rateLimited:       return "Too many requests just now. Give it a moment."
+        case .notFound:          return "We couldn't find your review deck."
+        case .decoding:          return "Your cards came back in a form we didn't understand."
+        default:                 return "Something went wrong on our side."
         }
     }
 }
@@ -220,13 +301,24 @@ import Persistence
 
 #Preview("Due cards (hub)", traits: .sizeThatFitsLayout) {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .loaded(dueCount: 7, nextDue: nil)
+    model.seedForPreview(loadState: .loaded(dueCount: 7, nextDue: nil, dueCompleteness: .exact), reviewableCardCount: 7)
+    return ReviewsView(model: model)
+}
+
+#Preview("Due, but every card is waiting to sync") {
+    let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
+    model.seedForPreview(
+        loadState: .loaded(dueCount: 5, nextDue: nil, dueCompleteness: .exact),
+        pendingGradeCount: 5,
+        reviewableCardCount: 0,
+        sessionUnavailable: .gradesWaitingToSync(count: 5)
+    )
     return ReviewsView(model: model)
 }
 
 #Preview("All caught up") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .loaded(dueCount: 0, nextDue: Date().addingTimeInterval(86400))
+    model.loadState = .loaded(dueCount: 0, nextDue: Date().addingTimeInterval(86400), dueCompleteness: .exact)
     return ReviewsView(model: model)
 }
 
@@ -238,26 +330,54 @@ import Persistence
 
 #Preview("Pending offline badge") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .loaded(dueCount: 3, nextDue: nil)
+    model.seedForPreview(loadState: .loaded(dueCount: 3, nextDue: nil, dueCompleteness: .exact), reviewableCardCount: 3)
     return ReviewsView(model: model)
 }
 
 #Preview("Error state") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .error(.offline)
+    model.loadState = .error(.server(code: "boom", message: "", requestId: nil))
+    return ReviewsView(model: model)
+}
+
+#Preview("Offline — deck unknown") {
+    let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
+    model.loadState = .offline
+    return ReviewsView(model: model)
+}
+
+#Preview("Refresh failed over a loaded deck") {
+    let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
+    model.seedForPreview(
+        loadState: .loaded(dueCount: 12, nextDue: nil, dueCompleteness: .exact),
+        refreshFailure: .server(code: "boom", message: "", requestId: nil),
+        reviewableCardCount: 12
+    )
+    return ReviewsView(model: model)
+}
+
+#Preview("Held work — pending, stuck, and legacy") {
+    let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
+    model.seedForPreview(
+        loadState: .loaded(dueCount: 4, nextDue: nil, dueCompleteness: .exact),
+        pendingGradeCount: 2,
+        heldGradeCount: 1,
+        legacyHeldGradeCount: 3,
+        reviewableCardCount: 2
+    )
     return ReviewsView(model: model)
 }
 
 #Preview("Dark mode — due") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .loaded(dueCount: 12, nextDue: nil)
+    model.seedForPreview(loadState: .loaded(dueCount: 12, nextDue: nil, dueCompleteness: .exact), reviewableCardCount: 12)
     return ReviewsView(model: model)
         .preferredColorScheme(.dark)
 }
 
 #Preview("XXL Dynamic Type — due") {
     let model = ReviewsModel(repository: ReviewsRepository(apiClient: MockAPIClient()))
-    model.loadState = .loaded(dueCount: 5, nextDue: nil)
+    model.seedForPreview(loadState: .loaded(dueCount: 5, nextDue: nil, dueCompleteness: .exact), reviewableCardCount: 5)
     return ReviewsView(model: model)
         .dynamicTypeSize(.accessibility3)
 }

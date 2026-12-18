@@ -1,4 +1,5 @@
 import SwiftUI
+import CoreKit
 import DesignSystem
 import Persistence
 
@@ -6,12 +7,14 @@ import Persistence
 ///
 /// Present this sheet from ``BookDetailView`` or the reader screen.
 /// The conversation thread is loaded from the SwiftData store on init so
-/// past Q&As are immediately visible offline. Each new answer is persisted
-/// automatically after the server responds.
+/// past Q&As are immediately visible offline. An answer streams in as the
+/// server writes it and is persisted only once the server finishes it.
 ///
-/// Long-press an answer card to save it to the Notebook, copy it, or
-/// share it with attribution (P6.7). Follow-up questions include recent
-/// conversation history so the server can generate coherent answers.
+/// Before the account's first question the sheet shows the AI-processing
+/// disclosure; nothing is sent until the reader agrees. Long-press an answer
+/// card to copy it or share it with attribution. Follow-up questions include
+/// recent completed exchanges so the server can answer coherently.
+/// **History** (top leading) lists every thread the account has kept.
 public struct AskTheBookSheet: View {
 
     @State private var model: AskTheBookModel
@@ -34,6 +37,39 @@ public struct AskTheBookSheet: View {
             .toolbar { toolbarContent }
             .background(Color.cfGroupedBackground)
         }
+        .sheet(isPresented: disclosureBinding) {
+            AIProcessingDisclosureView(
+                onAgree: { model.agreeTapped() },
+                onNotNow: { model.declineAIProcessing() }
+            )
+        }
+        // Leaving the sheet cancels the question in flight: nothing is persisted.
+        .onDisappear { model.cancelInFlight() }
+    }
+
+    /// Swiping the disclosure away is **Not now**.
+    private var disclosureBinding: Binding<Bool> {
+        Binding(
+            get: { model.isDisclosurePresented },
+            set: { presented in
+                if !presented { model.declineAIProcessing() }
+            }
+        )
+    }
+
+    /// The production message row: Copy and Share, and **Save to Notebook** only
+    /// when the model holds the account's store (CL-055, W3-NOTEBOOK Invariant 22);
+    /// a save that did not commit is shown on its answer. `internal` so a test can
+    /// pin it.
+    static func messageView(for message: AskMessage, model: AskTheBookModel) -> AskMessageView {
+        AskMessageView(
+            message: message,
+            isPinned: model.pinnedMessageIds.contains(message.id.uuidString),
+            onJumpToChapter: { model.jumpToChapter($0) },
+            onSaveToNotebook: model.canSaveToNotebook ? { model.saveToNotebook($0) } : nil,
+            shareText: model.shareText(for: message),
+            saveFailed: model.notebookSaveFailedMessageId == message.id.uuidString
+        )
     }
 
     // MARK: - Scroll area
@@ -42,22 +78,14 @@ public struct AskTheBookSheet: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: .cfSpacing16) {
-                    quotaHeader
-                        .padding(.top, .cfSpacing16)
-
                     if let context = model.selectionContext {
                         selectionContextBanner(context)
+                            .padding(.top, .cfSpacing16)
                     }
 
                     ForEach(model.messages) { message in
-                        AskMessageView(
-                            message: message,
-                            isPinned: model.pinnedMessageIds.contains(message.id.uuidString),
-                            onJumpToChapter: { model.jumpToChapter($0) },
-                            onSaveToNotebook: { model.saveToNotebook($0) },
-                            shareText: model.shareText(for: message)
-                        )
-                        .id(message.id)
+                        Self.messageView(for: message, model: model)
+                            .id(message.id)
                     }
 
                     phaseView
@@ -65,6 +93,7 @@ public struct AskTheBookSheet: View {
 
                     Color.clear.frame(height: 80)
                 }
+                .padding(.top, .cfSpacing8)
             }
             .onChange(of: model.messages.count) { _, _ in
                 withAnimation(.easeInOut(duration: 0.3)) {
@@ -89,13 +118,39 @@ public struct AskTheBookSheet: View {
                 emptyPromptView
             }
         case .asking:
-            askingIndicator
-        case .rateLimited(let resetsAt):
-            rateLimitedView(resetsAt: resetsAt)
+            streamingView
+        case .rateLimited:
+            failureView(
+                symbol: "hourglass",
+                title: Text("You're going a little fast"),
+                detail: Text("Wait a moment, then try again."),
+                retryable: true
+            )
+        case .dailyLimit(let message, _):
+            dailyLimitView(message: message)
         case .error(let message):
-            errorView(message: message)
+            failureView(
+                symbol: "exclamationmark.triangle",
+                title: Text(verbatim: message),
+                detail: nil,
+                retryable: true
+            )
+        case .refused(let message):
+            failureView(
+                symbol: "exclamationmark.circle",
+                title: Text(verbatim: message),
+                detail: nil,
+                retryable: false
+            )
         case .offline:
-            offlineView
+            failureView(
+                symbol: "wifi.slash",
+                title: Text("You're offline"),
+                detail: Text("Asking the book needs a connection. Check your network and try again."),
+                retryable: true
+            )
+        case .notAccessible(let route):
+            notAccessibleView(route: route)
         }
     }
 
@@ -111,14 +166,10 @@ public struct AskTheBookSheet: View {
                 Text("Ask anything about this book")
                     .font(.cfHeadline)
                     .foregroundStyle(Color.cfLabel)
-                Text("Get answers grounded in the book's content,\nwith citations to the source chapters.")
+                Text("Answers are AI-generated from the book and can be wrong.")
                     .font(.cfCallout)
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .multilineTextAlignment(.center)
-            }
-
-            if model.isOnDeviceWired {
-                OnDevicePrivacyNote()
             }
         }
         .padding(.cfSpacing32)
@@ -126,46 +177,72 @@ public struct AskTheBookSheet: View {
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: - Loading indicator
+    // MARK: - Streaming answer
 
-    private var askingIndicator: some View {
-        HStack(spacing: .cfSpacing12) {
-            ProgressView()
-                .controlSize(.small)
-                .tint(Color.cfAccent)
-            Text("Thinking…")
-                .font(.cfCallout)
-                .foregroundStyle(Color.cfSecondaryLabel)
+    /// The question in flight and the answer so far. The partial text is marked
+    /// as still being written; it never looks like a finished answer.
+    private var streamingView: some View {
+        VStack(alignment: .leading, spacing: .cfSpacing12) {
+            if let question = model.askingQuestion {
+                HStack {
+                    Spacer(minLength: 48)
+                    Text(question)
+                        .font(.cfBody)
+                        .foregroundStyle(.white)
+                        .multilineTextAlignment(.trailing)
+                        .padding(.horizontal, .cfSpacing12)
+                        .padding(.vertical, .cfSpacing8)
+                        .background(Color.cfAccent, in: RoundedRectangle(cornerRadius: .cfRadius12, style: .continuous))
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(Text("Your question: \(question)"))
+            }
+
+            VStack(alignment: .leading, spacing: .cfSpacing8) {
+                if let partial = model.streamingAnswer, !partial.isEmpty {
+                    AskAnswerText(text: partial)
+                }
+                HStack(spacing: .cfSpacing8) {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(Color.cfAccent)
+                    Text("Writing the answer…")
+                        .font(.cfCaption)
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                }
+            }
+            .padding(.cfSpacing16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: .cfRadius16, style: .continuous))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(Text("Answer in progress"))
+            .accessibilityIdentifier("ask-streaming")
         }
-        .padding(.horizontal, .cfSpacing24)
-        .padding(.vertical, .cfSpacing12)
-        .background(.regularMaterial, in: Capsule())
         .padding(.horizontal, .cfSpacing16)
-        .accessibilityLabel("Looking up your answer")
     }
 
-    // MARK: - Rate limit
+    // MARK: - Daily limit
 
-    private func rateLimitedView(resetsAt: Date?) -> some View {
+    /// The server's own message, and the next 00:00 UTC as a local time. No retry
+    /// and no remaining count: the server sends no count, and nothing clears the
+    /// cap before it resets.
+    private func dailyLimitView(message: String) -> some View {
         VStack(spacing: .cfSpacing12) {
             Image(systemName: "clock.badge.exclamationmark")
                 .font(.system(size: 32))
                 .foregroundStyle(Color.cfAccent)
 
-            Text("You've reached today's questions")
+            Text(verbatim: message)
                 .font(.cfHeadline)
                 .foregroundStyle(Color.cfLabel)
+                .multilineTextAlignment(.center)
 
-            Group {
-                if let reset = resetsAt {
-                    Text("Resets \(reset, style: .relative) from now")
-                } else {
-                    Text("Questions reset at midnight.")
-                }
+            if let time = model.dailyLimitResetTime {
+                Text("Questions reset at \(time).")
+                    .font(.cfCallout)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .multilineTextAlignment(.center)
             }
-            .font(.cfCallout)
-            .foregroundStyle(Color.cfSecondaryLabel)
-            .multilineTextAlignment(.center)
 
             if !model.messages.isEmpty {
                 Text("Your past answers are still readable above.")
@@ -177,46 +254,105 @@ public struct AskTheBookSheet: View {
         .padding(.cfSpacing24)
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("ask-daily-limit")
     }
 
-    // MARK: - Error
+    // MARK: - Not accessible (V8-01)
 
-    private func errorView(message: String) -> some View {
-        VStack(spacing: .cfSpacing12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 28))
-                .foregroundStyle(.yellow)
+    /// 403 `book_not_accessible`: fixed copy, never the server's text, that says what
+    /// to do next. The button appears only where the host offered a way forward (Book
+    /// Detail): it records the hand-off and closes the sheet, and the host starts or
+    /// unlocks the book once the sheet is gone. The reader's host offers none, so the
+    /// copy shows with no button. No Try again: the server answers the same until the
+    /// book is started or unlocked.
+    private func notAccessibleView(route: AskAccessRoute.Kind?) -> some View {
+        VStack(spacing: .cfSpacing16) {
+            VStack(spacing: .cfSpacing12) {
+                Image(systemName: "lock")
+                    .font(.cf(.titleXL))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .accessibilityHidden(true)
 
-            Text(message)
-                .font(.cfCallout)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .multilineTextAlignment(.center)
+                Text("Ask isn't available for this book yet")
+                    .font(.cf(.headline))
+                    .foregroundStyle(Color.cfLabel)
+                    .multilineTextAlignment(.center)
 
-            Button("Try Again") { model.retry() }
+                Self.notAccessibleDetail(route: route)
+                    .font(.cf(.callout))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .multilineTextAlignment(.center)
+            }
+            // One element whose label is the title and the detail together.
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("ask-not-accessible")
+
+            if let route {
+                Button {
+                    model.followAccessRoute()
+                    dismiss()
+                } label: {
+                    Self.notAccessibleAction(route: route)
+                }
                 .buttonStyle(.borderedProminent)
                 .tint(Color.cfAccent)
                 .controlSize(.regular)
+                .accessibilityIdentifier("ask-access-route")
+            }
         }
         .padding(.cfSpacing24)
         .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
     }
 
-    // MARK: - Offline
+    /// What to do next, by the route the host offered when the 403 arrived.
+    static func notAccessibleDetail(route: AskAccessRoute.Kind?) -> Text {
+        switch route {
+        case .start?: return Text("Start this book to ask questions about it.")
+        case .unlock?: return Text("Unlock this book to ask questions about it.")
+        case nil: return Text("Start this book from your library to ask questions about it.")
+        }
+    }
 
-    private var offlineView: some View {
+    /// The way forward's button title.
+    static func notAccessibleAction(route: AskAccessRoute.Kind) -> Text {
+        switch route {
+        case .start: return Text("Start Reading")
+        case .unlock: return Text("Unlock Book")
+        }
+    }
+
+    // MARK: - Failures
+
+    /// A failed attempt. The question is back in the input bar; it is echoed here
+    /// when the user has typed something else since. **Try again** appears only
+    /// when a new attempt could succeed, and resends that exact question once.
+    private func failureView(symbol: String, title: Text, detail: Text?, retryable: Bool) -> some View {
         VStack(spacing: .cfSpacing12) {
-            Image(systemName: "wifi.slash")
-                .font(.system(size: 32))
+            Image(systemName: symbol)
+                .font(.system(size: 28))
                 .foregroundStyle(Color.cfSecondaryLabel)
+                .accessibilityHidden(true)
 
-            Text("You're offline")
-                .font(.cfHeadline)
-                .foregroundStyle(Color.cfLabel)
-
-            Text("Asking the book requires a connection.\nCheck your network and try again.")
+            title
                 .font(.cfCallout)
-                .foregroundStyle(Color.cfSecondaryLabel)
+                .foregroundStyle(Color.cfLabel)
                 .multilineTextAlignment(.center)
+
+            if let detail {
+                detail
+                    .font(.cfCallout)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .multilineTextAlignment(.center)
+            }
+
+            if let failed = model.failedQuestion,
+               model.inputText.trimmingCharacters(in: .whitespacesAndNewlines) != failed {
+                Text("Your question: \(failed)")
+                    .font(.cfFootnote)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .multilineTextAlignment(.center)
+            }
 
             if !model.messages.isEmpty {
                 Text("Your past answers are still readable above.")
@@ -225,36 +361,19 @@ public struct AskTheBookSheet: View {
                     .multilineTextAlignment(.center)
             }
 
-            Button("Retry") { model.retry() }
-                .buttonStyle(.borderedProminent)
-                .tint(Color.cfAccent)
-                .controlSize(.regular)
+            if retryable {
+                Button("Try Again") { model.retryTapped() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.cfAccent)
+                    .controlSize(.regular)
+                    .accessibilityIdentifier("ask-try-again")
+            }
         }
         .padding(.cfSpacing24)
         .frame(maxWidth: .infinity)
-    }
-
-    // MARK: - Quota header
-
-    @ViewBuilder
-    private var quotaHeader: some View {
-        if let remaining = model.remainingQuota {
-            HStack {
-                Spacer()
-                Text(remaining == 1 ? "1 question remaining today" : "\(remaining) questions remaining today")
-                    .font(.cfCaption)
-                    .foregroundStyle(remaining <= 1 ? Color.orange : Color.cfSecondaryLabel)
-                    .padding(.horizontal, .cfSpacing12)
-                    .padding(.vertical, .cfSpacing4)
-                    .background(
-                        Capsule()
-                            .fill(remaining <= 1 ? Color.orange.opacity(0.1) : Color.cfSecondaryFill)
-                    )
-                Spacer()
-            }
-            .padding(.horizontal, .cfSpacing16)
-            .accessibilityLabel("\(remaining) AI questions remaining today")
-        }
+        // Its own container, so "ask-try-again" is not overwritten by this id.
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ask-failure")
     }
 
     // MARK: - Selection context banner
@@ -282,7 +401,7 @@ public struct AskTheBookSheet: View {
                 )
         )
         .padding(.horizontal, .cfSpacing16)
-        .accessibilityLabel("Context from your selection: \(context)")
+        .accessibilityLabel("Your selection: \(context)")
     }
 
     // MARK: - Input area
@@ -293,9 +412,11 @@ public struct AskTheBookSheet: View {
             AskInputBar(
                 text: $model.inputText,
                 isSending: model.phase == .asking,
-                canSend: model.canSend
+                canSend: model.canSend,
+                length: model.questionLength,
+                maxLength: AskTheBookModel.maxQuestionLength
             ) {
-                Task { await model.sendQuestion() }
+                model.submit()
             }
         }
         .background(Color.cfGroupedBackground)
@@ -305,6 +426,25 @@ public struct AskTheBookSheet: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
+        // Ask history, one tap away (CL-124). Offered only when the thread is kept
+        // in an account store the history can read; with none it would list nothing.
+        if let container = model.historyContainer {
+            ToolbarItem(placement: .navigation) {
+                NavigationLink {
+                    AskHistoryBrowser(
+                        userId: model.accountID,
+                        container: container,
+                        chapterJump: { [model] bookId in
+                            guard bookId == model.bookId, model.onJumpToChapter != nil else { return nil }
+                            return { model.jumpToChapter($0) }
+                        }
+                    )
+                } label: {
+                    Label("History", systemImage: "clock.arrow.circlepath")
+                }
+                .accessibilityIdentifier("ask-history")
+            }
+        }
         ToolbarItem(placement: .confirmationAction) {
             Button("Done") { dismiss() }
                 .fontWeight(.semibold)
@@ -324,22 +464,6 @@ public struct AskTheBookSheet: View {
     return AskTheBookSheet(model: model)
 }
 
-#Preview("Ask — history loaded (dark)") {
-    let model = AskTheBookModel(
-        bookId: "b-atomic-habits",
-        bookTitle: "Atomic Habits",
-        repository: FakeAIRepository(delay: 0)
-    )
-    Task { @MainActor in
-        model.inputText = "What is the core concept of atomic habits?"
-        await model.sendQuestion()
-        model.inputText = "How does the habit loop work?"
-        await model.sendQuestion()
-    }
-    return AskTheBookSheet(model: model)
-        .preferredColorScheme(.dark)
-}
-
 #Preview("Ask — with context (light)") {
     let model = AskTheBookModel(
         bookId: "b-atomic-habits",
@@ -350,76 +474,25 @@ public struct AskTheBookSheet: View {
     return AskTheBookSheet(model: model)
 }
 
-#Preview("Ask — rate limited with history") {
-    let model = AskTheBookModel(
-        bookId: "b-atomic-habits",
-        bookTitle: "Atomic Habits",
-        repository: FakeAIRepository(error: FakeAIRepository.rateLimitedError, delay: 0)
-    )
-    Task { @MainActor in
-        model.inputText = "Test"
-        await model.sendQuestion()
-    }
+#Preview("Ask — not accessible, Book Detail (Start Reading)") {
+    let repository = FakeAIRepository(error: FakeAIRepository.bookNotAccessibleError)
+    let consent = AIProcessingConsent(suiteName: "ask-preview-not-accessible")
+    consent.grant(forAccount: repository.consentNamespace)
+    let model = AskTheBookModel(bookId: "b-atomic-habits", bookTitle: "Atomic Habits", repository: repository, consent: consent)
+    model.accessRoute = { AskAccessRoute(kind: .start) {} }
+    model.inputText = "What is a habit loop?"
     return AskTheBookSheet(model: model)
+        .task { await model.sendQuestion() }
 }
 
-#Preview("Ask — offline (no on-device)") {
-    let model = AskTheBookModel(
-        bookId: "b-atomic-habits",
-        repository: FakeAIRepository(error: FakeAIRepository.offlineError, delay: 0)
-    )
-    Task { @MainActor in
-        model.inputText = "Test"
-        await model.sendQuestion()
-    }
+#Preview("Ask — not accessible, reader (no button)") {
+    let repository = FakeAIRepository(error: FakeAIRepository.bookNotAccessibleError)
+    let consent = AIProcessingConsent(suiteName: "ask-preview-not-accessible")
+    consent.grant(forAccount: repository.consentNamespace)
+    let model = AskTheBookModel(bookId: "b-atomic-habits", repository: repository, consent: consent)
+    model.inputText = "What is a habit loop?"
     return AskTheBookSheet(model: model)
-}
-
-#Preview("Ask — offline answered on-device (light)") {
-    let chapterText = """
-    Habits are the compound interest of self-improvement. The effects of your habits multiply \
-    as you repeat them. Small changes often appear to make no difference until you cross a \
-    critical threshold. The most powerful outcomes of any compounding process are delayed.
-    """
-    let model = AskTheBookModel(
-        bookId: "b-atomic-habits",
-        bookTitle: "Atomic Habits",
-        repository: FakeAIRepository(error: FakeAIRepository.offlineError, delay: 0),
-        chapterText: chapterText,
-        onDeviceService: FakeOnDeviceAIService(availability: .available, delay: 0)
-    )
-    Task { @MainActor in
-        model.inputText = "What is the core concept?"
-        await model.sendQuestion()
-    }
-    return AskTheBookSheet(model: model)
-}
-
-#Preview("Ask — offline answered on-device (dark)") {
-    let chapterText = "Habits are the compound interest of self-improvement."
-    let model = AskTheBookModel(
-        bookId: "b-atomic-habits",
-        bookTitle: "Atomic Habits",
-        repository: FakeAIRepository(error: FakeAIRepository.offlineError, delay: 0),
-        chapterText: chapterText,
-        onDeviceService: FakeOnDeviceAIService(availability: .available, delay: 0)
-    )
-    Task { @MainActor in
-        model.inputText = "What is the core concept?"
-        await model.sendQuestion()
-    }
-    return AskTheBookSheet(model: model)
-        .preferredColorScheme(.dark)
-}
-
-#Preview("Ask — on-device wired, idle with privacy note") {
-    let model = AskTheBookModel(
-        bookId: "b-atomic-habits",
-        repository: FakeAIRepository(delay: 0),
-        chapterText: "Habits are the compound interest of self-improvement.",
-        onDeviceService: FakeOnDeviceAIService(availability: .available)
-    )
-    return AskTheBookSheet(model: model)
+        .task { await model.sendQuestion() }
 }
 
 #Preview("Ask — XXL text") {

@@ -60,7 +60,10 @@ public struct DepthRecommendation: Codable, Sendable {
             recommendedDepth = nil
         }
 
-        confidence = (try? container.decode(Double.self, forKey: .confidence)) ?? 0
+        // Load-bearing: both deployed answers send it
+        // (`me/books/[bookId]/depth-recommendation/route.ts:37, :54` @ f6c776d), so a
+        // missing or mistyped confidence fails the decode instead of reading 0 (V5-01).
+        confidence = try container.decode(Double.self, forKey: .confidence)
     }
 }
 

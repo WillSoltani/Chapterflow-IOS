@@ -54,6 +54,16 @@ GENERATED_SUFFIXES = (
 )
 
 
+# Ratchet files whose counts may go down deliberately but never up (V0-07): every
+# top-level scripts/*baseline*.txt. scripts/accessibility-custom-actions-inventory.txt
+# is deliberately outside this rule (owner ruling M19): it is a two-way sync list,
+# checked against the source sites by scripts/accessibility-custom-actions.sh.
+# test_ci_accessibility_lane checks the generated yield block.
+RATCHET_BASELINE_PATTERN = "scripts/*baseline*.txt"
+RATCHET_RAISES = "scripts/ci/ratchet-raises.txt"
+RATCHET_COUNT = re.compile(r"^(?:0|[1-9][0-9]*)$")
+
+
 class CheckFailure(RuntimeError):
     """One or more repository safety checks failed."""
 
@@ -114,10 +124,36 @@ def _link_target(raw_target: str) -> str:
     return unquote(target).split("#", 1)[0]
 
 
+def strip_code(content: str) -> str:
+    """Blank out fenced blocks and inline code spans, preserving line structure.
+
+    Markdown does not render a link inside code, so scanning code for links
+    reports targets that do not exist as links. Documenting a syntax that
+    contains `](…)` — Foundation's `^[…](inflect: true)` inflection markup, for
+    one — otherwise fails this check for text that is not a link at all.
+    """
+    lines: list[str] = []
+    fence: str | None = None
+    for line in content.split("\n"):
+        match = FENCE.match(line)
+        if fence is None and match is not None:
+            fence = match.group(1)[0] * 3
+            lines.append("")
+            continue
+        if fence is not None:
+            if match is not None and match.group(1).startswith(fence):
+                fence = None
+            lines.append("")
+            continue
+        lines.append(re.sub(r"`+[^`]*`+", "", line))
+    return "\n".join(lines)
+
+
 def markdown_link_targets(content: str) -> Iterable[str]:
-    for match in MARKDOWN_LINK.finditer(content):
+    scannable = strip_code(content)
+    for match in MARKDOWN_LINK.finditer(scannable):
         yield match.group(1)
-    for match in MARKDOWN_REFERENCE_DEFINITION.finditer(content):
+    for match in MARKDOWN_REFERENCE_DEFINITION.finditer(scannable):
         yield match.group(1)
 
 
@@ -269,6 +305,155 @@ def read_diff(root: Path, merge_base: str, head: str) -> str:
     return result.stdout
 
 
+def _git_show(root: Path, revision: str, path: str) -> str | None:
+    """The file's content at a revision, or None when the revision lacks it."""
+    exists = subprocess.run(
+        ["git", "cat-file", "-e", f"{revision}:{path}"],
+        cwd=root,
+        check=False,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    if exists.returncode != 0:
+        return None
+    result = subprocess.run(
+        ["git", "show", f"{revision}:{path}"],
+        cwd=root,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if result.returncode != 0:
+        raise CheckFailure(
+            result.stderr.decode("utf-8", errors="replace").strip()
+            or f"cannot read {path} at {revision}"
+        )
+    return result.stdout.decode("utf-8", errors="replace")
+
+
+def ratchet_paths(root: Path, revision: str) -> list[str]:
+    """The tracked top-level scripts/*baseline*.txt files at a revision."""
+    result = subprocess.run(
+        ["git", "ls-tree", "--name-only", "-z", revision, "scripts/"],
+        cwd=root,
+        check=False,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    if result.returncode != 0:
+        raise CheckFailure(
+            result.stderr.decode("utf-8", errors="replace").strip()
+            or f"cannot list scripts/ at {revision}"
+        )
+    names = [
+        name
+        for name in result.stdout.decode("utf-8", errors="surrogateescape").split("\0")
+        if name
+    ]
+    return sorted(
+        name
+        for name in names
+        if PurePosixPath(name).match(RATCHET_BASELINE_PATTERN)
+    )
+
+
+def parse_ratchet_counts(path: str, content: str) -> dict[str, int]:
+    """Map each ratchet key to its count.
+
+    A line is `<count>` (a single-integer baseline, key "") or `<key...> <count>`
+    (`<name> <count>` baselines). Blank lines and `#` comments are ignored. A line in neither shape, or a key
+    that appears twice, is a failure: an unreadable ratchet is never "no rise".
+    """
+    counts: dict[str, int] = {}
+    failures: list[str] = []
+    for line_number, raw in enumerate(content.splitlines(), start=1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        tokens = line.split()
+        if not RATCHET_COUNT.fullmatch(tokens[-1]):
+            failures.append(f"{path}:{line_number}: not a ratchet count line: {line!r}")
+            continue
+        key = " ".join(tokens[:-1])
+        if key in counts:
+            failures.append(f"{path}:{line_number}: duplicate ratchet key {key or '(count)'!r}")
+            continue
+        counts[key] = int(tokens[-1])
+    if failures:
+        raise CheckFailure("\n".join(failures))
+    return counts
+
+
+def parse_ratchet_raises(content: str) -> dict[tuple[str, str, int], int]:
+    """Read reviewed overrides as path, key, count and reason, separated by tabs."""
+    rows: dict[tuple[str, str, int], int] = {}
+    for number, line in enumerate(content.splitlines(), start=1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        fields = line.split("\t", 3)
+        if len(fields) != 4 or not PurePosixPath(fields[0]).match(RATCHET_BASELINE_PATTERN):
+            raise CheckFailure(f"{RATCHET_RAISES}:{number}: malformed raise row")
+        path, key, count, reason = fields
+        if not RATCHET_COUNT.fullmatch(count):
+            raise CheckFailure(f"{RATCHET_RAISES}:{number}: malformed raise count")
+        if not reason.strip():
+            raise CheckFailure(f"{RATCHET_RAISES}:{number}: override needs a reason")
+        row = (path, key, int(count))
+        if row in rows:
+            raise CheckFailure(f"{RATCHET_RAISES}:{number}: duplicate raise row")
+        rows[row] = number
+    return rows
+
+
+def check_ratchet_baselines(root: Path, merge_base: str, head: str) -> list[str]:
+    """Fail on a rise without a matching one-PR override.
+
+    A key absent at the merge base counts as a rise from 0. A ratchet file
+    removed at head fails (it would stop the ratchet). A ratchet file absent at
+    the merge base is a new ratchet: its counts become the ceiling once merged
+    and are not compared here. Nothing is edited.
+    """
+    failures: list[str] = []
+    try:
+        overrides = parse_ratchet_raises(_git_show(root, head, RATCHET_RAISES) or "")
+        prior = parse_ratchet_raises(_git_show(root, merge_base, RATCHET_RAISES) or "")
+    except CheckFailure as error:
+        return str(error).splitlines()
+    for row in prior.keys() & overrides.keys():
+        failures.append(f"{RATCHET_RAISES}:{overrides[row]}: override was already present at the merge base")
+    matched = set()
+    paths = sorted(set(ratchet_paths(root, merge_base)) | set(ratchet_paths(root, head)))
+    for path in paths:
+        base_content = _git_show(root, merge_base, path)
+        head_content = _git_show(root, head, path)
+        if base_content is None:
+            continue
+        if head_content is None:
+            failures.append(f"{path}: ratchet file removed (it existed at the merge base)")
+            continue
+        try:
+            base_counts = parse_ratchet_counts(f"{path}@merge-base", base_content)
+            head_counts = parse_ratchet_counts(path, head_content)
+        except CheckFailure as error:
+            failures.extend(str(error).splitlines())
+            continue
+        for key, count in sorted(head_counts.items()):
+            before = base_counts.get(key, 0)
+            if count > before:
+                row = (path, key, count)
+                if row in overrides:
+                    matched.add(row)
+                    continue
+                label = key or "count"
+                origin = "" if key in base_counts else " (new key, a rise from 0)"
+                failures.append(
+                    f"{path}: ratchet rose: {label} {before} -> {count}{origin}"
+                )
+    for row in overrides.keys() - matched:
+        failures.append(f"{RATCHET_RAISES}:{overrides[row]}: override matches no rise")
+    return sorted(failures)
+
+
 def run_checks(root: Path, paths: Sequence[str], merge_base: str, head: str) -> None:
     if not re.fullmatch(r"[0-9a-fA-F]{40}", merge_base):
         raise CheckFailure("valid merge-base unavailable for repository checks")
@@ -286,6 +471,7 @@ def run_checks(root: Path, paths: Sequence[str], merge_base: str, head: str) -> 
             )
         )
     failures.extend(check_added_secrets(read_diff(root, merge_base, head)))
+    failures.extend(check_ratchet_baselines(root, merge_base, head))
     if failures:
         raise CheckFailure("\n".join(failures))
 
@@ -311,7 +497,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
     print(
         "repository checks passed: git diff, conflict markers, added-secret patterns, "
-        "generated artifacts, Markdown fences, and local links"
+        "generated artifacts, Markdown fences, local links, and ratchet baselines "
+        "(no count rose against the merge base)"
     )
     return 0
 

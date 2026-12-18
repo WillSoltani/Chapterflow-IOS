@@ -164,6 +164,13 @@ jobs:
           echo ""
           echo "✅ All packages passed"
 
+      - name: Run unit tests — extension-safe shared sources
+        shell: bash
+        # Not in the loop above: `SharedExtensionKit` is not under `Packages/`.
+        # It is the source the Share and Action extension TARGETS compile, and
+        # a package as well, so the writer that ships is the writer under test.
+        run: swift test --package-path SharedExtensionKit --parallel
+
       - name: Verify WP-DEV-01 non-Debug compile boundaries
         shell: bash
         env:
@@ -242,6 +249,7 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIM_ID" \
             -only-testing:ChapterFlowUITests \
             -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \

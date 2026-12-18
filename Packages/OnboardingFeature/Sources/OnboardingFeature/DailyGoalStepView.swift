@@ -35,13 +35,18 @@ struct DailyGoalStepView: View {
 
             Spacer(minLength: 0)
 
-            continueButton(label: "Continue", isEnabled: true) {
+            continueButton(
+                label: "Continue",
+                isEnabled: true,
+                identifier: "onboarding-daily-goal-continue"
+            ) {
                 applyReminderDate()
                 Task { await model.advance() }
             }
             .padding(.horizontal, .cfSpacing24)
             .padding(.bottom, .cfSpacing40)
         }
+        .onboardingBack(model)
         .onAppear {
             var c = DateComponents()
             c.hour = model.reminderHour
@@ -77,9 +82,14 @@ struct DailyGoalStepView: View {
                 VStack(alignment: .leading, spacing: .cfSpacing4) {
                     Text("Remind me at")
                         .font(.cfHeadline)
-                    Text("We'll send a gentle nudge to keep your streak.")
-                        .font(.cfFootnote)
-                        .foregroundStyle(.secondary)
+                    // Not "we'll send you a nudge": no daily
+                    // `UNCalendarNotificationTrigger` is scheduled on any
+                    // current path (see ``NotificationsStepView``), and the very
+                    // next screen says so. Two adjacent screens must not
+                    // disagree about what the app will do tonight.
+                    Text("This becomes your daily reminder setting.")
+                        .cfTextStyle(.footnote)
+                        .foregroundStyle(Color.cfContentSecondary)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -120,8 +130,10 @@ private struct GoalTileButton: View {
     var body: some View {
         Button(action: onSelect) {
             VStack(spacing: .cfSpacing4) {
+                // A Dynamic Type token (`.largeTitle`) that ranks above the
+                // "min" label's `.cfSubheadline` at every size up to AX5 (CL-167).
                 Text("\(minutes)")
-                    .font(.system(size: 36, weight: .bold, design: .rounded))
+                    .font(.cf(.display))
                     .foregroundStyle(isSelected ? Color.cfAccent : Color.cfLabel)
                 Text("min")
                     .font(.cfSubheadline)
@@ -153,6 +165,7 @@ private struct GoalTileButton: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Daily Goal — light") {
     OnboardingFlowPreviewContainer(step: .dailyGoal)
 }
@@ -166,3 +179,4 @@ private struct GoalTileButton: View {
     OnboardingFlowPreviewContainer(step: .dailyGoal)
         .dynamicTypeSize(.accessibility3)
 }
+#endif

@@ -50,6 +50,8 @@ public struct SignUpView: View {
                     }
                 }
 
+                AuthAgreementLine()
+
                 CFPrimaryButton("Create Account", isLoading: model.isLoading) {
                     model.performSignUp()
                 }
@@ -72,9 +74,11 @@ public struct SignUpView: View {
     }
 }
 
+#if DEBUG
 #Preview("Sign Up") {
     NavigationStack {
         SignUpView(model: previewAuthFlowModel())
     }
 }
+#endif
 #endif // os(iOS)

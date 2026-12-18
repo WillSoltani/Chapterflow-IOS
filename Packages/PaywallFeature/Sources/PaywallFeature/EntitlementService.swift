@@ -37,6 +37,26 @@ private struct EntitlementServiceTasks: Sendable {
     }
 }
 
+/// What the server has said about this account's plan, as the app may display it
+/// (CL-049, W2-PAYWALL invariants 6-7).
+///
+/// Derived from the backend entitlement only while the CF2-019 offline lease
+/// honors it, so it is seeded on the first frame from an honored cached answer and
+/// degrades to ``unknown`` (never ``free``) when the lease expires. ``unknown`` is
+/// not "free": surfaces show "couldn't confirm your plan" with Retry for it.
+public enum EntitlementPlanAuthority: Sendable, Equatable {
+    /// No honored server answer: before the first answer, after failed loads with
+    /// nothing cached, after the lease expired, or the session stopped. Also an
+    /// honored answer whose plan this client does not recognise (V2-02).
+    case unknown
+    /// The server said FREE. `remainingFreeStarts` is the server's count.
+    case free(remainingFreeStarts: Int)
+    /// The server said PRO. `isActive` is `proStatus == "active"`, the gating
+    /// condition of ``EntitlementService/isPro``; a past-due or otherwise
+    /// non-active Pro is still the server's PRO, not Free.
+    case pro(isActive: Bool)
+}
+
 /// The single source of truth for subscription access throughout the app.
 ///
 /// Reconciles two inputs:
@@ -67,10 +87,9 @@ public final class EntitlementService {
     /// `true` only when the backend confirms Pro with `proStatus == "active"`.
     public private(set) var isPro: Bool = false
 
-    /// `true` when the user can open a new book.
-    ///
-    /// Backend Pro or backend-issued `remainingFreeStarts > 0`.
-    public private(set) var canStartNewBook: Bool = false
+    /// What the server has said about the plan, for display (CL-049). Gating
+    /// stays on ``isPro``. See ``EntitlementPlanAuthority``.
+    public private(set) var planAuthority: EntitlementPlanAuthority = .unknown
 
     /// `true` when local StoreKit appears active but backend Pro is not active yet.
     /// This is a reconciliation signal only and never grants access.
@@ -89,6 +108,17 @@ public final class EntitlementService {
     private var storeKitStatus: SubscriptionStatus = .unknown
     private let reconciler = EntitlementReconciler()
 
+    // MARK: - Offline entitlement lease (CF2-019)
+
+    /// `true` when the last server-verified authority is recent enough that
+    /// previously-granted access is honored offline. `false` degrades the
+    /// presentation to unentitled without destroying the cached record.
+    private var entitlementAuthorityHonored = true
+    private var leaseState = EntitlementLeaseRecord()
+    private let leaseStore: EntitlementLeaseStore
+    private let leasePolicy = EntitlementLeasePolicy()
+    private let now: @Sendable () -> Date
+
     // MARK: - Dependencies
 
     private let storeKitService: any StoreKitServicing
@@ -96,6 +126,13 @@ public final class EntitlementService {
     private let store: KeyValueStore
     private let storeKitConfig: StoreKitConfig
     private let log = AppLog(category: .billing)
+
+    /// The account's memory of permanently rejected Apple transactions (CL-051),
+    /// persisted in the same account-scoped `store` as the entitlement cache and
+    /// handed to the StoreKit service at construction, so its automatic paths
+    /// (the `Transaction.updates` listener and this service's reconciliation)
+    /// never re-post a transaction the server will never accept.
+    public let rejectionMemory: PermanentRejectionStore
 
     private let tasks = Mutex(EntitlementServiceTasks())
     private var lifecycleState: EntitlementServiceLifecycleState = .idle
@@ -119,19 +156,32 @@ public final class EntitlementService {
     ///   - apiClient: The authenticated API client.
     ///   - storeKitConfig: The StoreKit product ID configuration.
     ///   - store: Key-value store for the offline entitlement cache.
+    ///   - now: Injected wall-clock provider (NET-02 pattern). Defaults to the
+    ///     system clock; tests inject a fixed instant so the offline lease can be
+    ///     evaluated deterministically with no sleeps.
     public init(
         storeKitService: any StoreKitServicing,
         apiClient: any APIClientProtocol,
         storeKitConfig: StoreKitConfig,
-        store: KeyValueStore = KeyValueStore()
+        store: KeyValueStore = KeyValueStore(),
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.storeKitService = storeKitService
         self.apiClient = apiClient
         self.storeKitConfig = storeKitConfig
         self.store = store
+        self.now = now
+        self.leaseStore = EntitlementLeaseStore(store: store)
+        self.rejectionMemory = PermanentRejectionStore(store: store)
         // Warm from cache — offline reads work before the first network fetch.
         self.backendEntitlement = store.value(Entitlement.self, forKey: Self.cacheKey)
+        // Load the account-scoped lease sidecar and advance the monotonic
+        // high-water mark for this launch so a later clock rollback cannot extend
+        // the lease.
+        self.leaseState = leaseStore.load() ?? EntitlementLeaseRecord()
+        bumpHighWaterMark()
         updateDerivedState()
+        storeKitService.adoptRejectionMemory(rejectionMemory)
     }
 
     /// Convenience initializer for use when StoreKit config isn't needed.
@@ -139,13 +189,15 @@ public final class EntitlementService {
     public convenience init(
         storeKitService: any StoreKitServicing,
         apiClient: any APIClientProtocol,
-        store: KeyValueStore = KeyValueStore()
+        store: KeyValueStore = KeyValueStore(),
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.init(
             storeKitService: storeKitService,
             apiClient: apiClient,
             storeKitConfig: StoreKitConfig(monthlyProductID: "", annualProductID: ""),
-            store: store
+            store: store,
+            now: now
         )
     }
 
@@ -181,34 +233,18 @@ public final class EntitlementService {
     /// `true` when the Pro subscription is set to cancel at period end; `nil` when not on Pro.
     public var cancelAtPeriodEnd: Bool? { backendEntitlement?.cancelAtPeriodEnd }
 
-    /// How many free book starts remain. Zero when the entitlement is not yet loaded.
-    public var remainingFreeStarts: Int { backendEntitlement?.remainingFreeStarts ?? 0 }
-
-    // MARK: - Gating queries
-
-    /// `true` if the given book is accessible without consuming a free start.
-    ///
-    /// Returns `true` when Pro (any book is unlocked), or when the book appears
-    /// in the server-issued `unlockedBookIds` list (e.g. purchased via Flow Points).
-    public func isBookUnlocked(_ bookId: String) -> Bool {
-        if isPro { return true }
-        return backendEntitlement?.unlockedBookIds.contains(bookId) ?? false
-    }
-
-    /// The reason the book cannot be accessed, or `nil` when no lock applies.
-    ///
-    /// `nil` is returned when `isBookUnlocked(bookId)` is `true` OR when
-    /// `canStartNewBook` is `true` (the user can still start it using a free slot).
-    ///
-    /// - Parameters:
-    ///   - bookId: The book to evaluate.
-    ///   - isLockedByQuiz: Pass `true` when the calling feature knows the book
-    ///     requires a prerequisite quiz to be completed first.
-    public func lockReason(for bookId: String, isLockedByQuiz: Bool = false) -> LockReason? {
-        if isBookUnlocked(bookId) || canStartNewBook { return nil }
-        if isLockedByQuiz { return .lockedBehindQuiz }
-        let freeBookSlots = backendEntitlement?.freeBookSlots ?? 0
-        return freeBookSlots > 0 ? .needsFreeSlotOrPro : .needsPro
+    /// The cached server entitlement while the offline lease honors it at this
+    /// instant (evaluated live against the injected clock, CF2-019); `nil` before
+    /// any answer or once the lease has expired. Seeds the Subscription screen's
+    /// first frame (CL-049, invariant 7).
+    public var honoredEntitlement: Entitlement? {
+        guard let backendEntitlement else { return nil }
+        let verdict = leasePolicy.evaluate(
+            lastVerifiedAt: leaseState.lastVerifiedAt,
+            highWaterMark: leaseState.highWaterMark,
+            now: now()
+        ).verdict
+        return verdict == .honored ? backendEntitlement : nil
     }
 
     // MARK: - Lifecycle
@@ -270,7 +306,7 @@ public final class EntitlementService {
     /// Refreshes entitlement state from both the backend and StoreKit,
     /// then runs cross-platform reconciliation.
     ///
-    /// On success, updates `isPro`, `canStartNewBook`, `proSource`, and the offline cache.
+    /// On success, updates `isPro`, `planAuthority`, `proSource`, and the offline cache.
     /// On failure, keeps the last known state to avoid flickering.
     ///
     /// Reconciliation: if StoreKit shows an active Apple subscription the backend
@@ -296,9 +332,11 @@ public final class EntitlementService {
             let response: EntitlementResponse = try await apiClient.send(Endpoints.getEntitlements())
             guard acceptsWork(generation: generation) else { return }
             backendEntitlement = response.entitlement
+            // Server contact succeeded — stamp fresh authority before deriving state.
+            recordAuthorityVerified()
             updateDerivedState()
             try? store.set(response.entitlement, forKey: Self.cacheKey)
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch {
             log.warning("EntitlementService: backend entitlement fetch failed")
@@ -311,7 +349,7 @@ public final class EntitlementService {
             guard acceptsWork(generation: generation) else { return }
             storeKitStatus = status
             updateDerivedState()
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch StoreKitServiceError.inactive {
             return
@@ -344,11 +382,16 @@ public final class EntitlementService {
 
         log.info("EntitlementService: reconciler triggered Apple verify")
         do {
-            try await storeKitService.verifyCurrentEntitlements()
+            // An automatic pass: transactions in `rejectionMemory` are skipped by
+            // the StoreKit service (never posted, never finished).
+            let outcomes = try await storeKitService.verifyCurrentEntitlements()
             guard acceptsWork(generation: generation) else { return }
+            if outcomes.contains(where: { if case .accepted = $0.result { return false }; return true }) {
+                log.info("EntitlementService: some Apple transactions were not accepted by the server")
+            }
             // Re-fetch the backend entitlement to reflect the newly processed transaction.
             await fetchBackendEntitlement(generation: generation)
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             return
         } catch StoreKitServiceError.inactive {
             return
@@ -420,21 +463,75 @@ public final class EntitlementService {
             lifecycleState != .paused && lifecycleState != .stopped
     }
 
+    // MARK: - Offline lease (CF2-019)
+
+    /// Records that the server just confirmed authority: stamps `lastVerifiedAt`
+    /// to the current instant and advances the monotonic high-water mark, then
+    /// persists the account-scoped sidecar.
+    private func recordAuthorityVerified() {
+        let instant = now()
+        leaseState.lastVerifiedAt = instant
+        leaseState.highWaterMark = max(leaseState.highWaterMark ?? instant, instant)
+        leaseStore.save(leaseState)
+    }
+
+    /// Advances and persists the monotonic high-water mark to the current instant
+    /// when there is an established lease to protect. Called at launch so a later
+    /// backward clock jump cannot make a stale verification look recent.
+    private func bumpHighWaterMark() {
+        guard leaseState.lastVerifiedAt != nil || leaseState.highWaterMark != nil else { return }
+        let instant = now()
+        let bumped = max(leaseState.highWaterMark ?? instant, instant)
+        guard bumped != leaseState.highWaterMark else { return }
+        leaseState.highWaterMark = bumped
+        leaseStore.save(leaseState)
+    }
+
     // MARK: - Derived state
 
     private func updateDerivedState() {
+        // Evaluate the offline lease against the injected clock. The high-water
+        // mark makes a backward clock jump unable to extend the lease.
+        let evaluation = leasePolicy.evaluate(
+            lastVerifiedAt: leaseState.lastVerifiedAt,
+            highWaterMark: leaseState.highWaterMark,
+            now: now()
+        )
+        entitlementAuthorityHonored = evaluation.verdict == .honored
+
         let backendIsPro = backendEntitlement.map { e in
             e.plan == .pro && e.proStatus == "active"
         } ?? false
-        let newIsPro = backendIsPro
-        let newCanStart = backendIsPro || (backendEntitlement?.remainingFreeStarts ?? 0) > 0
+        // The lease only ever NARROWS: an expired/unknown authority degrades the
+        // presentation to unentitled without granting anything the server had not
+        // already granted. Server authority is preserved — this never grants beyond
+        // the last server-verified state.
+        let newIsPro = backendIsPro && entitlementAuthorityHonored
+        let newPlanAuthority = Self.planAuthority(
+            for: entitlementAuthorityHonored ? backendEntitlement : nil
+        )
         let newIsAwaitingBackendVerification = storeKitStatus.isPro && !backendIsPro
         let newProSource = backendEntitlement?.proSource
         if isPro != newIsPro { isPro = newIsPro }
-        if canStartNewBook != newCanStart { canStartNewBook = newCanStart }
+        if planAuthority != newPlanAuthority { planAuthority = newPlanAuthority }
         if isAwaitingBackendVerification != newIsAwaitingBackendVerification {
             isAwaitingBackendVerification = newIsAwaitingBackendVerification
         }
         if proSource != newProSource { proSource = newProSource }
+    }
+
+    /// The plan authority for an honored server entitlement (`nil`: none honored).
+    /// A plan this client does not recognise is ``EntitlementPlanAuthority/unknown``,
+    /// never Free (V2-02, OWNER_DECISIONS §H), and never grants Pro.
+    nonisolated static func planAuthority(for honored: Entitlement?) -> EntitlementPlanAuthority {
+        guard let honored else { return .unknown }
+        switch honored.plan {
+        case .pro:
+            return .pro(isActive: honored.proStatus == "active")
+        case .free:
+            return .free(remainingFreeStarts: honored.remainingFreeStarts)
+        case .unknown:
+            return .unknown
+        }
     }
 }

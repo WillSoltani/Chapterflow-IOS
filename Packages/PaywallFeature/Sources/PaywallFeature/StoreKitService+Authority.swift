@@ -15,7 +15,7 @@ struct StoreKitServiceLifecycleSnapshot: Sendable, Equatable {
 
 struct StoreKitTransactionFlight {
     let flightID: UUID
-    let task: Task<Void, Error>
+    let task: Task<AppleVerifyReply, Error>
 }
 
 extension StoreKitService {
@@ -58,14 +58,14 @@ extension StoreKitService {
         return try await product.purchase(options: options)
     }
 
-    func cancelTransactionFlights() -> [Task<Void, Error>] {
+    func cancelTransactionFlights() -> [Task<AppleVerifyReply, Error>] {
         let retainedFlights = transactionFlights.values.map(\.task)
         transactionFlights.removeAll()
         retainedFlights.forEach { $0.cancel() }
         return retainedFlights
     }
 
-    func awaitTransactionFlights(_ retainedFlights: [Task<Void, Error>]) async {
+    func awaitTransactionFlights(_ retainedFlights: [Task<AppleVerifyReply, Error>]) async {
         for task in retainedFlights {
             _ = await task.result
         }
@@ -74,12 +74,14 @@ extension StoreKitService {
     /// Testable transaction boundary shared by purchase, listener, restore, and
     /// reconciliation paths. One active transaction ID owns the backend call,
     /// finish, and entitlement signal; concurrent callers await that same task.
+    /// Returns the server's verdict (the decoded `2xx` body).
+    @discardableResult
     func processVerifiedTransaction(
         transactionID: UInt64,
         jwsRepresentation: String,
         onJoinedFlight: (@Sendable () async -> Void)? = nil,
         finish: @escaping @Sendable () async -> Void
-    ) async throws {
+    ) async throws -> AppleVerifyReply {
         if let existingFlight = transactionFlights[transactionID] {
             await onJoinedFlight?()
             return try await existingFlight.task.value
@@ -87,9 +89,9 @@ extension StoreKitService {
 
         let generation = try activeGeneration()
         let flightID = UUID()
-        let task = Task<Void, Error> { [weak self] in
+        let task = Task<AppleVerifyReply, Error> { [weak self] in
             guard let self else { throw StoreKitServiceError.inactive }
-            try await self.performTransactionFlight(
+            return try await self.performTransactionFlight(
                 jwsRepresentation: jwsRepresentation,
                 generation: generation,
                 finish: finish
@@ -101,8 +103,9 @@ extension StoreKitService {
         )
 
         do {
-            try await task.value
+            let reply = try await task.value
             removeTransactionFlight(transactionID: transactionID, flightID: flightID)
+            return reply
         } catch {
             removeTransactionFlight(transactionID: transactionID, flightID: flightID)
             throw error
@@ -113,9 +116,11 @@ extension StoreKitService {
         jwsRepresentation: String,
         generation: Int,
         finish: @escaping @Sendable () async -> Void
-    ) async throws {
+    ) async throws -> AppleVerifyReply {
         try Task.checkCancellation()
-        try await verifyWithBackend(jwsRepresentation: jwsRepresentation)
+        // A 2xx is the server's verdict on this transaction for every body the
+        // deployed builder emits (active, expired, revoked): finish it once.
+        let reply = try await verifyWithBackend(jwsRepresentation: jwsRepresentation)
         try Task.checkCancellation()
         try requireActive(generation: generation)
 
@@ -125,6 +130,7 @@ extension StoreKitService {
 
         entitlementChangeCount += 1
         entitlementContinuation.yield(())
+        return reply
     }
 
     private func removeTransactionFlight(transactionID: UInt64, flightID: UUID) {

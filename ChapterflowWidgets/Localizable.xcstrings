@@ -2,34 +2,11 @@
   "sourceLanguage" : "en",
   "strings" : {
     "%lld" : {
-
-    },
-    "%lld %@ due" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld %2$@ due"
-          }
-        }
-      }
-    },
-    "%lld %@ streak" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld %2$@ streak"
-          }
-        }
-      }
-    },
-    "%lld %@ streak%@" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld %2$@ streak%3$@"
+            "state" : "translated",
+            "value" : "%lld"
           }
         }
       }
@@ -38,36 +15,47 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$lld / %2$lld min"
           }
         }
       }
     },
     "%lld days and counting" : {
-
-    },
-    "%lld review%@ due" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
-            "value" : "%1$lld review%2$@ due"
+            "state" : "translated",
+            "value" : "%lld days and counting"
           }
         }
       }
     },
     "%lld%%" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld%%"
+          }
+        }
+      }
     },
     "%lld%% complete" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld%% complete"
+          }
+        }
+      }
     },
     "%lld%@" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$lld%2$@"
           }
         }
@@ -77,7 +65,7 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$lld%2$@ Due"
           }
         }
@@ -87,168 +75,633 @@
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "%1$lld/%2$lld min%3$@"
           }
         }
       }
     },
+    "Account data is unavailable here." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account data is unavailable here."
+          }
+        }
+      }
+    },
+    "Account data unavailable" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Account data unavailable"
+          }
+        }
+      }
+    },
+    "All caught up!" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All caught up!"
+          }
+        }
+      }
+    },
     "All reviews done" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "All reviews done"
+          }
+        }
+      }
     },
     "Audio Narration" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio Narration"
+          }
+        }
+      }
+    },
+    "Audio can’t be controlled from this activity. Open ChapterFlow." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio can’t be controlled from this activity. Open ChapterFlow."
+          }
+        }
+      }
+    },
+    "Audio can’t be controlled here yet. Open ChapterFlow to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio can’t be controlled here yet. Open ChapterFlow to continue."
+          }
+        }
+      }
+    },
+    "Audio controls are unavailable until ChapterFlow can verify the active account." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio controls are unavailable until ChapterFlow can verify the active account."
+          }
+        }
+      }
     },
     "Ch. %lld · %lld%%" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
-            "state" : "new",
+            "state" : "translated",
             "value" : "Ch. %1$lld · %2$lld%%"
           }
         }
       }
     },
     "Chapter %lld" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chapter %lld"
+          }
+        }
+      }
     },
     "Continue Reading" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue Reading"
+          }
+        }
+      }
     },
     "Continue reading %@" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continue reading %@"
+          }
+        }
+      }
     },
     "Daily Goal" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Daily Goal"
+          }
+        }
+      }
     },
     "Due Reviews" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Due Reviews"
+          }
+        }
+      }
     },
     "Is Playing" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Is Playing"
+          }
+        }
+      }
     },
     "Keep your streak alive!" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep your streak alive!"
+          }
+        }
+      }
     },
     "Keep your streak!" : {
-
-    },
-    "Left" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep your streak!"
+          }
+        }
+      }
     },
     "Listening" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listening"
+          }
+        }
+      }
+    },
+    "Narration paused, %lld percent through %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narration paused, %1$lld percent through %2$@"
+          }
+        }
+      }
+    },
+    "Narration paused: %@, chapter %lld, %lld percent through" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narration paused: %1$@, chapter %2$lld, %3$lld percent through"
+          }
+        }
+      }
+    },
+    "Narration playing, %lld percent through %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narration playing, %1$lld percent through %2$@"
+          }
+        }
+      }
+    },
+    "Narration playing: %@, chapter %lld, %lld percent through" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narration playing: %1$@, chapter %2$lld, %3$lld percent through"
+          }
+        }
+      }
     },
     "No reviews due" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No reviews due"
+          }
+        }
+      }
     },
-    "Open ChapterFlow and read to keep your streak." : {
-
+    "Open ChapterFlow" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open ChapterFlow"
+          }
+        }
+      }
     },
     "Open ChapterFlow at your current chapter." : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open ChapterFlow at your current chapter."
+          }
+        }
+      }
     },
     "Open ChapterFlow to start reading" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open ChapterFlow to start reading"
+          }
+        }
+      }
     },
     "Open a spaced-repetition review session." : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open a spaced-repetition review session."
+          }
+        }
+      }
     },
-    "Opening your reading session." : {
-
+    "Opening ChapterFlow. Choose Reviews to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opening ChapterFlow. Choose Reviews to continue."
+          }
+        }
+      }
     },
-    "Opening your review session." : {
-
+    "Opening ChapterFlow. Choose a book to continue." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opening ChapterFlow. Choose a book to continue."
+          }
+        }
+      }
     },
-    "Opens ChapterFlow at your current chapter." : {
-
+    "Opens ChapterFlow so you can choose Reviews." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens ChapterFlow so you can choose Reviews."
+          }
+        }
+      }
     },
-    "Opens a spaced-repetition review session in ChapterFlow." : {
-
+    "Opens ChapterFlow so you can choose a book." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opens ChapterFlow so you can choose a book."
+          }
+        }
+      }
     },
     "Pause audio" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pause audio"
+          }
+        }
+      }
     },
     "Paused" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paused"
+          }
+        }
+      }
     },
     "Pick up where you left off." : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pick up where you left off."
+          }
+        }
+      }
     },
     "Play or pause ChapterFlow's audio narration." : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Play or pause ChapterFlow's audio narration."
+          }
+        }
+      }
     },
     "Playing" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Playing"
+          }
+        }
+      }
     },
     "Read today to keep your streak!" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read today to keep your streak!"
+          }
+        }
+      }
     },
     "Read today!" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read today!"
+          }
+        }
+      }
     },
     "Reading" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading"
+          }
+        }
+      }
+    },
+    "Reading %@, chapter %lld, %lld percent through" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading %1$@, chapter %2$lld, %3$lld percent through"
+          }
+        }
+      }
     },
     "Reading Streak" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading Streak"
+          }
+        }
+      }
     },
     "Resets at midnight" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resets at midnight"
+          }
+        }
+      }
     },
     "Resume audio" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resume audio"
+          }
+        }
+      }
     },
     "Review Now" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Review Now"
+          }
+        }
+      }
     },
     "Reviews" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reviews"
+          }
+        }
+      }
     },
     "See how many flashcards are ready for review." : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "See how many flashcards are ready for review."
+          }
+        }
+      }
     },
     "Start Reading" : {
-
-    },
-    "Start review session — %lld cards due" : {
-
+      "comment" : "Widget extension: name and title of the Start Reading control (Control Center, Lock Screen, Action button) and of its App Intent, which opens ChapterFlow. Imperative, short enough for a control tile.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start Reading"
+          }
+        }
+      }
     },
     "Start your streak today" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start your streak today"
+          }
+        }
+      }
     },
     "Streak saved!" : {
-
-    },
-    "Streak saved! Great job today." : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Streak saved!"
+          }
+        }
+      }
     },
     "Streak saved! 🎉" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Streak saved! 🎉"
+          }
+        }
+      }
     },
     "Time left" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Time left"
+          }
+        }
+      }
     },
     "Toggle Audio Narration" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Toggle Audio Narration"
+          }
+        }
+      }
     },
     "Track your daily reading progress." : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Track your daily reading progress."
+          }
+        }
+      }
     },
     "Your current reading streak and at-risk indicator." : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your current reading streak and at-risk indicator."
+          }
+        }
+      }
+    },
+    "^[%lld card](inflect: true) due" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld card](inflect: true) due"
+          }
+        }
+      }
+    },
+    "^[%lld day](inflect: true) streak" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld day](inflect: true) streak"
+          }
+        }
+      }
+    },
+    "^[%lld day](inflect: true) streak ⚠️" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld day](inflect: true) streak ⚠️"
+          }
+        }
+      }
+    },
+    "^[%lld review](inflect: true) due" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "^[%lld review](inflect: true) due"
+          }
+        }
+      }
     },
     "day streak" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "day streak"
+          }
+        }
+      }
     },
     "days streak" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "days streak"
+          }
+        }
+      }
     },
     "min" : {
-      "comment" : "Abbreviation for 'minutes' (as in '5 min' reading time). Use the locale's short unit for minutes."
+      "comment" : "Abbreviation for 'minutes' (as in '5 min' reading time). Use the locale's short unit for minutes.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "min"
+          }
+        }
+      }
     },
     "of %lld min goal" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "of %lld min goal"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

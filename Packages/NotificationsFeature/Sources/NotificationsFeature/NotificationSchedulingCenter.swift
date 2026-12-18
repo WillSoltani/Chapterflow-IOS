@@ -1,4 +1,5 @@
 import Foundation
+import os
 @preconcurrency import UserNotifications
 
 // MARK: - Protocol
@@ -13,6 +14,9 @@ public protocol NotificationSchedulingCenter: Sendable {
     func removeRequests(withIdentifiers ids: [String])
     func removeAllPendingRequests()
     func pendingRequests() async -> [UNNotificationRequest]
+    /// Identifiers of the requests shown in Notification Center.
+    func deliveredIdentifiers() async -> [String]
+    func removeDeliveredRequests(withIdentifiers ids: [String])
 }
 
 // MARK: - System (live) implementation
@@ -42,33 +46,56 @@ public struct SystemNotificationSchedulingCenter: NotificationSchedulingCenter {
     public func pendingRequests() async -> [UNNotificationRequest] {
         await UNUserNotificationCenter.current().pendingNotificationRequests()
     }
+
+    public func deliveredIdentifiers() async -> [String] {
+        await UNUserNotificationCenter.current().deliveredNotifications().map(\.request.identifier)
+    }
+
+    public func removeDeliveredRequests(withIdentifiers ids: [String]) {
+        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: ids)
+    }
 }
 
+#if DEBUG
 // MARK: - Spy (for tests and previews)
 
-/// Records all scheduling operations. Thread-safe via `@unchecked Sendable` — access
-/// from the `@MainActor` test suite only.
-public final class SpyNotificationCenter: NotificationSchedulingCenter, @unchecked Sendable {
+/// Records all scheduling operations. Every member reads and writes one
+/// lock-guarded state, so a nonisolated `addRequest` running on the global
+/// executor never races a `@MainActor` reader (a test polling
+/// ``pendingIdentifiers`` while the scheduler adds).
+public final class SpyNotificationCenter: NotificationSchedulingCenter, Sendable {
+
+    private struct State {
+        var added: [UNNotificationRequest] = []
+        var removedBatches: [[String]] = []
+        var pending: [String: UNNotificationRequest] = [:]
+        var delivered: Set<String> = []
+        var authorized: Bool
+    }
+
+    private let state: OSAllocatedUnfairLock<State>
 
     // MARK: - Recorded operations
 
     /// All requests added since creation (not de-duped by identifier).
-    public private(set) var addedRequests: [UNNotificationRequest] = []
+    public var addedRequests: [UNNotificationRequest] { state.withLockUnchecked { $0.added } }
     /// All identifier sets passed to `removeRequests(withIdentifiers:)`.
-    public private(set) var removedIdentifierBatches: [[String]] = []
-
-    /// The current simulated pending set (add inserts, remove deletes).
-    private var _pending: [String: UNNotificationRequest] = [:]
+    public var removedIdentifierBatches: [[String]] { state.withLockUnchecked { $0.removedBatches } }
+    /// The simulated Notification Center (``markDelivered(_:)`` inserts).
+    public var deliveredIdentifierSet: Set<String> { state.withLockUnchecked { $0.delivered } }
 
     // MARK: - Configuration
 
     /// Whether `isAuthorized()` returns `true`. Defaults to `true`.
-    public var authorizedStub: Bool = true
+    public var authorizedStub: Bool {
+        get { state.withLockUnchecked { $0.authorized } }
+        set { state.withLockUnchecked { $0.authorized = newValue } }
+    }
 
     // MARK: - Init
 
     public init(authorized: Bool = true) {
-        self.authorizedStub = authorized
+        state = OSAllocatedUnfairLock(uncheckedState: State(authorized: authorized))
     }
 
     // MARK: - NotificationSchedulingCenter
@@ -76,36 +103,58 @@ public final class SpyNotificationCenter: NotificationSchedulingCenter, @uncheck
     public func isAuthorized() async -> Bool { authorizedStub }
 
     public func addRequest(_ request: UNNotificationRequest) async throws {
-        _pending[request.identifier] = request
-        addedRequests.append(request)
+        state.withLockUnchecked { state in
+            state.pending[request.identifier] = request
+            state.added.append(request)
+        }
     }
 
     public func removeRequests(withIdentifiers ids: [String]) {
-        removedIdentifierBatches.append(ids)
-        for id in ids { _pending.removeValue(forKey: id) }
+        state.withLockUnchecked { state in
+            state.removedBatches.append(ids)
+            for id in ids { state.pending.removeValue(forKey: id) }
+        }
     }
 
     public func removeAllPendingRequests() {
-        removedIdentifierBatches.append(Array(_pending.keys))
-        _pending.removeAll()
+        state.withLockUnchecked { state in
+            state.removedBatches.append(Array(state.pending.keys))
+            state.pending.removeAll()
+        }
     }
 
     public func pendingRequests() async -> [UNNotificationRequest] {
-        Array(_pending.values)
+        state.withLockUnchecked { Array($0.pending.values) }
+    }
+
+    public func deliveredIdentifiers() async -> [String] {
+        Array(deliveredIdentifierSet)
+    }
+
+    public func removeDeliveredRequests(withIdentifiers ids: [String]) {
+        state.withLockUnchecked { $0.delivered.subtract(ids) }
     }
 
     // MARK: - Convenience helpers for tests
 
+    /// Simulates the system showing a request in Notification Center.
+    public func markDelivered(_ identifier: String) {
+        state.withLockUnchecked { _ = $0.delivered.insert(identifier) }
+    }
+
     /// All identifiers currently in the simulated pending set.
-    public var pendingIdentifiers: Set<String> { Set(_pending.keys) }
+    public var pendingIdentifiers: Set<String> { state.withLockUnchecked { Set($0.pending.keys) } }
 
     /// `true` if the simulated pending set contains a request with the given identifier.
-    public func hasPending(id: String) -> Bool { _pending[id] != nil }
+    public func hasPending(id: String) -> Bool { state.withLockUnchecked { $0.pending[id] != nil } }
 
     /// Resets all recorded state (useful between test cases sharing the same spy).
     public func reset() {
-        addedRequests.removeAll()
-        removedIdentifierBatches.removeAll()
-        _pending.removeAll()
+        state.withLockUnchecked { state in
+            state.added.removeAll()
+            state.removedBatches.removeAll()
+            state.pending.removeAll()
+        }
     }
 }
+#endif

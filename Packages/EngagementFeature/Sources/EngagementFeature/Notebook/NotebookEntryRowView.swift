@@ -9,6 +9,9 @@ import Models
 struct NotebookEntryRowView: View {
 
     let entry: NotebookEntry
+    /// The server has not accepted this entry's latest edit or delete. Shown with
+    /// a symbol and words, never colour alone, and read out by VoiceOver.
+    var isUnsynced: Bool = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: .cfSpacing8) {
@@ -50,6 +53,11 @@ struct NotebookEntryRowView: View {
                 tagRow
                     .padding(.leading, 32)
             }
+
+            if isUnsynced {
+                unsavedBadge
+                    .padding(.leading, 32)
+            }
         }
         .padding(.vertical, .cfSpacing4)
         .contentShape(Rectangle())
@@ -77,6 +85,16 @@ struct NotebookEntryRowView: View {
         }
     }
 
+    private var unsavedBadge: some View {
+        Label("Not saved", systemImage: "exclamationmark.arrow.triangle.2.circlepath")
+            .cfTextStyle(.caption)
+            .foregroundStyle(Color.cfStateWarning)
+            .padding(.horizontal, .cfSpacing8)
+            .padding(.vertical, .cfSpacing2)
+            .background(Color.cfStateWarning.opacity(0.12), in: Capsule())
+            .accessibilityHidden(true)
+    }
+
     private var tagRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: .cfSpacing4) {
@@ -92,7 +110,7 @@ struct NotebookEntryRowView: View {
 
     private var primaryText: String? {
         switch entry.type {
-        case .note, .reflection, .commitment:
+        case .note, .reflection, .commitment, .capture:
             return entry.content
         case .highlight, .bookmark:
             return entry.quote
@@ -108,7 +126,7 @@ struct NotebookEntryRowView: View {
         case .bookmark:    return Color(red: 0.85, green: 0.50, blue: 0.15)
         case .commitment:  return Color(red: 0.18, green: 0.65, blue: 0.40)
         case .highlight:   return Color(red: 0.90, green: 0.75, blue: 0.10)
-        case .unknown:     return Color.cfSecondaryLabel
+        case .capture, .unknown: return Color.cfSecondaryLabel
         }
     }
 
@@ -126,7 +144,8 @@ struct NotebookEntryRowView: View {
         let book = entry.bookTitle.map { " in \($0)" } ?? ""
         let chapter = entry.chapterNumber.map { ", chapter \($0)" } ?? ""
         let text = primaryText.map { ": \($0)" } ?? ""
-        return "\(entry.type.displayName)\(book)\(chapter)\(text)"
+        let unsaved = isUnsynced ? ". Not saved to your account yet" : ""
+        return "\(entry.type.displayName)\(book)\(chapter)\(text)\(unsaved)"
     }
 }
 
@@ -153,6 +172,9 @@ struct TagChip: View {
 
 // MARK: - ISO8601DateFormatter helper
 
+// concurrency-invariant: configured once at first access and never mutated
+// afterwards; Foundation date formatters are safe for concurrent read-only
+// (parse/format) use, so the shared instance cannot race.
 nonisolated(unsafe) private let rowDateFormatter: ISO8601DateFormatter = {
     let f = ISO8601DateFormatter()
     f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
@@ -169,6 +191,7 @@ extension NotebookEntryType {
         case .bookmark:    return "bookmark"
         case .commitment:  return "checkmark.circle"
         case .highlight:   return "highlighter"
+        case .capture:     return "tray.and.arrow.down"
         case .unknown:     return "doc.questionmark"
         }
     }
@@ -180,6 +203,7 @@ extension NotebookEntryType {
         case .bookmark:    return "Bookmark"
         case .commitment:  return "Commitment"
         case .highlight:   return "Highlight"
+        case .capture:     return "Capture"
         case .unknown(let s): return s.capitalized
         }
     }

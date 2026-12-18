@@ -13,7 +13,7 @@ private extension ShareCardInput {
         switch self {
         case .chapter:
             return [Color(red: 0.07, green: 0.12, blue: 0.36), Color(red: 0.22, green: 0.42, blue: 0.85)]
-        case .badge(_, _, _, let category, _, _, _):
+        case .badge(_, _, _, let category, _, _):
             switch category.lowercased() {
             case "streak":
                 return [Color(red: 0.55, green: 0.18, blue: 0.04), Color(red: 0.82, green: 0.44, blue: 0.14)]
@@ -83,16 +83,16 @@ private struct CardAttributionRow: View {
     }
 }
 
-// MARK: - Referral footer
+// MARK: - Footer
 
-private struct CardReferralFooter: View {
-    let referralLink: String?
-
+/// The app's address, and nothing personal: referrals are cut (OD-11), so the
+/// card carries no referral link.
+private struct CardFooter: View {
     var body: some View {
         HStack(spacing: .cfSpacing4) {
             Image(systemName: "link")
                 .font(.system(size: 9, weight: .medium))
-            Text(referralLink.map { "Join me → \($0)" } ?? "app.chapterflow.ca")
+            Text(verbatim: "app.chapterflow.ca")
                 .font(.system(size: 9, weight: .medium))
                 .lineLimit(1)
         }
@@ -119,7 +119,6 @@ struct ChapterShareCardView: View {
     let chapterTitle: String
     let userName: String?
     let tier: ProfileTier
-    let referralLink: String?
     let gradientColors: [Color]
 
     var body: some View {
@@ -183,7 +182,7 @@ struct ChapterShareCardView: View {
                 CardAttributionRow(userName: userName, tier: tier)
                     .padding(.bottom, .cfSpacing8)
 
-                CardReferralFooter(referralLink: referralLink)
+                CardFooter()
             }
             .padding(.cfSpacing24)
         }
@@ -201,7 +200,6 @@ struct BadgeShareCardView: View {
     let category: String
     let userName: String?
     let tier: ProfileTier
-    let referralLink: String?
     let gradientColors: [Color]
 
     var body: some View {
@@ -266,7 +264,7 @@ struct BadgeShareCardView: View {
                 CardAttributionRow(userName: userName, tier: tier)
                     .padding(.bottom, .cfSpacing8)
 
-                CardReferralFooter(referralLink: referralLink)
+                CardFooter()
             }
             .padding(.cfSpacing24)
         }
@@ -281,7 +279,6 @@ struct StreakShareCardView: View {
     let days: Int
     let userName: String?
     let tier: ProfileTier
-    let referralLink: String?
     let gradientColors: [Color]
 
     var body: some View {
@@ -336,7 +333,7 @@ struct StreakShareCardView: View {
                 CardAttributionRow(userName: userName, tier: tier)
                     .padding(.bottom, .cfSpacing8)
 
-                CardReferralFooter(referralLink: referralLink)
+                CardFooter()
             }
             .padding(.cfSpacing24)
         }
@@ -354,7 +351,6 @@ struct BookShareCardView: View {
     let totalChapters: Int
     let userName: String?
     let tier: ProfileTier
-    let referralLink: String?
     let gradientColors: [Color]
 
     var body: some View {
@@ -424,7 +420,7 @@ struct BookShareCardView: View {
                 CardAttributionRow(userName: userName, tier: tier)
                     .padding(.bottom, .cfSpacing8)
 
-                CardReferralFooter(referralLink: referralLink)
+                CardFooter()
             }
             .padding(.cfSpacing24)
         }
@@ -448,7 +444,7 @@ public struct ShareCardView: View {
     public var body: some View {
         let colors = input.gradientColors
         switch input {
-        case let .chapter(bookTitle, bookEmoji, chapterNumber, chapterTitle, userName, tier, _):
+        case let .chapter(bookTitle, bookEmoji, chapterNumber, chapterTitle, userName, tier):
             ChapterShareCardView(
                 bookTitle: bookTitle,
                 bookEmoji: bookEmoji,
@@ -456,11 +452,10 @@ public struct ShareCardView: View {
                 chapterTitle: chapterTitle,
                 userName: userName,
                 tier: tier,
-                referralLink: input.referralLink,
                 gradientColors: colors
             )
 
-        case let .badge(badgeName, badgeDesc, badgeIcon, category, userName, tier, _):
+        case let .badge(badgeName, badgeDesc, badgeIcon, category, userName, tier):
             BadgeShareCardView(
                 badgeName: badgeName,
                 badgeDescription: badgeDesc,
@@ -468,20 +463,18 @@ public struct ShareCardView: View {
                 category: category,
                 userName: userName,
                 tier: tier,
-                referralLink: input.referralLink,
                 gradientColors: colors
             )
 
-        case let .streak(days, userName, tier, _):
+        case let .streak(days, userName, tier):
             StreakShareCardView(
                 days: days,
                 userName: userName,
                 tier: tier,
-                referralLink: input.referralLink,
                 gradientColors: colors
             )
 
-        case let .book(bookTitle, bookEmoji, authorName, totalChapters, userName, tier, _):
+        case let .book(bookTitle, bookEmoji, authorName, totalChapters, userName, tier):
             BookShareCardView(
                 bookTitle: bookTitle,
                 bookEmoji: bookEmoji,
@@ -489,7 +482,6 @@ public struct ShareCardView: View {
                 totalChapters: totalChapters,
                 userName: userName,
                 tier: tier,
-                referralLink: input.referralLink,
                 gradientColors: colors
             )
         }

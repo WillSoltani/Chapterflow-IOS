@@ -4,8 +4,16 @@ import DesignSystem
 
 /// Read-only profile view for a reading partner (another user).
 ///
-/// Receives a `userId` and loads the public profile on appear.
-/// This view is reused by P7.2 (Reading Partners) for the partner detail screen.
+/// Receives a `userId` and loads the public profile on appear. Its one entry
+/// point is pair detail's "View profile" (``PartnerProfileEntry``, CL-115), so
+/// only the viewer's active partner's id ever reaches the route.
+///
+/// It states only what `GET /book/users/{userId}/profile` sent: a figure the
+/// owner hid (`null`) is absent, never 0, and the avatar is initials only:
+/// `avatarUrl`, `equippedFrame` and `equippedTheme` are decoded
+/// and never drawn (OD-30; always `null` in v1). A 403 reads "You can't view
+/// this profile" and a 404 or 400 "Profile not available", never an empty
+/// profile.
 ///
 /// Safety features (P7.7): block/unblock and report are available via the toolbar
 /// menu. Blocked users see a blocked-state banner instead of profile content.
@@ -22,12 +30,23 @@ public struct PublicProfileView: View {
     /// hidden is suppressed even if the server returned a value.
     private let privacySettings: PrivacySettings?
 
+    /// A report or block filed here is settled by a drain this screen never
+    /// observes, so every return to the foreground re-asks what became of it.
+    @Environment(\.scenePhase) private var scenePhase
+
     public init(
         userId: String,
         repository: any SocialRepository,
         privacySettings: PrivacySettings? = nil
     ) {
-        _model = State(initialValue: PublicProfileModel(userId: userId, repository: repository))
+        self.init(
+            model: PublicProfileModel(userId: userId, repository: repository),
+            privacySettings: privacySettings
+        )
+    }
+
+    public init(model: PublicProfileModel, privacySettings: PrivacySettings? = nil) {
+        _model = State(initialValue: model)
         self.privacySettings = privacySettings
     }
 
@@ -49,27 +68,32 @@ public struct PublicProfileView: View {
                     )
                 }
             }
+            // A failed block leaves this sheet open on purpose, so the sheet is
+            // the thing that has to say why. The alert below cannot: it would be
+            // asked to present from a view already presenting this sheet.
             .sheet(isPresented: $model.showBlockConfirmation) {
                 BlockConfirmationView(
                     displayName: model.profile?.displayName,
+                    errorMessage: model.safetyError,
                     isLoading: model.isSubmittingBlock,
                     onBlock: { Task { await model.blockUser() } },
-                    onCancel: { model.showBlockConfirmation = false }
+                    onCancel: { model.showBlockConfirmation = false; model.dismissSafetyError() }
                 )
                 .presentationDetents([.medium])
             }
             .sheet(isPresented: $model.showReportSheet) {
                 ReportView(
                     displayName: model.profile?.displayName,
+                    errorMessage: model.safetyError,
                     onSubmit: { reason, details in
                         await model.submitReport(reason: reason, details: details)
                     },
-                    onCancel: { model.showReportSheet = false }
+                    onCancel: { model.showReportSheet = false; model.dismissSafetyError() }
                 )
             }
             .alert("Error", isPresented: Binding(
-                get: { model.safetyError != nil },
-                set: { if !$0 { /* model clears on next action */ } }
+                get: { model.showsSafetyErrorAlert },
+                set: { if !$0 { model.dismissSafetyError() } }
             )) {
                 Button("OK") {}
             } message: {
@@ -77,6 +101,10 @@ public struct PublicProfileView: View {
             }
             .refreshable { await model.load() }
             .task { await model.load() }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                Task { await model.refreshSafetyState() }
+            }
     }
 
     // MARK: - Content states
@@ -86,15 +114,30 @@ public struct PublicProfileView: View {
         if model.isBlocked {
             blockedBanner
         } else {
-            switch model.phase {
-            case .idle where model.profile == nil,
-                 .loading where model.profile == nil:
-                loadingSkeleton
-            case .error(let message):
-                errorView(message)
-            default:
-                if let profile = model.profile {
-                    loadedScrollView(profile: profile)
+            VStack(spacing: .cfSpacing8) {
+                // Reporting someone does not hide them, so the outcome of the
+                // report has to be visible on the profile it was filed from.
+                SafetyDeliveryBanner(
+                    state: model.reportState,
+                    subject: "Report",
+                    onRetry: { Task { await model.retryReport() } }
+                )
+                .padding(.horizontal, .cfSpacing16)
+
+                Group {
+                    switch model.phase {
+                    case .idle where model.profile == nil,
+                         .loading where model.profile == nil:
+                        loadingSkeleton
+                    case .forbidden, .unavailable:
+                        refusalView(model.phase)
+                    case .error(let message):
+                        errorView(message)
+                    default:
+                        if let profile = model.profile {
+                            loadedScrollView(profile: profile)
+                        }
+                    }
                 }
             }
         }
@@ -114,6 +157,16 @@ public struct PublicProfileView: View {
                 .font(.cfBody)
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .multilineTextAlignment(.center)
+
+            // The block is already in force here whatever the server says; this
+            // says what the SERVER has done with it, so "blocked everywhere" is
+            // never implied before it is true. Retrying re-arms the refused row;
+            // it never lifts the block, which stays in force either way.
+            SafetyDeliveryBanner(
+                state: model.blockState,
+                subject: "Block",
+                onRetry: { Task { await model.retryBlock() } }
+            )
         }
         .padding(.cfSpacing32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -124,136 +177,40 @@ public struct PublicProfileView: View {
 
     private func loadedScrollView(profile: PublicProfile) -> some View {
         ScrollView {
-            VStack(spacing: .cfSpacing24) {
-                publicProfileHeader(profile: profile)
-                statsGrid(profile: profile)
-
-                if profile.equippedFrame != nil || profile.equippedTheme != nil {
-                    cosmeticsSection(profile: profile)
-                }
-
-                badgesChip(count: profile.badgeCount)
-            }
-            .padding(.horizontal, .cfSpacing16)
-            .padding(.vertical, .cfSpacing24)
+            PublicProfileCard(profile: profile, privacySettings: privacySettings)
+                .padding(.horizontal, .cfSpacing16)
+                .padding(.vertical, .cfSpacing24)
         }
         .background(Color.cfGroupedBackground)
     }
 
-    // MARK: - Header
-
-    private func publicProfileHeader(profile: PublicProfile) -> some View {
-        VStack(spacing: .cfSpacing12) {
-            AvatarView(
-                avatarUrl: profile.avatarUrl,
-                avatarEmoji: profile.avatarEmoji,
-                initials: profile.initials,
-                equippedFrame: profile.equippedFrame,
-                size: 84
-            )
-
-            VStack(spacing: .cfSpacing4) {
-                Text(profile.displayName ?? "Reader")
-                    .font(.cfTitle2)
-                    .foregroundStyle(Color.cfLabel)
-
-                tierBadge(profile.tier)
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, .cfSpacing8)
+    /// One figure the profile states: always a value the server sent.
+    struct Figure: Equatable {
+        let icon: String
+        let value: String
+        let label: String
     }
 
-    private func tierBadge(_ tier: ProfileTier) -> some View {
-        HStack(spacing: .cfSpacing4) {
-            Image(systemName: tier.systemImageName)
-                .font(.cfCaption)
-            Text(tier.displayLabel)
-                .font(.cfCaption)
+    /// The figures the profile states, in order. The streak and books-finished
+    /// figures appear only when the server sent them and the privacy settings
+    /// (when given) allow them: a hidden figure is absent, never 0. Internal so
+    /// a test can read exactly what is stated.
+    static func figures(for profile: PublicProfile, honoring settings: PrivacySettings?) -> [Figure] {
+        var figures: [Figure] = []
+        if let streak = profile.visibleStreak(honoring: settings) {
+            figures.append(Figure(icon: "🔥", value: "\(streak)", label: "Streak"))
         }
-        .foregroundStyle(Color.cfAccent)
-        .padding(.horizontal, .cfSpacing12)
-        .padding(.vertical, .cfSpacing4)
-        .background(Color.cfAccent.opacity(0.12), in: Capsule())
+        if let books = profile.visibleBooksFinished(honoring: settings) {
+            figures.append(Figure(icon: "📚", value: "\(books)", label: "Books"))
+        }
+        figures.append(Figure(icon: "🏅", value: "\(profile.badgeCount)", label: "Badges"))
+        return figures
     }
 
-    // MARK: - Stats grid
-
-    private func statsGrid(profile: PublicProfile) -> some View {
-        HStack(spacing: .cfSpacing8) {
-            if let streak = profile.visibleStreak(honoring: privacySettings) {
-                ProfileStatItemView(
-                    icon: "🔥",
-                    value: "\(streak)",
-                    label: "Streak"
-                )
-            }
-            if let books = profile.visibleBooksFinished(honoring: privacySettings) {
-                ProfileStatItemView(
-                    icon: "📚",
-                    value: "\(books)",
-                    label: "Books"
-                )
-            }
-            ProfileStatItemView(
-                icon: "🏅",
-                value: "\(profile.badgeCount)",
-                label: "Badges"
-            )
-        }
-    }
-
-    // MARK: - Cosmetics section
-
-    private func cosmeticsSection(profile: PublicProfile) -> some View {
-        VStack(alignment: .leading, spacing: .cfSpacing12) {
-            Text("Equipped")
-                .font(.cfSubheadline)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            VStack(spacing: .cfSpacing8) {
-                if let frame = profile.equippedFrame {
-                    cosmeticRow(label: "Frame", name: frame.name, systemImage: "circle.dashed")
-                }
-                if let theme = profile.equippedTheme {
-                    cosmeticRow(label: "Theme", name: theme.name, systemImage: "paintpalette")
-                }
-            }
-            .padding(.cfSpacing16)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: .cfRadius16))
-        }
-    }
-
-    private func cosmeticRow(label: String, name: String, systemImage: String) -> some View {
-        HStack {
-            Image(systemName: systemImage)
-                .foregroundStyle(Color.cfAccent)
-                .frame(width: .cfIconSmall)
-            Text(label)
-                .font(.cfBody)
-                .foregroundStyle(Color.cfSecondaryLabel)
-            Spacer()
-            Text(name)
-                .font(.cfBody)
-                .foregroundStyle(Color.cfLabel)
-        }
-    }
-
-    // MARK: - Badges chip
-
-    private func badgesChip(count: Int) -> some View {
-        HStack(spacing: .cfSpacing8) {
-            Image(systemName: "medal.fill")
-                .foregroundStyle(Color.cfAccent)
-            Text("\(count) Badge\(count == 1 ? "" : "s") Earned")
-                .font(.cfBody)
-                .foregroundStyle(Color.cfSecondaryLabel)
-            Spacer()
-        }
-        .padding(.cfSpacing16)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: .cfRadius16))
-        .accessibilityLabel("\(count) badges earned")
+    /// The tier badge's label, or `nil` for a tier the client does not
+    /// recognise, which draws no badge rather than reading as "Reader".
+    static func tierBadgeLabel(for tier: ProfileTier) -> String? {
+        tier.isRecognised ? tier.displayLabel : nil
     }
 
     // MARK: - Loading skeleton
@@ -286,6 +243,39 @@ public struct PublicProfileView: View {
         .background(Color.cfGroupedBackground)
     }
 
+    // MARK: - Refusal states
+
+    /// The copy for a refused profile, or `nil` for a phase that is not one.
+    /// The two refusals never read alike (invariant 12).
+    static func refusalTitle(for phase: PublicProfileModel.Phase) -> LocalizedStringKey? {
+        switch phase {
+        case .forbidden: return "You can't view this profile"
+        case .unavailable: return "Profile not available"
+        default: return nil
+        }
+    }
+
+    /// A refused profile: the reason, and nothing about the person. Report and
+    /// Block stay in the toolbar. No retry: the server's answer is final here.
+    private func refusalView(_ phase: PublicProfileModel.Phase) -> some View {
+        VStack(spacing: .cfSpacing16) {
+            Image(systemName: phase == .forbidden ? "hand.raised" : "person.slash")
+                .font(.cfLargeTitle)
+                .foregroundStyle(Color.cfSecondaryLabel)
+                .accessibilityHidden(true)
+            if let title = Self.refusalTitle(for: phase) {
+                Text(title)
+                    .font(.cfTitle3)
+                    .foregroundStyle(Color.cfLabel)
+                    .multilineTextAlignment(.center)
+            }
+        }
+        .padding(.cfSpacing32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("publicProfile.refusal")
+    }
+
     // MARK: - Error state
 
     private func errorView(_ message: String) -> some View {
@@ -304,6 +294,122 @@ public struct PublicProfileView: View {
         }
         .padding(.cfSpacing32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: - Profile card
+
+/// The loaded profile: initials, name, recognised tier, the figures the server
+/// sent, and the badge count. Draws no cosmetic, emoji or remote avatar
+/// (invariant 11, OD-30): the avatar is always the initials circle.
+struct PublicProfileCard: View {
+    let profile: PublicProfile
+    let privacySettings: PrivacySettings?
+
+    var body: some View {
+        VStack(spacing: .cfSpacing24) {
+            header
+            statsGrid
+            badgesChip(count: profile.badgeCount)
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: .cfSpacing12) {
+            AvatarView(
+                avatarUrl: nil,
+                initials: profile.initials,
+                equippedFrame: nil,
+                size: 84
+            )
+
+            VStack(spacing: .cfSpacing4) {
+                Text(profile.displayName ?? "Reader")
+                    .font(.cfTitle2)
+                    .foregroundStyle(Color.cfLabel)
+
+                if let tierLabel = PublicProfileView.tierBadgeLabel(for: profile.tier) {
+                    tierBadge(tierLabel, systemImage: profile.tier.systemImageName)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, .cfSpacing8)
+    }
+
+    private func tierBadge(_ label: String, systemImage: String) -> some View {
+        HStack(spacing: .cfSpacing4) {
+            Image(systemName: systemImage)
+                .font(.cfCaption)
+            Text(label)
+                .font(.cfCaption)
+        }
+        .foregroundStyle(Color.cfAccent)
+        .padding(.horizontal, .cfSpacing12)
+        .padding(.vertical, .cfSpacing4)
+        .background(Color.cfAccent.opacity(0.12), in: Capsule())
+    }
+
+    private var statsGrid: some View {
+        let figures = PublicProfileView.figures(for: profile, honoring: privacySettings)
+        return HStack(spacing: .cfSpacing8) {
+            ForEach(figures, id: \.label) { figure in
+                ProfileStatItemView(icon: figure.icon, value: figure.value, label: figure.label)
+            }
+        }
+    }
+
+    private func badgesChip(count: Int) -> some View {
+        HStack(spacing: .cfSpacing8) {
+            Image(systemName: "medal.fill")
+                .foregroundStyle(Color.cfAccent)
+            Text("\(count) Badge\(count == 1 ? "" : "s") Earned")
+                .font(.cfBody)
+                .foregroundStyle(Color.cfSecondaryLabel)
+            Spacer()
+        }
+        .padding(.cfSpacing16)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: .cfRadius16))
+        .accessibilityLabel("\(count) badges earned")
+    }
+}
+
+// MARK: - Pair-detail entry
+
+/// "View profile" on pair detail: the one way into a public profile (CL-115,
+/// invariant 13). It opens the profile of `pair.partnerId` and nobody else,
+/// read through the pairs screen's own session repository. Pair detail offers
+/// it only with its partner actions (an active pair, a partner not blocked).
+struct PartnerProfileEntry: View {
+    let partnerId: String
+    private let repository: any SocialRepository
+
+    init(pair: ReadingPair, repository: any SocialRepository) {
+        partnerId = pair.partnerId
+        self.repository = repository
+    }
+
+    /// The profile screen's model: this partner, on this session.
+    func destinationModel() -> PublicProfileModel {
+        PublicProfileModel(userId: partnerId, repository: repository)
+    }
+
+    var body: some View {
+        NavigationLink {
+            PublicProfileView(model: destinationModel())
+        } label: {
+            HStack {
+                Image(systemName: "person.crop.circle")
+                Text("View profile")
+                    .font(.cfBody)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.cfSpacing12)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: .cfRadius12))
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.cfAccent)
+        .accessibilityIdentifier("pairDetail.viewProfile")
     }
 }
 
@@ -364,11 +470,7 @@ public struct PublicProfileView: View {
             repository: FakeSocialRepository.loaded,
             privacySettings: PrivacySettings(
                 showStreak: false,
-                showBooksFinished: false,
-                showProgress: false,
-                useDisplayName: true,
-                leaderboardOptIn: false,
-                discoverabilityOptIn: false
+                showBooksFinished: false
             )
         )
     }

@@ -8,8 +8,9 @@ import UIKit
 /// (chapter read + quiz passed).
 ///
 /// Presents a calm, typographic "loop complete" moment with confetti.
-/// The user can tap "Continue" to advance to the next chapter, or dismiss
-/// via the overlay background to stay in the current reader.
+/// "Continue to Next Chapter" is drawn only when the host passes `onContinue`,
+/// which it does only when the book's manifest lists a next chapter; "Stay
+/// Here" (or the background) keeps the reader on this chapter.
 ///
 /// Respects Reduce Motion — confetti is suppressed when enabled.
 public struct LoopCompletionOverlay: View {

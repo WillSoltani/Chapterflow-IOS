@@ -11,10 +11,12 @@ on:
       - 'v*'
   workflow_dispatch:
     inputs:
-      notes:
-        description: 'What to Test notes for TestFlight'
-        required: false
-        default: ''
+      # The marketing version for a manual run (X.Y.Z). A tag push takes it
+      # from the tag (vX.Y.Z) instead; a dispatch on a tag must agree with it.
+      version:
+        description: 'Marketing version X.Y.Z (must match ^[0-9]+.[0-9]+.[0-9]+$)'
+        required: true
+        type: string
 
 jobs:
   # Gate job: the `secrets` context is NOT available in a job-level `if:`
@@ -51,9 +53,65 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # CL-064: MARKETING_VERSION comes from the tag v<X.Y.Z> (or the dispatch
+      # `version` input) and CURRENT_PROJECT_VERSION from this workflow's run
+      # number, which only grows. Both are passed to `xcodebuild archive` as
+      # build-setting overrides; project.pbxproj keeps 1.0 / 1 for local
+      # builds. Anything malformed or disagreeing fails here, before Archive.
+      - name: Derive version and build number
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          semver='^[0-9]+\.[0-9]+\.[0-9]+$'
+          tag_version=""
+          if [ "$REF_TYPE" = "tag" ]; then
+            if [[ ! "$REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+              echo "::error::Tag is not v<MAJOR>.<MINOR>.<PATCH>."
+              exit 1
+            fi
+            tag_version="${BASH_REMATCH[1]}"
+          fi
+          case "$EVENT_NAME" in
+            push)
+              if [ -z "$tag_version" ]; then
+                echo "::error::A push release needs a v<MAJOR>.<MINOR>.<PATCH> tag."
+                exit 1
+              fi
+              marketing_version="$tag_version"
+              ;;
+            workflow_dispatch)
+              if [[ ! "$INPUT_VERSION" =~ $semver ]]; then
+                echo "::error::The version input must match $semver."
+                exit 1
+              fi
+              if [ -n "$tag_version" ] && [ "$tag_version" != "$INPUT_VERSION" ]; then
+                echo "::error::The version input disagrees with the tag it runs on."
+                exit 1
+              fi
+              marketing_version="$INPUT_VERSION"
+              ;;
+            *)
+              echo "::error::Unsupported trigger for a release."
+              exit 1
+              ;;
+          esac
+          if [[ ! "$RUN_NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::The run number is not a positive integer."
+            exit 1
+          fi
+          echo "marketing_version=$marketing_version" >> "$GITHUB_OUTPUT"
+          echo "build_number=$RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "Release $marketing_version ($RUN_NUMBER)"
+
       - name: Select Xcode 26
         run: |
-          latest26="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          latest26="$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' 2>/dev/null | sort -V | tail -1)"
           if [ -n "$latest26" ]; then sudo xcode-select -s "$latest26/Contents/Developer"; fi
           xcodebuild -version
 
@@ -65,8 +123,21 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-spm-
 
-      - name: Create Secrets.xcconfig
-        run: cp Secrets.example.xcconfig Secrets.xcconfig
+      # CL-008: write Secrets.xcconfig from the CF_* repository secrets. The
+      # writer exits non-zero (naming fields, never values) when a secret is
+      # missing, empty, a template or a placeholder, so a release never ships
+      # the example config. The file never leaves this runner.
+      - name: Write Secrets.xcconfig from repository secrets
+        env:
+          CF_API_BASE_URL: ${{ secrets.CF_API_BASE_URL }}
+          CF_COGNITO_REGION: ${{ secrets.CF_COGNITO_REGION }}
+          CF_COGNITO_USER_POOL_ID: ${{ secrets.CF_COGNITO_USER_POOL_ID }}
+          CF_COGNITO_CLIENT_ID: ${{ secrets.CF_COGNITO_CLIENT_ID }}
+          CF_COGNITO_DOMAIN: ${{ secrets.CF_COGNITO_DOMAIN }}
+          CF_SENTRY_DSN: ${{ secrets.CF_SENTRY_DSN }}
+          CF_SK_MONTHLY_PRODUCT_ID: ${{ secrets.CF_SK_MONTHLY_PRODUCT_ID }}
+          CF_SK_ANNUAL_PRODUCT_ID: ${{ secrets.CF_SK_ANNUAL_PRODUCT_ID }}
+        run: python3 scripts/release/write_release_xcconfig.py --out Secrets.xcconfig
 
       # Write the ASC .p8 private key where xcrun altool/xcodebuild can find it.
       - name: Install App Store Connect API key
@@ -100,14 +171,11 @@ jobs:
             -P "$CERTIFICATE_PASSWORD" \
             -A -t cert -f pkcs12 \
             -k "$KEYCHAIN_PATH"
-          security list-keychain -d user -s "$KEYCHAIN_PATH"
-
-      # Resolve tag name or use "manual" for workflow_dispatch.
-      - name: Derive version string
-        id: version
-        run: |
-          TAG="${GITHUB_REF_NAME:-manual}"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          # CL-145: the partition list above lets codesign use the key without
+          # a UI prompt; the search list keeps the login keychain beside the
+          # temporary one instead of replacing it.
+          security list-keychains -d user -s "$KEYCHAIN_PATH" "$HOME/Library/Keychains/login.keychain-db"
 
       # Produce ExportOptions.plist with the real team ID substituted.
       - name: Prepare ExportOptions.plist
@@ -120,11 +188,15 @@ jobs:
       # Archive for generic iOS device (arm64).
       # -allowProvisioningUpdates lets xcodebuild download/create provisioning
       #   profiles from App Store Connect using the installed API key.
+      #   The version overrides reach the app and all five extensions through
+      #   $(MARKETING_VERSION) / $(CURRENT_PROJECT_VERSION).
       - name: Archive (Release)
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          RELEASE_MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          RELEASE_BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
         run: |
           set -o pipefail
           xcodebuild archive \
@@ -139,9 +211,60 @@ jobs:
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_STYLE=Automatic \
+            MARKETING_VERSION="$RELEASE_MARKETING_VERSION" \
+            CURRENT_PROJECT_VERSION="$RELEASE_BUILD_NUMBER" \
             -allowProvisioningUpdates \
             -skipPackagePluginValidation \
             -skipMacroValidation
+
+      # CL-008, CL-064, CL-146, CR1-06: read the BUILT app back before anything
+      # leaves the runner. Fails on placeholder or template config, a Team ID
+      # placeholder in the prepared ExportOptions.plist, any bundle whose
+      # versions differ from this run's, a missing export-compliance key, an
+      # embedded framework nothing loads (committed allowlist only), or
+      # (NL-release-pipeline-08) a missing ChapterFlow.app.dSYM or
+      # <name>.appex.dSYM, or one whose DWARF lacks its binary's LC_UUIDs.
+      - name: Verify archive and ExportOptions.plist
+        env:
+          RELEASE_MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          RELEASE_BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+        run: |
+          python3 scripts/release/verify_release_archive.py \
+            --app "$RUNNER_TEMP/ChapterFlow.xcarchive/Products/Applications/ChapterFlow.app" \
+            --expect-version "$RELEASE_MARKETING_VERSION" \
+            --expect-build "$RELEASE_BUILD_NUMBER" \
+            --config-check \
+            --export-options "$RUNNER_TEMP/ExportOptions.plist" \
+            --dsyms "$RUNNER_TEMP/ChapterFlow.xcarchive/dSYMs"
+
+      # NL-release-pipeline-08: upload the archive's dSYMs to Sentry with a
+      # pinned sentry-cli. The verify step above (--dsyms) already failed the
+      # job unless the app and every extension have a dSYM matching their
+      # binaries' LC_UUIDs. Here an empty dSYMs directory, a missing Sentry
+      # secret or a non-zero sentry-cli exit fails the job.
+      - name: Upload dSYMs to Sentry
+        env:
+          SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
+          SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
+          SENTRY_PROJECT: ${{ secrets.SENTRY_PROJECT }}
+        run: |
+          set -euo pipefail
+          : "${SENTRY_AUTH_TOKEN:?is not set}" "${SENTRY_ORG:?is not set}" "${SENTRY_PROJECT:?is not set}"
+          DSYMS="$RUNNER_TEMP/ChapterFlow.xcarchive/dSYMs"
+          if [ ! -d "$DSYMS" ]; then
+            echo "::error::The archive has no dSYMs directory."
+            exit 1
+          fi
+          count="$(find "$DSYMS" -maxdepth 1 -type d -name '*.dSYM' | wc -l | tr -d ' ')"
+          if [ "$count" -eq 0 ]; then
+            echo "::error::The archive's dSYMs directory holds zero .dSYM bundles."
+            exit 1
+          fi
+          echo "Uploading $count dSYM bundle(s)"
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/sentry-cli" @sentry/cli@2.58.6
+          SENTRY_CLI="$RUNNER_TEMP/sentry-cli/node_modules/.bin/sentry-cli"
+          "$SENTRY_CLI" --version
+          "$SENTRY_CLI" debug-files upload "$DSYMS"
 
       # Export the archive to an IPA with App Store distribution method.
       # ExportOptions.plist sets method=app-store and signingStyle=automatic.

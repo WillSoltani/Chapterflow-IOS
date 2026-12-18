@@ -27,14 +27,43 @@ public struct CatalogResponse: Codable, Sendable {
 public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
     public let bookId: String
     public let currentChapterNumber: Int
+    /// The chapter total this row carried, or `nil` when it carried none. The
+    /// deployed `GET /book/me/progress` rows never send one
+    /// (`me/progress/route.ts:42-52` @ f6c776d), so absent is the normal deployed
+    /// state and it stays absent: it is never stored, cached or re-encoded as a
+    /// measured 0 (V5-01).
+    private let reportedTotalChapters: Int?
     /// 0 when the server omits totals (deployed shape) — join with the
-    /// catalog's `chapterCount` for display fractions in that case.
-    public let totalChapters: Int
+    /// catalog's `chapterCount` for display fractions in that case. 0 means
+    /// **unknown**, not "no chapters": display code reads
+    /// ``knownTotalChapters`` so an unknown total is never drawn as "of 0".
+    public var totalChapters: Int { reportedTotalChapters ?? 0 }
     public let completedChapterCount: Int
     /// ISO-8601 timestamp of the user's last reading session for this book.
     public let lastReadAt: String?
 
     public var id: String { bookId }
+
+    /// The chapter total, or `nil` when nobody measured it. The deployed
+    /// `GET /book/me/progress` rows carry no `totalChapters`
+    /// (`me/progress/route.ts:40-53`), so unless something filled it in (the
+    /// catalog's `chapterCount`) the total is unknown, and unknown is not 0.
+    public var knownTotalChapters: Int? { reportedTotalChapters.flatMap { $0 > 0 ? $0 : nil } }
+
+    /// ``knownTotalChapters``, else `totalChapterHint` (the catalog's
+    /// `chapterCount`) when it is a real count, else `nil`.
+    public func knownTotalChapters(totalChapterHint: Int?) -> Int? {
+        knownTotalChapters ?? totalChapterHint.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// ``completionFraction`` when a total is known from this row or from
+    /// `totalChapterHint` (the catalog's `chapterCount`), else `nil`: a fraction
+    /// over an unknown total would be a made-up 0%.
+    public func knownCompletionFraction(totalChapterHint: Int?) -> Double? {
+        if knownTotalChapters != nil { return completionFraction }
+        guard let hint = totalChapterHint, hint > 0 else { return nil }
+        return completionFraction(totalChapterHint: hint)
+    }
 
     /// 0…1 fraction of chapters completed.
     public var completionFraction: Double {
@@ -59,7 +88,7 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
     ) {
         self.bookId = bookId
         self.currentChapterNumber = currentChapterNumber
-        self.totalChapters = totalChapters
+        self.reportedTotalChapters = totalChapters
         self.completedChapterCount = completedChapterCount
         self.lastReadAt = lastReadAt
     }
@@ -74,8 +103,11 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: WireKeys.self)
         bookId = try c.decodeRequiredFirst(String.self, keys: [.bookId])
-        currentChapterNumber = c.decodeFirst(Int.self, keys: [.currentChapterNumber]) ?? 1
-        totalChapters = c.decodeFirst(Int.self, keys: [.totalChapters]) ?? 0
+        // Always sent (`me/progress/route.ts:45` @ f6c776d): a row without a
+        // cursor is not "at chapter 1", it fails the row (V5-01).
+        currentChapterNumber = try c.decodeRequiredFirst(Int.self, keys: [.currentChapterNumber])
+        // Never sent by the deployed route: absent or mistyped is unknown (V5-01).
+        reportedTotalChapters = c.decodeFirst(Int.self, keys: [.totalChapters])
         if let count = c.decodeFirst(Int.self, keys: [.completedChapterCount]) {
             completedChapterCount = count
         } else if let completed = c.decodeFirst([Int].self, keys: [.completedChapters]) {
@@ -91,7 +123,7 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
         var c = encoder.container(keyedBy: WireKeys.self)
         try c.encode(bookId, forKey: .bookId)
         try c.encode(currentChapterNumber, forKey: .currentChapterNumber)
-        try c.encode(totalChapters, forKey: .totalChapters)
+        try c.encodeIfPresent(reportedTotalChapters, forKey: .totalChapters)
         try c.encode(completedChapterCount, forKey: .completedChapterCount)
         try c.encodeIfPresent(lastReadAt, forKey: .lastReadAt)
     }
@@ -103,7 +135,10 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
 ///
 /// ## Wire-shape tolerance (contract reconciliation)
 /// The deployed route returns `{"summary": …, "books": […]}`; the canonical
-/// shape is `{"progress": […]}`. Both decode; encoding stays canonical.
+/// shape is `{"progress": […]}`. Both decode; encoding stays canonical. A body
+/// with neither key is not a reader with no books: it fails to decode (H4,
+/// CR2-…-05), since the deployed route sends `books` on its one success path
+/// (`me/progress/route.ts:40-42` at `ef6f6a7ee`).
 public struct ProgressOverviewResponse: Codable, Sendable {
     public let progress: [ProgressOverviewItem]
 
@@ -117,10 +152,8 @@ public struct ProgressOverviewResponse: Codable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         if container.contains(.progress) {
             self.progress = try container.decodeLossy(ProgressOverviewItem.self, forKey: .progress)
-        } else if container.contains(.books) {
-            self.progress = try container.decodeLossy(ProgressOverviewItem.self, forKey: .books)
         } else {
-            self.progress = []
+            self.progress = try container.decodeLossy(ProgressOverviewItem.self, forKey: .books)
         }
     }
 
@@ -207,29 +240,50 @@ public struct BookStateResponseEnvelope: Codable, Sendable {
 
 // MARK: - Flow-Points Shop
 
-/// Response wrapper for `GET /book/me/shop`.
+/// Response wrapper for `GET /book/me/shop` (`me/shop/route.ts:57-94`).
 ///
-/// Decodes `items` lossily so one malformed shop item never corrupts the list.
+/// Decodes `items` lossily so one malformed shop item never corrupts the list;
+/// an item of an unknown `type` still decodes (``ShopItemKind/unknown(_:)``).
+/// A body with no `items` key is a decode failure, not an empty shop.
+/// `giftAFriend` is deliberately NOT decoded: gift creation is cut for v1
+/// (OD-11) and nothing on iOS may offer it.
 public struct ShopResponse: Codable, Sendable {
     public let items: [ShopItem]
+    /// The server's balance at the time of this answer, when sent.
+    public let balance: Int?
+    /// The tier the server gated `meetsTierGate` against, when sent.
+    public let currentTier: TierKey?
 
-    public init(items: [ShopItem]) {
+    public init(items: [ShopItem], balance: Int? = nil, currentTier: TierKey? = nil) {
         self.items = items
+        self.balance = balance
+        self.currentTier = currentTier
     }
 
-    private enum CodingKeys: String, CodingKey { case items }
+    private enum CodingKeys: String, CodingKey { case items, balance, currentTier }
 
     public init(from decoder: any Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.items = try container.decodeLossy(ShopItem.self, forKey: .items)
+        self.balance = container.decodeFirst(Int.self, keys: [.balance])
+        self.currentTier = container.decodeFirst(TierKey.self, keys: [.currentTier])
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(items, forKey: .items)
+        try container.encodeIfPresent(balance, forKey: .balance)
+        try container.encodeIfPresent(currentTier, forKey: .currentTier)
     }
 }
 
 // MARK: - Journeys
 
-/// Response from `GET /book/books/journeys`.
+/// Response from `GET /book/books/journeys` (`books/journeys/route.ts:14-29`:
+/// `{journeys:[JourneyDefinition & {progress?}]}`).
 /// Decodes the `journeys` array lossily — one malformed journey is dropped and
-/// logged while the rest of the collection survives.
+/// logged while the rest of the collection survives. A body without the
+/// `journeys` key is a decode failure, never an empty catalog.
 public struct JourneysListResponse: Codable, Sendable {
     public let journeys: [JourneyCatalogItem]
 
@@ -245,29 +299,36 @@ public struct JourneysListResponse: Codable, Sendable {
     }
 }
 
-/// Response from `GET /book/me/journeys/{id}` and `POST /book/me/journeys/{id}/start`.
+/// Response from `GET /book/me/journeys/{id}` (`{journey}` with nested optional
+/// `progress`) and `POST /book/me/journeys/{id}/start` (`{journey:<flat
+/// progress item>, started:true}`, `start/route.ts:40`). ``UserJourney`` reads
+/// both journey shapes.
 public struct UserJourneyResponse: Codable, Sendable {
     public let journey: UserJourney
+    /// `true` on the start answer; `nil` on the detail answer.
+    public let started: Bool?
 
-    public init(journey: UserJourney) {
+    public init(journey: UserJourney, started: Bool? = nil) {
         self.journey = journey
+        self.started = started
     }
 }
 
-/// Response from `POST /book/me/flow-points/redeem`.
+/// Response from `POST /book/me/flow-points/redeem`
+/// (`me/flow-points/redeem/route.ts:123-128`): `{ok, rewardId, balance, message}`.
 ///
 /// The server is authoritative: reflect this state in the UI, never grant locally.
 public struct RedeemFlowPointsResponse: Codable, Sendable {
-    /// Updated balance after the redemption.
+    public let ok: Bool?
+    public let rewardId: String?
+    /// The server's balance after the redemption.
     public let balance: Int
-    /// The item that was redeemed/equipped, reflecting its new `isOwned` and `isEquipped` state.
-    public let item: ShopItem?
-    /// Updated equipped cosmetics after an equip action.
-    public let equippedCosmetics: EquippedCosmetics?
+    public let message: String?
 
-    public init(balance: Int, item: ShopItem?, equippedCosmetics: EquippedCosmetics?) {
+    public init(ok: Bool? = true, rewardId: String?, balance: Int, message: String? = nil) {
+        self.ok = ok
+        self.rewardId = rewardId
         self.balance = balance
-        self.item = item
-        self.equippedCosmetics = equippedCosmetics
+        self.message = message
     }
 }

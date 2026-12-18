@@ -44,16 +44,18 @@ struct DeployedChapterShapeTests {
         #expect(response.progress.currentChapterNumber == 1)
     }
 
-    @Test("a chapter missing optional serializer keys still renders")
+    // Invariant 13 (V5-01 #30): the chapter route always sends `number` (route.ts:80 @ f6c776d).
+    @Test("a chapter missing optional serializer keys still renders; one without a number fails")
     func sparseChapterDecodes() throws {
-        let sparse = #"""
-        {"chapterId":"c1","contentVariants":{"easy":{"importantSummary":"s"}}}
-        """#
+        let sparse = #"{"chapterId":"c1","number":3,"contentVariants":{"easy":{"importantSummary":"s"}},"examples":[]}"#
         let chapter = try decode(Chapter.self, sparse)
         #expect(chapter.chapterId == "c1")
+        #expect(chapter.number == 3)
         #expect(chapter.activeVariant == .easy)      // derived from variants
         #expect(chapter.availableVariants == [.easy]) // derived from variants
         #expect(chapter.content.importantSummary == "s") // derived content
+        let numberless = #"{"chapterId":"c1","contentVariants":{"easy":{"importantSummary":"s"}},"examples":[]}"#
+        #expect(throws: DecodingError.self) { _ = try decode(Chapter.self, numberless) }
     }
 
     @Test("a chapter with NO content at all is rejected (nothing to render)")
@@ -185,23 +187,103 @@ struct DeployedStreakShapeTests {
     }
 }
 
-// Provenance: app/app/api/book/me/dashboard/route.ts:130-147.
+// Provenance: app/app/api/book/me/dashboard/route.ts:119-148 (the body),
+// dashboard-partial.ts:27-34,60-73 (warnings), _lib/book-metrics-repo.ts:133-159
+// and _lib/types.ts:728-734 (readingDays rows), _lib/book-state-repo.ts:95,174
+// (bookStates/chapterStates are arrays). Deployed backend ef6f6a7ee.
 @Suite("Deployed shape — GET /book/me/dashboard (web aggregate)")
 struct DeployedDashboardShapeTests {
 
+    private static func aggregate(
+        settings: String = #"{"privacy":{"saveReadingHistory":true}}"#,
+        readingDays: String? = #"[{"userId":"u-1","dayKey":"2026-09-26","totalActiveMs":720000,"updatedAt":"2026-09-26T14:02:00.000Z","lastActivityAt":"2026-09-26T14:02:00.000Z"}]"#,
+        partial: String = "false",
+        warnings: String = "[]",
+        extra: String = ""
+    ) -> String {
+        let days = readingDays.map { #""readingDays":\#($0),"# } ?? ""
+        return #"""
+        {"catalog":[],"entitlement":{"plan":"FREE"},"profile":null,"settings":\#(settings),
+         "progress":[{"bookId":"a"},{"bookId":"b"}],"bookStates":[],"chapterStates":[],"saved":[],
+         \#(days)"badgeAwards":[],"insightPointsBalance":140,"partial":\#(partial),"warnings":\#(warnings)\#(extra)}
+        """#
+    }
+
     @Test("the web homepage aggregate synthesizes an iOS Dashboard")
     func aggregateSynthesizes() throws {
-        let payload = #"""
-        {"catalog":[],"entitlement":null,"profile":null,"settings":null,
-         "progress":[{"bookId":"a"},{"bookId":"b"}],
-         "bookStates":{},"chapterStates":{},"saved":[],
-         "readingDays":[],"badgeAwards":[],"insightPointsBalance":140,
-         "partial":false,"warnings":[]}
-        """#
-        let response = try decode(DashboardResponse.self, payload)
+        let response = try decode(DashboardResponse.self, Self.aggregate(readingDays: "[]"))
         #expect(response.dashboard.flowPoints == 140)   // ← insightPointsBalance
         #expect(response.dashboard.booksStarted == 2)   // ← progress count
-        #expect(response.dashboard.currentStreak == 0)  // overlaid by /me/streak
+        // What replaced the old `currentStreak == 0` pin: the aggregate has no
+        // streak, so that counter is an adapter placeholder no engagement
+        // surface reads. What IS the server's is the reading record — here an
+        // empty one the server vouched for, which is "no reading", not unknown.
+        #expect(response.dashboard.readingHistory == .recorded([]))
+    }
+
+    @Test("readingDays totals become whole minutes per server day key")
+    func deployedAggregateReadingDaysDecode() throws {
+        let response = try decode(DashboardResponse.self, Self.aggregate())
+        let history = try #require(response.dashboard.readingHistory)
+        #expect(history == .recorded([DashboardReadingDay(dayKey: "2026-09-26", totalActiveMs: 720_000)]))
+        #expect(history.minutes(onDayKey: "2026-09-26") == 12)   // 720000 ms → 12
+        #expect(history.minutes(onDayKey: "2026-09-25") == 0)    // no row: none recorded
+        // Rounded down, but any recorded time is at least one minute.
+        let short = DashboardReadingHistory.recorded([
+            DashboardReadingDay(dayKey: "2026-09-26", totalActiveMs: 1),
+            DashboardReadingDay(dayKey: "2026-09-27", totalActiveMs: 119_999),
+        ])
+        #expect(short.minutes(onDayKey: "2026-09-26") == 1)
+        #expect(short.minutes(onDayKey: "2026-09-27") == 1)
+    }
+
+    @Test("a failed read or an opted-out history is unknown, never zero")
+    func withheldReadingDaysAreUnknown() throws {
+        let failed = try decode(DashboardResponse.self, Self.aggregate(
+            readingDays: "[]", partial: "true", warnings: #"["readingDays"]"#
+        ))
+        #expect(failed.dashboard.readingHistory == .withheld(.readFailed))
+        #expect(failed.dashboard.readingHistory?.minutes(onDayKey: "2026-09-26") == nil)
+
+        let partialWithoutList = try decode(DashboardResponse.self, Self.aggregate(
+            readingDays: "[]", partial: "true", warnings: "null"
+        ))
+        #expect(partialWithoutList.dashboard.readingHistory == .withheld(.readFailed))
+
+        let optedOut = try decode(DashboardResponse.self, Self.aggregate(
+            settings: #"{"privacy":{"saveReadingHistory":false}}"#, readingDays: "[]"
+        ))
+        #expect(optedOut.dashboard.readingHistory == .withheld(.historyOff))
+        #expect(optedOut.dashboard.readingHistory?.minutes(onDayKey: "2026-09-26") == nil)
+
+        // `settings: null` is the route's default (true, route.ts:129): the
+        // days it sent are the record. So is a failed settings read alone.
+        let unknownPreference = try decode(DashboardResponse.self, Self.aggregate(
+            settings: "null", partial: "true", warnings: #"["settings"]"#
+        ))
+        #expect(unknownPreference.dashboard.readingHistory?.minutes(onDayKey: "2026-09-26") == 12)
+
+        // No readingDays key at all: the body said nothing.
+        let silent = try decode(DashboardResponse.self, Self.aggregate(readingDays: nil))
+        #expect(silent.dashboard.readingHistory == nil)
+    }
+
+    @Test("W2-BE-READING-DAY's additive fields still decode and are not read")
+    func additiveReadingDayFieldsAreTolerated() throws {
+        let body = Self.aggregate(
+            readingDays: #"[{"userId":"u-1","dayKey":"2026-09-26","totalActiveMs":720000,"updatedAt":"x","timezone":"America/Toronto"}]"#,
+            extra: #","readingDayTimezone":"America/Toronto","readingDayToday":"2026-09-26","todayReadingMinutes":null"#
+        )
+        let response = try decode(DashboardResponse.self, body)
+        #expect(response.dashboard.readingHistory?.minutes(onDayKey: "2026-09-26") == 12)
+    }
+
+    @Test("the reading record survives the disk cache round trip")
+    func readingHistoryRoundTrips() throws {
+        let response = try decode(DashboardResponse.self, Self.aggregate())
+        let data = try JSONEncoder().encode(response)
+        let cached = try JSONDecoder.chapterFlow.decode(DashboardResponse.self, from: data)
+        #expect(cached.dashboard.readingHistory == response.dashboard.readingHistory)
     }
 
     @Test("the canonical {dashboard:{…}} shape still decodes")
@@ -215,6 +297,8 @@ struct DeployedDashboardShapeTests {
         let response = try decode(DashboardResponse.self, payload)
         #expect(response.dashboard.currentStreak == 3)
         #expect(response.dashboard.dueReviewCount == 6)
+        // The canonical shape carries no reading days: minutes are unknown.
+        #expect(response.dashboard.readingHistory == nil)
     }
 }
 
@@ -274,7 +358,8 @@ struct DeployedFlowPointsShapeTests {
     }
 }
 
-// Provenance: app/app/api/book/me/badges/route.ts:32-34 (awards list).
+// Provenance: app/app/api/book/me/badges/route.ts:29-36 (awards list), rows from
+// _lib/book-metrics-repo.ts:161-187 ({userId, badgeId, earnedAt, updatedAt, tier?}).
 @Suite("Deployed shape — GET /book/me/badges")
 struct DeployedBadgesShapeTests {
 
@@ -387,22 +472,65 @@ struct DeployedBookStateShapeTests {
     }
 }
 
-// Provenance: app/app/api/book/me/tier/route.ts:23-34 (flat spread + tiers).
-@Suite("Deployed shape — POST /book/me/tier")
+// Provenance: app/app/api/book/me/tier/route.ts:16-36 spreads
+// computeTierProgress (_lib/tier-repo.ts:374-434) and adds `tiers` (:25-33).
+// REPLACES the former `flatTierDecodes`, which pinned a fiction: its "deployed"
+// fixture carried an `overallProgress` the route never sends and no `nextTier`
+// at all, so it passed while every real body failed to decode (CR1-09).
+@Suite("Deployed shape — GET /book/me/tier")
 struct DeployedTierShapeTests {
 
-    @Test("the flat tier progress decodes without a wrapper")
-    func flatTierDecodes() throws {
-        let payload = #"""
-        {"currentTier":"analyst","overallProgress":0.4,
-         "tiers":[{"name":"reader","displayName":"Reader","loopsRequired":0,
-           "avgScoreRequired":0,"categoriesRequired":0,
-           "identityStatement":"…","reached":true}]}
-        """#
-        let response = try decode(TierResponse.self, payload)
-        #expect(response.tier.currentTier == .analyst)
-        #expect(response.tier.overallProgress == 0.4)
+    static let analystBody = #"""
+    {"currentTier":"analyst","currentTierDisplay":"Analyst","loopsCompleted":31,"avgQuizScore":78,"categoriesExplored":3,
+     "nextTier":{"name":"synthesizer","displayName":"Synthesizer","loopsRequired":100,"loopsRemaining":69,"loopsPercent":31,
+                 "avgScoreRequired":75,"avgScoreMet":true,"categoriesRequired":5,"categoriesRemaining":2,"categoriesPercent":60},
+     "tiers":[{"name":"reader","displayName":"Reader","loopsRequired":0,"avgScoreRequired":0,"categoriesRequired":0,
+               "identityStatement":"I'm engaging with ideas","reached":true},
+              {"name":"analyst","displayName":"Analyst","loopsRequired":25,"avgScoreRequired":70,"categoriesRequired":2,
+               "identityStatement":"I understand what I read","reached":true}]}
+    """#
+
+    /// `nextTier` is `null` only for `luminary` (`tier-repo.ts:394`, `getNextTier`).
+    static let luminaryBody = #"""
+    {"currentTier":"luminary","currentTierDisplay":"Luminary","loopsCompleted":812,"avgQuizScore":91,
+     "categoriesExplored":12,"nextTier":null,"tiers":[]}
+    """#
+
+    @Test("the deployed body decodes with a nested nextTier object, and with nextTier null at the top tier")
+    func deployedTierBodyDecodesWithNestedNextTierAndNullAtTop() throws {
+        let analyst = try decode(TierResponse.self, Self.analystBody).tier
+        #expect(analyst.currentTier == .analyst)
+        #expect(analyst.currentTierDisplay == "Analyst")
+        #expect(analyst.loopsCompleted == 31)
+        #expect(analyst.avgQuizScore == 78)
+        #expect(analyst.categoriesExplored == 3)
+        #expect(!analyst.isTopTier)
+        let next = try #require(analyst.nextTier)
+        #expect(next.name == .synthesizer)
+        #expect(next.loopsRequired == 100)
+        #expect(next.loopsRemaining == 69)
+        #expect(next.loopsPercent == 31)
+        #expect(next.avgScoreRequired == 75)
+        #expect(next.avgScoreMet == true)
+        #expect(next.categoriesRequired == 5)
+        #expect(next.categoriesRemaining == 2)
+        #expect(next.categoriesPercent == 60)
+        #expect(analyst.tiers?.map(\.name) == [.reader, .analyst])
+        #expect(analyst.tiers?.first?.reached == true)
+
+        let top = try decode(TierResponse.self, Self.luminaryBody).tier
+        #expect(top.currentTier == .luminary)
+        #expect(top.isTopTier)
+        #expect(top.nextTier == nil)
+        #expect(top.tiers == [])
+
+        // The canonical cache round-trip keeps "top tier" distinct from "unknown".
+        let cached = try JSONEncoder().encode(TierResponse(tier: top))
+        #expect(try JSONDecoder.chapterFlow.decode(TierResponse.self, from: cached).tier.isTopTier)
+        let cachedAnalyst = try JSONEncoder().encode(TierResponse(tier: analyst))
+        #expect(try JSONDecoder.chapterFlow.decode(TierResponse.self, from: cachedAnalyst).tier == analyst)
     }
+
 }
 
 // Provenance: app/app/api/book/me/notebook/route.ts:111 +

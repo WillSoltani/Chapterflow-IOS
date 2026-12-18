@@ -1,45 +1,26 @@
-import AppIntents
-import CoreKit
 import Foundation
-import Persistence
-
-// MARK: - ReadingFocusFilter
-
-/// "Reading Focus" system filter — surfaces only reading content and suppresses
-/// social features while a compatible Focus mode is active on the device.
-///
-/// Configure from: Settings → Focus → [Any Focus] → Add Filter → ChapterFlow.
-/// The system calls `perform()` when the Focus activates or deactivates.
-/// The main app reads the stored state via `AppModel.consumeFocusFilter()` on
-/// each foreground activation.
-public struct ReadingFocusFilter: SetFocusFilterIntent {
-    public static let title: LocalizedStringResource = "Reading Focus"
-    public static let description = IntentDescription(
-        "Filters ChapterFlow to show only reading content and suppresses social features while this Focus is active."
-    )
-
-    /// When `true`, the social (Profile) tab is replaced with a reading-only view
-    /// and the notification badge is hidden. When `nil` the Focus is deactivating.
-    @Parameter(title: "Suppress Social Features")
-    public var suppressSocial: Bool?
-
-    public init() {}
-
-    public var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "Reading Focus")
-    }
-
-    public func perform() async throws -> some IntentResult {
-        let isActive = suppressSocial ?? false
-        UserDefaults(suiteName: AppGroup.identifier)?
-            .set(isActive, forKey: FocusFilterKeys.isReadingFocusActive)
-        return .result()
-    }
-}
 
 // MARK: - FocusFilterKeys
 
-/// UserDefaults key namespace for Focus filter state stored in the App Group.
+/// UserDefaults key namespace for the device's Reading Focus flag in the App Group.
+///
+/// ## No Focus filter ships (CL-106)
+///
+/// This file used to declare `ReadingFocusFilter`, a `SetFocusFilterIntent` whose
+/// copy promised that ChapterFlow would narrow what it shows and hide its social
+/// side while a Focus was on. Nothing in the app ever did either: no view read
+/// the flag it wrote, and the overlay meant to show it was never mounted. A filter
+/// listed under Settings → Focus that changes nothing is itself a false claim, so
+/// the intent is gone and the app's App Intents metadata offers no Focus filter
+/// (`scripts/verify-app-intents-metadata.sh` fails if one returns;
+/// `IntentRouteContractTests.readingFocusClaimsOnlyPerformedBehaviour` fails on
+/// the old copy).
+///
+/// The key stays because `AppModel.consumeFocusFilter()` still mirrors it on every
+/// activation, and because an install that ran the old filter may hold a value.
+/// It describes the **device's** Focus, never an account, which is why
+/// WP-ACCOUNT-02 classifies it under `AccountErasureExclusion.deviceLevelSettings`
+/// (`AppGroupErasureContractTests`). Nothing in this app writes it now.
 public enum FocusFilterKeys {
     public static let isReadingFocusActive = "focusFilter.isReadingFocusActive"
 }

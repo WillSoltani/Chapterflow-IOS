@@ -1,5 +1,4 @@
 import Foundation
-import SwiftData
 import Testing
 @testable import Persistence
 
@@ -353,101 +352,246 @@ struct SharedStateWriterTests {
         #expect(SharedStateReader(suiteName: suite).load().dailyGoalMinutes == 20)
     }
 
-    @Test("publishImmediately writes continue-reading to SwiftData")
-    @MainActor
-    func writesToSwiftData() async throws {
+    /// CL-101: the App Group SwiftData snapshot store is gone. A publish puts
+    /// its values in the suite and nowhere else — no `AppGroupSnapshot.store`
+    /// appears in the container — and the purge still removes a legacy one by
+    /// name (`AppGroupAccountErasureTests.legacySnapshotStoreFilesArePurged`).
+    @Test("a publish opens and writes no App Group snapshot store")
+    func publishWritesNoSnapshotStore() async throws {
         let suite = makeSuite()
         defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-        let writer = SharedStateWriter(suiteName: suite, debounceInterval: 0)
-        let container = try AppGroupSnapshotContainer.make(inMemory: true)
-        await writer.configure(snapshotContainer: container)
-
-        let snapshot = SharedAppStateSnapshot(
-            continueBookId: "sd-book",
-            continueBookTitle: "The Lean Startup",
-            continueBookCoverEmoji: "🚀",
-            continueBookCoverColor: "#FF9F1C",
-            continueChapterNumber: 6,
-            continueProgress: 0.5,
-            lastUpdated: Date(timeIntervalSince1970: 1_700_000_000)
+        let root = FileManager.default.temporaryDirectory.appending(path: "cf-no-store-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let writer = SharedStateWriter(
+            suiteName: suite, debounceInterval: 0, artworkStore: WidgetArtworkStore(containerRoot: root)
         )
-        await writer.publishImmediately(snapshot)
-
-        let context = container.mainContext
-        let records = try context.fetch(FetchDescriptor<AppGroupContinueRecord>())
-        #expect(records.count == 1)
-        let record = try #require(records.first)
-        #expect(record.bookId == "sd-book")
-        #expect(record.bookTitle == "The Lean Startup")
-        #expect(record.coverEmoji == "🚀")
-        #expect(record.chapterNumber == 6)
-        #expect(abs(record.progress - 0.5) < 0.001)
-    }
-
-    @Test("publishImmediately clears SwiftData record when no continue-reading")
-    @MainActor
-    func clearsContinueReadingFromSwiftData() async throws {
-        let suite = makeSuite()
-        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-        let writer = SharedStateWriter(suiteName: suite, debounceInterval: 0)
-        let container = try AppGroupSnapshotContainer.make(inMemory: true)
-        await writer.configure(snapshotContainer: container)
 
         await writer.publishImmediately(SharedAppStateSnapshot(
-            continueBookId: "book-temp", continueBookTitle: "Temp", continueChapterNumber: 1
-        ))
-        await writer.publishImmediately(SharedAppStateSnapshot())
-
-        let records = try container.mainContext.fetch(FetchDescriptor<AppGroupContinueRecord>())
-        #expect(records.isEmpty)
-    }
-
-    @Test("upserts the SwiftData record instead of inserting duplicates")
-    @MainActor
-    func upsertsContinueRecord() async throws {
-        let suite = makeSuite()
-        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
-        let writer = SharedStateWriter(suiteName: suite, debounceInterval: 0)
-        let container = try AppGroupSnapshotContainer.make(inMemory: true)
-        await writer.configure(snapshotContainer: container)
-
-        await writer.publishImmediately(SharedAppStateSnapshot(
-            continueBookId: "b1", continueBookTitle: "Book One", continueChapterNumber: 1
-        ))
-        await writer.publishImmediately(SharedAppStateSnapshot(
-            continueBookId: "b2", continueBookTitle: "Book Two", continueChapterNumber: 3
+            continueBookId: "sd-book", continueBookTitle: "The Lean Startup", continueChapterNumber: 6
         ))
 
-        let records = try container.mainContext.fetch(FetchDescriptor<AppGroupContinueRecord>())
-        #expect(records.count == 1)
-        #expect(records.first?.bookId == "b2")
-        #expect(records.first?.chapterNumber == 3)
+        #expect(SharedStateReader(suiteName: suite).load().continueBookTitle == "The Lean Startup")
+        for name in AppGroupContainerPaths.storeFiles(AppGroupContainerPaths.widgetSnapshotStore) {
+            #expect(!FileManager.default.fileExists(atPath: root.appending(path: name).path(percentEncoded: false)))
+        }
     }
 }
 
-// MARK: - AppGroupSnapshotContainer
+// MARK: - Goal-only update, unknown values, the session seal (W0-ENGAGE02)
 
-@Suite("AppGroupSnapshotContainer")
-struct AppGroupSnapshotContainerTests {
-    @Test("makes an in-memory container that accepts AppGroupContinueRecord")
-    @MainActor
-    func inMemoryContainerBoots() throws {
-        let container = try AppGroupSnapshotContainer.make(inMemory: true)
-        let context = container.mainContext
-        context.insert(AppGroupContinueRecord(
-            bookId: "bk", bookTitle: "Title", coverEmoji: "📖",
-            coverColor: "#fff", chapterNumber: 1, progress: 0.0
-        ))
-        try context.save()
+/// Every test reads the REAL `UserDefaults` suite the writer wrote, not a mock.
+@Suite("SharedStateWriter — what a goal change and a sealed publish may write")
+struct SharedStateWriterScopeTests {
 
-        let records = try context.fetch(FetchDescriptor<AppGroupContinueRecord>())
-        #expect(records.count == 1)
+    private func makeSuite() -> String {
+        "com.chapterflow.tests.writer-scope.\(UUID().uuidString)"
     }
 
-    @Test("snapshot store does NOT appear in PersistenceMigrationPlan models")
-    func notInMainMigrationPlan() {
-        let planTypes = PersistenceSchemaV5.models.map { ObjectIdentifier($0) }
-        let snapshotType = ObjectIdentifier(AppGroupContinueRecord.self)
-        #expect(!planTypes.contains(snapshotType))
+    /// What an earlier process published for this account: the state a fresh
+    /// launch's writer finds in the group but does not hold in memory.
+    private func seedEarlierPublish(suite: String, at stamp: Date) async {
+        await SharedStateWriter(suiteName: suite, debounceInterval: 0).publishImmediately(
+            SharedAppStateSnapshot(
+                streakDays: 12, longestStreak: 30, streakShieldsHeld: 1,
+                continueBookId: "deep-work", continueBookTitle: "Deep Work",
+                continueChapterNumber: 4, continueProgress: 0.25,
+                dueReviewCount: 5, dailyGoalMinutes: 10, goalProgressMinutes: 7,
+                lastUpdated: stamp
+            )
+        )
+    }
+
+    @Test("a goal change on a fresh writer never rewrites the streak or the continue card")
+    func goalChangeOnAFreshWriterNeverRewritesStreakOrContinue() async throws {
+        let suite = makeSuite()
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let stamp = Date(timeIntervalSince1970: 1_790_000_000)
+        await seedEarlierPublish(suite: suite, at: stamp)
+
+        // This launch's writer: nothing published yet, so its pending snapshot
+        // is the all-defaults one.
+        let fresh = SharedStateWriter(suiteName: suite, debounceInterval: 0)
+        await fresh.updateGoalState(goalMinutes: 20, progressMinutes: 3)
+
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) as? Int == 12)
+        #expect(defaults.object(forKey: SharedStateKeys.longestStreak) as? Int == 30)
+        #expect(defaults.object(forKey: SharedStateKeys.streakShieldsHeld) as? Int == 1)
+        #expect(defaults.string(forKey: SharedStateKeys.continueBookId) == "deep-work")
+        #expect(defaults.string(forKey: SharedStateKeys.continueBookTitle) == "Deep Work")
+        #expect(defaults.object(forKey: SharedStateKeys.continueChapterNumber) as? Int == 4)
+        #expect(defaults.string(forKey: SharedStateKeys.continueIdentityStamp) != nil)
+        #expect(defaults.object(forKey: SharedStateKeys.dueReviewCount) as? Int == 5)
+        // A goal change is not a fresh snapshot: the staleness stamp stays.
+        #expect(defaults.object(forKey: SharedStateKeys.lastUpdated) as? Double == stamp.timeIntervalSince1970)
+        // Only the goal and the measured progress moved.
+        #expect(defaults.object(forKey: SharedStateKeys.dailyGoalMinutes) as? Int == 20)
+        #expect(defaults.object(forKey: SharedStateKeys.goalProgressMinutes) as? Int == 3)
+        // And the card still reads back whole.
+        #expect(SharedStateReader(suiteName: suite).load().continueBookId == "deep-work")
+    }
+
+    @Test("a goal change with no measured progress leaves the stored progress alone")
+    func unmeasuredProgressIsNeverWritten() async throws {
+        let suite = makeSuite()
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        await seedEarlierPublish(suite: suite, at: Date(timeIntervalSince1970: 1_790_000_000))
+
+        await SharedStateWriter(suiteName: suite, debounceInterval: 0)
+            .updateGoalState(goalMinutes: 30, progressMinutes: nil)
+
+        #expect(defaults.object(forKey: SharedStateKeys.dailyGoalMinutes) as? Int == 30)
+        #expect(defaults.object(forKey: SharedStateKeys.goalProgressMinutes) as? Int == 7)
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) as? Int == 12)
+    }
+
+    @Test("an unknown value is an absent key plus its name, never a zero")
+    func unknownValuesAreAbsentAndNamed() async throws {
+        let suite = makeSuite()
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let writer = SharedStateWriter(suiteName: suite, debounceInterval: 0)
+        await seedEarlierPublish(suite: suite, at: Date(timeIntervalSince1970: 1_790_000_000))
+
+        await writer.publishImmediately(SharedAppStateSnapshot(
+            streakDays: 4,
+            // A publisher that marks the card unknown cannot smuggle one in.
+            continueBookId: "leftover", continueBookTitle: "Leftover", continueChapterNumber: 2,
+            unknownFields: [.dueReviewCount, .goalProgressMinutes, .continueReading]
+        ))
+
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) as? Int == 4)
+        #expect(defaults.object(forKey: SharedStateKeys.dueReviewCount) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.goalProgressMinutes) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.continueBookId) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.continueBookTitle) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.continueIdentityStamp) == nil)
+        #expect(defaults.stringArray(forKey: SharedStateKeys.unknownFields)
+            == ["continueReading", "dueReviewCount", "goalProgressMinutes"])
+
+        // Measuring today's minutes later lifts only that marker.
+        await writer.updateGoalState(goalMinutes: 10, progressMinutes: 6)
+        #expect(defaults.object(forKey: SharedStateKeys.goalProgressMinutes) as? Int == 6)
+        #expect(defaults.stringArray(forKey: SharedStateKeys.unknownFields)
+            == ["continueReading", "dueReviewCount"])
+
+        // A fully known publish leaves no marker behind.
+        await writer.publishImmediately(SharedAppStateSnapshot(dueReviewCount: 0))
+        #expect(defaults.object(forKey: SharedStateKeys.unknownFields) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.dueReviewCount) as? Int == 0)
+    }
+
+    @Test("a publish whose seal closes before its flush writes nothing")
+    func sealClosedAtFlushWritesNothing() async throws {
+        let suite = makeSuite()
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let writer = SharedStateWriter(suiteName: suite, debounceInterval: 0.3)
+
+        let (ended, open) = (ToggleSeal(), ToggleSeal())
+        await writer.publish(SharedAppStateSnapshot(streakDays: 9), seal: ended)
+        ended.close()   // the scope ends while the publish waits on its debounce
+        await writer.updateGoalState(goalMinutes: 20, progressMinutes: 4, seal: ended)
+        try await Task.sleep(for: .seconds(1))
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.dailyGoalMinutes) == nil)
+        #expect(defaults.object(forKey: SharedStateKeys.goalProgressMinutes) == nil)
+
+        // The control: the same publish under an open seal lands.
+        await writer.publish(SharedAppStateSnapshot(streakDays: 9), seal: open)
+        for _ in 0..<200 where defaults.object(forKey: SharedStateKeys.streakDays) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) as? Int == 9)
+    }
+}
+
+/// A seal a test can close; locked, as the writer reads it from its own executor.
+private final class ToggleSeal: SharedStateWriteSeal, @unchecked Sendable {
+    private let lock = NSLock()
+    private var closed = false
+
+    func close() { lock.withLock { closed = true } }
+    func isOpen() -> Bool { lock.withLock { !closed } }
+    func commitWrite(_ write: () -> Void) -> Bool {
+        lock.withLock {
+            guard !closed else { return false }
+            write()
+            return true
+        }
+    }
+}
+
+// MARK: - Widget reload rationing (ENGAGE-02 handoff, WP-ID-01B invariant 14)
+
+/// A reload holds XCUI app-idle for about 60 s on the simulator, and a widget
+/// is looked at when the app is NOT in front. So only a background publish
+/// asks for one, and a burst of them asks once.
+@Suite("SharedStateWriter — widget reload rationing")
+@MainActor
+struct SharedStateWriterReloadTests {
+
+    private func makeWriter(
+        suite: String,
+        spy: WidgetRefreshSpy,
+        window: Duration = .seconds(60)
+    ) -> SharedStateWriter {
+        SharedStateWriter(
+            suiteName: suite, debounceInterval: 0.05, widgetSurfaces: spy, reloadWindow: window
+        )
+    }
+
+    @Test("a goal change and a foreground publish request no reload")
+    func foregroundGoalChangeRequestsNoReload() async throws {
+        let suite = "com.chapterflow.tests.reload.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let spy = WidgetRefreshSpy()
+        let writer = makeWriter(suite: suite, spy: spy)
+
+        await writer.publish(SharedAppStateSnapshot(streakDays: 6))
+        for _ in 0..<200 where defaults.object(forKey: SharedStateKeys.streakDays) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        for minutes in [10, 20, 30] {
+            await writer.updateGoalState(goalMinutes: minutes, progressMinutes: 4)
+        }
+
+        // The writes landed — this is not a writer that did nothing.
+        #expect(defaults.object(forKey: SharedStateKeys.dailyGoalMinutes) as? Int == 30)
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) as? Int == 6)
+        #expect(spy.reloadCount == 0)
+    }
+
+    @Test("a burst of background publishes requests at most one reload")
+    func burstOfPublishesRequestsAtMostOneReload() async throws {
+        let suite = "com.chapterflow.tests.reload.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let spy = WidgetRefreshSpy()
+        let writer = makeWriter(suite: suite, spy: spy)
+
+        for streak in 1...5 {
+            await writer.publishImmediately(SharedAppStateSnapshot(streakDays: streak))
+        }
+
+        #expect(defaults.object(forKey: SharedStateKeys.streakDays) as? Int == 5)
+        #expect(spy.reloadCount == 1)
+    }
+
+    @Test("a background publish after the window reloads again")
+    func aPublishAfterTheWindowReloadsAgain() async throws {
+        let suite = "com.chapterflow.tests.reload.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let spy = WidgetRefreshSpy()
+        let writer = makeWriter(suite: suite, spy: spy, window: .milliseconds(200))
+
+        await writer.publishImmediately(SharedAppStateSnapshot(streakDays: 1))
+        #expect(spy.reloadCount == 1)
+        try await Task.sleep(for: .milliseconds(400))
+        await writer.publishImmediately(SharedAppStateSnapshot(streakDays: 2))
+        #expect(spy.reloadCount == 2)
     }
 }

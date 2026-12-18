@@ -12,6 +12,13 @@ import Persistence
 /// locks the user out: the service falls back to the last-good cached config (so
 /// a legitimate gate survives offline) or, when there is no cache, to `.none`.
 /// The last-good config is persisted to App Group `UserDefaults` for offline use.
+///
+/// A cached **maintenance** flag is the exception: it blocks only while the fetch
+/// that produced it is younger than ``maintenanceCacheTTL``. Maintenance ends on
+/// the server, so an older (or undated, pre-TTL) cached flag would lock an
+/// offline reader out indefinitely. The cached hard-update gate keeps blocking,
+/// because the running version cannot rise without an update. `config` and its
+/// feature flags stay exposed exactly as cached.
 @Observable
 @MainActor
 public final class AppConfigService {
@@ -46,8 +53,17 @@ public final class AppConfigService {
     private let apiClient: any APIClientProtocol
     private let currentVersion: String
     private let store: KeyValueStore
+    private let now: @MainActor () -> Date
 
     private static let cacheKey = "appConfig.lastGood"
+    /// When the cached config was fetched. Absent for entries written before the
+    /// maintenance TTL existed, which therefore never block for maintenance.
+    private static let cacheFetchedAtKey = "appConfig.lastGoodFetchedAt"
+
+    /// How long a cached `maintenanceMode: true` keeps blocking, measured from the
+    /// fetch that produced it: 15 minutes, never below the route's
+    /// `Cache-Control: public, max-age=300` (`config/ios/route.ts:40-45`).
+    static let maintenanceCacheTTL: TimeInterval = 15 * 60
     private static let dismissedNudgeKey = "appConfig.dismissedNudgeVersion"
 
     /// The App Store version for which the user tapped "Later" on the soft nudge,
@@ -66,7 +82,8 @@ public final class AppConfigService {
     public init(
         apiClient: any APIClientProtocol,
         currentVersion: String? = nil,
-        store: KeyValueStore = KeyValueStore()
+        store: KeyValueStore = KeyValueStore(),
+        now: @escaping @MainActor () -> Date = Date.init
     ) {
         self.apiClient = apiClient
         // `Bundle.appShortVersion` is module-internal, so it can't be a default
@@ -74,12 +91,13 @@ public final class AppConfigService {
         let version = currentVersion ?? Bundle.main.appShortVersion
         self.currentVersion = version
         self.store = store
+        self.now = now
         self.dismissedNudgeVersion = store.value(String.self, forKey: Self.dismissedNudgeKey)
         // Seed synchronously from any cached config so a blocking gate is honoured
         // instantly at launch, before the network round-trip completes.
         if let cached = store.value(IOSAppConfig.self, forKey: Self.cacheKey) {
             self.config = cached
-            self.gateState = AppConfigGate.evaluate(config: cached, currentVersion: version)
+            self.gateState = cachedGateState(for: cached)
         }
     }
 
@@ -104,7 +122,7 @@ public final class AppConfigService {
             // failure must never introduce a lock the server didn't ask for.
             let cached = store.value(IOSAppConfig.self, forKey: Self.cacheKey)
             config = cached
-            gateState = AppConfigGate.evaluate(config: cached, currentVersion: currentVersion)
+            gateState = cachedGateState(for: cached)
         }
     }
 
@@ -120,6 +138,33 @@ public final class AppConfigService {
 
     private func cache(_ config: IOSAppConfig) {
         try? store.set(config, forKey: Self.cacheKey)
+        try? store.set(now(), forKey: Self.cacheFetchedAtKey)
+    }
+
+    /// The gate a CACHED config may apply: every gate it carries, except a
+    /// maintenance flag whose fetch is not inside ``maintenanceCacheTTL``.
+    private func cachedGateState(for cached: IOSAppConfig?) -> AppConfigGateState {
+        guard let cached, cached.maintenanceMode, !cachedMaintenanceIsFresh() else {
+            return AppConfigGate.evaluate(config: cached, currentVersion: currentVersion)
+        }
+        let withoutMaintenance = IOSAppConfig(
+            minSupportedVersion: cached.minSupportedVersion,
+            latestVersion: cached.latestVersion,
+            featureFlags: cached.featureFlags,
+            storeKitProductIds: cached.storeKitProductIds,
+            maintenanceMode: false,
+            messageOfTheDay: cached.messageOfTheDay,
+            appStoreURL: cached.appStoreURL
+        )
+        return AppConfigGate.evaluate(config: withoutMaintenance, currentVersion: currentVersion)
+    }
+
+    /// `true` only for a recorded fetch time whose age is in `[0, TTL)`. No
+    /// record (a legacy entry) or a time ahead of the device clock is not fresh.
+    private func cachedMaintenanceIsFresh() -> Bool {
+        guard let fetchedAt = store.value(Date.self, forKey: Self.cacheFetchedAtKey) else { return false }
+        let age = now().timeIntervalSince(fetchedAt)
+        return age >= 0 && age < Self.maintenanceCacheTTL
     }
 
     // MARK: - Debug overrides

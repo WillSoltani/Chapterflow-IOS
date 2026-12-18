@@ -5,10 +5,18 @@
       "SettingsFeature"
     ]
   ],
+  "cold_build_bound": {
+    "headroom_multiplier": 2.0,
+    "measured_from": "Wave 4 W4-CI-PROBE package jobs: both cold runs timed out during compilation, so elapsed times are lower bounds, not completed build durations.",
+    "observed_lower_bound_seconds": {
+      "AppFeature": 600.0,
+      "AuthKit": 723.5
+    }
+  },
   "measured_from": {
     "metric": "p50 elapsed seconds between package log boundaries",
     "run_count": 8,
-    "workflow": "PR — Build, Test & Lint",
+    "workflow": "PR \u2014 Build, Test & Lint",
     "workflow_runs": [
       29077017931,
       29080967625,

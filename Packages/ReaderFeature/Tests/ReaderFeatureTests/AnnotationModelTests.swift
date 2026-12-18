@@ -128,7 +128,7 @@ struct AnnotationModelTests {
 
     // MARK: - deleteAnnotation
 
-    @Test("deleteAnnotation removes the annotation optimistically")
+    @Test("deleteAnnotation removes the annotation once the repository commit returns")
     func deleteRemovesAnnotation() async throws {
         let (model, repo) = makeModel()
         let ann = try await repo.addHighlight(
@@ -141,6 +141,9 @@ struct AnnotationModelTests {
         #expect(model.annotations.count == 1)
 
         model.deleteAnnotation(ann)
+        // Non-optimistic (CL-014): the row leaves once the commit Task returns.
+        await Task.yield()
+        await Task.yield()
         #expect(model.annotations.isEmpty)
     }
 

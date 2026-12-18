@@ -3,6 +3,7 @@ import StoreKit
 import Networking
 import DesignSystem
 
+#if DEBUG
 // MARK: - Previews
 
 #Preview("Default — not subscribed", traits: .sizeThatFitsLayout) {
@@ -138,6 +139,26 @@ import DesignSystem
         .dynamicTypeSize(.accessibility3)
 }
 
+// MARK: - Purchase / restore / needs-help notices (W2-PAYWALL)
+
+#Preview("Ask-to-Buy — waiting for approval") {
+    PaywallView(model: previewPaywallModelWithNotices(purchaseState: .pendingApproval))
+}
+
+#Preview("Purchase not confirmed yet") {
+    PaywallView(model: previewPaywallModelWithNotices(purchaseState: .awaitingConfirmation))
+}
+
+#Preview("Restore — nothing found") {
+    PaywallView(model: previewPaywallModelWithNotices(restoreOutcome: .nothingToRestore))
+}
+
+#Preview("Needs help — linked to another account") {
+    PaywallView(model: previewPaywallModelWithNotices(
+        needsHelp: PurchaseNeedsHelp(reason: .linkedToAnotherAccount)
+    ))
+}
+
 // MARK: - Dark / XXL baseline
 
 #Preview("Dark mode") {
@@ -149,6 +170,7 @@ import DesignSystem
     PaywallView(model: previewPaywallModel(status: .notSubscribed, products: previewSampleProducts))
         .dynamicTypeSize(.accessibility3)
 }
+#endif
 
 // MARK: - Preview helpers
 
@@ -193,13 +215,14 @@ let previewSampleProducts: [StoreProductInfo] = [
     ),
 ]
 
+#if DEBUG
 private actor PaywallPreviewStoreKitService: StoreKitServicing {
     nonisolated let entitlementChanges: AsyncStream<Void> = AsyncStream { _ in }
     func loadProducts() async throws -> [Product] { [] }
     func purchase(_ product: Product) async throws -> PurchaseResult { .userCancelled }
-    func restorePurchases() async throws {}
+    func restorePurchases() async throws -> RestoreResult { .nothingToRestore }
     func currentSubscriptionStatus() async throws -> SubscriptionStatus { .notSubscribed }
-    func verifyCurrentEntitlements() async throws {}
+    func verifyCurrentEntitlements() async throws -> [StoreKitTransactionOutcome] { [] }
     func currentTransactionID() async -> UInt64? { nil }
 }
 
@@ -266,3 +289,21 @@ private func previewPaywallModelWithBenefits() -> PaywallModel {
     )
     return model
 }
+
+@MainActor
+func previewPaywallModelWithNotices(
+    purchaseState: PurchaseState = .idle,
+    restoreOutcome: PaywallRestoreOutcome? = nil,
+    needsHelp: PurchaseNeedsHelp? = nil
+) -> PaywallModel {
+    let model = previewPaywallModel(status: .notSubscribed, products: previewSampleProducts)
+    model.inject(
+        productInfos: previewSampleProducts,
+        status: .notSubscribed,
+        purchaseState: purchaseState,
+        restoreOutcome: restoreOutcome,
+        needsHelp: needsHelp
+    )
+    return model
+}
+#endif

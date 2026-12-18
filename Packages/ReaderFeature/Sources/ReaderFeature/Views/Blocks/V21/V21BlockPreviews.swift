@@ -265,63 +265,42 @@ private var sampleIfThenPlans: [ResolvedIfThenPlan] {
     .dynamicTypeSize(.accessibility3)
 }
 
+// MARK: - Full chapter, through the production renderer
+
+/// A whole chapter as the reader renders it: `ReaderContentBuilder`'s blocks in
+/// `ReaderBlockListView`, the one block renderer the package has (CL-159).
+@MainActor
+private func productionColumn(_ chapter: ResolvedChapter, theme: ReadingTheme) -> some View {
+    let look = appearance(theme: theme)
+    return ScrollView {
+        ReaderBlockListView(blocks: ReaderContentBuilder().build(from: chapter), appearance: look)
+    }
+    .background(look.colors.pageBg)
+    .readerAppearance(look)
+}
+
 // MARK: - Full chapter with v21Extras present
 
 #Preview("Full chapter — v21Extras present (Light)") {
-    ReaderContentView(
-        chapter: previewChapterEMH,
-        preferences: {
-            let p = AppPreferences(defaults: UserDefaults(suiteName: "v21.preview.light"))
-            p.readerTheme = .light
-            return p
-        }()
-    )
+    productionColumn(previewChapterEMH, theme: .light)
 }
 
 #Preview("Full chapter — v21Extras present (Dark)") {
-    ReaderContentView(
-        chapter: previewChapterEMH,
-        preferences: {
-            let p = AppPreferences(defaults: UserDefaults(suiteName: "v21.preview.dark"))
-            p.readerTheme = .dark
-            return p
-        }()
-    )
+    productionColumn(previewChapterEMH, theme: .dark)
 }
 
 #Preview("Full chapter — v21Extras present (Sepia XXL)") {
-    ReaderContentView(
-        chapter: previewChapterEMH,
-        preferences: {
-            let p = AppPreferences(defaults: UserDefaults(suiteName: "v21.preview.sepia"))
-            p.readerTheme = .sepia
-            return p
-        }()
-    )
+    productionColumn(previewChapterEMH, theme: .sepia)
     .dynamicTypeSize(.accessibility3)
 }
 
 // MARK: - Full chapter without v21Extras (degrades cleanly)
 
 #Preview("Full chapter — no v21Extras (Light)") {
-    ReaderContentView(
-        chapter: previewChapterPBC,
-        preferences: {
-            let p = AppPreferences(defaults: UserDefaults(suiteName: "v21.preview.pbc.light"))
-            p.readerTheme = .light
-            return p
-        }()
-    )
+    productionColumn(previewChapterPBC, theme: .light)
 }
 
 #Preview("Full chapter — no v21Extras (Dark)") {
-    ReaderContentView(
-        chapter: previewChapterPBC,
-        preferences: {
-            let p = AppPreferences(defaults: UserDefaults(suiteName: "v21.preview.pbc.dark"))
-            p.readerTheme = .dark
-            return p
-        }()
-    )
+    productionColumn(previewChapterPBC, theme: .dark)
 }
 #endif

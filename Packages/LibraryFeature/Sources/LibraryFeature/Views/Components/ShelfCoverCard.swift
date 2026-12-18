@@ -13,13 +13,15 @@ public struct ShelfCoverCard: View {
 
     let book: BookCatalogItem
     let isSaved: Bool
-    let onSave: () -> Void
+    /// `nil` hides the save affordance entirely — used when the presenting
+    /// screen has no confirmed saved set, so a tap would do nothing (AGENTS §3).
+    let onSave: (() -> Void)?
     let onTap: () -> Void
 
     public init(
         book: BookCatalogItem,
         isSaved: Bool = false,
-        onSave: @escaping () -> Void,
+        onSave: (() -> Void)? = nil,
         onTap: @escaping () -> Void
     ) {
         self.book = book
@@ -30,20 +32,25 @@ public struct ShelfCoverCard: View {
 
     public var body: some View {
         Button(action: onTap) {
-            VStack(alignment: .leading, spacing: .cfSpacing8) {
-                BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 104)
-                    .shadow(color: .black.opacity(0.12), radius: 6, x: 0, y: 3)
+            VStack(alignment: .leading, spacing: Space.xs) {
+                BookCoverView(
+                    cover: book.cover,
+                    coverImageURL: book.coverImageURL,
+                    size: 104,
+                    aspect: CFCoverMetrics.editorialAspect
+                )
+                .cfCardShadow()
 
-                VStack(alignment: .leading, spacing: .cfSpacing2) {
+                VStack(alignment: .leading, spacing: Space.xxs) {
                     Text(book.title)
-                        .font(.cfSubheadline)
-                        .foregroundStyle(Color.cfLabel)
+                        .cfTextStyle(.subhead)
+                        .foregroundStyle(Color.cfContentPrimary)
                         .lineLimit(2)
                         .fixedSize(horizontal: false, vertical: true)
 
                     Text(book.author)
-                        .font(.cfCaption)
-                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .cfTextStyle(.caption)
+                        .foregroundStyle(Color.cfContentSecondary)
                         .lineLimit(1)
                 }
             }
@@ -56,16 +63,20 @@ public struct ShelfCoverCard: View {
             Button { onTap() } label: {
                 Label("Open Book", systemImage: "book.open")
             }
-            Button {
-                onSave()
-            } label: {
-                Label(
-                    isSaved ? "Remove from Saved" : "Save",
-                    systemImage: isSaved ? "bookmark.slash" : "bookmark"
-                )
+            if let onSave {
+                Button(action: onSave) {
+                    Label(
+                        isSaved ? "Remove from Saved" : "Save",
+                        systemImage: isSaved ? "bookmark.slash" : "bookmark"
+                    )
+                }
             }
-            ShareLink(item: bookURL) {
-                Label("Share", systemImage: "square.and.arrow.up")
+            // Shared through the one builder (CL-131): an https link a recipient
+            // without the app can open. The drag below keeps its app URL.
+            if let payload = BookSharePayload(title: book.title, author: book.author) {
+                BookShareLink(payload: payload) {
+                    Label("Share", systemImage: "square.and.arrow.up")
+                }
             }
         } preview: {
             contextMenuPreview
@@ -76,24 +87,29 @@ public struct ShelfCoverCard: View {
     // MARK: - Context menu preview
 
     private var contextMenuPreview: some View {
-        VStack(spacing: .cfSpacing8) {
-            BookCoverView(cover: book.cover, coverImageURL: book.coverImageURL, size: 120)
-                .shadow(color: .black.opacity(0.15), radius: 8, x: 0, y: 4)
-            VStack(spacing: .cfSpacing4) {
+        VStack(spacing: Space.xs) {
+            BookCoverView(
+                cover: book.cover,
+                coverImageURL: book.coverImageURL,
+                size: 120,
+                aspect: CFCoverMetrics.editorialAspect
+            )
+            .cfCardShadow()
+            VStack(spacing: Space.xxs) {
                 Text(book.title)
-                    .font(.cfHeadline)
-                    .foregroundStyle(Color.cfLabel)
+                    .cfTextStyle(.headline)
+                    .foregroundStyle(Color.cfContentPrimary)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                 Text(book.author)
-                    .font(.cfSubheadline)
-                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .cfTextStyle(.subhead)
+                    .foregroundStyle(Color.cfContentSecondary)
                     .lineLimit(1)
             }
         }
-        .padding(.cfSpacing16)
+        .padding(Space.md)
         .frame(width: 200)
-        .background(Color.cfBackground)
+        .background(Color.cfSurfacePrimary)
     }
 
     // MARK: - Helpers

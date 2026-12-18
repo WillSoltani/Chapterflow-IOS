@@ -1,74 +1,64 @@
 import UIKit
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Root view controller for the Share Extension.
 ///
 /// Embeds `ShareView` (SwiftUI) inside a `UIHostingController`.  Receives the
 /// shared `NSExtensionItem` payloads (text, URL, web page) and passes them to the
 /// SwiftUI layer.  Never imports or opens the main SwiftData store (RF4).
+///
+/// Two things are decided here rather than in the view. The session is resolved
+/// once, at launch, so every capture in this launch is stamped with the account
+/// that was active when the reader invoked the extension. And the host's
+/// payload is loaded under a deadline, so a provider that never calls back
+/// cannot leave the reader on a spinner.
+///
+/// What the payload means, and what the screen shows while it arrives, is not
+/// decided here: ``ExtensionPayloadResolver`` (SharedExtensionKit) picks the
+/// attachment, coerces the item, turns an expired deadline into a retryable
+/// "couldn't read what was shared" state rather than an empty share, and lets a
+/// payload that arrives late replace only that state. Nor is the loading loop:
+/// ``ExtensionPayloadLoader`` (SharedExtensionKit, executed by
+/// `ExtensionPayloadLoaderTests`) re-reads the host for every attempt, loads
+/// each question from that attempt's attachments and reports every reply with
+/// the attempt that asked for it (V3-10). This controller hands it the live
+/// extension context and redraws when it says the screen changed.
 final class ShareViewController: UIViewController {
 
     private var hostingController: UIHostingController<ShareView>?
 
+    /// The capture-time session (D2-EXTENSION-ATTRIBUTION).
+    private lazy var session: CaptureSession = resolveCaptureSession()
+
+    /// Loads the share and says what the screen shows. A link over text,
+    /// wherever it sits among the attachments; the text slot is the fallback
+    /// when the link slot reads blank or unreadable. This controller hands
+    /// over its live extension context, never items it read from it: the
+    /// loader reads `inputItems` afresh for every attempt, so Try Again asks
+    /// the host again rather than replaying the question that failed.
+    private lazy var loader = ExtensionPayloadLoader(
+        accepting: [.url, .text],
+        titles: .contentTextFirst,
+        host: { [weak self] in self?.extensionContext },
+        changed: { [weak self] in self?.present() }
+    )
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        loadSharedContent()
+        // Draw the loading state before asking for anything, so the reader
+        // never faces a blank sheet.
+        present()
+        loader.load()
     }
 
-    // MARK: - Shared content extraction
-
-    private func loadSharedContent() {
-        guard let item = extensionContext?.inputItems.first as? NSExtensionItem else {
-            presentShareView(text: nil, url: nil, sourceTitle: nil)
-            return
-        }
-
-        let providers = item.attachments ?? []
-        let title = item.attributedContentText?.string
-            ?? item.attributedTitle?.string
-
-        // Prefer URL over plain text when both are present.
-        let urlType = UTType.url.identifier
-        let textType = UTType.plainText.identifier
-        let webpageType = "public.url"
-
-        if let urlProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(urlType) || $0.hasItemConformingToTypeIdentifier(webpageType) }) {
-            let typeId = urlProvider.hasItemConformingToTypeIdentifier(urlType) ? urlType : webpageType
-            urlProvider.loadItem(forTypeIdentifier: typeId) { [weak self] item, _ in
-                let urlString: String?
-                if let url = item as? URL {
-                    urlString = url.absoluteString
-                } else if let str = item as? String {
-                    urlString = str
-                } else {
-                    urlString = nil
-                }
-                DispatchQueue.main.async {
-                    self?.presentShareView(text: nil, url: urlString, sourceTitle: title)
-                }
-            }
-        } else if let textProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(textType) }) {
-            textProvider.loadItem(forTypeIdentifier: textType) { [weak self] item, _ in
-                let text = item as? String
-                DispatchQueue.main.async {
-                    self?.presentShareView(text: text, url: nil, sourceTitle: title)
-                }
-            }
-        } else {
-            presentShareView(text: nil, url: nil, sourceTitle: title)
-        }
-    }
-
-    private func presentShareView(text: String?, url: String?, sourceTitle: String?) {
+    private func present() {
         let shareView = ShareView(
-            sharedText: text,
-            sharedURL: url,
-            sourceTitle: sourceTitle,
-            onSave: { [weak self] in self?.dismiss(saved: true) },
-            onCancel: { [weak self] in self?.dismiss(saved: false) },
-            onOpenApp: { [weak self] in self?.openApp() }
+            payload: loader.state,
+            session: session,
+            onRetry: { [weak self] in self?.loader.retry() },
+            onFinish: { [weak self] in self?.finish() },
+            onCancel: { [weak self] in self?.finish() }
         )
 
         if let existing = hostingController {
@@ -87,17 +77,9 @@ final class ShareViewController: UIViewController {
 
     // MARK: - Actions
 
-    private func dismiss(saved: Bool) {
+    /// Dismisses the sheet. Nothing is claimed here: whether the capture was
+    /// kept was decided by ``commitToOutbox(_:)`` and already shown.
+    private func finish() {
         extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
-    }
-
-    private func openApp() {
-        guard let url = URL(string: "chapterflow://notebook") else {
-            extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
-            return
-        }
-        extensionContext?.open(url) { [weak self] _ in
-            self?.extensionContext?.completeRequest(returningItems: nil, completionHandler: nil)
-        }
     }
 }

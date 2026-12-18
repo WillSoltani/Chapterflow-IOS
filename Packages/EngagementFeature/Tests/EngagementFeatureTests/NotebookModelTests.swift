@@ -4,6 +4,8 @@ import Foundation
 import Models
 import Networking
 import CoreKit
+import Persistence
+import SwiftData
 
 // MARK: - NotebookModel Tests
 
@@ -138,14 +140,287 @@ struct NotebookModelTests {
         #expect(dates == dates.sorted(by: >))
     }
 
-    @Test("deleteEntry removes entry optimistically")
-    func deleteEntryOptimistic() async {
-        let model = makeModel()
+    @Test("deleteEntry removes the entry when the server accepts the delete")
+    func deleteEntryRemovesOnAcceptedDelete() async {
+        // `DELETE /book/me/notebook?id=` addresses HIGHLIGHTS, so that is the
+        // entry a confirmed delete can actually remove.
+        let model = NotebookModel.previewAcceptingWrites
         let initial = model.allEntries.count
-        let target = model.allEntries[0].entryId
+        let target = model.allEntries.first { $0.entryId.hasPrefix("highlight:") }!.entryId
         await model.deleteEntry(entryId: target)
         #expect(model.allEntries.count == initial - 1)
         #expect(!model.allEntries.map(\.entryId).contains(target))
+    }
+}
+
+// MARK: - Honest write state
+
+/// WP-NOTE-02 — the view model must not turn a refused write into a silent one.
+///
+/// The repository refuses the writes the deployed contract cannot express — a
+/// note's text, and a delete aimed at an entry the highlight routes cannot
+/// address. Everything below asserts that the refusal reaches the screen: the
+/// reader's text stays, the row stays, the entry is marked unsaved, and a
+/// designed notice is raised.
+@Suite("NotebookModel — honest write state")
+@MainActor
+struct NotebookModelHonestStateTests {
+
+    @Test("a refused edit is never shown as saved")
+    func refusedEditIsNotShownAsSaved() async {
+        let model = NotebookModel.preview
+        let target = model.allEntries.first { $0.type == .note }!
+        let original = target.content
+
+        await model.saveEdit(entryId: target.entryId, content: "what I actually wrote", tags: [])
+
+        // The reader's own words are on screen…
+        let shown = model.allEntries.first { $0.entryId == target.entryId }
+        #expect(shown?.content == "what I actually wrote")
+        #expect(shown?.content != original)
+        // …and the app says plainly that they are not saved.
+        #expect(model.mutationNotice == .writeNotSupported)
+    }
+
+    @Test("a refused delete leaves the row on screen")
+    func refusedDeleteKeepsRow() async {
+        let model = NotebookModel.preview
+        let initial = model.allEntries.count
+        let target = model.allEntries[0].entryId
+
+        await model.deleteEntry(entryId: target)
+
+        #expect(model.allEntries.count == initial)
+        #expect(model.allEntries.map(\.entryId).contains(target))
+        #expect(model.mutationNotice == .writeNotSupported)
+    }
+
+    @Test("a write-not-supported notice offers no retry it cannot honour")
+    func unsupportedNoticeIsNotRetryable() {
+        #expect(NotebookMutationNotice.writeNotSupported.isRetryable == false)
+        #expect(NotebookMutationNotice.queuedOffline.isRetryable == false)
+        #expect(NotebookMutationNotice.writeFailed.isRetryable)
+    }
+
+    @Test("an accepted delete clears the notice and removes the confirmed entry")
+    func acceptedDeleteClearsNotice() async {
+        // The counterpart of the refusal cases: a write the deployed route CAN
+        // apply raises no notice and leaves nothing marked unsaved.
+        let model = NotebookModel.previewAcceptingWrites
+        let target = model.allEntries.first { $0.entryId.hasPrefix("highlight:") }!.entryId
+        await model.deleteEntry(entryId: target)
+        #expect(model.mutationNotice == nil)
+        #expect(model.unsyncedEntryIds.isEmpty)
+        #expect(!model.allEntries.map(\.entryId).contains(target))
+    }
+
+    @Test("dismissing the notice does not un-mark the unsaved entries")
+    func dismissKeepsUnsyncedMarkers() async {
+        let model = NotebookModel.previewUnsynced
+        #expect(model.isUnsynced("entry-1"))
+        model.dismissMutationNotice()
+        #expect(model.mutationNotice == nil)
+        #expect(model.isUnsynced("entry-1"))
+        #expect(model.blockedMutationCount == 2)
+    }
+}
+
+// MARK: - Refresh must not erase a populated notebook
+
+/// WP-NOTE-02 — a transient read failure does not erase valid cached content
+/// (AGENTS §15; the LIB-DETAIL honest-state doctrine).
+///
+/// A reader with 40 notes who pulls to refresh into a 500 must still have 40
+/// notes. The refresh is allowed to say it failed; it is not allowed to blank
+/// the screen while it runs, and it is not allowed to replace the notes with a
+/// full-screen "Couldn't Load Notebook".
+@Suite("NotebookModel — a failed refresh keeps the notebook")
+@MainActor
+struct NotebookRefreshRetentionTests {
+
+    private func makeModel(_ client: ScriptedNotebookClient) -> NotebookModel {
+        NotebookModel(
+            repository: NotebookRepository(
+                apiClient: client,
+                accountId: "account-a",
+                modelContainer: nil
+            )
+        )
+    }
+
+    /// Polls the client rather than sleeping a fixed window, so the assertion
+    /// lands mid-request without a timing assumption. Five seconds of checks, so a
+    /// main-actor stall does not use them up: see `waitUntil`.
+    private func waitForRequestInFlight(_ client: ScriptedNotebookClient) async {
+        for _ in 0..<2_500 {
+            if await client.isRequestInFlight() { return }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+    }
+
+    @Test("a refresh that fails leaves every entry on screen")
+    func failedRefreshKeepsEntries() async {
+        let client = ScriptedNotebookClient(entries: NotebookEntry.previewEntries)
+        let model = makeModel(client)
+        await model.load().value
+        #expect(model.allEntries.count == NotebookEntry.previewEntries.count)
+
+        await client.failFetches()
+        await model.refresh()
+
+        // The reader's notes are still here…
+        #expect(model.allEntries.count == NotebookEntry.previewEntries.count)
+        // …the failure is an inline banner, not a takeover of the screen…
+        #expect(model.refreshFailure != nil)
+        #expect(model.blockingLoadError == nil)
+        // …and nothing is redacted into skeletons.
+        #expect(model.isInitialLoading == false)
+    }
+
+    @Test("a refresh in flight never replaces the notes with skeletons")
+    func inFlightRefreshKeepsEntries() async {
+        let client = ScriptedNotebookClient(entries: NotebookEntry.previewEntries)
+        let model = makeModel(client)
+        await model.load().value
+        #expect(model.allEntries.isEmpty == false)
+
+        await client.hold()
+        let refresh = Task { await model.refresh() }
+        await waitForRequestInFlight(client)
+
+        // Mid-request: the notebook still shows the notebook. `loadState` is
+        // pinned directly because that is what the bug moved — a refresh used to
+        // drop straight to `.loading` and hand the screen six skeleton rows.
+        #expect(model.loadState.isLoading == false)
+        #expect(model.isInitialLoading == false)
+        #expect(model.allEntries.count == NotebookEntry.previewEntries.count)
+
+        await client.release()
+        await refresh.value
+        #expect(model.allEntries.count == NotebookEntry.previewEntries.count)
+    }
+
+    @Test("a recovered refresh clears the banner")
+    func recoveredRefreshClearsBanner() async {
+        let client = ScriptedNotebookClient(entries: NotebookEntry.previewEntries)
+        let model = makeModel(client)
+        await model.load().value
+
+        await client.failFetches()
+        await model.refresh()
+        #expect(model.refreshFailure != nil)
+
+        await client.succeedFetches()
+        await model.refresh()
+        #expect(model.refreshFailure == nil)
+        #expect(model.allEntries.count == NotebookEntry.previewEntries.count)
+    }
+
+    @Test("a first load with nothing cached still fails to the whole screen")
+    func emptyFirstLoadFailureStaysBlocking() async {
+        let client = ScriptedNotebookClient(entries: [])
+        await client.failFetches()
+        let model = makeModel(client)
+
+        await model.load().value
+
+        #expect(model.allEntries.isEmpty)
+        #expect(model.blockingLoadError != nil)
+        #expect(model.refreshFailure == nil)
+    }
+
+    /// Relaunch: nothing is in memory to retain, so a 500 used to produce a blank
+    /// failure screen over a notebook that was sitting on disk the whole time.
+    @Test("a failed first load after relaunch shows the cached notebook, not a blank screen")
+    func coldLoadFailureRestoresCachedNotebook() async throws {
+        let container = try makeModelTestContainer()
+
+        // A previous session cached the notebook for this account.
+        let warm = ScriptedNotebookClient(entries: NotebookEntry.previewEntries)
+        let warmRepo = NotebookRepository(
+            apiClient: warm, accountId: "account-a", modelContainer: container
+        )
+        await NotebookModel(repository: warmRepo).load().value
+
+        // Relaunch: a brand-new repository (empty memory cache) and a server
+        // that answers 500 rather than going offline.
+        let cold = ScriptedNotebookClient(entries: [])
+        await cold.failFetches()
+        let coldRepo = NotebookRepository(
+            apiClient: cold, accountId: "account-a", modelContainer: container
+        )
+        let model = NotebookModel(repository: coldRepo)
+        await model.load().value
+
+        #expect(model.allEntries.count == NotebookEntry.previewEntries.count)
+        #expect(model.refreshFailure != nil)      // said out loud…
+        #expect(model.blockingLoadError == nil)   // …but not instead of the notes
+    }
+
+    /// The fallback reads an account-scoped key, so it can never hand account B
+    /// account A's notes.
+    @Test("the cached fallback is account-scoped")
+    func cachedFallbackIsAccountScoped() async throws {
+        let container = try makeModelTestContainer()
+        let warm = ScriptedNotebookClient(entries: NotebookEntry.previewEntries)
+        await NotebookModel(repository: NotebookRepository(
+            apiClient: warm, accountId: "account-a", modelContainer: container
+        )).load().value
+
+        let cold = ScriptedNotebookClient(entries: [])
+        await cold.failFetches()
+        let otherAccount = NotebookModel(repository: NotebookRepository(
+            apiClient: cold, accountId: "account-b", modelContainer: container
+        ))
+        await otherAccount.load().value
+
+        #expect(otherAccount.allEntries.isEmpty)
+        #expect(otherAccount.blockingLoadError != nil)
+    }
+}
+
+private func makeModelTestContainer() throws -> ModelContainer {
+    let schema = Schema(PersistenceSchemaV8.models)
+    let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+    return try ModelStoreOpener.open(for: schema, configurations: configuration)
+}
+
+// MARK: - Scripted client
+
+private struct ScriptedEntriesWrap: Encodable {
+    let entries: [NotebookEntry]
+}
+
+/// A notebook client the test drives: it can be told to fail, and it can be held
+/// mid-request so the in-flight state is observable without sleeping on a guess.
+private actor ScriptedNotebookClient: APIClientProtocol {
+    private let entries: [NotebookEntry]
+    private var shouldFail = false
+    private var isHeld = false
+    private var inFlight = false
+
+    init(entries: [NotebookEntry]) {
+        self.entries = entries
+    }
+
+    func failFetches() { shouldFail = true }
+    func succeedFetches() { shouldFail = false }
+    func hold() { isHeld = true }
+    func release() { isHeld = false }
+    func isRequestInFlight() -> Bool { inFlight }
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        inFlight = true
+        defer { inFlight = false }
+        // Actor reentrancy is the point: `release()` runs during this suspension.
+        while isHeld {
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        if shouldFail {
+            throw AppError.server(code: "boom", message: "notebook unavailable", requestId: nil)
+        }
+        let data = try JSONCoding.encoder.encode(ScriptedEntriesWrap(entries: entries))
+        return try JSONCoding.decoder.decode(T.self, from: data)
     }
 }
 

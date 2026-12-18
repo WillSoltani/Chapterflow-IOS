@@ -6,27 +6,71 @@ import CoreKit
 /// In-memory ``SocialRepository`` for unit tests and SwiftUI previews.
 ///
 /// Seed it with fixture data at construction; inject into ``ProfileModel`` /
-/// ``PublicProfileModel``; observe mutations via `recordedUpdates`.
+/// ``PublicProfileModel``; observe saves via `recordedDisplayNameSaves` and
+/// `recordedVisibilitySaves`.
 /// An optional `forcedError` makes every method throw — useful for error-state tests.
 public actor FakeSocialRepository: SocialRepository {
 
     private var profile: OwnProfile
     private var badges: [BadgeItem]
+    /// The figures each Profile lane answers with; a `nil` field answers `nil`
+    /// (the route sent no integer for it).
+    private var stats: ProfileStats
     private var publicProfiles: [String: PublicProfile]
     private var pairs: [ReadingPair]
-    private var gifts: [String: Gift]
-    private var giftCodeCounter: Int = 0
+    /// The account this fake acts as. It does NOT filter pairs by it: the fake
+    /// answers with what it was seeded with, so a model's own guard can be
+    /// exercised. The Live repository's filter is pinned over `MockAPIClient`.
+    private let accountID: String?
+    /// When set, an accepted invite's re-read names nobody (the list read after
+    /// a 200 accept failed).
+    private var acceptRereadFails = false
     private var serverReflections: [String: [String: [ChapterReflection]]] = [:]  // bookId → chapterN.string → [reflection]
     private var pendingReflections: [PendingReflectionItem] = []
     private var reflectionIdCounter: Int = 0
     private var blockedUserIds: Set<String>
+    /// How the fake describes the people it has blocked, as the durable label
+    /// store does — written when the user blocks, absent for anyone blocked
+    /// elsewhere.
+    private var blockedPersonLabels: [String: BlockedPersonLabel] = [:]
+    /// People whose UNBLOCK the server has not confirmed. Listed by
+    /// ``blockedPeople()`` though they are no longer hidden, so a refused
+    /// unblock is visible and retryable rather than silently dropped.
+    private var unsettledUnblocks: Set<String> = []
+    /// Delivery state the fake reports back for safety work, keyed by subject.
+    private var reportStates: [String: SafetyDeliveryState] = [:]
+    private var blockStates: [String: SafetyDeliveryState] = [:]
+    /// The report a fresh screen would ask about, as the durable pointer does —
+    /// for the account, and for each person reported.
+    private var storedLatestReportKey: String?
+    private var storedLatestReportKeyByTarget: [String: String] = [:]
+    /// What a newly queued piece of safety work resolves to. `.queued` by
+    /// default: recorded durably, nothing claimed about the server.
+    private var simulatedServerAnswer: SafetyDeliveryState = .queued
     private let forcedError: AppError?
+    /// Fails the safety WRITES only — block, unblock, report — while reads keep
+    /// working, which is the shape of the failure a surface has to survive: the
+    /// screen is up, the partner is on it, and the action the user
+    /// just took could not be written down.
+    private let safetyError: AppError?
 
-    /// Every `UpdateSettingsBody` that `updateSettings` has been called with, in order.
-    public private(set) var recordedUpdates: [UpdateSettingsBody] = []
+    /// What partner visibility this fake reports as stored.
+    private var partnerVisibility: PartnerVisibility
+
+    /// Every name `updateDisplayName` was asked to save, in order.
+    public private(set) var recordedDisplayNameSaves: [String] = []
+
+    /// Every partner visibility `updatePartnerVisibility` was asked to save, in order.
+    public private(set) var recordedVisibilitySaves: [PartnerVisibility] = []
 
     /// Partner IDs that have been nudged (for test assertions).
     public private(set) var recordedNudges: [String] = []
+
+    /// Invite codes this fake was asked to accept, in order.
+    public private(set) var recordedAccepts: [String] = []
+
+    /// How many invites this fake was asked to create.
+    public private(set) var recordedInviteCreations: Int = 0
 
     /// Partner IDs that have been deleted (for test assertions).
     public private(set) var recordedDeletes: [String] = []
@@ -34,25 +78,48 @@ public actor FakeSocialRepository: SocialRepository {
     /// Reports submitted via ``submitReport`` (for test assertions).
     public private(set) var recordedReports: [(targetUserId: String?, reason: ReportReason)] = []
 
+    /// Every safety WRITE this fake was ASKED to perform, recorded before it can
+    /// fail — `"block:<id>"`, `"unblock:<id>"`, `"report:<subject>"`.
+    ///
+    /// ``recordedReports`` and the blocked set only ever grow on success, so
+    /// neither can tell a retry that genuinely re-ran refused work from a button
+    /// that cleared a message. This can.
+    public private(set) var attemptedSafetyWrites: [String] = []
+
+    /// What each report named as CONTENT, in the same order.
+    ///
+    /// Separate from ``recordedReports`` so a surface that reports a piece of
+    /// content rather than a person can be checked for naming the thing it
+    /// reported.
+    public private(set) var recordedReportContent: [(contentId: String?, contentType: String?)] = []
+
     public init(
         profile: OwnProfile = OwnProfile.preview,
         badges: [BadgeItem] = BadgeItem.previewList,
+        stats: ProfileStats = .preview,
         publicProfiles: [String: PublicProfile] = [:],
         pairs: [ReadingPair] = [],
-        gifts: [String: Gift] = [:],
+        partnerVisibility: PartnerVisibility = PartnerVisibility(showStreak: false, showBooksFinished: false),
+        accountID: String? = "fake-account",
         serverReflections: [String: [String: [ChapterReflection]]] = [:],
         blockedUserIds: Set<String> = [],
-        referralProfile: ReferralProfile = ReferralProfile.preview,
+        blockedPersonNames: [String: String] = [:],
+        safetyError: AppError? = nil,
         error: AppError? = nil
     ) {
         self.profile = profile
         self.badges = badges
+        self.stats = stats
         self.publicProfiles = publicProfiles
         self.pairs = pairs
-        self.gifts = gifts
+        self.partnerVisibility = partnerVisibility
+        self.accountID = accountID
         self.serverReflections = serverReflections
         self.blockedUserIds = blockedUserIds
-        self.referralProfile = referralProfile
+        self.blockedPersonLabels = blockedPersonNames.mapValues {
+            BlockedPersonLabel(name: $0, blockedAt: Date(timeIntervalSince1970: 1_700_000_000))
+        }
+        self.safetyError = safetyError
         self.forcedError = error
     }
 
@@ -63,33 +130,56 @@ public actor FakeSocialRepository: SocialRepository {
         return profile
     }
 
-    public func getMyBadges() async throws -> [BadgeItem] {
+    public func getMyBadgeAwards() async throws -> ProfileBadgeAwards {
         if let err = forcedError { throw err }
-        return badges
+        return ProfileBadgeAwards(count: stats.badgeCount, earned: badges.filter(\.isEarned))
     }
 
-    public func updateSettings(_ body: UpdateSettingsBody) async throws -> OwnProfile {
+    public func getMyCurrentStreak() async throws -> Int? {
         if let err = forcedError { throw err }
-        recordedUpdates.append(body)
+        return stats.currentStreak
+    }
+
+    public func getMyBooksCompleted() async throws -> Int? {
+        if let err = forcedError { throw err }
+        return stats.booksFinished
+    }
+
+    public func getMyFlowPointsBalance() async throws -> Int? {
+        if let err = forcedError { throw err }
+        return stats.flowPoints
+    }
+
+    public func getMyTier() async throws -> ProfileTier? {
+        if let err = forcedError { throw err }
+        return stats.tier
+    }
+
+    public func updateDisplayName(_ displayName: String) async throws -> DisplayNameUpdate {
+        if let err = forcedError { throw err }
+        recordedDisplayNameSaves.append(displayName)
         let updated = OwnProfile(
             userId: profile.userId,
-            displayName: body.displayName ?? profile.displayName,
+            displayName: displayName,
             avatarUrl: profile.avatarUrl,
-            avatarEmoji: body.avatarEmoji ?? profile.avatarEmoji,
-            tier: profile.tier,
-            tierProgress: profile.tierProgress,
-            currentStreak: profile.currentStreak,
-            longestStreak: profile.longestStreak,
-            booksFinished: profile.booksFinished,
-            flowPoints: profile.flowPoints,
             equippedFrame: profile.equippedFrame,
             equippedTheme: profile.equippedTheme,
-            badgeCount: profile.badgeCount,
-            joinedAt: profile.joinedAt,
-            privacySettings: body.privacySettings ?? profile.privacySettings
+            joinedAt: profile.joinedAt
         )
         profile = updated
-        return updated
+        return DisplayNameUpdate(profile: updated, storedDisplayName: displayName)
+    }
+
+    public func getPartnerVisibility() async throws -> PartnerVisibility {
+        if let err = forcedError { throw err }
+        return partnerVisibility
+    }
+
+    public func updatePartnerVisibility(_ visibility: PartnerVisibility) async throws -> PartnerVisibility {
+        if let err = forcedError { throw err }
+        recordedVisibilitySaves.append(visibility)
+        partnerVisibility = visibility
+        return visibility
     }
 
     public func getPublicProfile(userId: String) async throws -> PublicProfile {
@@ -99,30 +189,36 @@ public actor FakeSocialRepository: SocialRepository {
 
     // MARK: - Reading pairs
 
+    public func sessionAccountID() async -> String? { accountID }
+
     public func getPairs() async throws -> [ReadingPair] {
         if let err = forcedError { throw err }
         return pairs
     }
 
-    public func createInvite() async throws -> PairInvite {
+    public func createInvite(consent: PairingConsent) async throws -> PairInvite {
         if let err = forcedError { throw err }
+        recordedInviteCreations += 1
         return PairInvite(
-            code: "FAKE-CODE-1234",
-            inviteLink: "https://app.chapterflow.ca/pair/accept/FAKE-CODE-1234",
+            inviteCode: "FAKE1234",
+            inviteUrl: "https://app.chapterflow.ca/pair/FAKE1234",
             expiresAt: "2026-07-10T00:00:00Z"
         )
     }
 
-    public func acceptInvite(code: String) async throws -> ReadingPair {
+    public func acceptInvite(code: String, consent: PairingConsent) async throws -> PairAcceptance {
         if let err = forcedError { throw err }
+        recordedAccepts.append(code)
         let newPair = ReadingPair.preview(partnerId: "accepted-\(code)")
         pairs.append(newPair)
-        return newPair
+        // The re-read: what the list now says, as seeded (unfiltered).
+        guard !acceptRereadFails, let reread = pairs.last else { return .partnerUnknown }
+        return .partner(reread)
     }
 
-    public func getPair(partnerId: String) async throws -> ReadingPair {
-        if let err = forcedError { throw err }
-        return pairs.first { $0.partnerId == partnerId } ?? .preview(partnerId: partnerId)
+    /// Makes the next accepts' list re-read fail (the invite is still accepted).
+    public func setAcceptRereadFails(_ fails: Bool) {
+        acceptRereadFails = fails
     }
 
     public func deletePair(partnerId: String) async throws {
@@ -134,64 +230,6 @@ public actor FakeSocialRepository: SocialRepository {
     public func nudgePartner(partnerId: String) async throws {
         if let err = forcedError { throw err }
         recordedNudges.append(partnerId)
-    }
-
-    // MARK: - Gifts
-
-    public func getGift(code: String) async throws -> Gift {
-        if let err = forcedError { throw err }
-        guard let gift = gifts[code] else {
-            throw AppError.notFound
-        }
-        return gift
-    }
-
-    public func claimGift(code: String) async throws -> GiftClaimResult {
-        if let err = forcedError { throw err }
-        guard let gift = gifts[code] else {
-            throw AppError.notFound
-        }
-        switch gift.status {
-        case .claimed:
-            throw AppError.server(
-                code: "gift_already_claimed",
-                message: "This gift has already been redeemed.",
-                requestId: nil
-            )
-        case .expired:
-            throw AppError.server(
-                code: "gift_expired",
-                message: "This gift code has expired.",
-                requestId: nil
-            )
-        case .pending, .unknown:
-            let claimed = Gift(
-                code: gift.code,
-                giftType: gift.giftType,
-                senderDisplayName: gift.senderDisplayName,
-                status: .claimed,
-                createdAt: gift.createdAt,
-                expiresAt: gift.expiresAt
-            )
-            gifts[code] = claimed
-            return GiftClaimResult(gift: claimed, message: "Pro access activated for 7 days!")
-        }
-    }
-
-    public func createGift(giftType: String) async throws -> Gift {
-        if let err = forcedError { throw err }
-        giftCodeCounter += 1
-        let code = "GIFT\(String(format: "%04d", giftCodeCounter))"
-        let gift = Gift(
-            code: code,
-            giftType: giftType,
-            senderDisplayName: profile.displayName,
-            status: .pending,
-            createdAt: nil,
-            expiresAt: nil
-        )
-        gifts[code] = gift
-        return gift
     }
 
     // MARK: - Share events
@@ -218,43 +256,58 @@ public actor FakeSocialRepository: SocialRepository {
         pendingReflections.filter { $0.bookId == bookId && $0.chapterN == chapterN }
     }
 
+    /// As the W1-BE-NOTEBOOK server does: one reflection per example, the
+    /// latest text wins and `createdAt` is kept. A forced error is classified
+    /// as the live repository classifies it: a final refusal queues nothing,
+    /// anything else queues the item as pending.
     public func postReflection(
         bookId: String,
         chapterN: Int,
+        exampleId: String,
         text: String
-    ) async throws -> PendingReflectionItem {
+    ) async throws -> ReflectionSaveOutcome {
         reflectionIdCounter += 1
-        var item = PendingReflectionItem(
-            localId: "local-\(reflectionIdCounter)",
-            bookId: bookId,
-            chapterN: chapterN,
-            text: text,
-            createdAt: Date()
-        )
-        // Fake always "syncs" immediately (no forced offline here — the error affects reads only).
-        if forcedError == nil {
-            item.syncState = .synced
-            item.serverReflectionId = "server-\(reflectionIdCounter)"
-            // Also add to serverReflections so getReflections picks it up.
-            let reflection = ChapterReflection(
-                reflectionId: item.serverReflectionId!,
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isSameExample: (PendingReflectionItem) -> Bool = {
+            $0.bookId == bookId && $0.chapterN == chapterN && $0.exampleId == exampleId
+        }
+        if let err = forcedError {
+            if case .rejected(let rejection) = ReflectionSaveFailure(err) { return .rejected(rejection) }
+            let item = PendingReflectionItem(
+                localId: "local-\(reflectionIdCounter)",
                 bookId: bookId,
                 chapterN: chapterN,
-                text: text,
-                createdAt: item.createdAt
+                exampleId: exampleId,
+                text: trimmed
             )
-            if serverReflections[bookId] == nil { serverReflections[bookId] = [:] }
-            let key = "\(chapterN)"
-            serverReflections[bookId]![key, default: []].append(reflection)
+            pendingReflections.removeAll(where: isSameExample)
+            pendingReflections.append(item)
+            return .pending(item)
         }
-        pendingReflections.append(item)
-        return item
+        let key = "\(chapterN)"
+        var stored = serverReflections[bookId]?[key] ?? []
+        let existing = stored.firstIndex { $0.exampleId == exampleId }
+        let now = Date()
+        let reflection = ChapterReflection(
+            reflectionId: "\(bookId):\(chapterN):\(exampleId)",
+            bookId: bookId,
+            chapterN: chapterN,
+            text: trimmed,
+            createdAt: existing.map { stored[$0].createdAt } ?? now,
+            exampleId: exampleId,
+            updatedAt: now
+        )
+        if let existing { stored[existing] = reflection } else { stored.append(reflection) }
+        serverReflections[bookId, default: [:]][key] = stored
+        pendingReflections.removeAll(where: isSameExample)
+        return .saved(reflection, award: nil)
     }
 
     public func requestFeedback(
         bookId: String,
         chapterN: Int,
-        serverReflectionId: String
+        exampleId: String,
+        reflectionText: String
     ) async throws -> String {
         if let err = forcedError { throw err }
         return "Great reflection! Your insight about this chapter shows real depth of understanding. Keep exploring these ideas as you continue reading."
@@ -272,24 +325,68 @@ public actor FakeSocialRepository: SocialRepository {
         bookId: String,
         chapterN: Int
     ) async throws -> [PendingReflectionItem] {
-        // Fake: everything is already synced; just return pending list.
+        // Fake: no network; the queued items stay as they are.
         return pendingReflections.filter { $0.bookId == bookId && $0.chapterN == chapterN }
     }
 
     // MARK: - Safety
 
     public func blockUser(userId: String) async throws {
-        if let err = forcedError { throw err }
+        attemptedSafetyWrites.append("block:\(userId)")
+        if let err = forcedError ?? safetyError { throw err }
         blockedUserIds.insert(userId)
+        unsettledUnblocks.remove(userId)
+        blockStates[userId] = simulatedServerAnswer
     }
 
     public func unblockUser(userId: String) async throws {
-        if let err = forcedError { throw err }
+        attemptedSafetyWrites.append("unblock:\(userId)")
+        if let err = forcedError ?? safetyError { throw err }
         blockedUserIds.remove(userId)
+        blockStates[userId] = simulatedServerAnswer
+        // Mirrors the live roster: an unblock the server has not confirmed keeps
+        // the person listed, so a refused one still has somewhere to be retried.
+        if simulatedServerAnswer == .confirmed {
+            unsettledUnblocks.remove(userId)
+            blockedPersonLabels[userId] = nil
+        } else {
+            unsettledUnblocks.insert(userId)
+        }
+    }
+
+    public func blockedPeople() async -> [BlockedPerson] {
+        // A confirmed unblock is settled: nothing is owed and nothing is
+        // refused, so the person leaves the list exactly as they do live.
+        let listed = blockedUserIds.union(unsettledUnblocks.filter { blockStates[$0] != .confirmed })
+        return listed.map { userId in
+            BlockedPerson(
+                userId: userId,
+                displayName: blockedPersonLabels[userId]?.name,
+                blockedAt: blockedPersonLabels[userId]?.blockedAt,
+                isBlocked: blockedUserIds.contains(userId),
+                delivery: blockStates[userId] ?? .unknown
+            )
+        }
+        .sorted { $0.userId < $1.userId }
+    }
+
+    public func rememberBlockedPerson(userId: String, displayName: String?) async {
+        guard !userId.isEmpty else { return }
+        blockedPersonLabels[userId] = BlockedPersonLabel(
+            name: displayName, blockedAt: Date()
+        )
     }
 
     public func isBlocked(userId: String) async -> Bool {
         blockedUserIds.contains(userId)
+    }
+
+    public func blockedUserIds() async -> Set<String> {
+        blockedUserIds
+    }
+
+    public func blockDeliveryState(userId: String) async -> SafetyDeliveryState {
+        blockStates[userId] ?? .unknown
     }
 
     public func refreshBlockedUsers() async throws -> [BlockedUser] {
@@ -303,28 +400,68 @@ public actor FakeSocialRepository: SocialRepository {
         contentType: String?,
         reason: ReportReason,
         details: String?
-    ) async throws -> ReportResponse {
-        if let err = forcedError { throw err }
+    ) async throws -> String {
+        attemptedSafetyWrites.append("report:\(targetUserId ?? contentId ?? "-")")
+        if let err = forcedError ?? safetyError { throw err }
         recordedReports.append((targetUserId: targetUserId, reason: reason))
-        return ReportResponse(reportId: "fake-report-\(recordedReports.count)", status: "received")
+        recordedReportContent.append((contentId: contentId, contentType: contentType))
+        let key = "fake-report-\(recordedReports.count)"
+        reportStates[key] = simulatedServerAnswer
+        storedLatestReportKey = key
+        if let targetUserId, !targetUserId.isEmpty {
+            storedLatestReportKeyByTarget[targetUserId] = key
+        }
+        return key
     }
 
-    // MARK: - Referrals
-
-    private var referralProfile: ReferralProfile = ReferralProfile.preview
-
-    /// Applied referral codes (for test assertions).
-    public private(set) var recordedAppliedCodes: [String] = []
-
-    public func getReferralProfile() async throws -> ReferralProfile {
-        if let err = forcedError { throw err }
-        return referralProfile
+    public func reportDeliveryState(reportKey: String) async -> SafetyDeliveryState {
+        reportStates[reportKey] ?? .unknown
     }
 
-    public func applyReferralCode(_ code: String) async throws -> ReferralApplyResult {
-        if let err = forcedError { throw err }
-        recordedAppliedCodes.append(code)
-        return ReferralApplyResult(success: true, message: "Referral code applied! Your friend will receive their reward.")
+    public func latestReportKey(targetUserId: String?) async -> String? {
+        guard let targetUserId, !targetUserId.isEmpty else { return storedLatestReportKey }
+        return storedLatestReportKeyByTarget[targetUserId]
+    }
+
+    /// Mirrors the live re-arm: a refused piece of work becomes owed again, and
+    /// a retry of anything else changes nothing and says so.
+    @discardableResult
+    public func retryReport(reportKey: String) async -> Bool {
+        guard reportStates[reportKey] == .failed else { return false }
+        reportStates[reportKey] = .queued
+        return true
+    }
+
+    @discardableResult
+    public func retryBlock(userId: String) async -> Bool {
+        guard blockStates[userId] == .failed else { return false }
+        blockStates[userId] = .queued
+        return true
+    }
+
+    /// Mirrors the live retirement: the account-wide pointer goes only while it
+    /// still names this report, and a report the server has not applied keeps its
+    /// per-person pointer and its state so its own screen goes on saying so.
+    @discardableResult
+    public func retireLatestReport(reportKey: String) async -> Bool {
+        guard let stored = storedLatestReportKey else { return true }
+        guard stored == reportKey else { return false }
+        storedLatestReportKey = nil
+        if reportStates[reportKey] == .confirmed {
+            reportStates[reportKey] = nil
+            for (target, key) in storedLatestReportKeyByTarget where key == reportKey {
+                storedLatestReportKeyByTarget[target] = nil
+            }
+        }
+        return true
+    }
+
+    /// Drives what a later delivery-state read reports, so a test can exercise
+    /// the queued, confirmed, and refused branches without a network.
+    public func setSimulatedServerAnswer(_ state: SafetyDeliveryState) {
+        simulatedServerAnswer = state
+        for key in reportStates.keys { reportStates[key] = state }
+        for key in blockStates.keys { blockStates[key] = state }
     }
 }
 #endif

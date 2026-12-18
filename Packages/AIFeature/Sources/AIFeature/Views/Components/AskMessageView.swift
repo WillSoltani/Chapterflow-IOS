@@ -7,28 +7,41 @@ import DesignSystem
 /// The answer appears left-aligned in a neutral material card, with
 /// tappable citation chips below it.
 ///
-/// Long-pressing the answer card reveals a context menu with actions
-/// to save the answer to the Notebook, copy it to the clipboard, and
-/// share it with attribution (P6.7).
+/// Long-pressing the answer card reveals a context menu to copy the answer
+/// and share it with attribution. **Save to Notebook** appears only when a
+/// caller passes `onSaveToNotebook`: the production sheet does so only when its
+/// model holds the account's store (CL-055). When a save did not commit
+/// (`saveFailed`), the answer says so and the action stays offered. A pinned
+/// answer reads "Saved on this device": its journaled notebook write has no
+/// server confirmation this app can read (V3-06), so it never claims the notebook.
+///
+/// Citation chips are buttons only when a caller can open that chapter
+/// (`onJumpToChapter`); without one (a past thread of another book in Ask
+/// history) the cited chapters are listed as plain text, never as a control
+/// that does nothing.
 struct AskMessageView: View {
     let message: AskMessage
     let isPinned: Bool
-    let onJumpToChapter: (Int) -> Void
+    let onJumpToChapter: ((Int) -> Void)?
     var onSaveToNotebook: ((AskMessage) -> Void)?
     var shareText: String?
+    /// The last **Save to Notebook** of this answer did not commit.
+    var saveFailed: Bool
 
     init(
         message: AskMessage,
         isPinned: Bool = false,
-        onJumpToChapter: @escaping (Int) -> Void,
+        onJumpToChapter: ((Int) -> Void)?,
         onSaveToNotebook: ((AskMessage) -> Void)? = nil,
-        shareText: String? = nil
+        shareText: String? = nil,
+        saveFailed: Bool = false
     ) {
         self.message = message
         self.isPinned = isPinned
         self.onJumpToChapter = onJumpToChapter
         self.onSaveToNotebook = onSaveToNotebook
         self.shareText = shareText
+        self.saveFailed = saveFailed
     }
 
     var body: some View {
@@ -87,7 +100,10 @@ struct AskMessageView: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Color.cfAccent)
                         .padding(.top, 2)
-                        .accessibilityLabel("Saved to Notebook")
+                        // Journaled on this device (V3-06, OWNER_DECISIONS §K): the
+                        // notebook write has no server acknowledgement this app can
+                        // read, so the pin never claims the account's notebook.
+                        .accessibilityLabel("Saved on this device")
                 }
             }
 
@@ -95,13 +111,14 @@ struct AskMessageView: View {
                 citationsRow
             }
 
-            if message.isOnDeviceAnswer {
-                onDeviceBadge
+            if saveFailed {
+                saveFailureLabel
             }
         }
         .padding(.cfSpacing16)
         .background(answerBackground, in: RoundedRectangle(cornerRadius: .cfRadius16, style: .continuous))
         .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("ask-answer")
         .contextMenu { contextMenuItems }
     }
 
@@ -130,15 +147,12 @@ struct AskMessageView: View {
         }
     }
 
-    private var onDeviceBadge: some View {
-        HStack(spacing: .cfSpacing4) {
-            Image(systemName: "cpu")
-                .font(.system(size: 10, weight: .medium))
-            Text("Offline answer · Runs on your device")
-                .font(.cfCaption2)
-        }
-        .foregroundStyle(Color.cfSecondaryLabel)
-        .accessibilityLabel("This answer was generated on your device while offline")
+    /// A save that did not commit: nothing was kept, so the answer is not marked.
+    private var saveFailureLabel: some View {
+        Label("Not saved to Notebook. Try again from this answer's menu.", systemImage: "exclamationmark.circle")
+            .font(.cf(.caption))
+            .foregroundStyle(Color.cfStateDanger)
+            .accessibilityIdentifier("ask-save-failed")
     }
 
     private var citationsRow: some View {
@@ -147,10 +161,20 @@ struct AskMessageView: View {
                 .font(.cfCaption)
                 .foregroundStyle(Color.cfSecondaryLabel)
 
-            FlowLayout(spacing: .cfSpacing6) {
-                ForEach(message.citations, id: \.self) { chapter in
-                    CitationChipView(chapterNumber: chapter) {
-                        onJumpToChapter(chapter)
+            if let onJumpToChapter {
+                FlowLayout(spacing: .cfSpacing6) {
+                    ForEach(message.citations, id: \.self) { chapter in
+                        CitationChipView(chapterNumber: chapter) {
+                            onJumpToChapter(chapter)
+                        }
+                    }
+                }
+            } else {
+                FlowLayout(spacing: .cfSpacing6) {
+                    ForEach(message.citations, id: \.self) { chapter in
+                        Text("Ch. \(chapter)")
+                            .font(.cfCaption)
+                            .foregroundStyle(Color.cfSecondaryLabel)
                     }
                 }
             }
@@ -230,4 +254,20 @@ private extension String {
 
 private extension CGFloat {
     static let cfSpacing6: CGFloat = 6
+}
+
+#Preview("Ask — save failed") {
+    AskMessageView(
+        message: AskMessage(
+            question: "What is the habit loop?",
+            selectionContext: nil,
+            answer: "A cue prompts a routine, followed by a reward.",
+            citations: [1],
+            isOnDeviceAnswer: false
+        ),
+        onJumpToChapter: { _ in },
+        onSaveToNotebook: { _ in },
+        saveFailed: true
+    )
+    .padding(.cfSpacing16)
 }

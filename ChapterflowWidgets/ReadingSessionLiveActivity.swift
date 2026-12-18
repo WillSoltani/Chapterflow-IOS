@@ -3,13 +3,8 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-// MARK: - Design tokens (mirrors DesignSystem; widget extensions can't import the package)
-// Color(hexString:) is declared in WidgetDataReader.swift — only add the named constants here.
-
-private extension Color {
-    static let cfAccent = Color(red: 0.18, green: 0.40, blue: 0.82)
-    static let cfFlame  = Color(red: 1.00, green: 0.45, blue: 0.15)
-}
+// Colour, radius and type tokens come from WidgetDesignTokens.swift, the
+// target's one token-definition site; Color(hexString:) is in WidgetDataReader.swift.
 
 // MARK: - Lock Screen / Banner view
 
@@ -17,18 +12,21 @@ struct ReadingSessionLockScreenView: View {
     let context: ActivityViewContext<ReadingSessionAttributes>
 
     private var coverColor: Color {
-        Color(hexString: context.attributes.bookColor) ?? .cfAccent.opacity(0.8)
+        Color(hexString: context.attributes.bookColor) ?? .cfWidgetAccent.opacity(0.8)
     }
 
     var body: some View {
         HStack(spacing: 14) {
             // Book cover thumbnail
             ZStack {
-                RoundedRectangle(cornerRadius: 8)
+                RoundedRectangle(cornerRadius: WidgetRadius.cover)
                     .fill(coverColor)
                     .frame(width: 52, height: 68)
                 Text(context.attributes.bookEmoji)
-                    .font(.system(size: 26))
+                    .font(.title)
+                    .minimumScaleFactor(0.5)
+                    .lineLimit(1)
+                    .frame(width: 44, height: 44)
             }
             .shadow(color: .black.opacity(0.15), radius: 4, x: 0, y: 2)
 
@@ -42,10 +40,10 @@ struct ReadingSessionLockScreenView: View {
                         : "book.fill"
                 )
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(Color.cfAccent)
+                .foregroundStyle(Color.cfWidgetAccent)
 
                 Text(context.attributes.bookTitle)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
 
@@ -59,10 +57,10 @@ struct ReadingSessionLockScreenView: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Capsule()
-                            .fill(Color.cfAccent.opacity(0.15))
+                            .fill(Color.cfWidgetAccent.opacity(0.15))
                             .frame(height: 4)
                         Capsule()
-                            .fill(Color.cfAccent)
+                            .fill(Color.cfWidgetAccent)
                             .frame(
                                 width: geo.size.width * context.state.chapterProgress,
                                 height: 4
@@ -86,7 +84,7 @@ struct ReadingSessionLockScreenView: View {
         }
         .padding(16)
         .activityBackgroundTint(context.attributes.sessionKind == .audio
-            ? Color.cfAccent.opacity(0.08)
+            ? Color.cfWidgetAccent.opacity(0.08)
             : Color.clear)
         .activitySystemActionForegroundColor(.primary)
     }
@@ -101,14 +99,32 @@ struct ReadingCompactLeadingView: View {
     var body: some View {
         HStack(spacing: 4) {
             Text(context.attributes.bookEmoji)
-                .font(.system(size: 14))
+                .font(.subheadline)
+                .minimumScaleFactor(0.5)
+                .lineLimit(1)
             // Mini progress ring
             ProgressView(value: context.state.chapterProgress)
                 .progressViewStyle(.circular)
-                .tint(.cfAccent)
+                .tint(.cfWidgetAccent)
                 .frame(width: 16, height: 16)
         }
         .padding(.leading, 4)
+        // An emoji and a ring say nothing to VoiceOver (CL-172): read the state,
+        // the book and how far through the chapter it is instead.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(summary)
+    }
+
+    private var summary: Text {
+        let title = context.attributes.bookTitle
+        let chapter = context.attributes.chapterNumber
+        let percent = context.state.progressPercent
+        guard context.attributes.sessionKind == .audio else {
+            return Text("Reading \(title), chapter \(chapter), \(percent) percent through")
+        }
+        return context.state.isPlaying
+            ? Text("Narration playing: \(title), chapter \(chapter), \(percent) percent through")
+            : Text("Narration paused: \(title), chapter \(chapter), \(percent) percent through")
     }
 }
 
@@ -122,14 +138,26 @@ struct ReadingCompactTrailingView: View {
             if context.attributes.sessionKind == .audio {
                 Image(systemName: context.state.isPlaying ? "waveform" : "pause.fill")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(Color.cfAccent)
+                    .foregroundStyle(Color.cfWidgetAccent)
                     .symbolEffect(.variableColor.iterative, isActive: context.state.isPlaying)
+                    // The glyph is the only thing that says playing or paused.
+                    .accessibilityLabel(glyphLabel)
             }
             Text(context.state.elapsedString)
-                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .font(.widgetTimer(.caption))
                 .foregroundStyle(.primary)
+                .minimumScaleFactor(0.7)
+                .lineLimit(1)
         }
         .padding(.trailing, 4)
+    }
+
+    private var glyphLabel: Text {
+        let title = context.attributes.bookTitle
+        let percent = context.state.progressPercent
+        return context.state.isPlaying
+            ? Text("Narration playing, \(percent) percent through \(title)")
+            : Text("Narration paused, \(percent) percent through \(title)")
     }
 }
 
@@ -140,17 +168,22 @@ struct ReadingMinimalView: View {
 
     var body: some View {
         Text(context.attributes.bookEmoji)
-            .font(.system(size: 16))
+            .font(.callout)
+            .minimumScaleFactor(0.5)
+            .lineLimit(1)
     }
 }
 
 // MARK: - Dynamic Island: Expanded
 
+/// The expanded Dynamic Island layout: `ReadingSessionActivity` renders it as
+/// the expanded presentation's one region (CL-166), so the reviewed layout is
+/// the one a reader sees.
 struct ReadingExpandedView: View {
     let context: ActivityViewContext<ReadingSessionAttributes>
 
     private var coverColor: Color {
-        Color(hexString: context.attributes.bookColor) ?? .cfAccent.opacity(0.8)
+        Color(hexString: context.attributes.bookColor) ?? .cfWidgetAccent.opacity(0.8)
     }
 
     var body: some View {
@@ -158,39 +191,53 @@ struct ReadingExpandedView: View {
             // Leading region: cover + emoji
             VStack {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 6)
+                    RoundedRectangle(cornerRadius: WidgetRadius.compactCover)
                         .fill(coverColor)
                         .frame(width: 36, height: 46)
                     Text(context.attributes.bookEmoji)
-                        .font(.system(size: 20))
+                        .font(.title3)
+                        .minimumScaleFactor(0.5)
+                        .lineLimit(1)
+                        .frame(width: 30, height: 30)
                 }
+                // Decorative: the title beside it is what VoiceOver reads.
+                .accessibilityHidden(true)
             }
             .frame(maxWidth: .infinity)
 
             // Center region: book + chapter info
             VStack(alignment: .center, spacing: 2) {
                 Text(context.attributes.bookTitle)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text("Ch. \(context.attributes.chapterNumber) · \(context.state.progressPercent)%")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
 
                 // Progress bar
                 ProgressView(value: context.state.chapterProgress)
                     .progressViewStyle(.linear)
-                    .tint(.cfAccent)
+                    .tint(.cfWidgetAccent)
                     .frame(maxWidth: 140)
             }
             .frame(maxWidth: .infinity)
 
-            // Trailing region: elapsed time. Account-bound audio controls are
-            // deferred until the Live Activity has explicit owner identity.
+            // Trailing region: elapsed time, and for narration whether it is
+            // playing. Account-bound audio controls are deferred until the
+            // Live Activity has explicit owner identity.
             VStack(spacing: 6) {
                 Text(context.state.elapsedString)
-                    .font(.system(size: 13, weight: .semibold, design: .monospaced))
+                    .font(.widgetTimer(.footnote))
                     .foregroundStyle(.primary)
+                    .minimumScaleFactor(0.7)
+                    .lineLimit(1)
+                if context.attributes.sessionKind == .audio {
+                    Text(context.state.isPlaying ? "Playing" : "Paused")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
             }
             .frame(maxWidth: .infinity)
         }
@@ -207,52 +254,10 @@ struct ReadingSessionActivity: Widget {
             ReadingSessionLockScreenView(context: context)
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 6) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 5)
-                                .fill(
-                                    Color(hexString: context.attributes.bookColor)
-                                        ?? Color.cfAccent.opacity(0.8)
-                                )
-                                .frame(width: 32, height: 42)
-                            Text(context.attributes.bookEmoji)
-                                .font(.system(size: 18))
-                        }
-                    }
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    VStack(alignment: .trailing, spacing: 4) {
-                        Text(context.state.elapsedString)
-                            .font(.system(size: 14, weight: .semibold, design: .monospaced))
-                        if context.attributes.sessionKind == .audio {
-                            Text(context.state.isPlaying ? "Playing" : "Paused")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
+                // The reviewed expanded layout (CL-166): one full-width row
+                // below the camera — cover, book and chapter progress, time.
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 4) {
-                        HStack {
-                            Label(
-                                context.attributes.sessionKind == .audio
-                                    ? "Listening" : "Reading",
-                                systemImage: context.attributes.sessionKind == .audio
-                                    ? "headphones" : "book.fill"
-                            )
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(Color.cfAccent)
-                            Spacer()
-                            Text("\(context.state.progressPercent)%")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.secondary)
-                        }
-                        ProgressView(value: context.state.chapterProgress)
-                            .progressViewStyle(.linear)
-                            .tint(.cfAccent)
-                    }
-                    .padding(.horizontal, 2)
+                    ReadingExpandedView(context: context)
                 }
             } compactLeading: {
                 ReadingCompactLeadingView(context: context)
@@ -271,7 +276,7 @@ struct ReadingSessionActivity: Widget {
 
 #if DEBUG
 
-private nonisolated(unsafe) let sampleReadingAttributes = ReadingSessionAttributes(
+private let sampleReadingAttributes = ReadingSessionAttributes(
     bookTitle: "Atomic Habits",
     bookEmoji: "⚛️",
     bookColor: "#3A86FF",
@@ -280,7 +285,7 @@ private nonisolated(unsafe) let sampleReadingAttributes = ReadingSessionAttribut
     sessionKind: .reading
 )
 
-private nonisolated(unsafe) let sampleAudioAttributes = ReadingSessionAttributes(
+private let sampleAudioAttributes = ReadingSessionAttributes(
     bookTitle: "Thinking, Fast and Slow",
     bookEmoji: "🧠",
     bookColor: "#FF6B6B",

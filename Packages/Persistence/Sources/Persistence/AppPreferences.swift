@@ -92,10 +92,17 @@ public final class AppPreferences {
         didSet { defaults.set(depthVariant.rawValue, forKey: storageKey(Keys.depthVariant)) }
     }
 
-    /// Appearance mode (system/light/dark).
+    /// The app's appearance (system/light/dark). Device-level (OD-18): stored
+    /// under ``deviceThemeModeKey`` with no account prefix whatever this
+    /// instance's `keyPrefix`, so the same value applies before sign-in, to
+    /// every account and after sign-out, and account erasure neither needs nor
+    /// removes it.
     public var themeMode: ThemeMode {
-        didSet { defaults.set(themeMode.rawValue, forKey: storageKey(Keys.themeMode)) }
+        didSet { defaults.set(themeMode.rawValue, forKey: Self.deviceThemeModeKey) }
     }
+
+    /// The one key the app appearance is stored under. Never account-prefixed.
+    public static let deviceThemeModeKey = "device.pref.themeMode"
 
     /// Reader visual theme.
     public var readerTheme: ReadingTheme {
@@ -184,7 +191,7 @@ public final class AppPreferences {
             .flatMap(ReadingTone.init(rawValue:)) ?? .direct
         self.depthVariant = store.string(forKey: Self.storageKey(Keys.depthVariant, prefix: keyPrefix))
             .flatMap(DepthVariant.init(rawValue:)) ?? .medium
-        self.themeMode = store.string(forKey: Self.storageKey(Keys.themeMode, prefix: keyPrefix))
+        self.themeMode = store.string(forKey: Self.deviceThemeModeKey)
             .flatMap(ThemeMode.init(rawValue:)) ?? .system
         self.readerTheme = store.string(forKey: Self.storageKey(Keys.readerTheme, prefix: keyPrefix))
             .flatMap(ReadingTheme.init(rawValue:)) ?? .system
@@ -229,7 +236,6 @@ public final class AppPreferences {
     private enum Keys {
         static let readingTone = "pref.readingTone"
         static let depthVariant = "pref.depthVariant"
-        static let themeMode = "pref.themeMode"
         static let readerTheme = "pref.readerTheme"
         static let readerFontScale = "pref.readerFontScale"
         static let readerLineSpacing = "pref.readerLineSpacing"

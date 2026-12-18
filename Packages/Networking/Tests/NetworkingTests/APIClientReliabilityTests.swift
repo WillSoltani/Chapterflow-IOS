@@ -74,7 +74,8 @@ extension NetworkingTests {
         let (client, _) = TestFactory.clientWithObserver(
             observer: spy,
             maxRetries: 3,
-            sleeper: { _ in throw CancellationError() }
+            retryBaseDelay: .milliseconds(300),
+            clock: FakeClock(onSleep: { _ in throw CancellationError() })
         )
 
         do {
@@ -135,10 +136,15 @@ extension NetworkingTests {
         #expect(await provider.currentReportedErrors() == [.verifierUnavailable])
     }
 
+    // W4-SESSION-NETWORK split this test (brief, Risks, "The one test whose
+    // premise flips"): its `reauth_required` half stays here unchanged in intent
+    // (no step-up, no replay, one request); its `unauthenticated` half became
+    // red-team H's positive case, `writeRefreshesAndReplaysOnce` in
+    // APIClientWriteAuthReplayTests.swift (one refresh, exactly two requests).
     @Test(
         "auth failures never replay POST, PATCH, PUT, or DELETE",
         arguments: [HTTPMethod.post, .patch, .put, .delete],
-        ["unauthenticated", "reauth_required"]
+        ["reauth_required"]
     )
     func writeAuthFailuresDoNotReplay(method: HTTPMethod, code: String) async throws {
         StubURLProtocol.reset()
@@ -372,12 +378,14 @@ private func policy(
     timeout: TimeInterval = 60,
     retryPolicy: EndpointReliabilityPolicy.RetryPolicy = .boundedTransientRead(maxRetries: 3),
     successStatusPolicy: EndpointReliabilityPolicy.SuccessStatusPolicy = .successfulResponses,
-    emptyBodyPolicy: EndpointReliabilityPolicy.EmptyBodyPolicy = .disallowed
+    emptyBodyPolicy: EndpointReliabilityPolicy.EmptyBodyPolicy = .disallowed,
+    overallDeadline: Duration? = .seconds(30)
 ) -> EndpointReliabilityPolicy {
     EndpointReliabilityPolicy(
         timeout: timeout,
         retryPolicy: retryPolicy,
         successStatusPolicy: successStatusPolicy,
-        emptyBodyPolicy: emptyBodyPolicy
+        emptyBodyPolicy: emptyBodyPolicy,
+        overallDeadline: overallDeadline
     )
 }

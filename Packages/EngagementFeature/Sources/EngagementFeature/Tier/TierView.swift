@@ -5,9 +5,10 @@ import CoreKit
 
 // MARK: - TierView
 
-/// The tier screen — shows the user's current tier, progress to the next tier,
-/// a per-metric breakdown (loops, quiz score, categories), and routes tier-up
-/// moments through the shared ``CelebrationPresenter``.
+/// The tier screen: the user's current tier and the server's per-metric
+/// progress toward the next one (loops, average score, categories), with the
+/// server's own ladder. It draws no overall-progress fraction (the server
+/// sends none) and no tier before the first successful load.
 ///
 /// Open the tier explainer sheet via the info button in the navigation bar.
 public struct TierView: View {
@@ -46,7 +47,7 @@ public struct TierView: View {
             }
         }
         .sheet(isPresented: $model.showExplainer) {
-            TierExplainerView(currentTier: model.currentTier)
+            TierExplainerView(currentTier: model.currentTier, ladder: ladder)
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
         }
@@ -54,60 +55,57 @@ public struct TierView: View {
         .refreshable { await model.refresh() }
     }
 
+    private var ladder: [TierLadderEntry] {
+        guard case .loaded(let state) = model.loadState else { return [] }
+        return state.tiers ?? []
+    }
+
     // MARK: - Loaded
 
     private func loadedView(_ state: TierState) -> some View {
         ScrollView {
             VStack(spacing: .cfSpacing20) {
+                EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
                 heroCard(state)
-
-                if let metrics = state.metrics, state.nextTier != nil {
-                    progressSection(state, metrics: metrics)
-                } else if state.currentTier == .luminary {
-                    luminaryBadge
+                if let next = state.nextTier {
+                    progressSection(state, next: next)
+                } else if state.isTopTier {
+                    topTierCard(state)
                 }
-
-                tierPathSection(state)
+                if let tiers = state.tiers, !tiers.isEmpty {
+                    tierPathSection(tiers, current: state.currentTier)
+                }
             }
             .padding(.cfSpacing16)
         }
-        .animation(.easeInOut(duration: 0.25), value: model.isRefreshing)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: model.isRefreshing)
     }
 
     // MARK: - Hero card
 
     private func heroCard(_ state: TierState) -> some View {
         CFCard {
-            VStack(spacing: .cfSpacing16) {
-                HStack(alignment: .center, spacing: .cfSpacing16) {
-                    tierBadge(state.currentTier, size: 64)
-
-                    VStack(alignment: .leading, spacing: .cfSpacing4) {
-                        Text(state.currentTier.displayName)
-                            .font(.system(size: 36, weight: .bold, design: .rounded))
-                            .foregroundStyle(tierColor(state.currentTier))
-
-                        if let nextTier = state.nextTier {
-                            Text("Working toward \(nextTier.displayName)")
-                                .font(.cfSubheadline)
-                                .foregroundStyle(Color.cfSecondaryLabel)
-                        } else {
-                            Text("Top tier achieved")
-                                .font(.cfSubheadline)
-                                .foregroundStyle(Color.cfSecondaryLabel)
-                        }
+            HStack(alignment: .center, spacing: .cfSpacing16) {
+                tierBadge(state.currentTier, size: 64)
+                VStack(alignment: .leading, spacing: .cfSpacing4) {
+                    Text(Self.name(of: state))
+                        .font(.system(size: 36, weight: .bold, design: .rounded))
+                        .foregroundStyle(tierColor(state.currentTier))
+                    if let next = state.nextTier {
+                        Text("Working toward \(next.displayName ?? next.name.displayName)")
+                            .font(.cfSubheadline)
+                            .foregroundStyle(Color.cfSecondaryLabel)
+                    } else if state.isTopTier {
+                        Text("Top tier achieved")
+                            .font(.cfSubheadline)
+                            .foregroundStyle(Color.cfSecondaryLabel)
                     }
-
-                    Spacer()
                 }
-
-                if let nextTier = state.nextTier {
-                    overallProgressBar(state.overallProgress, nextTier: nextTier)
-                }
+                Spacer()
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(heroAccessibilityLabel(state))
+        .accessibilityLabel(Self.heroAccessibilityLabel(state))
     }
 
     private func tierBadge(_ tier: TierKey, size: CGFloat) -> some View {
@@ -117,137 +115,120 @@ public struct TierView: View {
             Image(systemName: tierSystemImage(tier))
                 .font(.system(size: size * 0.45, weight: .semibold))
                 .foregroundStyle(tierColor(tier))
-                .symbolEffect(.bounce, options: .nonRepeating, value: tier.rawValue)
         }
         .frame(width: size, height: size)
+        .accessibilityHidden(true)
     }
 
-    private func overallProgressBar(_ progress: Double, nextTier: TierKey) -> some View {
-        VStack(alignment: .leading, spacing: .cfSpacing4) {
-            HStack {
-                Text("Progress to \(nextTier.displayName)")
-                    .font(.cfCaption)
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                Spacer()
-                Text("\(Int(progress * 100))%")
-                    .font(.cfCaption.weight(.semibold))
-                    .foregroundStyle(Color.cfLabel)
-            }
+    // MARK: - Per-metric progress (the server's numbers)
 
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: .cfRadius4)
-                        .fill(Color.cfSecondaryFill)
-                        .frame(height: 8)
-
-                    RoundedRectangle(cornerRadius: .cfRadius4)
-                        .fill(tierColor(nextTier))
-                        .frame(width: geo.size.width * progress, height: 8)
-                        .animation(
-                            reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.8),
-                            value: progress
-                        )
-                }
-            }
-            .frame(height: 8)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Overall progress to \(nextTier.displayName): \(Int(progress * 100)) percent")
-        .accessibilityValue("\(Int(progress * 100)) of 100")
-    }
-
-    // MARK: - Per-metric progress
-
-    private func progressSection(_ state: TierState, metrics: TierProgressDetail) -> some View {
+    private func progressSection(_ state: TierState, next: TierNextProgress) -> some View {
         VStack(alignment: .leading, spacing: .cfSpacing12) {
-            Label("Progress Metrics", systemImage: "chart.bar")
+            Label("Progress to \(next.displayName ?? next.name.displayName)", systemImage: "chart.bar")
                 .font(.cfSubheadline)
                 .foregroundStyle(Color.cfSecondaryLabel)
 
             CFCard {
                 VStack(spacing: .cfSpacing16) {
-                    let loopsLabel = "\(metrics.loopsCompleted)" + (metrics.loopsTarget.map { "/\($0)" } ?? "")
-                    metricRow(icon: "checkmark.seal.fill", iconColor: Color.cfAccent,
-                              title: "Loops Completed", label: loopsLabel, progress: model.loopsProgress)
-
-                    Divider()
-
-                    let quizLabel = "\(Int(metrics.averageQuizScore))%" +
-                        (metrics.quizScoreTarget.map { " / \(Int($0))% target" } ?? "")
-                    metricRow(icon: "chart.bar.fill", iconColor: .green,
-                              title: "Avg. Quiz Score", label: quizLabel, progress: model.quizScoreProgress)
-
-                    Divider()
-
-                    let catLabel = "\(metrics.categoriesExplored)" +
-                        (metrics.categoriesTarget.map { " / \($0) explored" } ?? "")
-                    metricRow(icon: "books.vertical.fill", iconColor: .orange,
-                              title: "Categories", label: catLabel, progress: model.categoriesProgress)
+                    ForEach(Self.metricRows(state, next: next), id: \.title) { row in
+                        metricRow(row)
+                        if row.title != "Categories" { Divider() }
+                    }
                 }
             }
         }
     }
 
-    private func metricRow(
-        icon: String,
-        iconColor: Color,
-        title: String,
-        label: String,
-        progress: Double
-    ) -> some View {
+    private func metricRow(_ row: MetricRow) -> some View {
         VStack(alignment: .leading, spacing: .cfSpacing8) {
             HStack(spacing: .cfSpacing8) {
-                Image(systemName: icon)
+                Image(systemName: row.icon)
                     .font(.cfSubheadline)
-                    .foregroundStyle(iconColor)
+                    .foregroundStyle(row.color)
                     .frame(width: .cfIconSmall)
-
-                Text(title)
+                    .accessibilityHidden(true)
+                Text(row.title)
                     .font(.cfSubheadline)
                     .foregroundStyle(Color.cfLabel)
-
                 Spacer()
-
-                Text(label)
+                Text(row.value)
                     .font(.cfSubheadline.weight(.semibold))
                     .foregroundStyle(Color.cfLabel)
             }
-
-            GeometryReader { geo in
-                ZStack(alignment: .leading) {
-                    RoundedRectangle(cornerRadius: .cfRadius4)
-                        .fill(Color.cfSecondaryFill)
-                        .frame(height: 6)
-
-                    RoundedRectangle(cornerRadius: .cfRadius4)
-                        .fill(iconColor)
-                        .frame(width: geo.size.width * progress, height: 6)
-                        .animation(
-                            reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.8),
-                            value: progress
-                        )
+            if let fraction = row.fraction {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        RoundedRectangle(cornerRadius: .cfRadius4)
+                            .fill(Color.cfSecondaryFill)
+                            .frame(height: 6)
+                        RoundedRectangle(cornerRadius: .cfRadius4)
+                            .fill(row.color)
+                            .frame(width: geo.size.width * fraction, height: 6)
+                    }
                 }
+                .frame(height: 6)
+                .accessibilityHidden(true)
             }
-            .frame(height: 6)
+            if let detail = row.detail {
+                Text(detail)
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title): \(label). \(Int(progress * 100)) percent complete.")
+        .accessibilityElement(children: .combine)
     }
 
-    // MARK: - Luminary badge (top tier)
+    /// One metric as the server stated it. `fraction` is the server's own
+    /// percentage (never computed here); `nil` draws no bar.
+    struct MetricRow {
+        let icon: String
+        let color: Color
+        let title: String
+        let value: String
+        let fraction: Double?
+        let detail: String?
+    }
 
-    private var luminaryBadge: some View {
+    nonisolated static func metricRows(_ state: TierState, next: TierNextProgress) -> [MetricRow] {
+        func number(_ value: Int?) -> String { value.map { "\($0)" } ?? "—" }
+        func fraction(_ percent: Int?) -> Double? { percent.map { min(1, max(0, Double($0) / 100)) } }
+        let scoreDetail: String? = next.avgScoreMet.map { $0 ? "Requirement met" : "Not met yet" }
+        return [
+            MetricRow(
+                icon: "checkmark.seal.fill", color: .cfAccent, title: "Loops Completed",
+                value: "\(number(state.loopsCompleted)) / \(number(next.loopsRequired))",
+                fraction: fraction(next.loopsPercent),
+                detail: next.loopsRemaining.map { "\($0) to go" }
+            ),
+            MetricRow(
+                icon: "chart.bar.fill", color: .green, title: "Avg. Quiz Score",
+                value: "\(state.avgQuizScore.map { "\($0)%" } ?? "—") / \(next.avgScoreRequired.map { "\($0)%" } ?? "—")",
+                fraction: nil,
+                detail: scoreDetail
+            ),
+            MetricRow(
+                icon: "books.vertical.fill", color: .orange, title: "Categories",
+                value: "\(number(state.categoriesExplored)) / \(number(next.categoriesRequired))",
+                fraction: fraction(next.categoriesPercent),
+                detail: next.categoriesRemaining.map { "\($0) to go" }
+            ),
+        ]
+    }
+
+    // MARK: - Top tier
+
+    private func topTierCard(_ state: TierState) -> some View {
         CFCard {
             HStack(spacing: .cfSpacing16) {
                 Image(systemName: "star.fill")
                     .font(.system(size: 32))
-                    .foregroundStyle(tierColor(.luminary))
-
+                    .foregroundStyle(tierColor(state.currentTier))
+                    .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: .cfSpacing4) {
                     Text("Pinnacle Achieved")
                         .font(.cfSubheadline.weight(.semibold))
                         .foregroundStyle(Color.cfLabel)
-                    Text("You've reached the highest level of mastery. Keep learning to maintain your Luminary status.")
+                    Text("You've reached the highest tier.")
                         .font(.cfCaption)
                         .foregroundStyle(Color.cfSecondaryLabel)
                         .fixedSize(horizontal: false, vertical: true)
@@ -257,67 +238,55 @@ public struct TierView: View {
         .accessibilityElement(children: .combine)
     }
 
-    // MARK: - Tier path (mini ladder)
+    // MARK: - Tier ladder (the server's)
 
-    private func tierPathSection(_ state: TierState) -> some View {
+    private func tierPathSection(_ tiers: [TierLadderEntry], current: TierKey) -> some View {
         VStack(alignment: .leading, spacing: .cfSpacing12) {
             Label("Tier Ladder", systemImage: "arrow.up.right")
                 .font(.cfSubheadline)
                 .foregroundStyle(Color.cfSecondaryLabel)
-
             CFCard {
                 VStack(spacing: 0) {
-                    ForEach(Array(TierKey.allCases.enumerated()), id: \.element.rawValue) { index, tier in
+                    ForEach(Array(tiers.enumerated()), id: \.element.name) { index, entry in
                         if index > 0 {
-                            Divider()
-                                .padding(.leading, .cfSpacing40 + .cfSpacing12)
+                            Divider().padding(.leading, .cfSpacing40 + .cfSpacing12)
                         }
-                        tierLadderRow(tier, currentTier: state.currentTier)
+                        tierLadderRow(entry, isCurrent: entry.name == current)
                     }
                 }
             }
         }
     }
 
-    private func tierLadderRow(_ tier: TierKey, currentTier: TierKey) -> some View {
-        let isCurrent = tier == currentTier
-        let isReached = tier.rank <= currentTier.rank
-
+    private func tierLadderRow(_ entry: TierLadderEntry, isCurrent: Bool) -> some View {
+        let isReached = entry.reached == true
+        let name = entry.displayName ?? entry.name.displayName
         return HStack(spacing: .cfSpacing12) {
             ZStack {
                 Circle()
-                    .fill(isReached ? tierColor(tier).opacity(0.15) : Color.cfSecondaryFill)
-                if isReached {
-                    Image(systemName: isCurrent ? tierSystemImage(tier) : "checkmark")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(tierColor(tier))
-                } else {
-                    Image(systemName: tierSystemImage(tier))
-                        .font(.system(size: 12, weight: .regular))
-                        .foregroundStyle(Color.cfTertiaryLabel)
-                }
+                    .fill(isReached ? tierColor(entry.name).opacity(0.15) : Color.cfSecondaryFill)
+                Image(systemName: isReached && !isCurrent ? "checkmark" : tierSystemImage(entry.name))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(isReached ? tierColor(entry.name) : Color.cfTertiaryLabel)
             }
             .frame(width: .cfSpacing40, height: .cfSpacing40)
+            .accessibilityHidden(true)
 
-            Text(tier.displayName)
+            Text(name)
                 .font(isCurrent ? .cfBody.weight(.semibold) : .cfBody)
                 .foregroundStyle(isReached ? Color.cfLabel : Color.cfTertiaryLabel)
-
             Spacer()
-
             if isCurrent {
                 Text("You are here")
                     .font(.cfCaption.weight(.medium))
-                    .foregroundStyle(tierColor(tier))
-            } else if isReached {
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.cfCaption)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(tierColor(entry.name))
             }
         }
         .padding(.vertical, .cfSpacing12)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(tierLadderAccessibilityLabel(tier, isCurrent: isCurrent, isReached: isReached))
+        .accessibilityLabel(
+            isCurrent ? "\(name): current tier" : isReached ? "\(name): reached" : "\(name): not yet reached"
+        )
     }
 
     // MARK: - Error
@@ -339,7 +308,7 @@ public struct TierView: View {
         .padding(.cfSpacing24)
     }
 
-    // MARK: - Platform helpers
+    // MARK: - Helpers
 
     private var toolbarPlacement: ToolbarItemPlacement {
         #if os(iOS)
@@ -349,22 +318,18 @@ public struct TierView: View {
         #endif
     }
 
-    // MARK: - Accessibility helpers
+    nonisolated static func name(of state: TierState) -> String {
+        state.currentTierDisplay ?? state.currentTier.displayName
+    }
 
-    private func heroAccessibilityLabel(_ state: TierState) -> String {
-        var label = "Current tier: \(state.currentTier.displayName)."
+    nonisolated static func heroAccessibilityLabel(_ state: TierState) -> String {
+        var label = "Current tier: \(name(of: state))."
         if let next = state.nextTier {
-            label += " \(Int(state.overallProgress * 100)) percent toward \(next.displayName)."
-        } else {
+            label += " Working toward \(next.displayName ?? next.name.displayName)."
+        } else if state.isTopTier {
             label += " Top tier achieved."
         }
         return label
-    }
-
-    private func tierLadderAccessibilityLabel(_ tier: TierKey, isCurrent: Bool, isReached: Bool) -> String {
-        if isCurrent { return "\(tier.displayName): current tier" }
-        if isReached { return "\(tier.displayName): completed" }
-        return "\(tier.displayName): not yet reached"
     }
 }
 
@@ -394,40 +359,25 @@ private struct TierSkeletonView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Tier — Analyst (light)") {
-    let presenter = CelebrationPresenter()
-    let model = TierModel(repository: .previewTierAnalyst, celebrationPresenter: presenter)
-    return NavigationStack {
-        TierView(model: model)
-    }
+    let model = TierModel(repository: .previewTierAnalyst, celebrationPresenter: CelebrationPresenter())
+    return NavigationStack { TierView(model: model) }
 }
 
 #Preview("Tier — Luminary (dark)") {
-    let presenter = CelebrationPresenter()
-    let model = TierModel(repository: .previewTierLuminary, celebrationPresenter: presenter)
-    return NavigationStack {
-        TierView(model: model)
-    }
-    .preferredColorScheme(.dark)
+    let model = TierModel(repository: .previewTierLuminary, celebrationPresenter: CelebrationPresenter())
+    return NavigationStack { TierView(model: model) }
+        .preferredColorScheme(.dark)
 }
 
 #Preview("Tier — Reader (XXL text)") {
-    let presenter = CelebrationPresenter()
-    let model = TierModel(repository: .previewTierReader, celebrationPresenter: presenter)
-    return NavigationStack {
-        TierView(model: model)
-    }
-    .dynamicTypeSize(.accessibility3)
+    let model = TierModel(repository: .previewTierReader, celebrationPresenter: CelebrationPresenter())
+    return NavigationStack { TierView(model: model) }
+        .dynamicTypeSize(.accessibility3)
 }
-
-#Preview("Tier — Just Promoted (tier-up)") {
-    let presenter = CelebrationPresenter()
-    let model = TierModel(repository: .previewTierPromoted, celebrationPresenter: presenter)
-    return NavigationStack {
-        TierView(model: model)
-    }
-}
+#endif
 
 #Preview("Tier Explainer") {
-    TierExplainerView(currentTier: .analyst)
+    TierExplainerView(currentTier: .analyst, ladder: TierState.previewAnalyst.tiers ?? [])
 }

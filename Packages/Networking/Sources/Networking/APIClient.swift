@@ -14,9 +14,15 @@ public protocol APIClientProtocol: Sendable {
     /// instead of device time — important when the device clock may be skewed.
     func sendWithServerDate<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> (T, Date?)
 
-    /// Sends the endpoint and returns the raw response bytes without JSON decoding.
-    /// Used for binary/export endpoints where the caller needs the raw payload.
+    /// Sends the endpoint and returns the raw response bytes (binary/export endpoints), without JSON decoding.
     func sendData(_ endpoint: Endpoint) async throws -> Data
+
+    /// ``send(_:)`` answered by the transport, never by `URLCache` (a user's explicit refresh of a public, max-age route).
+    /// A forwarding wrapper must forward it, or it silently becomes a plain send (see `APIClient+CacheBypass.swift`).
+    func sendBypassingCache<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T
+
+    /// One request read as `text/event-stream`, never retried; a forwarding wrapper must forward it (`APIClient+Streaming.swift`).
+    func streamEvents(_ endpoint: Endpoint) -> AsyncThrowingStream<ServerSentEvent, any Error>
 }
 
 // Default implementations so existing conformers only need to implement `send`.
@@ -37,15 +43,16 @@ public extension APIClientProtocol {
 ///
 /// Responsibilities:
 /// - Build a `URLRequest` from an ``Endpoint`` against `AppConfig.apiBaseURL`.
-/// - Inject `Authorization: Bearer <id_token>` (from ``TokenProviding``) when
-///   the endpoint requires auth.
+/// - Inject `Authorization: Bearer <id_token>` (from ``TokenProviding``) when the
+///   endpoint requires auth (`APIClient+AuthReplay.swift`: a non-`AppError` token
+///   failure is `.localAuthUnavailable`; a 2xx reports its token as accepted).
 /// - Decode a 2xx body **directly** into the requested `Decodable` (the success
 ///   envelope is the raw JSON object), or decode the error envelope on non-2xx
 ///   and throw a mapped `AppError`.
-/// - Resilience: safe GETs may perform one token refresh or step-up retry;
-///   writes never replay automatically, including after auth failures. Safe
-///   GETs may also use bounded backoff for `.verifierUnavailable` and transient
-///   `URLError`s; `Retry-After` is surfaced on `429`.
+/// - Resilience: any method gets one token-bound refresh and one replay after a
+///   curable `401`; only GETs step up, and writes never replay otherwise. Safe
+///   GETs may also use bounded backoff for `.verifierUnavailable`, transient
+///   `URLError`s and 503 `throttled` (clamped `Retry-After`); `429` surfaces it.
 /// - Observability: emits one typed, privacy-safe event for every actual network
 ///   attempt, after its outcome is known (never bodies, tokens, queries, or errors).
 ///
@@ -53,14 +60,19 @@ public extension APIClientProtocol {
 /// bookkeeping are isolated; the heavy lifting is a `URLSession` call.
 public actor APIClient: APIClientProtocol {
     private let baseURL: URL
-    private let session: URLSession
-    private let tokenProvider: TokenProviding
-    private let logger: RequestLogging?
+    let session: URLSession
+    let tokenProvider: TokenProviding
+    let logger: RequestLogging?
     let observer: any APIClientObserver
     private let maxRetries: Int
     private let retryBaseDelay: Duration
-    private let sleeper: @Sendable (Duration) async throws -> Void
-    let observationNow: @Sendable () -> ContinuousClock.Instant
+    /// Suspends for `duration` on the injected clock. All backoff and deadline
+    /// timing flows through here, so a fake clock advances it deterministically.
+    let sleepFor: @Sendable (Duration) async throws -> Void
+    /// Monotonic elapsed time since this client was created, read from the
+    /// injected clock. Every attempt timestamp and the overall deadline are
+    /// measured against it, so tests advancing the clock move both together.
+    let elapsedNow: @Sendable () -> Duration
 
     /// Designated initializer.
     /// - Parameters:
@@ -71,22 +83,19 @@ public actor APIClient: APIClientProtocol {
     ///   - observer: optional observer for breadcrumbs / tracing (no PII).
     ///   - maxRetries: max backoff retries for transient failures.
     ///   - retryBaseDelay: base delay for exponential backoff (tests pass `.zero`).
-    ///   - sleeper: cancellable delay implementation (injectable for deterministic tests).
-    ///   - observationNow: monotonic time source for deterministic attempt timing.
+    ///   - clock: the single time authority for backoff sleeps, attempt
+    ///     timestamps, and the overall-operation deadline. Defaults to
+    ///     `ContinuousClock`; tests inject a fake clock so no real time passes
+    ///     and the exact backoff schedule and timeout are observable.
     public init(
         baseURL: URL,
         tokenProvider: TokenProviding,
-        session: URLSession = .shared,
+        session: URLSession = APIURLSessionConfiguration.sharedSession,
         logger: RequestLogging? = nil,
         observer: (any APIClientObserver)? = nil,
         maxRetries: Int = 3,
         retryBaseDelay: Duration = .milliseconds(300),
-        sleeper: @escaping @Sendable (Duration) async throws -> Void = { duration in
-            try await Task.sleep(for: duration)
-        },
-        observationNow: @escaping @Sendable () -> ContinuousClock.Instant = {
-            ContinuousClock().now
-        }
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         self.baseURL = baseURL
         self.tokenProvider = tokenProvider
@@ -95,25 +104,19 @@ public actor APIClient: APIClientProtocol {
         self.observer = observer ?? NoopAPIClientObserver()
         self.maxRetries = maxRetries
         self.retryBaseDelay = retryBaseDelay
-        self.sleeper = sleeper
-        self.observationNow = observationNow
+        (self.sleepFor, self.elapsedNow) = Self.timeSources(from: clock)
     }
 
     /// Convenience initializer reading the base URL from `AppConfig`.
     public init(
         config: AppConfig,
         tokenProvider: TokenProviding,
-        session: URLSession = .shared,
+        session: URLSession = APIURLSessionConfiguration.sharedSession,
         logger: RequestLogging? = nil,
         observer: (any APIClientObserver)? = nil,
         maxRetries: Int = 3,
         retryBaseDelay: Duration = .milliseconds(300),
-        sleeper: @escaping @Sendable (Duration) async throws -> Void = { duration in
-            try await Task.sleep(for: duration)
-        },
-        observationNow: @escaping @Sendable () -> ContinuousClock.Instant = {
-            ContinuousClock().now
-        }
+        clock: any Clock<Duration> = ContinuousClock()
     ) {
         // An unparsable base URL yields requests that fail as `.offline`, which
         // is the correct user-facing outcome for a misconfigured build.
@@ -126,8 +129,7 @@ public actor APIClient: APIClientProtocol {
             observer: observer,
             maxRetries: maxRetries,
             retryBaseDelay: retryBaseDelay,
-            sleeper: sleeper,
-            observationNow: observationNow
+            clock: clock
         )
     }
 
@@ -172,24 +174,33 @@ public actor APIClient: APIClientProtocol {
 
     /// Runs the full retry/refresh loop and returns the accepted final attempt.
     /// The caller records success only after validating or decoding its body.
-    private func performRequest(
+    func performRequest(
         _ endpoint: Endpoint,
-        terminalTransportFailurePolicy: APIClientTerminalTransportFailurePolicy
+        terminalTransportFailurePolicy: APIClientTerminalTransportFailurePolicy,
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy
     ) async throws -> APIClientSuccessfulHTTPAttempt {
         let observationContext = observer.captureContext()
         var retryState = APIClientRetryState()
         var attemptNumber = 0
         let policy = endpoint.reliabilityPolicy
         let transientRetryLimit = maximumTransientRetryCount(for: endpoint, policy: policy)
+        let operationStart = elapsedNow()
 
         while true {
             try Task.checkCancellation()
-            let request = try await makeRequest(for: endpoint)
+            // The overall deadline is evaluated once per attempt, before the
+            // attempt runs, so a failure that would otherwise retry becomes
+            // terminal once the injected clock has advanced past the ceiling.
+            let deadlineReached = overallDeadlineReached(
+                policy: policy,
+                since: operationStart
+            )
+            let request = try await makeRequest(for: endpoint, cachePolicy: cachePolicy)
             logger?.logRequest(request)
             attemptNumber += 1
             let observation = APIClientObservationAttempt(
                 number: attemptNumber,
-                started: observationNow(),
+                started: elapsedNow(),
                 context: observationContext
             )
 
@@ -199,6 +210,7 @@ public actor APIClient: APIClientProtocol {
                 retryPlan: APIClientTransportRetryPlan(
                     backoffAttempt: retryState.backoffAttempt,
                     retryLimit: transientRetryLimit,
+                    deadlineReached: deadlineReached,
                     terminalFailurePolicy: terminalTransportFailurePolicy
                 )
             ) {
@@ -206,6 +218,7 @@ public actor APIClient: APIClientProtocol {
                 retryState.backoffAttempt = nextBackoffAttempt
             case let .response(data, http):
                 if policy.successStatusPolicy.accepts(http.statusCode) {
+                    await reportAuthenticatedSuccess(of: request, endpoint: endpoint, statusCode: http.statusCode)
                     return APIClientSuccessfulHTTPAttempt(
                         data: data,
                         response: http,
@@ -221,6 +234,7 @@ public actor APIClient: APIClientProtocol {
                     requestId: extractRequestId(from: data),
                     observationContext: observation.context
                 )
+                retryState.deadlineReached = deadlineReached
                 retryState = try await retryStateAfterHTTPFailure(
                     endpoint: endpoint,
                     data: data,
@@ -292,7 +306,9 @@ public actor APIClient: APIClientProtocol {
         }
 
         let elapsed = elapsedSince(observation.started)
-        guard Self.isTransient(urlError), retryPlan.backoffAttempt < retryPlan.retryLimit else {
+        guard Self.isTransient(urlError),
+              !retryPlan.deadlineReached,
+              retryPlan.backoffAttempt < retryPlan.retryLimit else {
             recordObservation(
                 request: request,
                 attempt: observation.number,
@@ -350,7 +366,7 @@ public actor APIClient: APIClientProtocol {
         return .retry(nextBackoffAttempt: nextBackoffAttempt)
     }
 
-    private func decodeSuccessfulResponse<T: Decodable & Sendable>(
+    func decodeSuccessfulResponse<T: Decodable & Sendable>(
         _ successfulAttempt: APIClientSuccessfulHTTPAttempt,
         policy: EndpointReliabilityPolicy
     ) throws -> (T, HTTPURLResponse) {
@@ -412,21 +428,14 @@ public actor APIClient: APIClientProtocol {
         failedAttempt: APIClientFailedHTTPAttempt,
         currentState: APIClientRetryState
     ) async throws -> APIClientRetryState {
-        let mappedError = ErrorMapper.map(
-            status: response.statusCode,
-            data: data,
-            retryAfter: Self.retryAfter(from: response)
-        )
-        if case .unauthenticated = mappedError,
-           endpoint.requiresAuth,
-           endpoint.method == .get,
-           !currentState.didRefreshToken {
-            var nextState = currentState
-            nextState.didRefreshToken = true
-            try await prepareRetry(
-                .refreshToken,
-                failedAttempt: failedAttempt
-            )
+        let mappedError = ErrorMapper.map(response: response, data: data)
+        let recovery = APIClientRecoverableFailure(error: mappedError, data: data, response: response)
+        if let nextState = try await authReplayState(after: recovery, endpoint: endpoint,
+                                                     failedAttempt: failedAttempt, currentState: currentState) {
+            return nextState
+        }
+        if let nextState = try await serviceBusyRetryState(after: recovery, endpoint: endpoint,
+                                                           failedAttempt: failedAttempt, currentState: currentState) {
             return nextState
         }
         if case .reauthRequired = mappedError,
@@ -443,6 +452,7 @@ public actor APIClient: APIClientProtocol {
         }
         if case .verifierUnavailable = mappedError,
            endpoint.method == .get,
+           !currentState.deadlineReached,
            currentState.backoffAttempt < maximumTransientRetryCount(
                for: endpoint,
                policy: endpoint.reliabilityPolicy
@@ -458,23 +468,27 @@ public actor APIClient: APIClientProtocol {
 
         if case .verifierUnavailable = mappedError {
             await tokenProvider.reportSessionError(mappedError)
+        } else if endpoint.requiresAuth, mappedError.isAccountDeletedRefusal {
+            await tokenProvider.accountDeletedByServer()
         }
         recordHTTPFailure(failedAttempt)
         throw mappedError
     }
 
-    private func prepareRetry(
+    func prepareRetry(
         _ preparation: APIClientRetryPreparation,
         failedAttempt: APIClientFailedHTTPAttempt
     ) async throws {
         do {
             switch preparation {
-            case .refreshToken:
-                try await tokenProvider.refresh()
+            case let .refreshToken(rejectedToken):
+                try await refresh(afterRejectionOf: rejectedToken)
             case .stepUp:
                 try await tokenProvider.stepUp()
             case let .backoff(attempt):
                 try await backoff(attempt)
+            case let .wait(duration):
+                try await sleepFor(duration)
             }
             try Task.checkCancellation()
         } catch is CancellationError {
@@ -511,7 +525,8 @@ public actor APIClient: APIClientProtocol {
 
     // MARK: - Request building
 
-    private func makeRequest(for endpoint: Endpoint) async throws -> URLRequest {
+    func makeRequest(for endpoint: Endpoint, cachePolicy: URLRequest.CachePolicy) async throws -> URLRequest {
+        try PathSegment.refuseUnsafeSegments(in: endpoint.path) // CL-061: no empty, `.`, `..`, `?` or `#` segment
         // Join base + path via string so a multi-segment path with a leading
         // slash is preserved exactly (`appendingPathComponent` percent-encodes
         // interior slashes).
@@ -527,7 +542,7 @@ public actor APIClient: APIClientProtocol {
             throw AppError.offline
         }
 
-        var request = URLRequest(url: url)
+        var request = URLRequest(url: url, cachePolicy: cachePolicy)
         request.timeoutInterval = endpoint.reliabilityPolicy.timeout
         request.httpMethod = endpoint.method.rawValue
         if let body = endpoint.httpBody {
@@ -536,8 +551,15 @@ public actor APIClient: APIClientProtocol {
         }
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
+        // Stable client mutation identity for retryable durable writes. The same
+        // value is reused across every retry of a journal entry, so the backend
+        // can dedupe repeat submissions. A backend without dedupe ignores it.
+        if let idempotencyKey = endpoint.idempotencyKey, !idempotencyKey.isEmpty {
+            request.setValue(idempotencyKey, forHTTPHeaderField: idempotencyHeaderName)
+        }
+
         if endpoint.requiresAuth {
-            guard let token = try await tokenProvider.validToken() else {
+            guard let token = try await acquireToken() else {
                 throw AppError.unauthenticated
             }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -559,7 +581,7 @@ public actor APIClient: APIClientProtocol {
 
     // MARK: - Retry helpers
 
-    private func maximumTransientRetryCount(
+    func maximumTransientRetryCount(
         for endpoint: Endpoint,
         policy: EndpointReliabilityPolicy
     ) -> Int {
@@ -571,7 +593,7 @@ public actor APIClient: APIClientProtocol {
         // Exponential: base * 2^(attempt-1). `attempt` is 1-based.
         let factor = 1 << (attempt - 1)
         try Task.checkCancellation()
-        try await sleeper(retryBaseDelay * factor)
+        try await sleepFor(retryBaseDelay * factor)
         try Task.checkCancellation()
     }
 

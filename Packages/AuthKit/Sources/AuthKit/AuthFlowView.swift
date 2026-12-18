@@ -41,6 +41,7 @@ public struct AuthFlowView: View {
                     }
                 }
         }
+        // The toast can keep an error visible after the model clears its transient message.
         .cfToast(message: model.toastMessage, isError: model.toastIsError)
     }
 }

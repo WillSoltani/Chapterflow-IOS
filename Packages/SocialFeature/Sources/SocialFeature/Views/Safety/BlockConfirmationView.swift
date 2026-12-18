@@ -8,6 +8,10 @@ import DesignSystem
 public struct BlockConfirmationView: View {
 
     let displayName: String?
+    /// Set when the block could not be written down. The sheet STAYS OPEN and
+    /// says so, the same way ``ReportView`` does — a block that failed silently
+    /// is a control that appears to do something and does not (AGENTS §14).
+    let errorMessage: String?
     let isLoading: Bool
     let onBlock: () -> Void
     let onCancel: () -> Void
@@ -16,14 +20,24 @@ public struct BlockConfirmationView: View {
 
     public init(
         displayName: String?,
+        errorMessage: String? = nil,
         isLoading: Bool = false,
         onBlock: @escaping () -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.displayName = displayName
+        self.errorMessage = errorMessage
         self.isLoading = isLoading
         self.onBlock = onBlock
         self.onCancel = onCancel
+    }
+
+    /// What this sheet renders about a failed block, or `nil` when there is
+    /// nothing to say. Exposed so the rule can be asserted without rendering:
+    /// a test that only reads the model would pass over a dead surface.
+    var errorState: CFInlineState? {
+        guard let errorMessage, !errorMessage.isEmpty else { return nil }
+        return CFInlineState(kind: .error, title: "Block not applied", message: errorMessage)
     }
 
     public var body: some View {
@@ -31,6 +45,9 @@ public struct BlockConfirmationView: View {
             VStack(spacing: .cfSpacing24) {
                 iconView
                 textContent
+                if let errorState {
+                    CFInlineStateView(state: errorState)
+                }
                 Spacer()
                 actionButtons
             }
@@ -133,6 +150,15 @@ public struct BlockConfirmationView: View {
     BlockConfirmationView(
         displayName: "Reading Partner",
         isLoading: true,
+        onBlock: {},
+        onCancel: {}
+    )
+}
+
+#Preview("BlockConfirmationView — failed") {
+    BlockConfirmationView(
+        displayName: "Reading Partner",
+        errorMessage: "You appear to be offline. The block was not saved.",
         onBlock: {},
         onCancel: {}
     )

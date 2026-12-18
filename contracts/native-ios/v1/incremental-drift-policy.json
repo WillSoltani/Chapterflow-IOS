@@ -1,12 +1,13 @@
 {
   "schemaVersion": "chapterflow-ios-incremental-drift-policy-v2",
   "verifierPath": "scripts/contracts/verify_ios_incremental_contract_drift.py",
-  "verifierSha256": "20fac4a9dc26736612e5a96b1de84e57c58d7aa1d4a45435f1c5749fdfb59c58",
+  "verifierSha256": "758e03b5d6b31d4a73c85420d393ab098bcc5175cd45e08cfae94ee9a136c205",
   "classification": {
     "contractOriginatingProducer": "file-or-type stored value or declaration result carrying Endpoint, direct Endpoint or native wire construction, or mapped analytics transport",
     "localDirectInvocation": "immediate syntactic callee use consumes a mapped producer and is not an independent producer",
     "functionValueEscape": "bare argument, return, assignment, storage, collection, tuple, or captured closure use leaves the proven local direct-call boundary",
-    "unsupportedOrAmbiguous": "fail-closed"
+    "unsupportedOrAmbiguous": "fail-closed",
+    "reviewedSiteException": "REVIEWED_ENDPOINT_CONSUMER_SITES, seven declarations pinned by canonical-token SHA-256, is the only exception to fail-closed"
   },
   "verificationBoundary": {
     "covers": "native wire-contract origin, provenance, and mapped semantic drift",

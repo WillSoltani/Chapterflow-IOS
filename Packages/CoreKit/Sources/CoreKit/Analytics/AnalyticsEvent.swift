@@ -2,8 +2,9 @@ import Foundation
 
 /// A typed analytics event covering the app's key funnels.
 ///
-/// Each case maps to a stable snake_case `name` sent to the backend, plus a set
-/// of string `properties`. Keeping this an enum (rather than free-form strings)
+/// Each case maps to a stable snake_case `name`, plus a set of string
+/// `properties`; ``AnalyticsWireMapping`` turns both into the one request the
+/// deployed beacon route accepts. Keeping this an enum (rather than free-form strings)
 /// means the funnel is defined in one place and is impossible to typo at a call
 /// site. Use `.custom` sparingly for one-off events not worth a dedicated case.
 public enum AnalyticsEvent: Sendable, Equatable {
@@ -67,6 +68,39 @@ public enum AnalyticsEvent: Sendable, Equatable {
         }
     }
 
+    /// Every funnel case as a representative value — the walkable facade surface
+    /// used by the privacy-inventory reconciliation test (CF-054). `.custom` is
+    /// excluded because its name is caller-supplied; known custom emitters are
+    /// enumerated separately in ``AnalyticsCollectionSurface``.
+    ///
+    /// A new case added to this enum must be added here (and to the committed
+    /// inventory) or the reconciliation test fails.
+    public static let funnelSurface: [AnalyticsEvent] = [
+        .appOpen,
+        .signIn(method: ""),
+        .signOut,
+        .onboardingStep(index: 0),
+        .bookStarted(bookId: ""),
+        .chapterOpened(bookId: "", chapter: 0),
+        .chapterCompleted(bookId: "", chapter: 0),
+        .quizStarted(bookId: "", chapter: 0),
+        .quizSubmitted(bookId: "", chapter: 0, score: 0),
+        .paywallViewed(source: ""),
+        .purchase(productId: ""),
+        .referralShared,
+        .notificationPrimingShown,
+        .notificationPrimingAccepted,
+        .notificationPrimingDismissed,
+        .notificationOSGranted,
+        .notificationOSDenied,
+        .notificationProvisionalGranted,
+        .notificationSent(type: ""),
+        .notificationReceived(type: ""),
+        .notificationOpened(type: "", action: ""),
+        .reviewCompleted(reviewed: 0),
+        .share(cardType: "")
+    ]
+
     /// The event's properties, as a flat string dictionary suitable for JSON.
     public var properties: [String: String] {
         switch self {
@@ -90,12 +124,15 @@ public enum AnalyticsEvent: Sendable, Equatable {
             return ["source": source]
         case .purchase(let productId):
             return ["productId": productId]
+        // `notificationType`, not `type`: `type` is the beacon route's own
+        // category key (`beacon/route.ts:109`), so a property of that name
+        // would overwrite it (CL-067).
         case .notificationSent(let type):
-            return ["type": type]
+            return ["notificationType": type]
         case .notificationReceived(let type):
-            return ["type": type]
+            return ["notificationType": type]
         case .notificationOpened(let type, let action):
-            return ["type": type, "action": action]
+            return ["notificationType": type, "action": action]
         case .reviewCompleted(let reviewed):
             return ["reviewed": String(reviewed)]
         case .share(let cardType):

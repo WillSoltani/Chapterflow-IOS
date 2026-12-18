@@ -241,13 +241,6 @@ struct FakeQuizRepositoryTests {
         #expect(await repo.recordedResponses == responses)
         #expect(await repo.recordedAttemptNumber == 2)
     }
-    @Test("postEvent increments eventCount")
-    func testPostEvent() async throws {
-        let repo = FakeQuizRepository()
-        try await repo.postEvent(bookId: "b-test", n: 1, event: QuizEventPayload(eventType: "test"))
-        let count = await repo.eventCount
-        #expect(count == 1)
-    }
     @Test("forcedError propagates through all methods")
     func testForcedError() async throws {
         let repo = FakeQuizRepository(error: .offline)
@@ -264,28 +257,28 @@ struct FakeQuizRepositoryTests {
 
 @Suite("QuizEndpoints")
 struct QuizEndpointTests {
-    @Test("submitQuiz encodes only canonical attemptNumber and ordered responses")
-    func testSubmitEndpoint() throws {
+    @Test("submitQuiz sends the device time zone beside attemptNumber and ordered responses")
+    func submitQuizSendsTheDeviceTimeZone() throws {
         let responses = [
             QuizAnswerSubmission(questionId: "q-1", selectedChoiceId: "c-1-b"),
             QuizAnswerSubmission(questionId: "q-2", selectedChoiceId: "c-2-b"),
         ]
-        let endpoint = try Endpoints.submitQuiz(bookId: "b-ah", n: 3, attemptNumber: 7, responses: responses)
+        let zone = try #require(TimeZone(identifier: "America/Toronto")) // deployed submit/route.ts:37-72 reads body.timezone
+        let endpoint = try Endpoints.submitQuiz(bookId: "b-ah", n: 3, attemptNumber: 7, responses: responses, timeZone: zone)
         #expect(endpoint.path == "/book/me/quiz/b-ah/3/submit")
         #expect(endpoint.method == HTTPMethod.post)
         #expect(endpoint.reliabilityPolicy.retryPolicy == .none)
 
         let body = try #require(endpoint.httpBody)
         let root = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
-        #expect(Set(root.keys) == ["attemptNumber", "responses"])
-        #expect(root["attemptNumber"] as? Int == 7)
+        #expect(Set(root.keys) == ["attemptNumber", "responses", "timezone"])
+        #expect(root["timezone"] as? String == "America/Toronto")
         let encodedResponses = try #require(root["responses"] as? [[String: Any]])
-        #expect(encodedResponses.count == 2)
+        #expect(root["attemptNumber"] as? Int == 7 && encodedResponses.count == 2)
         #expect(encodedResponses.map { $0["questionId"] as? String } == ["q-1", "q-2"])
         #expect(encodedResponses.map { $0["selectedChoiceId"] as? String } == ["c-1-b", "c-2-b"])
         #expect(encodedResponses.allSatisfy { Set($0.keys) == ["questionId", "selectedChoiceId"] })
-        #expect(root["answers"] == nil)
-        #expect(root["sessionId"] == nil)
+        #expect(root["answers"] == nil && root["sessionId"] == nil)
     }
 
     @Test("getQuiz endpoint has correct path")
@@ -295,12 +288,13 @@ struct QuizEndpointTests {
         #expect(endpoint.method == HTTPMethod.get)
     }
 
-    @Test("checkQuizAnswer endpoint has correct path")
-    func testCheckEndpoint() throws {
-        let endpoint = try Endpoints.checkQuizAnswer(bookId: "b-ah", n: 1, questionId: "q-1", choiceId: "c-1-a")
-        #expect(endpoint.path == "/book/books/b-ah/chapters/1/quiz/check")
-        #expect(endpoint.method == HTTPMethod.post)
-    }
+    // The former `checkQuizAnswer endpoint has correct path` test lived here. It
+    // asserted `/book/books/{bookId}/chapters/{n}/quiz/check` — a route the
+    // deployed backend does not expose — and so PINNED the defect in place. It is
+    // not merely gone: QuizDeployedContractGuardTests now asserts over every path
+    // literal in Endpoints+Quiz.swift against the four routes the backend really
+    // serves, which is a superset of what this test checked and would fail on any
+    // producer aimed anywhere else, including a re-added one.
 }
 
 // MARK: - Durable draft integration

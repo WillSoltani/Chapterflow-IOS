@@ -246,35 +246,38 @@ struct ReaderModelTests {
         }
     }
 
-    // MARK: - Heartbeats
+    // MARK: - Reading-time reporting
 
-    @Test("heartbeats start after a successful load")
-    func heartbeatsStartAfterLoad() async {
+    @Test("reading time starts accruing after a successful load")
+    func accrualStartsAfterLoad() async {
         let fake = FakeReaderRepository()
         let model = makeModel(repo: fake)
         model.load()
-        await waitUntil { if case .loaded = model.phase { return true }; return false }
+        await waitUntil { model.session.isAccruing }
 
-        // Heartbeat loop is running — no heartbeat should have fired yet
-        // (first one fires after 30 s, which we don't wait for in tests).
-        // Verify the model is in the loaded state (loop was started).
-        if case .loaded = model.phase { } else {
-            Issue.record("Expected .loaded — heartbeats only start when loaded")
-        }
+        #expect(model.session.isAccruing)
+        // Nothing reported yet: the first periodic report is 30 s out, and no
+        // reading time is claimed before it has been read.
+        #expect(fake.readingTimeReports.isEmpty)
     }
 
-    @Test("onDisappear stops heartbeats")
-    func heartbeatsStopOnDisappear() async throws {
+    @Test("onDisappear stops the reporting loop")
+    func reportingStopsOnDisappear() async throws {
         let fake = FakeReaderRepository()
         let model = makeModel(repo: fake)
         model.load()
-        await waitUntil { if case .loaded = model.phase { return true }; return false }
+        await waitUntil { model.session.isAccruing }
 
         model.onDisappear()
-        // Give the cancelled task a moment to confirm no heartbeat fires.
-        try await Task.sleep(for: .milliseconds(20))
-        // Zero heartbeats in tests (30 s hasn't elapsed).
-        #expect(fake.heartbeatCalls.isEmpty)
+        // Let the final close-out report land — awaited, not slept, so the
+        // snapshot cannot be taken before it arrives — then confirm nothing
+        // follows it.
+        await model.session.settle()
+        let atClose = fake.readingTimeReports.count
+
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(fake.readingTimeReports.count == atClose)
+        #expect(!model.session.isAccruing)
     }
 
     // MARK: - Depth recommendation (P6.4)

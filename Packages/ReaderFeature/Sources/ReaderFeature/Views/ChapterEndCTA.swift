@@ -3,7 +3,8 @@ import DesignSystem
 
 /// A floating bottom panel that appears once the user has substantially read
 /// the chapter (~85 % +). Contains the primary "Take the quiz" action plus
-/// optional "Listen", "Ask about this", and "Reflect" entry points.
+/// optional "Listen", "Ask the book", and "Reflect" entry points, each drawn
+/// only when its closure is set.
 ///
 /// The panel uses a material background so it feels native to the reading
 /// surface without fully obscuring the content beneath.
@@ -101,11 +102,15 @@ public struct ChapterEndCTA: View {
                 )
             }
             if let onAsk {
+                // Book-level copy. The reader's Ask does carry the chapter
+                // (`ReadingFlowWiring.presentAsk` passes `chapterNumber`, INT-W3
+                // 0669f5c); "Ask the book" stays true either way and is pinned by
+                // `ReaderEndGutterTests.chapterEndAskCopyIsPinned`.
                 secondaryButton(
-                    label: "Ask about this",
+                    label: "Ask the book",
                     icon: "bubble.left.and.bubble.right",
                     action: onAsk,
-                    accessibilityLabel: "Ask the AI about this chapter"
+                    accessibilityLabel: "Ask a question about this book"
                 )
             }
             if let onReflect {

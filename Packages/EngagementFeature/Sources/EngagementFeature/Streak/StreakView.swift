@@ -2,6 +2,7 @@ import SwiftUI
 import DesignSystem
 import Models
 import CoreKit
+import Networking
 
 // MARK: - StreakView
 
@@ -41,13 +42,20 @@ public struct StreakView: View {
     private func loadedView(_ streak: StreakState) -> some View {
         ScrollView {
             VStack(spacing: .cfSpacing20) {
+                // "As of" for a cached answer, "Couldn't refresh" after a failed
+                // refresh of the loaded streak; nothing for a network answer (V2-06).
+                EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
+
                 heroSection(streak)
 
                 if model.isAtRisk {
                     atRiskBanner(streak)
                 }
 
-                heatmapSection
+                // Only a history the server sent (CL-110): none, no section.
+                if !model.heatmapDays.isEmpty {
+                    heatmapSection
+                }
 
                 statsRow(streak)
 
@@ -71,7 +79,10 @@ public struct StreakView: View {
                         .font(.system(size: 52, weight: .bold, design: .rounded))
                         .foregroundStyle(streakColor(streak.currentStreak))
                         .contentTransition(.numericText())
-                    Text(streak.currentStreak == 1 ? "day streak" : "day streak")
+                    // Both branches were the same string, so the condition never
+                    // did anything. "day streak" is attributive and correct for
+                    // any count, so the dead branch simply goes.
+                    Text("day streak")
                         .font(.cfSubheadline)
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
@@ -92,7 +103,7 @@ public struct StreakView: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Current streak: \(streak.currentStreak) days. Best: \(streak.longestStreak) days.")
+        .accessibilityLabel("Current streak: ^[\(streak.currentStreak) day](inflect: true). Best: ^[\(streak.longestStreak) day](inflect: true).")
     }
 
     private func flameIcon(currentStreak: Int) -> some View {
@@ -141,6 +152,12 @@ public struct StreakView: View {
 
             CFCard {
                 HeatmapGridView(days: model.heatmapDays)
+            }
+
+            if let zoneNote = model.heatmapTimeZoneNote() {
+                Text(zoneNote)
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfTertiaryLabel)
             }
         }
     }
@@ -230,7 +247,7 @@ public struct StreakView: View {
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
         }
-        .accessibilityLabel("\(count) \(count == 1 ? "streak shield" : "streak shields") held")
+        .accessibilityLabel("^[\(count) streak shield](inflect: true) held")
     }
 
     // MARK: - Milestones
@@ -383,7 +400,14 @@ private struct HeatmapCell: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: .cfRadius4)
-            .fill(cellColor)
+            .fill(day.isCovered ? cellColor : Color.clear)
+            .overlay {
+                if !day.isCovered {
+                    // No data is not an empty day: an outlined, dashed cell.
+                    RoundedRectangle(cornerRadius: .cfRadius4)
+                        .strokeBorder(Color.cfTertiaryLabel, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                }
+            }
             .aspectRatio(1, contentMode: .fit)
             .accessibilityLabel(day.accessibilityLabel)
     }
@@ -422,6 +446,7 @@ private struct StreakSkeletonView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Streak — light") {
     let presenter = CelebrationPresenter()
     let model = StreakModel(repository: .preview, celebrationPresenter: presenter)
@@ -463,3 +488,43 @@ private struct StreakSkeletonView: View {
         StreakView(model: model)
     }
 }
+
+#Preview("Streak — cached answer") {
+    let model = StreakModel(repository: .preview, celebrationPresenter: CelebrationPresenter())
+    return NavigationStack {
+        StreakView(model: model)
+    }
+    .task {
+        await model.refresh()
+        // Inside the streak TTL this is the cached answer: drawn "As of".
+        model.refreshForForeground()
+    }
+}
+
+#Preview("Streak — refresh failed") {
+    let server = StreakPreviewServer()
+    let model = StreakModel(
+        repository: EngagementRepository(apiClient: PreviewAPIClient { _ in try await server.answer() }, modelContainer: nil),
+        celebrationPresenter: CelebrationPresenter()
+    )
+    return NavigationStack {
+        StreakView(model: model)
+    }
+    .task {
+        await model.refresh()
+        // The server now fails: the loaded streak stays, drawn "Couldn't refresh".
+        await model.refresh()
+    }
+}
+
+/// Answers the streak once, then fails, for the refresh-failure preview.
+private actor StreakPreviewServer {
+    private var answered = false
+
+    func answer() throws -> Data {
+        guard !answered else { throw AppError.server(code: "preview", message: "Unavailable", requestId: nil) }
+        answered = true
+        return try JSONCoding.encoder.encode(StreakResponse(streak: .preview))
+    }
+}
+#endif

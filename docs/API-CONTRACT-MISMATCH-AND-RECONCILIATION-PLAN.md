@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | WP-CONTRACT-01 merged through iOS PR #120; WP-CONTRACT-01F remains unmerged, but its owner-authorized final local classification correction is complete and independently CLEAR; the merge verdict still requires exact-head draft-PR workflows |
+| **Status** | WP-CONTRACT-01 merged through iOS PR #120; WP-CONTRACT-01F MERGED as PR #122 (5df81f7722e856130854add1590585acddb9d6e7, 2026-07-14), ancestry verified by W0-RECONCILE on 2026-09-27. (The earlier status said WP-CONTRACT-01F remained unmerged pending exact-head draft-PR workflows.) |
 | **Severity** | was P0 for native launch (the app could not load *any* real data from production) |
 | **Date** | 2026-07-10 analysis and tolerant-client repair; backend-owned contract work finalized from merged source 2026-07-14 |
 | **Discovered** | First on-device run against production, during Phase 0 device bring-up |
@@ -1138,3 +1138,339 @@ public struct BookCatalogItem: Codable, Sendable, Identifiable, Equatable {
 ---
 
 *End of document. No code changes have been made. Awaiting the §12 decisions before implementing.*
+
+---
+
+## Addendum — `POST /book/me/reading-sessions` drift (WP-READER-02, 2026-07-29)
+
+**Status:** superseded in part by WP-READTIME-01 (see the next addendum). The diagnosis below
+still holds; four of its "what changed on iOS" bullets describe an intermediate shape that the
+WP-CONTRACT-03 merge replaced, and are marked inline. No backend change was made or requested.
+
+### What was wrong
+
+iOS sent `{event, bookId, chapterId, sessionId}` from
+`Endpoints.postReadingSessionEvent` for start / heartbeat / end. The deployed route
+(`app/app/api/book/me/reading-sessions/route.ts`, backend checkout `ef6f6a7ee`) reads only
+`bookId`, `deltaMs` and `occurredAt`, and validates with
+`requireInteger(body.deltaMs, "deltaMs", { min: 1, max: 3_600_000 })`, which raises
+`BookApiError(400, "invalid_input")` when the value is absent. `deltaMs` appeared nowhere in
+the iOS tree, so **every** reading-session event 400'd and no reading time was ever recorded.
+The route also never returns a `sessionId`, so the client's `ReadingSessionResponse.sessionId`
+decoded to `nil` for every request and each heartbeat carried `sessionId: nil`.
+
+Evidence class: static, from deployed-revision backend source plus iOS source. Not a runtime
+probe — no network call was made from this work package.
+
+### What changed on iOS
+
+- `Endpoints.postReadingSessionEvent` (`Networking`) was **repaired in place** to send
+  `{bookId, deltaMs, occurredAt}`. It is the single producer for this route: no second
+  package-local factory was minted, so the native-contract producer set is unchanged.
+  `ReadingSessionResponse` is deleted; nothing decodes a session id the server never issues.
+- ~~`ReaderRepository` no longer models start / heartbeat / end. It exposes
+  `reportReadingTime(bookId:deltaMs:occurredAt:) -> Int`~~ — **superseded by WP-READTIME-01.**
+  The protocol models `startReadingSession` / `postReadingHeartbeat` / `endReadingSession` /
+  `enqueueUnpostedReadingSession` again, as *client-side* lifecycle over the same increment sink.
+- `ReadingSessionController` accounts active reading time locally against an injectable clock
+  and reports deltas. Each millisecond is claimed before the write and only the confirmed part is
+  deducted, which is what makes a retry, a repeated `onDisappear`, or a background/foreground
+  round trip non-double-counting.
+- ~~A row written by an older build … fails to decode, and is quarantined as
+  `malformed_payload`~~ — **superseded by WP-READTIME-01.** `ReadingSessionPayload` keeps
+  `{event, bookId, chapterId, sessionId}` and makes `deltaMs` / `occurredAt` optional, so a legacy
+  row DECODES and is quarantined as `missing_required_field`. Throwing at decode made an
+  unreadable row indistinguishable from a corrupt one; the SYNC-03 quarantine design wants the
+  specific reason. `MutationKind.readingSession` IS enqueued in production now — see the next
+  addendum.
+
+### What is still drifted (not in scope here)
+
+| Producer | Body it sends | Consequence |
+|---|---|---|
+| `Endpoints.postAudioSessionEvent` (`Networking`) | `{event, bookId, chapterNumber, sessionId, listeningSeconds, source}` | no `deltaMs` → `400 invalid_input`; listening time is never recorded |
+
+~~`ReadingSessionController` still does **not** queue an unrecorded reading-time delta through the
+SYNC-03 outbox~~ — **superseded by WP-READTIME-01.** It does, under a deterministic
+`mutationId` that a replay cannot duplicate. The unresolved half is the server's: the route reads
+no `Idempotency-Key`, so a response lost *after* the server committed it is still
+indistinguishable from a rejection. That is now recorded as an OPEN drift
+(`reading-sessions.post`, dimension `idempotency`) rather than as a reason to drop measured time.
+
+### Native contract gate — one re-pin still owed (outside this work package)
+
+`scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree` compares every
+producer's request semantics with `contracts/native-ios/v1/ios-source-inventory-manifest.json`,
+so **any** correct body for this route — a new factory or a repaired one — is drift by
+construction. Measured on this branch:
+
+- producer set: **identical** to the committed mapping (`missing=[] unexpected=[]`);
+- request semantics: exactly one delta, `reading-session.post:postreadingsessionevent`;
+- pinned counts in `.github/workflows/pr-v2.yml` (`83 / 92 / 29 / 92`) remain correct, because no
+  producer, operation, matrix row or relation was added or removed.
+
+Independently of this work package, base `d8ca29c` **already fails the same lane** with
+`generic request body call-site set changed for updateSettings` — `SyncDispatch.dispatchReadingSettings`
+is a call site the pinned inventory does not know about. One coordinated regeneration of the
+manifest (`scripts/contracts/generate_ios_native_inventory.py`) at the integrated revision closes
+both. That file is owned by the contract/integration lane, not by a feature branch: re-pinning it
+here would pin this branch's revision and be invalidated by every sibling branch.
+
+### Registry note
+
+The backend contract registry marks `reading-session.post` as `matched()` with no
+`client_drift` flag and cites `postReadingSessionEvent@Endpoint.swift:181` as a producer. The
+producer citation is still right; the `matched()` verdict was wrong before this change and should
+be re-derived from the repaired body when the audio producer is reconciled.
+
+
+---
+
+## Addendum — reconciling WP-READER-02 with WP-CONTRACT-03 (WP-READTIME-01, 2026-08-10)
+
+**Status:** merged. No backend change was made or requested. Evidence class: static, from the
+deployed-revision backend source at `ef6f6a7ee` plus iOS source and package tests.
+
+### The fork
+
+Two branches repaired the same route from opposite ends and made mutually exclusive claims.
+
+| | WP-READER-02 | WP-CONTRACT-03 |
+|---|---|---|
+| Reading-time owner | `ReadingSessionController` (session boundaries, permit re-validation, teardown writes) | `ReaderModel` + `ReadingSessionAccrual` + `ReadingTimeHandOff` (measurement, durability, wire) |
+| Notebook mutations | no `/book/me/notebook` mutation route exists → fail closed on all of them | the COLLECTION route serves POST/PATCH/DELETE |
+| Legacy reading-session row | throws at decode → `malformed_payload` | decodes with `deltaMs == nil` → `missing_required_field` |
+
+Running both reading-time owners double-counts: the deployed route performs an unconditional
+`ADD totalActiveMs :delta` (`app/app/api/book/_lib/book-metrics-repo.ts:111`) and reads no
+`Idempotency-Key`, so two owners measuring the same wall clock bill the reader twice.
+
+### How it was resolved
+
+1. **Notebook — the deployed collection route wins.** `app/app/api/book/me/notebook/route.ts`
+   exports GET/POST/PATCH/DELETE (192-253): POST answers `{entry}` 201, PATCH reads `highlightId`
+   from the BODY, DELETE reads the id from the QUERY (`?id=` / `?highlightId=`). WP-NOTE-02's
+   `NotebookEntryRouteAvailability` / `NotebookRouteAvailability` gates and the
+   `route_unavailable` quarantine were built on the opposite premise and are retired. Refusal is
+   now scoped to writes the contract genuinely cannot represent — a note's `content`/`tags` (no
+   update route), a non-highlight create, a create with no derivable integer `chapterNumber`, and
+   a delete aimed at a derived note/bookmark/commitment entry. Those are quarantined with
+   `unrepresentable_on_deployed_contract` and surfaced as a count; everything the route accepts
+   now actually lands, including a highlight delete from the notebook screen.
+2. **Reading time — one owner, built on the accrual.** `ReadingSessionController` remains the
+   sole owner of the session lifecycle and is re-implemented on `ReadingSessionAccrual`
+   (wall-clock measurement, deployed-range bounds, single-flight so an interval is handed to one
+   sender at a time) and `ReadingTimeHandOff` (claimed intervals carried BY VALUE to the
+   repository and the SYNC-03 outbox, so teardown completes after its owner is released).
+   `ReaderModel` keeps no accrual, no heartbeat loop and no hand-off of its own.
+3. **Legacy reading-session row — decode and quarantine.** `ReadingSessionPayload` keeps its
+   correlation fields and makes the increment optional; dispatch holds a row with no `deltaMs` as
+   `missing_required_field` rather than inventing a duration or throwing at decode.
+
+### Cancellation policy, stated
+
+`LiveReaderRepository.postReadingIncrement` treats a request cancelled **in flight** as *possibly
+recorded* and retires the interval; a cancellation observed **before** anything was sent answers
+"not accepted" so the time stays owed. On a route with no idempotency key, re-sending a window
+the server may already have committed is how 30 s of reading gets billed as 60 s. Losing the tail
+of one window is the smaller lie, and it is the only place measured time is deliberately dropped.
+
+### Still routed
+
+- `notebook.post` request body: the annotation journal stores an opaque string `chapterId`, and
+  the deployed create requires an integer `chapterNumber`. Reader highlight creates are therefore
+  still refused before transport and never acquire a `serverEntryId`.
+- No backend route creates a note/bookmark or updates a note's text, so `AskTheBookModel`'s
+  "Save to Notebook" and the notebook editor cannot converge until one exists.
+- A requeue path for rows quarantined as `unrepresentable_on_deployed_contract`: quarantined rows
+  are excluded from automatic drains and will not replay on their own.
+- `reading-sessions.post` server-side dedupe (ledger dimension `idempotency`).
+
+---
+
+## Addendum — user safety has no backend at all (WP-SAFE-02, 2026-08-12)
+
+**Status:** ROUTED TO A BACKEND PACKAGE. Nothing here is an iOS defect and nothing here blocks
+the iOS package; the client is complete and honest against a server that does not answer.
+Evidence class: static, from the deployed-revision backend source at `ef6f6a7ee` plus iOS source
+and package tests. No backend change was made or requested by WP-SAFE-02.
+
+### The finding
+
+None of the four routes the safety feature is built on exists on the deployed backend.
+`app/app/api/book/me/` contains no `blocks` directory, and there is no `book/moderation/reports`
+route — the only moderation routes present are `book/admin/moderation` and
+`admin/metrics/moderation`, and neither accepts a report from a user.
+
+### Routes and payloads the backend owes
+
+Defined client-side in `Packages/Networking/Sources/Networking/Endpoint+Safety.swift`. Each is
+sent by the shared mutation dispatcher with the journal row's stable id as `Idempotency-Key`, so
+a retry after an ambiguous failure must not place a second block or file a second report.
+
+| Route | Request | Success response |
+|---|---|---|
+| `POST /book/me/blocks` | `{ "userId": "<string>" }` | 200 `{ "success": true }` |
+| `DELETE /book/me/blocks/{userId}` | no body | 200 `{ "success": true }` |
+| `GET /book/me/blocks` | — | 200 `{ "blockedUsers": [{ "userId": "<string>", "blockedAt": "<iso8601>" }] }` |
+| `POST /book/moderation/reports` | `{ "targetUserId": <string\|null>, "contentId": <string\|null>, "contentType": <string\|null>, "reason": "<string>", "details": <string\|null> }` — at least one of `targetUserId` / `contentId` is always present; the client refuses a report naming nobody before transport | 201 `{ "reportId": "<string>", "status": "received" }`; 429 uses the standard `{ "error": { "code": "rate_limited", … } }` envelope |
+
+`reason` is one of the `ReportReason` cases; `contentType` is a client-supplied surface tag. Every
+tag the client ships, exhaustively: `"public_profile"` (`PublicProfileModel.swift:166`),
+`"reading_pair"` (`PairsModel.swift:285`) and — added by WP-SAFE-03 — `"gift"`
+(`GiftModel.swift:266`, `contentId` = the gift code). A tag added on a new surface belongs in this
+list; an enumeration that claims to be complete has to stay complete.
+
+### Consequence today
+
+Every `safetyBlock` and `safetyReport` row 404s, is retried to
+`SyncStore.defaultTerminalRetryCeiling`, and quarantines. The client is built to survive exactly
+this and says so: the block holds locally and durably, `SafetyDeliveryBanner` reads
+"Block couldn't be sent" / "Report couldn't be sent", and **Try Again** genuinely re-arms the held
+row. What is unreachable in production is the `.confirmed` branch — "Our safety team has it and
+will review it" — because nothing can record a server answer that never comes. **No report reaches
+a moderator.** The App Store UGC obligation that a report reach a human is not met by the client
+alone; it is met when these routes are deployed.
+
+### The push-filtering consequence (backend-only; the client cannot do this)
+
+A block is enforced on the acting user's device: `PairsModel` filters blocked partners out of
+every fetch and `PairDetailView` withdraws every partner-directed control. Push notifications are
+not on that path and cannot be put on it.
+
+- The server decides who receives a notification. `POST /book/me/pairs/{partnerId}/nudge`
+  (`Endpoints.nudgePartner`) is delivered as a `partnerNudge` push, and a server that has never
+  been told about a block will keep delivering nudges from the person the user blocked.
+- The client cannot filter them on arrival. The APNs payload carries `type`, `bookId`,
+  `chapterNumber`, `targetId` and `deepLink` (`PushNotificationHandler`); **no field identifies
+  the sender**, so neither `NotificationServiceExtension` nor `PushNotificationHandler` can tell
+  that a `partnerNudge` came from a blocked user. Adding a sender id to the payload would only
+  move the failure — the notification has already been delivered by then, and a blocked person
+  being able to make the target's phone buzz is the harm.
+- Therefore the fan-out filter is a server obligation in both directions: once
+  `POST /book/me/blocks` exists, the backend must (a) refuse a nudge, pair invite or any other
+  directed action between a blocked pair, and (b) exclude blocked recipients from push fan-out.
+
+### Still routed
+
+- The four routes above, with idempotency honoured on `POST /book/me/blocks` and
+  `POST /book/moderation/reports`.
+- Server-side enforcement of a block on directed actions, and push-fan-out filtering.
+- A moderation queue a human actually reads, so `status: "received"` means something.
+- Two iOS user-content surfaces still have no report/block affordance — `GiftClaimView` and
+  `AcceptInviteView`. That is an iOS follow-up, not backend work, and is routed separately.
+  **Closed by WP-SAFE-03 (below), except for the three items it routes there.**
+
+---
+
+## Addendum — the gift preview names a sender it will not identify (WP-SAFE-03, 2026-08-24)
+
+**Status:** THREE ITEMS ROUTED — one backend response field, one backend `contentType` tag, and one
+**iOS** response-shape reconciliation that this WP found and did not take. The two safety surfaces
+are closed and honest about what they know; the gift surface additionally cannot render at all
+against the deployed response shape, which is stated in full under "Consequence today" rather than
+papered over. Evidence class: static, from the deployed-revision backend source at `ef6f6a7ee`
+(`app/app/api/book/me/gifts/[code]/route.ts`, `app/app/api/book/_lib/http.ts`), this repo's
+backend-owned `contracts/native-ios/v1/contract-bundle.json`, plus iOS source and package tests.
+
+### What WP-SAFE-03 closed
+
+Both surfaces WP-SAFE-02 named now carry the same two affordances as the pairs list — a context
+menu and VoiceOver actions, plus the toolbar `SafetyMenuButton` on the full-screen gift sheet —
+filing through the SAME machinery: `SafetyJournal`, the `safetyBlock` / `safetyReport` mutation
+kinds, the direction-qualified `block:` / `unblock:` acknowledgement subjects, and the Blocked
+People surface, where a block placed from either surface is listed under the display name that
+surface rendered and can be undone.
+
+`AcceptInviteView`'s post-accept confirmation is fully served: the pair record carries
+`partnerId`, so the partner it names can be blocked and reported, and blocking clears the
+confirmation that was naming them. (The invite door itself was already shut by WP-SAFE-02:
+`PairsModel.acceptInvite` refuses an invite from a blocked person and says why.)
+
+### The finding — a gift carries a name and no identity
+
+`GET /book/me/gifts/{code}` returns `senderName` and deliberately no id ("Returns only the giver's
+chosen display name (never their email or id)"). A block is keyed on a user id. So for a gift, this
+device is handed a stranger's free-text display name that it **cannot check against the blocked
+set** — which is precisely how a blocked person could put their chosen name back on the screen of
+somebody who blocked them, by sending them a gift code.
+
+Unknown is not empty (AGENTS §15). A name this device cannot attribute is therefore not printed:
+
+| What the gift carries | What the screen says | What it offers |
+|---|---|---|
+| a sender id the account has not blocked | "From `<name>`" | block, unblock, report |
+| a sender id the account HAS blocked | "From someone you blocked", with the Settings › Blocked People pointer | unblock, report |
+| no sender id (**what the deployed route would carry** — it sends no id) | "From a ChapterFlow reader", plus a line saying gift codes do not identify their sender | report only |
+
+The gift stays claimable in every row. Anonymising already removes the only thing a blocked person
+could deliver through a gift — their name — and the pairs list is refused rather than anonymised
+because a pairing is an ongoing two-way channel (nudges, progress visibility) while a gift is a
+one-shot grant with no channel back. Making a block cost the user a week of Pro would be a reason
+not to block.
+
+No Block control is offered in the third row: there would be nobody to block, nothing to add to
+Blocked People, and nothing to undo there, and a Block that hides nobody is a control that appears
+to do something and does not (AGENTS §14). Reporting stays available in all three rows, because the
+server holds `giverUserId` against the code and can act on a report that names only the code.
+
+### Consequence today, said plainly
+
+**The deployed gift preview reaches none of those three rows, because it does not decode.** The
+route answers with a FLAT body — `bookOk({ status, giftType, proDays, senderName, isOwnGift })` in
+`app/app/api/book/me/gifts/[code]/route.ts`, and `bookOk` is `NextResponse.json(data)` with no
+envelope (`app/app/api/book/_lib/http.ts:136`). This repo's backend-owned bundle agrees: operation
+`gift-preview.get` in `contracts/native-ios/v1/contract-bundle.json` has success payload
+`{"status":"available","giftType":"pro_week","proDays":7,"senderName":"Synthetic Reader"}`. iOS
+asks for a different shape at `LiveSocialRepository.swift:117` — `GiftPreviewResponse { let gift:
+Gift }` through `APIClient.send`, which decodes the 2xx body directly and unwraps nothing. Three
+mismatches, the first two of them fatal:
+
+| iOS requires | The deployed route sends | Result |
+|---|---|---|
+| a `gift` envelope key | the gift's fields at the top level | `keyNotFound("gift")` — the decode throws here first |
+| `code` (required by `Gift.init(from:)`) | no `code` at all — the caller already holds it | `keyNotFound("code")` |
+| `status` ∈ `pending` / `claimed` / `expired` | `available` / `redeemed` / `expired` | `GiftStatus.unknown("available")`, never `.pending` |
+
+So the honest statement about production is **not** that every preview takes the unattributed row.
+It is that the preview **fails before any attribution is computed**, and the screen shows its error
+state. `GiftSenderAttribution` is exercised by package tests and previews and by nothing in
+production, on any of its three branches — and the tolerant `senderName` / `senderUserId` spellings
+`Gift` now accepts are inert for the same reason. That is a finding this addendum owns (AGENTS §3:
+a model API nothing calls in production is a finding), not a property of the safety design.
+
+What the safety design does buy today is unconditional: no code path prints a gift sender's name
+without a sender id the account can check, so no reconciliation of the shape above can quietly turn
+an unverifiable stranger's text back on.
+
+`AcceptInviteView`'s half has no such gap — it works from the `ReadingPair` the accept response
+already returns, and its block and report paths carry `partnerId`.
+
+### Routed to the backend
+
+| Route | Ask |
+|---|---|
+| `GET /book/me/gifts/{code}` | add `senderUserId` — the same id `POST /book/me/blocks` accepts — alongside `senderName`. The iOS `Gift` model accepts the id under `senderUserId`, `giverUserId` or `senderId`, and the name under `senderName` or `senderDisplayName` (pinned by `GiftSenderWireTests`), so no further key negotiation is needed once the response shape is reconciled. **Shipping this field alone changes nothing on iOS**: the gift preview does not decode at all today (see above), so the id would arrive in a body that throws before it is read. Sequence it with the iOS item below, in either order. A per-recipient opaque handle is acceptable only if `POST /book/me/blocks` accepts it. |
+| `POST /book/moderation/reports` | accept `contentType: "gift"` (with `contentId` = the gift code and a possibly-null `targetUserId`) in addition to `"public_profile"` and `"reading_pair"`, and resolve the giver from the code server-side. |
+
+### Routed to iOS — the gift response shape (an iOS item, not backend work)
+
+`GiftPreviewResponse`, `Gift.code` and `GiftStatus` have to be reconciled with the flat body the
+route actually sends: decode the gift from the body itself (keeping any enveloped form that a route
+does ship), take `code` from the request that asked for it rather than from the response, and map
+`available` → `.pending` and `redeemed` → `.claimed`. The same class of gap sits on the other two
+gift calls, from the same reading of `ef6f6a7ee`: `POST /book/me/gifts/{code}/claim` returns flat
+`{ redeemed, giftType, proDays, proExpiresAt, message }` while `GiftClaimResponse` requires
+`{ gift, message }`; and `POST /book/me/gifts`, which `LiveSocialRepository.createGift` calls, has
+no deployed route at all — the only gift routes under `app/app/api/book/me/gifts/` are
+`[code]/route.ts` and `[code]/claim/route.ts`.
+
+WP-SAFE-03 did not take that work. It is a claim-flow contract change needing its own red proof,
+decode tests and contract-provenance run, not a safety-surface change, and folding it into a safety
+commit would have shipped an untested purchase-adjacent path under a safety rationale. It is
+recorded here, with its evidence, rather than left implied by a surface that looks ready.
+
+Alternatively the server may filter for the viewer — omit `senderName` when the signed-in
+recipient has blocked the giver — which is the same class of server-only obligation as the
+push-fan-out filter above. It does not remove the need for `senderUserId` if a user is ever to be
+able to block a gift sender at all.

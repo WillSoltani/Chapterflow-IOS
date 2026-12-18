@@ -7,20 +7,67 @@ import Persistence
 @Observable
 @MainActor
 public final class SessionManager {
-    public private(set) var authState: AuthState
-    public private(set) var currentIdentity: SessionIdentity?
+    public internal(set) var authState: AuthState
+    public internal(set) var currentIdentity: SessionIdentity?
+
+    /// Set when the local auth mirror is corrupt or unreadable and the session
+    /// has degraded to read-only with a typed reason
+    /// (D2-CORRUPTION-POLICY = READ_ONLY_DEGRADE_CONSENTED_RESET). The corrupt
+    /// bytes are retained; only ``resetLocalAuthState(consent:)`` clears them.
+    public internal(set) var localAuthDegrade: LocalAuthDegradeReason?
+
+    /// The unsynced-write retention warning produced by the most recent
+    /// sign-out (D2-UNSYNCED-SIGNOUT = RETAIN_ENCRYPTED_ACCOUNT_BOUND_AND_WARN),
+    /// or `nil` when the last sign-out retained nothing. UI copy is owned by the
+    /// presentation layer per DESIGN_LANGUAGE_SPEC.
+    public internal(set) var lastUnsyncedRetentionWarning: UnsyncedRetentionWarning?
+
+    /// Injected by the persistence-owning composition layer (AppFeature) so
+    /// sign-out can wipe the rebuildable server cache while RETAINING the
+    /// signed-out account's unsynced writes and surfacing a typed warning.
+    /// `SessionCoordinator` binds it to the active scope's own account store
+    /// when the scope activates and removes it when the scope ends (WIPER,
+    /// CL-025). When unset, sign-out clears only the token mirror.
+    @ObservationIgnored
+    public var unsyncedRetentionWiper: (@MainActor @Sendable (String) throws -> UnsyncedRetentionWarning?)?
+
+    /// Installed by `SessionCoordinator`: ends the session of an account the
+    /// server reported deleted (REMOTE-DELETE, SessionManager+AccountDeletion.swift).
+    @ObservationIgnored
+    public var serverDeletedAccountHandler: (@MainActor (String) -> Void)?
 
     let tokenStore: any TokenStoring
     let authService: AuthService?
+    /// The device-level notice and mirror-debt records (SessionEndRecords.swift).
+    @ObservationIgnored var sessionRecords: SessionEndRecords = .inert
+
+    /// Restoration lifecycle and local-evidence state (SessionManager+Restoration.swift).
+    var restorationPhase: SessionRestorationStatus = .idle
+    var unverifiedLocalEvidenceSubject: String?
 
     @ObservationIgnored private let testRefresher: (any TokenRefreshing)?
     @ObservationIgnored var hermeticSignOut: (@MainActor @Sendable () async -> Bool)? = nil
-    @ObservationIgnored private var sessionGeneration: UInt64 = 0
+    @ObservationIgnored private(set) var sessionGeneration: UInt64 = 0
     @ObservationIgnored private var restorationTask: Task<Void, Never>?
-    @ObservationIgnored private var signInFlight: SignInFlight?
-    @ObservationIgnored private var refreshFlight: RefreshFlight?
-    @ObservationIgnored private var stepUpWaiters: [UUID: StepUpWaiter] = [:]
-    @ObservationIgnored private var isSigningOut = false
+    /// Also carries an in-session step-up's re-authentication, so a sign-out
+    /// waits for it exactly as it waits for a sign-in.
+    @ObservationIgnored var signInFlight: SignInFlight?
+    @ObservationIgnored var refreshFlight: RefreshFlight?
+    @ObservationIgnored var stepUpWaiters: [UUID: StepUpWaiter] = [:]
+    /// In-session step-up (StepUpReauthentication.swift, OD-13): the waiters a
+    /// surface hosts in place, the last attempt's outcome, each waiter's
+    /// deadline, and how long a waiter may wait.
+    var inlineStepUpWaiterIDs: Set<UUID> = []
+    public internal(set) var stepUpAttempt: StepUpAttemptState = .idle
+    @ObservationIgnored var stepUpAttemptPresentation: StepUpPresentation?
+    @ObservationIgnored var stepUpDeadlines: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored var stepUpWaiterDeadline: Duration = .seconds(300)
+    @ObservationIgnored private(set) var isSigningOut = false
+    /// The one time authority for the restore and token-acquisition deadlines.
+    @ObservationIgnored var sessionClock: any Clock<Duration> = ContinuousClock()
+    @ObservationIgnored var restorationDeadlineTask: Task<Void, Never>?
+    /// Device-clock skew measured from the last token Cognito minted (TokenFreshness.swift).
+    @ObservationIgnored var tokenFreshness = TokenFreshness()
 
     public init(authService: AuthService) {
         self.authService = authService
@@ -28,8 +75,10 @@ public final class SessionManager {
         self.testRefresher = nil
         self.authState = .unknown
         self.currentIdentity = nil
+        self.sessionRecords = authService.sessionRecords
     }
 
+#if DEBUG
     public init(
         tokenStore: any TokenStoring,
         refresher: any TokenRefreshing = StubTokenRefresher()
@@ -40,6 +89,7 @@ public final class SessionManager {
         self.authState = .signedOut
         self.currentIdentity = nil
     }
+#endif
 
     init(
         tokenStore: any TokenStoring,
@@ -59,6 +109,7 @@ public final class SessionManager {
         self.testRefresher = nil
         self.authState = .signedIn(testIdentity)
         self.currentIdentity = testIdentity
+        self.sessionRecords = authService.sessionRecords
     }
 
     func establishSessionForTesting(
@@ -82,6 +133,7 @@ public final class SessionManager {
         for waiter in stepUpWaiters.values {
             waiter.continuation.resume(throwing: CancellationError())
         }
+        for deadline in stepUpDeadlines.values { deadline.cancel() }
     }
 
     public func configure() throws {
@@ -114,6 +166,32 @@ public final class SessionManager {
     /// Routes email sign-in through the same verified session boundary used by
     /// restoration and refresh.
     public func signIn(username: String, password: String) async throws {
+        _ = try await runSignIn { service in
+            try await service.signIn(username: username, password: password)
+        }
+    }
+
+    /// Federated sign-in (Apple, Google) through the Cognito hosted UI. Same
+    /// preconditions, generation discipline, `verify` and commit as email
+    /// sign-in: this is the only place a federated session becomes `.signedIn`.
+    ///
+    /// Returns `false` when the reader closed the web sheet: nothing changed
+    /// and nothing is reported. A provider the build does not offer throws
+    /// before any session state moves.
+    @discardableResult
+    public func signIn(with provider: AuthProvider) async throws -> Bool {
+        guard let authService, authService.federatedSignIn.offers(provider) else {
+            throw AuthProviderError.unavailable(provider)
+        }
+        return try await runSignIn { service in try await service.signIn(with: provider) }
+    }
+
+    /// One sign-in flight. `operation` proves a session, or returns `nil` for a
+    /// sign-in the reader cancelled. Anything else that fails leaves the app
+    /// signed out with an empty mirror.
+    private func runSignIn(
+        _ operation: @escaping @MainActor (AuthService) async throws -> VerifiedSession?
+    ) async throws -> Bool {
         // Cognito/Amplify does not support replacing one active user in place.
         // More importantly, A-owned teardown (including APNs unregister) needs
         // A's bearer token. Require the app's existing deterministic sign-out
@@ -130,16 +208,16 @@ public final class SessionManager {
         if authState != .signedOut { authState = .signedOut }
 
         let flightID = UUID()
-        let task = Task { @MainActor [authService] in
-            try await authService.signIn(username: username, password: password)
-        }
+        let task = Task { @MainActor [authService] in try await operation(authService) }
         signInFlight = SignInFlight(id: flightID, generation: generation, task: task)
 
         do {
             let candidate = try await task.value
             clearSignInFlight(flightID)
             guard generation == sessionGeneration else { throw CancellationError() }
+            guard let candidate else { return false }
             try commit(candidate, generation: generation)
+            return true
         } catch {
             clearSignInFlight(flightID)
             guard generation == sessionGeneration else { throw CancellationError() }
@@ -182,35 +260,60 @@ public final class SessionManager {
         isSigningOut = false
         switch outcome {
         case .signedOutLocally:
-            try? tokenStore.delete()
+            // A sign-out is success only once a re-read finds the mirror gone.
+            guard deleteMirrorConfirmed() else {
+                // With an identity to hand back, a retry finishes the sign-out.
+                if previousIdentity == nil { sessionRecords.mirrorDebt.record() }
+                handBackSession(previousIdentity)
+                return false
+            }
+            sessionRecords.mirrorDebt.settle()
+            // Retain the signed-out account's unsynced writes (account-scoped,
+            // data-protected) and surface a typed warning; clear only the
+            // rebuildable cache.
+            if let previousIdentity, let wiper = unsyncedRetentionWiper {
+                lastUnsyncedRetentionWarning = (try? wiper(previousIdentity.subject)) ?? nil
+            } else {
+                lastUnsyncedRetentionWarning = nil
+            }
             authState = .signedOut
             return true
         case .failedLocally:
-            if let previousIdentity {
-                currentIdentity = previousIdentity
-                authState = .signedIn(previousIdentity)
-            } else {
-                authState = .signedOut
-            }
+            handBackSession(previousIdentity)
             return false
         }
     }
 
-    private func clearSignInFlight(_ id: UUID) {
+    /// A failed sign-out hands the session back, so nothing claims it ended.
+    private func handBackSession(_ identity: SessionIdentity?) {
+        if let identity {
+            currentIdentity = identity
+            authState = .signedIn(identity)
+        } else {
+            authState = .signedOut
+        }
+    }
+
+    func clearSignInFlight(_ id: UUID) {
         guard signInFlight?.id == id else { return }
         signInFlight = nil
     }
 
-    private func startRestoration(using service: AuthService) -> Task<Void, Never> {
+    func startRestoration(using service: AuthService) -> Task<Void, Never> {
         guard !isSigningOut else { return Task {} }
+        guard settleMirrorDebt() else {
+            transitionToSignedOut(clearMirror: false)
+            return Task {}
+        }
         let generation = beginNewGeneration()
         currentIdentity = nil
         authState = .unknown
+        restorationDidStart(generation: generation, using: service)
 
-        let task = Task { [weak self, service] in
+        let task = Task { [weak self, service, freshness = tokenFreshness] in
             let result: Result<VerifiedSession?, Error>
             do {
-                result = .success(try await service.restoreSession())
+                result = .success(try await service.restoreSession(freshness: freshness))
             } catch {
                 result = .failure(error)
             }
@@ -228,32 +331,36 @@ public final class SessionManager {
     ) async {
         guard generation == sessionGeneration else { return }
         restorationTask = nil
+        restorationDeadlineTask?.cancel()
 
         switch result {
         case .success(.some(let candidate)):
-            do {
-                try commit(candidate, generation: generation)
-            } catch {
-                await failClosed(generation: generation, using: service)
-            }
-        case .success(.none), .failure:
+            await applyRestoredSession(candidate, generation: generation, using: service)
+        case .success(.none):
             await failClosed(generation: generation, using: service)
+        case .failure(let error):
+            if mirrorProvesPriorSession { recordSessionExpiry(after: error) }
+            await handleRestorationFailure(error, generation: generation, using: service)
         }
     }
 
-    private func commit(_ candidate: VerifiedSession, generation: UInt64) throws {
+    func commit(_ candidate: VerifiedSession, generation: UInt64) throws {
         guard generation == sessionGeneration else { throw CancellationError() }
         try tokenStore.save(candidate.tokens)
+        // The save replaced any item an earlier session end could not delete.
+        sessionRecords.mirrorDebt.settle()
         guard generation == sessionGeneration else { throw CancellationError() }
+        noteVerified(candidate)
         currentIdentity = candidate.identity
         authState = .signedIn(candidate.identity)
     }
 
-    private func failClosed(generation: UInt64, using service: AuthService) async {
+    func failClosed(generation: UInt64, using service: AuthService) async {
         guard generation == sessionGeneration, !isSigningOut else { return }
+        restorationPhase = .idle
         let closingGeneration = beginNewGeneration()
         isSigningOut = true
-        try? tokenStore.delete()
+        clearMirrorOrRecordDebt()
         currentIdentity = nil
         authState = .signedOut
         _ = await service.signOut()
@@ -262,11 +369,11 @@ public final class SessionManager {
         authState = .signedOut
     }
 
-    private func transitionToSignedOut(clearMirror: Bool) {
+    func transitionToSignedOut(clearMirror: Bool) {
         _ = beginNewGeneration()
         currentIdentity = nil
         authState = .signedOut
-        if clearMirror { try? tokenStore.delete() }
+        if clearMirror { clearMirrorOrRecordDebt() }
     }
 
     @discardableResult
@@ -288,6 +395,8 @@ public final class SessionManager {
     func performRefresh(expectedAccountID: String?) async throws -> StoredTokens {
         try Task.checkCancellation()
         let waiterID = UUID()
+        let deadline = armTokenAcquisitionDeadline(for: waiterID)
+        defer { deadline.cancel() }
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 registerRefreshWaiter(
@@ -390,6 +499,7 @@ public final class SessionManager {
                     resumeRefreshWaiters(flight.waiters, with: .failure(CancellationError()))
                     return
                 }
+                noteVerified(candidate)
                 if case .reconnecting = authState {
                     authState = .signedIn(flight.identity)
                 }
@@ -407,6 +517,7 @@ public final class SessionManager {
     }
 
     private func failRefreshClosed(_ flight: RefreshFlight, error: Error) async {
+        recordSessionExpiry(after: error)
         if let authService {
             await failClosed(generation: flight.generation, using: authService)
         } else {
@@ -451,115 +562,6 @@ public final class SessionManager {
 
     var refreshWaiterCount: Int { refreshFlight?.waiters.count ?? 0 }
 
-    // MARK: - Step-up
-
-    public func stepUp() async throws {
-        try await stepUp(expectedAccountID: nil)
-    }
-
-    func stepUp(expectedAccountID: String?) async throws {
-        try Task.checkCancellation()
-        let waiterID = UUID()
-        try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { continuation in
-                registerStepUpWaiter(
-                    waiterID,
-                    expectedAccountID: expectedAccountID,
-                    continuation: continuation
-                )
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.cancelStepUpWaiter(waiterID)
-            }
-        }
-    }
-
-    private func registerStepUpWaiter(
-        _ waiterID: UUID,
-        expectedAccountID: String?,
-        continuation: CheckedContinuation<Void, Error>
-    ) {
-        guard !Task.isCancelled, let identity = currentIdentity,
-              expectedAccountID == nil || identity.subject == expectedAccountID else {
-            continuation.resume(throwing: Task.isCancelled ? CancellationError() : AppError.unauthenticated)
-            return
-        }
-        switch authState {
-        case .signedIn, .reauthRequired:
-            stepUpWaiters[waiterID] = StepUpWaiter(
-                generation: sessionGeneration,
-                identity: identity,
-                continuation: continuation
-            )
-            authState = .reauthRequired
-        case .unknown, .signedOut, .reconnecting:
-            continuation.resume(throwing: AppError.unauthenticated)
-        }
-    }
-
-    /// Internal until a real Cognito step-up challenge can supply a
-    /// generation-bound proof. The current UI never calls this method.
-    func stepUpCompleted() {
-        guard case .reauthRequired = authState,
-              let identity = currentIdentity,
-              !stepUpWaiters.isEmpty,
-              stepUpWaiters.values.allSatisfy({
-                  $0.generation == sessionGeneration && $0.identity == identity
-              }) else {
-            return
-        }
-        let waiters = stepUpWaiters
-        stepUpWaiters.removeAll()
-        authState = .signedIn(identity)
-        for waiter in waiters.values { waiter.continuation.resume() }
-    }
-
-    public func stepUpCancelled() async {
-        await signOut()
-    }
-
-    private func cancelStepUpWaiter(_ waiterID: UUID) {
-        guard let waiter = stepUpWaiters.removeValue(forKey: waiterID) else { return }
-        waiter.continuation.resume(throwing: CancellationError())
-        if stepUpWaiters.isEmpty,
-           case .reauthRequired = authState,
-           let currentIdentity {
-            authState = .signedIn(currentIdentity)
-        }
-    }
-
-    private func failAllStepUpWaiters(with error: Error) {
-        let waiters = stepUpWaiters
-        stepUpWaiters.removeAll()
-        for waiter in waiters.values { waiter.continuation.resume(throwing: error) }
-    }
-
-    var stepUpWaiterCount: Int { stepUpWaiters.count }
-
-    // MARK: - Session recovery and mirror reads
-
-    public func markReconnected() {
-        if case .reconnecting = authState, let currentIdentity {
-            authState = .signedIn(currentIdentity)
-        }
-    }
-
-    public func reportSessionError(_ error: AppError) async {
-        if case .verifierUnavailable = error, case .signedIn = authState {
-            authState = .reconnecting
-        }
-    }
-
-    /// Applies a persistent session error only to the account whose request
-    /// produced it. A stale A request cannot move B into reconnecting state.
-    public func reportSessionError(_ error: AppError, forAccountID accountID: String) async {
-        guard currentIdentity?.subject == accountID else { return }
-        if case .verifierUnavailable = error, case .signedIn = authState {
-            authState = .reconnecting
-        }
-    }
-
     #if DEBUG
     private func establishHermeticUITestSession() {
         _ = beginNewGeneration()
@@ -567,24 +569,4 @@ public final class SessionManager {
         authState = .signedIn(Self.hermeticUITestIdentity)
     }
     #endif
-}
-
-private struct RefreshFlight {
-    let id: UUID
-    let generation: UInt64
-    let identity: SessionIdentity
-    var waiters: [UUID: CheckedContinuation<StoredTokens, Error>]
-    var task: Task<Void, Never>?
-}
-
-private struct SignInFlight {
-    let id: UUID
-    let generation: UInt64
-    let task: Task<VerifiedSession, Error>
-}
-
-private struct StepUpWaiter {
-    let generation: UInt64
-    let identity: SessionIdentity
-    let continuation: CheckedContinuation<Void, Error>
 }

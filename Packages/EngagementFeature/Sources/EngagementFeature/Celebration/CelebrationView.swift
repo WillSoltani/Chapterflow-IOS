@@ -1,10 +1,6 @@
 import SwiftUI
 import DesignSystem
 
-#if canImport(UIKit)
-import UIKit
-#endif
-
 // MARK: - CelebrationView
 
 /// A full-screen overlay that presents the current event in the sequence.
@@ -30,60 +26,56 @@ public struct CelebrationView: View {
     }
 
     public var body: some View {
-        if let event = presenter.currentEvent {
-            ZStack {
-                // Dimmed backdrop — tap to advance.
-                Color.black
-                    .opacity(0.45)
-                    .ignoresSafeArea()
-                    .accessibilityHidden(true)
-                    .onTapGesture { presenter.advance() }
+        // The overlay root stays mounted so the DesignSystem milestone haptic
+        // (driven by `presenter.celebrationTick`) fires on the *first*
+        // celebration too — `sensoryFeedback` only plays on a trigger change,
+        // not on appear.
+        ZStack {
+            if let event = presenter.currentEvent {
+                ZStack {
+                    // Dimmed backdrop — tap to advance.
+                    Color.black
+                        .opacity(0.45)
+                        .ignoresSafeArea()
+                        .accessibilityHidden(true)
+                        .onTapGesture { presenter.advance() }
 
-                // Confetti — suppressed when Reduce Motion is on.
-                if !reduceMotion && event.wantsConfetti {
-                    CFConfetti(isActive: true)
+                    // Confetti — gated to real milestones via MilestonePolicy and
+                    // suppressed entirely when Reduce Motion is on (spec §Motion:
+                    // Reduce Motion fallback is a cross-fade, no confetti).
+                    if !reduceMotion && MilestonePolicy.decision(for: event).wantsConfetti {
+                        CFConfetti(isActive: true)
+                    }
+
+                    // Card — always centred.
+                    CelebrationCardView(event: event)
+                        .padding(.horizontal, .cfSpacing24)
+                        .onTapGesture { presenter.advance() }
+                        .transition(
+                            reduceMotion
+                                ? .opacity
+                                : .asymmetric(
+                                    insertion: .opacity.combined(with: .scale(scale: 0.92)),
+                                    removal:   .opacity.combined(with: .scale(scale: 1.04))
+                                )
+                        )
+                        .id(event.headline) // force re-render on each new event
                 }
-
-                // Card — always centred.
-                CelebrationCardView(event: event)
-                    .padding(.horizontal, .cfSpacing24)
-                    .onTapGesture { presenter.advance() }
-                    .transition(
-                        reduceMotion
-                            ? .opacity
-                            : .asymmetric(
-                                insertion: .opacity.combined(with: .scale(scale: 0.92)),
-                                removal:   .opacity.combined(with: .scale(scale: 1.04))
-                            )
-                    )
-                    .id(event.headline) // force re-render on each new event
+                .animation(
+                    reduceMotion
+                        ? .easeInOut(duration: 0.2)
+                        : .spring(response: 0.4, dampingFraction: 0.8),
+                    value: event.headline
+                )
+                .accessibilityAddTraits(.isModal)
             }
-            .animation(
-                reduceMotion
-                    ? .easeInOut(duration: 0.2)
-                    : .spring(response: 0.4, dampingFraction: 0.8),
-                value: event.headline
-            )
-            .onAppear { triggerHaptic(for: event) }
-            .accessibilityAddTraits(.isModal)
         }
-    }
-
-    // MARK: Haptics
-
-    private func triggerHaptic(for event: CelebrationEvent) {
-#if canImport(UIKit)
-        let style: UIImpactFeedbackGenerator.FeedbackStyle
-        switch event {
-        case .loopComplete, .tierUp, .streakMilestone, .badgeEarned, .journeyComplete, .eventComplete:
-            style = .heavy
-        case .streakIncrement:
-            style = .medium
-        case .flowPointsGained, .insightSpark:
-            style = .light
-        }
-        UIImpactFeedbackGenerator(style: style).impactOccurred()
-#endif
+        // Everything the presenter shows is a real milestone (gated by
+        // MilestonePolicy at enqueue), so the semantic haptic is always
+        // `.milestone` — `.success` then a light impact at +120ms, per the
+        // single DesignSystem Haptics map. Feature code no longer touches
+        // `UIImpactFeedbackGenerator` directly.
+        .cfHaptic(.milestone, trigger: presenter.celebrationTick)
     }
 }
 

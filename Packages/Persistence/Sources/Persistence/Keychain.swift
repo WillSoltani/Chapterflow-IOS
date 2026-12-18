@@ -18,16 +18,24 @@ public enum KeychainAccessibility: Sendable {
 public struct KeychainConfiguration: Sendable {
     /// The `kSecAttrService` used to namespace items.
     public var service: String
-    /// The Keychain access group for sharing tokens with app extensions and widgets.
-    /// Set to the App Group identifier so extensions can read the token for authenticated
-    /// requests. Must also be listed in the `keychain-access-groups` entitlement.
+    /// The Keychain access group items are written to.
+    ///
+    /// For the token store this is **`nil`** (D2-AUTH-KEYCHAIN =
+    /// NO_EXTENSION_TOKEN_SHARING): a `nil` `kSecAttrAccessGroup` resolves at runtime
+    /// to the first `keychain-access-groups` entry, which `Config/ChapterFlow.entitlements`
+    /// sets to the *application-identifier* group `$(AppIdentifierPrefix)com.chapterflow.ios`
+    /// (suffix == the app's bundle id). That group is granted automatically by
+    /// code-signing and needs no Keychain-Sharing capability, so it avoids the on-device
+    /// `errSecMissingEntitlement` failure (CF-004) — unlike a custom, non-bundle-id group.
+    /// It is app-private: tokens are never routed to the App Group Keychain
+    /// (`group.com.chapterflow`) that extensions are entitled to read.
     public var accessGroup: String?
     /// The accessibility class applied to written items.
     public var accessibility: KeychainAccessibility
 
     public init(
         service: String = "com.chapterflow.tokens",
-        accessGroup: String? = AppGroup.identifier,
+        accessGroup: String? = nil,
         accessibility: KeychainAccessibility = .afterFirstUnlockThisDeviceOnly
     ) {
         self.service = service
@@ -39,11 +47,13 @@ public struct KeychainConfiguration: Sendable {
     ///
     /// Uses `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly` so tokens survive
     /// device reboots (required for background BGTask refresh) but never migrate to
-    /// new devices via iCloud Keychain backup. The App Group access group allows
-    /// the main app and its extensions to share the same token item.
+    /// new devices via iCloud Keychain backup. `accessGroup` is `nil` so tokens
+    /// live in the app-private application-identifier access group
+    /// (`$(AppIdentifierPrefix)com.chapterflow.ios`) — never the App Group Keychain,
+    /// and never reachable by an extension (extensions get no token API).
     public static let `default` = KeychainConfiguration(
         service: "com.chapterflow.tokens",
-        accessGroup: AppGroup.identifier,
+        accessGroup: nil,
         accessibility: .afterFirstUnlockThisDeviceOnly
     )
 }
@@ -132,6 +142,7 @@ struct SystemKeychain: KeychainStoring, Sendable {
     }
 }
 
+#if DEBUG
 /// An in-memory ``KeychainStoring`` fake for tests and previews.
 ///
 /// Mutations are protected by an `NSLock` so this can be used from any thread
@@ -153,3 +164,4 @@ final class InMemoryKeychain: KeychainStoring, @unchecked Sendable {
         lock.withLock { storage[account] = nil }
     }
 }
+#endif

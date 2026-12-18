@@ -52,12 +52,34 @@ public struct TableOfContentsView: View {
 
     // MARK: - Sidebar header
 
+    /// The sidebar's header — and its way out.
+    ///
+    /// The sheet presentation has a Done button; this one deliberately did not,
+    /// and at regular width there is no dismiss gesture either, so the contents
+    /// were a one-way door: an iPad reader who opened them read the rest of the
+    /// chapter in a column 300 pt narrower with nothing on screen offering the
+    /// space back. The control is a full 44×44-point target and says what it
+    /// does.
     private var sidebarHeader: some View {
-        Text("Contents")
-            .font(.cfTitle3)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, .cfSpacing16)
-            .padding(.vertical, .cfSpacing12)
+        HStack(spacing: .cfSpacing8) {
+            Text("Contents")
+                .font(.cfTitle3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                model.isToCPresented = false
+            } label: {
+                Image(systemName: "sidebar.leading")
+                    .font(.cf(.body))
+                    .foregroundStyle(Color.cfAccent)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Hide Contents")
+            .accessibilityHint("Returns the full width to the chapter")
+        }
+        .padding(.horizontal, .cfSpacing16)
+        .padding(.vertical, .cfSpacing12)
     }
 
     // MARK: - Chapter list

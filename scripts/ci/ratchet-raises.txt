@@ -1,0 +1,2 @@
+# One-PR overrides. Use tabs between path, baseline key, exact new count and reason.
+# Leave the baseline key empty for a single-count file. Remove the row in the next PR.

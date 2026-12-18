@@ -58,27 +58,42 @@ public enum PushNotificationType: Sendable, Equatable {
         }
     }
 
-    /// UNNotificationCategory identifier for this push type.
-    /// Used when registering categories and when the server sets `"category"` in the aps payload.
+    /// The `UNNotificationCategory` identifier for this push type: the server's
+    /// APNs `aps.category` string for the same type (OD-14), so a server push
+    /// lands in a category this app registered and its actions attach.
+    ///
+    /// Source: `routeSpecFor` in backend `app/app/api/book/_lib/push-payload-core.ts:95-257`
+    /// (deployed `ef6f6a7ee`): `badge_earned` → `ACHIEVEMENT` (`:112,122,131`),
+    /// `tier_up` → `TIER_UP` (`:142`), `streak_milestone` → `STREAK` (`:153`),
+    /// `insight_spark` → `INSIGHT_SPARK` (`:163`), `reading_reminder` →
+    /// `READING_REMINDER` (`:173`), `streak_at_risk` → `STREAK_AT_RISK` (`:186`),
+    /// `partner_nudge` → `PARTNER_NUDGE` (`:198`), `commitment_followup` →
+    /// `COMMITMENT_FOLLOWUP` (`:212`), `event_reminder` → `EVENT_REMINDER` (`:224`),
+    /// `scenario_approved` / `scenario_rejected` → `SCENARIO_REVIEW` (`:240`), any
+    /// other type → `GENERAL` (`:252`).
+    ///
+    /// `review_due` is local-only (no server route pushes it), so it keeps its own
+    /// identifier, ``PushCategoryIdentifier/reviewDue``, which no server category uses.
     public var categoryIdentifier: String {
         switch self {
-        case .badgeEarned:          return "CF_BADGE_EARNED"
-        case .tierUp:               return "CF_TIER_UP"
-        case .streakMilestone:      return "CF_STREAK_MILESTONE"
-        case .insightSpark:         return "CF_INSIGHT_SPARK"
-        case .readingReminder:      return "CF_READING_REMINDER"
-        case .streakAtRisk:         return "CF_STREAK_AT_RISK"
-        case .partnerNudge:         return "CF_PARTNER_NUDGE"
-        case .commitmentFollowup:   return "CF_COMMITMENT_FOLLOWUP"
-        case .eventReminder:        return "CF_EVENT_REMINDER"
-        case .scenarioApproved:     return "CF_SCENARIO_APPROVED"
-        case .scenarioRejected:     return "CF_SCENARIO_REJECTED"
-        case .reviewDue:            return "CF_REVIEW_DUE"
-        case .unknown:              return "CF_GENERAL"
+        case .badgeEarned:          return PushCategoryIdentifier.achievement
+        case .tierUp:               return PushCategoryIdentifier.tierUp
+        case .streakMilestone:      return PushCategoryIdentifier.streak
+        case .insightSpark:         return PushCategoryIdentifier.insightSpark
+        case .readingReminder:      return PushCategoryIdentifier.readingReminder
+        case .streakAtRisk:         return PushCategoryIdentifier.streakAtRisk
+        case .partnerNudge:         return PushCategoryIdentifier.partnerNudge
+        case .commitmentFollowup:   return PushCategoryIdentifier.commitmentFollowup
+        case .eventReminder:        return PushCategoryIdentifier.eventReminder
+        case .scenarioApproved, .scenarioRejected:
+            return PushCategoryIdentifier.scenarioReview
+        case .reviewDue:            return PushCategoryIdentifier.reviewDue
+        // RF2: a type this build does not know lands where the server puts it.
+        case .unknown:              return PushCategoryIdentifier.general
         }
     }
 
-    /// All known (non-unknown) push types; used to register UNNotificationCategory objects.
+    /// All known (non-unknown) push types. Registration reads ``PushCategoryTable``.
     public static let known: [PushNotificationType] = [
         .badgeEarned, .tierUp, .streakMilestone, .insightSpark,
         .readingReminder, .streakAtRisk, .partnerNudge, .commitmentFollowup,
@@ -86,17 +101,23 @@ public enum PushNotificationType: Sendable, Equatable {
     ]
 }
 
-// MARK: - Notification action identifiers (payload `"category"` field)
+// MARK: - Notification action identifiers
 
+/// The `UNNotificationAction` identifiers this app registers or still honours.
+/// What each one does is ``PushCategoryTable`` (registered actions) and
+/// ``PushResponseRouting`` (every identifier a response can carry).
 public enum PushActionIdentifier {
-    /// Foreground action: opens the app to the relevant chapter/book.
-    public static let openChapter   = "CF_ACTION_OPEN_CHAPTER"
+    /// Foreground action: opens the notification's own destination, exactly as
+    /// a tap on the notification does (the server's `route`, else the per-type
+    /// table in ``PushNotificationHandler``).
+    public static let open          = "CF_ACTION_OPEN"
     /// Foreground action: opens the Reviews tab immediately.
     public static let reviewNow     = "CF_ACTION_REVIEW_NOW"
-    /// Foreground action: opens the engagement/badge screen.
-    public static let viewBadge     = "CF_ACTION_VIEW_BADGE"
-    /// Foreground action: opens the engagement dashboard.
-    public static let viewProgress  = "CF_ACTION_VIEW_PROGRESS"
-    /// Background action: reschedules the reminder; no app open required.
+    /// Background action: re-delivers the notification later
+    /// (``NotificationSnoozePolicy``); it opens nothing.
     public static let snooze        = "CF_ACTION_SNOOZE"
+    /// Legacy foreground action of the pre-OD-14 `CF_*` categories. No registered
+    /// category carries it any more; a response that still names it (a
+    /// notification delivered before this build) keeps routing to its chapter.
+    public static let openChapter   = "CF_ACTION_OPEN_CHAPTER"
 }

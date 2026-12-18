@@ -169,6 +169,185 @@ struct SessionScopedAPIClientTests {
         #expect(await base.didSendRequest == false)
     }
 
+    // MARK: - Event streams (W2-AI-ASK red-team D)
+
+    @Test("stream forwards to base for the active account and is refused or stopped after an account switch: forwards")
+    func streamForwardsToBaseForActiveAccount() async throws {
+        let (session, context) = try makeSignedInSession(subject: "account-a")
+        let base = MockAPIClient()
+        let events = [
+            ServerSentEvent(data: #"{"type":"token","text":"In Chapter 3, "}"#),
+            ServerSentEvent(data: #"{"type":"done"}"#),
+        ]
+        await base.setStreamStub(events, for: streamEndpoint.path)
+        let client = SessionScopedAPIClient(base: base, context: context, session: session, permit: SessionWorkPermit())
+
+        var received: [ServerSentEvent] = []
+        for try await event in client.streamEvents(streamEndpoint) { received.append(event) }
+
+        #expect(received == events, "the production wrapper streams through its base, not the protocol default")
+        #expect(await base.streamedPaths == [streamEndpoint.path])
+    }
+
+    @Test("stream forwards to base for the active account and is refused or stopped after an account switch: refused before the request")
+    func streamIsRefusedBeforeTheRequestForAnotherAccount() async throws {
+        let (session, _) = try makeSignedInSession(subject: "account-b")
+        let base = MockAPIClient()
+        await base.setStreamStub([ServerSentEvent(data: #"{"type":"done"}"#)], for: streamEndpoint.path)
+        let client = SessionScopedAPIClient(
+            base: base,
+            context: try makeContext(subject: "account-a"),
+            session: session,
+            permit: SessionWorkPermit()
+        )
+
+        let received = StreamedEventLog()
+        let stream = client.streamEvents(streamEndpoint)
+        let error = await #expect(throws: AppError.self) {
+            for try await event in stream { received.append(event) }
+        }
+        guard case .unauthenticated? = error else {
+            Issue.record("Expected the stream to be refused for account A while B is signed in")
+            return
+        }
+        #expect(received.isEmpty)
+        #expect(await base.streamedPaths.isEmpty, "no request leaves for the wrong account")
+    }
+
+    @Test("stream forwards to base for the active account and is refused or stopped after an account switch: stopped mid-stream")
+    func streamStopsAfterAnAccountSwitch() async throws {
+        let identityA = try makeIdentity(subject: "account-a")
+        let identityB = try makeIdentity(subject: "account-b")
+        let session = SessionManager(
+            tokenStore: InMemoryTokenStore(tokens: makeTokens(subject: identityA.subject)),
+            refresher: StubTokenRefresher(),
+            hermeticIdentity: identityA
+        )
+        let base = ScriptedStreamClient()
+        let client = SessionScopedAPIClient(
+            base: base,
+            context: try makeContext(identity: identityA),
+            session: session,
+            permit: SessionWorkPermit()
+        )
+        let received = StreamedEventLog()
+        let stream = client.streamEvents(streamEndpoint)
+        let consumer = Task { () -> (any Error)? in
+            do {
+                for try await event in stream { received.append(event) }
+                return nil
+            } catch {
+                return error
+            }
+        }
+        #expect(try await eventually { base.isStarted })
+
+        base.yield(ServerSentEvent(data: #"{"type":"token","text":"for A"}"#))
+        #expect(try await eventually { received.count == 1 })
+
+        try session.establishHermeticSession(identity: identityB, tokens: makeTokens(subject: identityB.subject))
+        base.yield(ServerSentEvent(data: #"{"type":"token","text":"late for A"}"#))
+        base.yield(ServerSentEvent(data: #"{"type":"done"}"#))
+        let error = await consumer.value
+
+        #expect(received.count == 1, "no event for account A is delivered after the switch to B")
+        guard case .unauthenticated? = error as? AppError else {
+            Issue.record("Expected the stream to end unauthenticated, got \(String(describing: error))")
+            return
+        }
+        #expect(try await eventually { base.isTerminated }, "the base stream (its URL task) is cancelled")
+    }
+
+    @Test("stream forwards to base for the active account and is refused or stopped after an account switch: scope invalidated mid-stream")
+    func streamStopsWhenTheScopeIsInvalidated() async throws {
+        let (session, context) = try makeSignedInSession(subject: "account-a")
+        let base = ScriptedStreamClient()
+        let permit = SessionWorkPermit()
+        let client = SessionScopedAPIClient(base: base, context: context, session: session, permit: permit)
+        let received = StreamedEventLog()
+        let stream = client.streamEvents(streamEndpoint)
+        let consumer = Task { () -> (any Error)? in
+            do {
+                for try await event in stream { received.append(event) }
+                return nil
+            } catch {
+                return error
+            }
+        }
+        #expect(try await eventually { base.isStarted })
+
+        permit.invalidate()
+        base.yield(ServerSentEvent(data: #"{"type":"token","text":"after sign-out"}"#))
+        base.finish()
+        let error = await consumer.value
+
+        #expect(received.isEmpty)
+        #expect(error is CancellationError)
+        #expect(try await eventually { base.isTerminated })
+    }
+
+    // MARK: - Token-bound refresh and the success signal (W4-SESSION-NETWORK)
+
+    @Test("the account-bound provider forwards the token-bound refresh: a rejected token the mirror already replaced costs no refresh, and another account's is refused")
+    func providerForwardsTokenBoundRefresh() async throws {
+        let identity = try makeIdentity(subject: "account-a")
+        let newer = makeStackTokens(subject: "account-a", issuedAgo: 60, marker: "newer")
+        let refresher = CountingStackRefresher(subject: "account-a")
+        let session = SessionManager(tokenStore: InMemoryTokenStore(tokens: newer), refresher: refresher, hermeticIdentity: identity)
+        let provider: any TokenProviding = AccountBoundSessionTokenProvider(
+            context: try makeContext(identity: identity), session: session, permit: SessionWorkPermit()
+        )
+        let otherAccount: any TokenProviding = AccountBoundSessionTokenProvider(
+            context: try makeContext(subject: "account-b"), session: session, permit: SessionWorkPermit()
+        )
+
+        let replay = try await provider.refresh(replacing: makeStackIDToken(subject: "account-a", issuedAgo: 600, marker: "old"))
+        await #expect(throws: AppError.self) {
+            _ = try await otherAccount.refresh(replacing: makeStackIDToken(subject: "account-b", marker: "b"))
+        }
+
+        #expect(replay == newer.idToken)
+        #expect(await refresher.callCount == 0, "the provider fell through to the unbound protocol default")
+    }
+
+    @Test("the account-bound provider forwards the authenticated-success signal for its own live scope only")
+    func providerForwardsSuccessSignalForItsAccount() async throws {
+        let identity = try makeIdentity(subject: "account-a")
+        let tokens = makeStackTokens(subject: "account-a", marker: "a")
+        let session = SessionManager(tokenStore: InMemoryTokenStore(tokens: tokens), hermeticIdentity: identity)
+        let deadPermit = SessionWorkPermit()
+        let stale: any TokenProviding = AccountBoundSessionTokenProvider(
+            context: try makeContext(identity: identity), session: session, permit: deadPermit
+        )
+        let live: any TokenProviding = AccountBoundSessionTokenProvider(
+            context: try makeContext(identity: identity), session: session, permit: SessionWorkPermit()
+        )
+        await session.reportSessionError(.verifierUnavailable, forAccountID: "account-a")
+        try #require(session.authState == .reconnecting)
+
+        await live.authenticatedRequestSucceeded(with: makeStackIDToken(subject: "account-b", marker: "b"))
+        #expect(session.authState == .reconnecting, "another account's token vouches for nothing")
+        deadPermit.invalidate()
+        await stale.authenticatedRequestSucceeded(with: tokens.idToken)
+        #expect(session.authState == .reconnecting, "an invalidated scope's late success changes nothing")
+
+        await live.authenticatedRequestSucceeded(with: tokens.idToken)
+        #expect(session.authState == .signedIn(identity), "the provider fell through to the no-op protocol default")
+    }
+
+    private var streamEndpoint: Endpoint {
+        Endpoint(method: .post, path: "/book/books/b-atomic-habits/ask", requiresAuth: true)
+    }
+
+    /// Polls `condition` for up to five seconds of real time.
+    private func eventually(_ condition: () -> Bool) async throws -> Bool {
+        for _ in 0..<1_000 {
+            if condition() { return true }
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        return condition()
+    }
+
     private var testEndpoint: Endpoint {
         Endpoint(method: .get, path: "/account-test", requiresAuth: true)
     }
@@ -359,5 +538,47 @@ private actor DelayedTokenAcquiringAPIClient: APIClientProtocol {
         let waiters = releaseWaiters
         releaseWaiters.removeAll()
         waiters.forEach { $0.resume() }
+    }
+}
+
+/// A base client whose stream the test drives event by event.
+private final class ScriptedStreamClient: APIClientProtocol, @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: AsyncThrowingStream<ServerSentEvent, any Error>.Continuation?
+    private var terminated = false
+
+    var isStarted: Bool { lock.withLock { continuation != nil } }
+    var isTerminated: Bool { lock.withLock { terminated } }
+
+    func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        throw AppError.notFound
+    }
+
+    func streamEvents(_ endpoint: Endpoint) -> AsyncThrowingStream<ServerSentEvent, any Error> {
+        let (stream, continuation) = AsyncThrowingStream.makeStream(of: ServerSentEvent.self)
+        continuation.onTermination = { [self] _ in lock.withLock { terminated = true } }
+        lock.withLock { self.continuation = continuation }
+        return stream
+    }
+
+    func yield(_ event: ServerSentEvent) {
+        _ = lock.withLock { continuation }?.yield(event)
+    }
+
+    func finish() {
+        lock.withLock { continuation }?.finish()
+    }
+}
+
+/// Events a consumer task received, readable from the test.
+private final class StreamedEventLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var events: [ServerSentEvent] = []
+
+    var count: Int { lock.withLock { events.count } }
+    var isEmpty: Bool { lock.withLock { events.isEmpty } }
+
+    func append(_ event: ServerSentEvent) {
+        lock.withLock { events.append(event) }
     }
 }

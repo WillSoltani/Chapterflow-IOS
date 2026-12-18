@@ -1,6 +1,11 @@
 # iOS Signing & Release
 
-> **Status:** Authored and ready. Live uploads are deferred until Apple Developer Program enrollment. The signing and TestFlight workflows are fully implemented and secret-guarded — they no-op cleanly when secrets are absent.
+> **Status:** The release lane (`.github/workflows/release.yml`) is authored but has **never run end to end**:
+> no archive has been signed, exported or uploaded by it, and its first live run belongs to W8-TESTFLIGHT.
+> What has run is local: the Python tests over the workflow and its scripts, `actionlint`, and an unsigned
+> local archive checked by the archive verifier. The workflow is skipped (with a warning) only when
+> `ASC_KEY_ID` is absent. With `ASC_KEY_ID` set, a missing, empty, template or placeholder configuration
+> secret, or a missing Sentry secret, fails the job instead of skipping it.
 
 ---
 
@@ -11,22 +16,53 @@
 3. [Generating the App Store Connect API key](#generating-the-app-store-connect-api-key)
 4. [Exporting the distribution certificate (.p12)](#exporting-the-distribution-certificate-p12)
 5. [Triggering a TestFlight upload](#triggering-a-testflight-upload)
-6. [Branch protection & required status checks](#branch-protection--required-status-checks)
-7. [Contract-drift monitoring](#contract-drift-monitoring)
+6. [What the release lane checks](#what-the-release-lane-checks)
+7. [Branch protection & required status checks](#branch-protection--required-status-checks)
+8. [Contract-drift monitoring](#contract-drift-monitoring)
 
 ---
 
 ## Overview
 
-The CI system has three workflows:
+The workflows this document covers:
 
 | Workflow | File | Trigger | Gating secret |
 |---|---|---|---|
-| **PR — Build, Test & Lint** | `.github/workflows/pr.yml` | Every PR + push to `main` | None (always runs) |
+| **CI — Required** | `.github/workflows/pr-v2.yml` | Every PR into `main`, merge queue, push to `main`, nightly schedule, manual dispatch, only while `pr-v2.yml` is enabled on GitHub | None |
 | **Release — Archive & TestFlight** | `.github/workflows/release.yml` | Tag push `v*` or manual dispatch | `ASC_KEY_ID` |
-| **Contract Drift** | `.github/workflows/contract-drift.yml` | Weekly (Sunday 02:00 UTC) or manual | `CF_CI_TOKEN` |
+| **Contract Drift — Backend-Owned Native Contract** | `.github/workflows/contract-drift.yml` | PRs that touch contract paths, weekly (Sunday 02:00 UTC), or manual | None |
+| **Legacy CI — Manual Fallback** | `.github/workflows/pr.yml` | Manual dispatch only | None |
 
-The PR workflow is the **required merge gate**. The release and drift workflows are inert until secrets are configured.
+**CI — Required** is the one workflow meant to be the required merge gate, and its aggregate job
+reports the single check `CI / Required` (see
+[Branch protection](#branch-protection--required-status-checks)). It runs, and so can gate a merge,
+only while `pr-v2.yml` is enabled on GitHub. GitHub auto-disabled the workflow for inactivity; enabling it
+again is RP-01, the owner-authorized enable step at W8-PUSH-CI. `pr.yml` is the
+legacy manual fallback: it never runs on a pull request, so no branch rule may require its jobs. The
+release workflow is inert until its secrets are configured. The Release Build and Scheduled Guards jobs
+of CI — Required were added by W0-RECONCILE: wired and run locally; first GitHub run is W8's PR (Scheduled Guards: the first nightly
+or manual `full` run after W8). Like every CI — Required job, they run only while `pr-v2.yml` is enabled on GitHub.
+
+> **Native Contract Semantics, a job of `CI / Required`, runs only while `pr-v2.yml` is enabled on
+> GitHub (RP-01, above).** It runs `python3 scripts/contracts/verify_ios_incremental_contract_drift.py --layer worktree`
+> and requires the exact pass line (83 operations / 93 producers / 29 matrix rows / 93 relations) and the verifier's policy digest.
+> W8-CONTRACT-REPIN (2026-12-15) committed what those numbers pin: `contracts/native-ios/v1/ios-source-inventory-manifest.json`
+> records iOS source revision `f74fe9ba7ea7e077d34ab8ecd719b88574107733` (H), committed alone as
+> `7e0d98cd51ae3087ecba3e1ed8f5994e38dca9de` (M), and `contracts/native-ios/v1/contract-bundle.json` records backend
+> `sourceRevision` `0ef87c9545f074009ddf08c0d1a48e64ae3e0e80` (B) with `sourceRevisionPhase`
+> `committed_backend_branch`, which becomes `merged_backend` only when W8-TESTFLIGHT Phase C refreshes
+> the bundle after the backend merge.
+
+When Native Contract Semantics runs: it runs on every plan that sets `run_contract_semantics`, which
+`scripts/ci/plan.py` does on every force-full plan plus any pull request that changes Swift source
+under `Packages/*/Sources/`, `ChapterFlow/` or an extension directory, or the verifier or its policy
+file. Force-full plans are every push to `main`, merge-queue run and nightly run; every `full`,
+`benchmark` or `clean` dispatch; any pull request labelled `ci-full`; any run whose diff is
+unavailable, or empty (other than a manual `affected` dispatch that names packages); and any pull
+request with a change that forces a full plan, such as a workflow or `scripts/ci/` file, an
+`AGENTS.md` edit (so W8's pull request), any file under `ChapterFlow/`, a package manifest or
+lockfile, a foundation-package file, or an unclassified path such as a script under `scripts/`
+outside `scripts/ci/` (the AGENTS.md §16 table and `scripts/ci/plan.py` have the complete rule).
 
 ---
 
@@ -38,25 +74,49 @@ Go to **Settings → Secrets and variables → Actions → New repository secret
 
 The build/test/lint workflow requires no secrets. It uses placeholder values from `Secrets.example.xcconfig`.
 
-### Release workflow — TestFlight upload
+### Release workflow (`release.yml`)
 
-| Secret name | Where to get it |
-|---|---|
-| `ASC_KEY_ID` | App Store Connect → Users and Access → Integrations → App Store Connect API → key ID (8-character string) |
-| `ASC_ISSUER_ID` | Same page — "Issuer ID" (UUID string) |
-| `ASC_API_KEY_P8` | The **full contents** of the downloaded `.p8` file (including `-----BEGIN EC PRIVATE KEY-----` header/footer) |
-| `APPLE_TEAM_ID` | Developer portal → Membership → Team ID (10-character alphanumeric string) |
-| `DISTRIBUTION_CERT_P12_BASE64` | See [Exporting the distribution certificate](#exporting-the-distribution-certificate-p12) |
-| `DISTRIBUTION_CERT_PASSWORD` | Password you chose when exporting the `.p12` |
+`release.yml` reads exactly the secrets in this table, all owner-supplied (OD-03, OD-04). Each reaches a step
+only through that step's `env:`, and no step prints a value. `ReleaseWorkflowTests.test_every_secret_the_workflow_reads_is_documented`
+in `scripts/tests/test_ci_release_lane.py` fails when `release.yml` reads a `secrets.<NAME>` that has no row here,
+or when a row names a secret `release.yml` does not read. That module runs in the "Run planner and
+repository-check unit tests" step when `pr-v2.yml` runs, which is only while `pr-v2.yml` is enabled on
+GitHub. CI — Required enforcement on GitHub requires RP-01, the owner-authorized enable step at W8-PUSH-CI.
 
-### Drift workflow (optional)
+| Secret | Read by (step) | Where it comes from, and the rule the lane applies |
+|---|---|---|
+| `ASC_KEY_ID` | Check signing secrets (the `guard` job); Install App Store Connect API key; Archive; Export IPA; Upload to TestFlight | App Store Connect → Users and Access → Integrations → App Store Connect API → key ID (8-character string). Its absence skips the whole release with a warning. |
+| `ASC_ISSUER_ID` | Archive; Export IPA; Upload to TestFlight | Same page, "Issuer ID" (UUID string) |
+| `ASC_API_KEY_P8` | Install App Store Connect API key | The **full contents** of the downloaded `.p8` file, including its BEGIN and END header and footer lines |
+| `APPLE_TEAM_ID` | Prepare ExportOptions.plist; Archive | Developer portal → Membership → Team ID (10-character alphanumeric string). The repository holds no Team ID: `Config/ExportOptions.plist` keeps `TEAM_ID_PLACEHOLDER`, and the archive verifier fails the job if the prepared plist's `teamID` is missing, a placeholder or not 10 characters. |
+| `DISTRIBUTION_CERT_P12_BASE64` | Import distribution certificate | See [Exporting the distribution certificate](#exporting-the-distribution-certificate-p12) |
+| `DISTRIBUTION_CERT_PASSWORD` | Import distribution certificate | The password you chose when exporting the `.p12` |
+| `CF_API_BASE_URL` | Write Secrets.xcconfig (`API_BASE_URL`) | Exactly `https://app.chapterflow.ca/app/api`. The app joins every endpoint path (`/book/...`) onto this base by string, and the deployed API routes are served under `/app/api/book/...`; on the bare origin, `/book/...` is the web app's pages. The writer refuses host `app.chapterflow.ca` with any path other than `/app/api`, and any non-https URL or one with a query, fragment or credentials. |
+| `CF_COGNITO_REGION` | Write Secrets.xcconfig (`COGNITO_REGION`) | The user pool's AWS region, such as `us-east-1` (must match `^[a-z]{2}(-[a-z0-9]+)+-[0-9]+$`) |
+| `CF_COGNITO_USER_POOL_ID` | Write Secrets.xcconfig (`COGNITO_USER_POOL_ID`) | Cognito → User pools → Pool ID, `<region>_<id>` in the same region as `CF_COGNITO_REGION` |
+| `CF_COGNITO_CLIENT_ID` | Write Secrets.xcconfig (`COGNITO_CLIENT_ID`) | The pool's app client id, 10 to 128 letters and digits |
+| `CF_COGNITO_DOMAIN` | Write Secrets.xcconfig (`COGNITO_DOMAIN`) | The hosted-UI domain as a bare hostname; an `amazoncognito.com` host must be `<prefix>.auth.<region>.amazoncognito.com` in the pool's region |
+| `CF_SENTRY_DSN` | Write Secrets.xcconfig (`SENTRY_DSN`) | Sentry → the iOS project's Client Keys (DSN); a non-empty https URL |
+| `CF_SK_MONTHLY_PRODUCT_ID` | Write Secrets.xcconfig (`SK_MONTHLY_PRODUCT_ID`) | Exactly `com.chapterflow.pro.monthly` (OD-05) |
+| `CF_SK_ANNUAL_PRODUCT_ID` | Write Secrets.xcconfig (`SK_ANNUAL_PRODUCT_ID`) | Exactly `com.chapterflow.pro.annual` (OD-05) |
+| `SENTRY_AUTH_TOKEN` | Upload dSYMs to Sentry | A Sentry auth token that can upload debug files to the iOS project; must be non-empty |
+| `SENTRY_ORG` | Upload dSYMs to Sentry | The Sentry organization slug; must be non-empty |
+| `SENTRY_PROJECT` | Upload dSYMs to Sentry | The Sentry project slug of the iOS app; must be non-empty |
 
-| Secret name | Description |
-|---|---|
-| `CF_CI_TOKEN` | A valid Cognito `id_token` for a dedicated CI test account. Rotate before it expires (or use a long-lived custom authorizer token). |
-| `CF_API_BASE_URL` | Live API base URL (e.g. `https://api.chapterflow.com`) |
-| `CF_TEST_BOOK_ID` | ID of a seeded book in the CI test account (default: `b-atomic-habits`) |
-| `CF_TEST_CHAPTER_N` | Chapter number to fetch (default: `1`) |
+How the `CF_*` secrets are checked: `scripts/release/write_release_xcconfig.py` writes `Secrets.xcconfig` on the
+runner (never uploaded) and refuses, naming the field and never the value, any `CF_*` secret that is missing,
+empty, a template value, an X-filled placeholder, an unexpanded `$(`, or outside the rule in its row; these are
+the app's own launch-time configuration rules plus the release-only ones above. `SK_ANNUAL_UPFRONT_PRODUCT_ID` has
+no secret and is always written empty (OD-05: no upfront product). The signing secrets have no presence check of
+their own, except `APPLE_TEAM_ID` through the verifier's `teamID` check.
+
+### Contract-drift workflow (no secrets)
+
+`.github/workflows/contract-drift.yml` reads no repository secret and calls no live API (see
+[Contract-drift monitoring](#contract-drift-monitoring)). The names `CF_CI_TOKEN`, `CF_TEST_BOOK_ID` and
+`CF_TEST_CHAPTER_N` belonged to a retired live-token drift check, and no workflow or script reads them.
+Live Smoke — Manual uses the same seven API, Cognito and StoreKit `CF_*` secrets as the release workflow.
+Both workflows write the corresponding unprefixed xcconfig keys. The release workflow also reads `CF_SENTRY_DSN`.
 
 ---
 
@@ -108,9 +168,25 @@ git push origin v1.0.0
 
 The `release.yml` workflow starts automatically. Monitor progress at **Actions → Release — Archive & TestFlight**.
 
+The tag must be `v<MAJOR>.<MINOR>.<PATCH>`, for example `v1.0.0`, and `<MAJOR>.<MINOR>.<PATCH>` becomes the
+marketing version (`MARKETING_VERSION`, shown as `CFBundleShortVersionString`). A tag that starts the workflow
+(`v*`) but has any other shape, such as `v1.0` or `v1.0.0-beta`, fails the job in its first step, before Archive.
+
 ### Via manual dispatch
 
-Go to **Actions → Release — Archive & TestFlight → Run workflow**. Optionally fill in "What to Test" notes.
+Go to **Actions → Release — Archive & TestFlight → Run workflow** and fill in the required `version` input as
+`X.Y.Z` (it must match `^[0-9]+\.[0-9]+\.[0-9]+$`). It becomes the marketing version. A dispatch without it, or
+with any other shape, fails before Archive. A dispatch on a tag must give the tag's own version. The workflow has
+no "What to Test" input: add tester notes in App Store Connect.
+
+### Build number
+
+The build number (`CURRENT_PROJECT_VERSION`, shown as `CFBundleVersion`) is `github.run_number`, the run counter
+GitHub keeps for this workflow and increases with each new run. Both values are passed to `xcodebuild archive` as
+build-setting overrides, so the app and all five extensions carry them; `project.pbxproj` keeps `1.0` / `1` for
+local builds. A **re-run** of the same workflow run ("Re-run jobs") reuses that run's number, so re-running a run
+that already uploaded produces a duplicate build number, which App Store Connect rejects. Start a new run (push a
+new tag or dispatch again) instead.
 
 ### Post-upload steps
 
@@ -121,21 +197,85 @@ After the workflow uploads the build:
 3. The build appears under **iOS Builds** (may take 5–30 min to process).
 4. Add testers and submit for Beta App Review if required.
 
-> **⚠️ DEFERRED:** The live TestFlight upload has not been verified because Apple Developer Program enrollment is pending. Run the above steps after enrollment and confirm the upload completes successfully.
+> **Not yet run:** no TestFlight upload has been made by this workflow. The first live run belongs to
+> W8-TESTFLIGHT and needs the secrets above plus the remaining App Store Connect owner items (OD-04). Run the
+> steps above after it and confirm that the build appears.
+
+---
+
+## What the release lane checks
+
+These checks live only in `release.yml`, so they run **at release time** (a `v*` tag push or a manual dispatch,
+with `ASC_KEY_ID` set), **not on every pull request**. On a pull request only the Python tests in
+`scripts/tests/test_ci_release_lane.py` run: they read the workflow text and run the two scripts on synthetic
+inputs, without Xcode, signing or secrets. In step order:
+
+1. **Derive version and build number** fails on a tag or `version` input that is not `X.Y.Z`
+   ([above](#triggering-a-testflight-upload)).
+2. **Write Secrets.xcconfig from repository secrets** writes the configuration from the `CF_*` secrets and fails
+   on any refused value ([Required GitHub secrets](#required-github-secrets)).
+3. **Import distribution certificate** runs `security set-key-partition-list -S apple-tool:,apple:,codesign:`
+   directly after `security import`, so `codesign` can use the key without a prompt, and keeps the login keychain
+   in the user search list beside the temporary one.
+4. **Archive (Release)** passes the version and build number as overrides.
+5. **Verify archive and ExportOptions.plist** runs `scripts/release/verify_release_archive.py` on the archived
+   `ChapterFlow.app` with `--config-check`, `--export-options` and `--dsyms`, before the dSYM upload, Export and
+   Upload. It fails when a built
+   configuration value is empty, unexpanded, a template or a placeholder (by the writer's rules); when the prepared
+   `ExportOptions.plist` has a `teamID` that is missing, a template or placeholder, `TEAM_ID_PLACEHOLDER`, or not a
+   10-character Team ID; when the app or any `PlugIns/*.appex` does not carry exactly
+   this run's version and build number; when `ITSAppUsesNonExemptEncryption` is missing or not `false`; or when an
+   embedded framework has a `MinimumOSVersion` above 18.0 or is loaded by nothing. With `--dsyms` it also fails
+   when the archive's `dSYMs/` lacks `ChapterFlow.app.dSYM` or a `<name>.appex.dSYM` for any `PlugIns/*.appex`, or
+   when an architecture slice's `LC_UUID` of the app's or an extension's executable is not in a Mach-O under that
+   dSYM's `Contents/Resources/DWARF/`. Other dSYMs there (for example the AWS SDK build plugin's
+   `SmithyCodegenCLI.dSYM`, which an unsigned Release archive of this app holds) neither satisfy nor fail the check, and the symbols of embedded frameworks are
+   not checked. One framework is allowlisted in
+   `scripts/release/verifier-allowlist.json`: the Sentry stub (`MinimumOSVersion 100.0`, loaded by nothing because
+   Sentry is linked statically). W8-TESTFLIGHT runs App Store validate on the first signed archive and removes the
+   stub if Apple rejects it.
+6. **Upload dSYMs to Sentry** installs `@sentry/cli@2.58.6` (pinned, from npm) and uploads the archive's `dSYMs/`
+   with `sentry-cli debug-files upload`. A missing `SENTRY_*` secret, no `dSYMs/` directory, zero `.dSYM` bundles
+   or a non-zero `sentry-cli` exit fails the job. Because step 5 and this step both run before Export, no build is
+   exported or uploaded unless the app and every extension had a dSYM matching its binary's UUIDs and
+   `sentry-cli debug-files upload` of that directory exited 0. The lane does not query Sentry afterwards to confirm
+   the files were processed.
+7. **Export IPA** and **Upload to TestFlight**.
+
+### Export compliance (OD-23)
+
+`Config/Info.plist` declares `ITSAppUsesNonExemptEncryption` as `false`, so uploads do not wait on the "Missing
+Compliance" question. The determination is **exempt**: the app uses only standard HTTPS/TLS and the platform's
+own cryptography for authentication and transport, and no proprietary or non-standard encryption. **Owner
+confirmation of OD-23 is pending.** If the owner's determination changes, change this key and the App Store
+Connect answers together. The verifier (step 5) fails a build whose Info.plist lacks the key or carries anything
+but `false`.
 
 ---
 
 ## Branch protection & required status checks
 
-After pushing the PR workflow, configure branch protection to gate merges:
+Configure branch protection so that one check gates merges. That check reports only while
+`pr-v2.yml` is enabled on GitHub (RP-01, the owner-authorized enable step at W8-PUSH-CI):
 
 1. Go to **Settings → Branches → Add rule** for `main`.
 2. Enable:
    - **Require status checks to pass before merging**
    - **Require branches to be up to date before merging**
-3. Add these checks (type the exact job name from `.github/workflows/pr.yml`):
-   - `Build & Test`
-   - `Lint`
+3. Require exactly one status check: `CI / Required`.
+   It reports only while `pr-v2.yml` is enabled on GitHub; while the workflow is disabled, a rule that
+   requires the check holds every merge waiting for it.
+   This is job `required` of workflow **CI — Required** (`.github/workflows/pr-v2.yml`). The job's
+   name, reported only while `pr-v2.yml` is enabled on GitHub, is an expression that renders as `CI / Required` on `pull_request` and `merge_group` events
+   (other events render it as `CI Full / Required` or `CI Affected / Required`, which no branch rule
+   needs). It runs with `if: always()` and fails unless every job the plan selected succeeded and
+   every job it did not select was skipped, so the Packages, App & UI, Release Build and other
+   jobs need no rule of their own. Do not add `Build & Test` or `Lint`: those are jobs of the manual `pr.yml`
+   fallback and never report on a pull request, so requiring them would block every merge.
+
+   Runs happen only while `pr-v2.yml` is enabled on GitHub.
+   On every run that selects Native Contract Semantics, this one check fails if that job fails (see
+   the note in the [Overview](#overview) for what the job compares).
 4. Enable **Require pull request reviews before merging** (recommended: 1 review).
 5. Enable **Do not allow bypassing the above settings** to prevent force-pushing around CI.
 
@@ -143,29 +283,12 @@ After pushing the PR workflow, configure branch protection to gate merges:
 
 ## Contract-drift monitoring
 
-The **Contract Drift** workflow runs weekly and validates that live API responses still decode correctly with the current `Codable` models.
+`.github/workflows/contract-drift.yml` reads no secret and calls no live API: it checks out the pinned public
+backend source and verifies the committed backend-owned contract bundle against it (recorded by W0-RECONCILE,
+2026-09-27). The contract lane is W7-CI-QUALITY's scope (CL-070). Do not run `scripts/refresh-fixtures.sh`
+without `--check`.
 
-### Activating the drift check
-
-1. Create a dedicated ChapterFlow test account (do not use a personal account).
-2. Obtain a Cognito `id_token` for that account (sign in via the app or directly via the Cognito `InitiateAuth` API).
-3. Add it as `CF_CI_TOKEN` in repository secrets.
-4. Add `CF_API_BASE_URL` pointing to the live API.
-5. Optionally set `CF_TEST_BOOK_ID` / `CF_TEST_CHAPTER_N` for the book/chapter used in fixture fetches.
-
-### Token rotation
-
-Cognito `id_token`s expire in 1 hour. For CI, use one of:
-
-- A **refresh token** flow: run `InitiateAuth` with `REFRESH_TOKEN_AUTH` before each drift run (requires storing the refresh token as a secret — also expires eventually).
-- A **long-lived service account token** from a custom Lambda authorizer endpoint (recommended for production CI).
-
-### Running locally
-
-```sh
-CF_CI_TOKEN=<token> API_BASE_URL=https://api.chapterflow.com \
-  bash scripts/refresh-fixtures.sh
-
-swift test --package-path Packages/Models --filter "Evolution"
-swift test --package-path Packages/Fixtures
-```
+An earlier version of this section described a live-token drift check that read `CF_CI_TOKEN`,
+`CF_API_BASE_URL`, `CF_TEST_BOOK_ID` and `CF_TEST_CHAPTER_N`. That check is retired: no workflow or script reads
+those names for it, and `CF_API_BASE_URL` is now only the release secret in
+[Required GitHub secrets](#required-github-secrets).

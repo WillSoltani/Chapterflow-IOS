@@ -19,6 +19,20 @@ extension Endpoints {
     public static func postOnboardingComplete(_ body: OnboardingCompleteBody) throws -> Endpoint {
         try Endpoint(method: .post, path: "/book/me/onboarding/complete", body: body)
     }
+
+    /// `GET /book/me/terms` — this reader's Terms and Code of Conduct acceptance
+    /// and whether each still needs accepting (``TermsAcceptanceStatus``).
+    /// A 404 (the route before it is deployed) is unknown, never "not required".
+    public static func getTermsStatus() -> Endpoint {
+        Endpoint(method: .get, path: "/book/me/terms")
+    }
+
+    /// `POST /book/me/terms` — record acceptance of the named documents at the
+    /// version the reader was shown. 200 answers the status shape; 409
+    /// `terms_version_mismatch` means the version is no longer current.
+    public static func postTermsAcceptance(_ body: TermsAcceptanceBody) throws -> Endpoint {
+        try Endpoint(method: .post, path: "/book/me/terms", body: body)
+    }
 }
 
 // MARK: - Request body types

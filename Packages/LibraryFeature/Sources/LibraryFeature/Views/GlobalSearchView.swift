@@ -5,17 +5,32 @@ import CoreKit
 import Persistence
 
 /// Full-screen global search across book titles, authors, categories, tags,
-/// and chapter titles. Reachable from both Home and Library via a toolbar button.
+/// and chapter titles. Reachable from both Home and Library via a toolbar
+/// button; selecting a result routes through the caller's typed destination.
 ///
-/// - Instant-as-you-type filtering with 300 ms debounce.
-/// - Grouped results: Books / Chapters.
-/// - Recent searches persisted to UserDefaults.
-/// - Suggested categories derived from the index.
-/// - Works offline over the cached search index.
+/// Every designed state is reachable and named (DESIGN_LANGUAGE_SPEC §State
+/// treatments):
+///
+/// | State | Treatment |
+/// |---|---|
+/// | first use / prompt | recent searches + suggested topics, or a `CFEmptyState` prompt |
+/// | loading | `CFSkeleton` rows mirroring the result-row layout |
+/// | populated | grouped Books / Chapters sections |
+/// | cached + offline | results retained under a quiet `OfflineBannerView` **with retry** |
+/// | cached + transient issue | results retained under an inline issue row with retry |
+/// | empty | `CFEmptyState` echoing the query that found nothing |
+/// | error | `CFErrorState`; retry re-runs the SAME query |
+/// | cancellation | leaving the surface cancels in-flight work |
 public struct GlobalSearchView: View {
 
     @State private var model: SearchModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var isSearchFieldFocused: Bool
     private let onOpenBook: (String) -> Void
+    /// Destination for a chapter hit. Pass this **only** when the caller can
+    /// genuinely land on that chapter — the row's hint promises it. A caller
+    /// whose route carries no chapter must pass `nil` and let the tap open the
+    /// book, which is what actually happens.
     private let onOpenChapter: ((String, Int) -> Void)?
 
     public init(
@@ -32,6 +47,18 @@ public struct GlobalSearchView: View {
         self.onOpenChapter = onOpenChapter
     }
 
+    /// Preview / render-guard seam: renders a pre-configured model so every
+    /// designed state can be reached deterministically.
+    init(
+        model: SearchModel,
+        onOpenBook: @escaping (String) -> Void = { _ in },
+        onOpenChapter: ((String, Int) -> Void)? = nil
+    ) {
+        _model = State(initialValue: model)
+        self.onOpenBook = onOpenBook
+        self.onOpenChapter = onOpenChapter
+    }
+
     public var body: some View {
         content
             .navigationTitle("Search")
@@ -44,6 +71,11 @@ public struct GlobalSearchView: View {
                 placement: .navigationBarDrawer(displayMode: .always),
                 prompt: "Books, chapters, authors…"
             )
+            // Shown fresh, the field takes keyboard focus: ⌘F and the toolbar
+            // button land where the query is typed (W6-IPAD-LIBRARY Invariant 4).
+            // Coming back from a result with a query keeps the keyboard down.
+            .searchFocused($isSearchFieldFocused)
+            .onAppear { if model.rawQuery.isEmpty { isSearchFieldFocused = true } }
             #else
             .searchable(text: $model.rawQuery, prompt: "Books, chapters, authors…")
             #endif
@@ -56,19 +88,23 @@ public struct GlobalSearchView: View {
             .onSubmit(of: .search) {
                 model.commitSearch(model.rawQuery)
             }
-            .task { await model.fetch() }
+            // Idempotent: SwiftUI re-runs `.task` on identity changes, and a
+            // second appearance must not duplicate the index load in flight.
+            .task { await model.loadIfNeeded() }
+            // Leaving search stops its work: nothing started here can publish
+            // into the next screen or the next account scope.
+            .onDisappear { model.cancelInFlightWork() }
     }
 
     // MARK: - Content
 
     @ViewBuilder
     private var content: some View {
-        switch model.loadState {
-        case .idle, .loading where model.indexIsEmpty:
-            loadingView
-        case .error(let msg):
-            errorView(msg)
-        default:
+        if case .error = model.loadState {
+            errorState
+        } else if !model.isIndexReady {
+            loadingSkeleton
+        } else {
             resultsList
         }
     }
@@ -77,6 +113,8 @@ public struct GlobalSearchView: View {
 
     private var resultsList: some View {
         List {
+            statusHeader
+
             if model.isSearching {
                 searchResultSections
             } else {
@@ -84,14 +122,132 @@ public struct GlobalSearchView: View {
             }
         }
         .listStyle(.plain)
-        .animation(.default, value: model.bookResults.map(\.id))
-        .animation(.default, value: model.chapterResults.map(\.id))
+        .cfAnimation(Motion.quick, value: model.bookResults.map(\.id), reduceMotion: reduceMotion)
+        .cfAnimation(Motion.quick, value: model.chapterResults.map(\.id), reduceMotion: reduceMotion)
+    }
+
+    /// Offline banner or inline issue row above whatever is still usable —
+    /// degraded results are labelled, never silently presented as current and
+    /// never replaced by a wall (AGENTS §15).
+    ///
+    /// **Both branches carry the same retry control.** An offline banner with no
+    /// action strands the user in exactly the state where retrying is the only
+    /// thing they want: the moment the plane lands or the tunnel ends, nothing
+    /// on screen re-runs the query. Retry lives in the status row itself so it
+    /// is reachable from every degraded state, matching the Home / Discover
+    /// lane pattern (DESIGN_LANGUAGE_SPEC §State treatments).
+    @ViewBuilder
+    private var statusHeader: some View {
+        if model.isShowingCachedResultsOffline {
+            // A literal `Text` (not a `String` parameter) so the copy stays
+            // extractable into the string catalog.
+            statusRow(message: Text("Showing cached results.")) {
+                OfflineBannerView(isOffline: true)
+            }
+        } else if let issue = model.searchIssue {
+            // Already-localized runtime copy from `UserFacingError`. The spoken
+            // form keeps the title, which the visible row shows as context.
+            statusRow(
+                message: Text(issue.message),
+                spokenMessage: "\(issue.title). \(issue.message)"
+            ) {
+                Image(systemName: "exclamationmark.triangle")
+                    .cfTextStyle(.subhead)
+                    .foregroundStyle(Color.cfStateDanger)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+
+    /// Status row shared by the offline and transient-issue treatments: a
+    /// leading marker, the plain-language reason, and the retry control.
+    ///
+    /// The children are deliberately left as separate accessibility elements
+    /// rather than combined — a combined row turns the button into a custom
+    /// action, and the whole point of this row is that the retry is directly
+    /// reachable.
+    /// - Parameter spokenMessage: overrides what VoiceOver reads for the
+    ///   message when the spoken form should carry more than the visible one
+    ///   (an issue's title as well as its message).
+    private func statusRow<Marker: View>(
+        message: Text,
+        spokenMessage: String? = nil,
+        @ViewBuilder marker: () -> Marker
+    ) -> some View {
+        let label = message
+            .cfTextStyle(.subhead)
+            .foregroundStyle(Color.cfContentSecondary)
+            .accessibilityLabel(spokenMessage.map { Text($0) } ?? message)
+        return ViewThatFits(in: .horizontal) {
+            HStack(alignment: .center, spacing: Space.sm) {
+                marker()
+                label
+                Spacer(minLength: Space.sm)
+                retryButton
+            }
+            // Accessibility type sizes: the row stacks instead of squeezing the
+            // retry control down to an unreadable sliver.
+            VStack(alignment: .leading, spacing: Space.xs) {
+                HStack(alignment: .center, spacing: Space.sm) {
+                    marker()
+                    label
+                }
+                retryButton
+            }
+        }
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+
+    /// The retry control reports its own progress and disables itself while
+    /// running, so a tap is never silent and repeated taps cannot stack index
+    /// loads (AGENTS §3, §14).
+    ///
+    /// `model.retry()` is called directly rather than from a `Task { … }`: the
+    /// model owns the task in its ``TaskSlot``, so leaving this screen cancels
+    /// the retry along with everything else.
+    private var retryButton: some View {
+        Button {
+            model.retry()
+        } label: {
+            if model.isRetrying {
+                HStack(spacing: Space.xxs) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Retrying…")
+                }
+            } else {
+                Text("Try Again")
+            }
+        }
+        .buttonStyle(.bordered)
+        .tint(Color.cfAccent)
+        .controlSize(.small)
+        .disabled(model.isRetrying)
+        .accessibilityLabel(model.isRetrying ? "Retrying" : "Try Again")
+        .accessibilityHint(
+            model.isRetrying
+                ? "Retrying your search. Please wait."
+                : "Runs your search again."
+        )
     }
 
     // MARK: - Idle state (no query)
 
     @ViewBuilder
     private var idleSections: some View {
+        if model.recentSearches.isEmpty && model.suggestedCategories.isEmpty {
+            CFEmptyState(
+                systemImage: "magnifyingglass",
+                title: "Search ChapterFlow",
+                description: "Find books, chapters, authors, and topics."
+            )
+            .frame(maxWidth: .infinity)
+            .padding(.top, Space.xxl)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        }
+
         if !model.recentSearches.isEmpty {
             Section {
                 ForEach(model.recentSearches, id: \.self) { term in
@@ -100,7 +256,7 @@ public struct GlobalSearchView: View {
             } header: {
                 sectionHeader("Recent") {
                     Button("Clear") { model.clearRecentSearches() }
-                        .font(.cfCaption)
+                        .cfTextStyle(.footnote)
                         .foregroundStyle(Color.cfAccent)
                 }
             }
@@ -110,8 +266,8 @@ public struct GlobalSearchView: View {
             Section {
                 suggestedChips
                     .listRowInsets(EdgeInsets(
-                        top: .cfSpacing8, leading: .cfSpacing16,
-                        bottom: .cfSpacing8, trailing: .cfSpacing16
+                        top: Space.xs, leading: Space.md,
+                        bottom: Space.xs, trailing: Space.md
                     ))
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
@@ -128,22 +284,25 @@ public struct GlobalSearchView: View {
         } label: {
             HStack {
                 Image(systemName: "clock")
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                    .frame(width: 20)
+                    .foregroundStyle(Color.cfContentSecondary)
+                    .frame(width: .cfIconSmall)
                 Text(term)
-                    .font(.cfBody)
-                    .foregroundStyle(Color.cfLabel)
+                    .cfTextStyle(.body)
+                    .foregroundStyle(Color.cfContentPrimary)
                 Spacer()
                 Button {
                     model.removeRecentSearch(term)
                 } label: {
                     Image(systemName: "xmark")
-                        .foregroundStyle(Color.cfTertiaryLabel)
-                        .font(.cfCaption)
+                        .cfTextStyle(.footnote)
+                        .foregroundStyle(Color.cfContentTertiary)
+                        .frame(width: .cfIconLarge, height: .cfIconLarge)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove \(term) from recent searches")
             }
+            .frame(minHeight: .cfIconLarge)
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -153,18 +312,18 @@ public struct GlobalSearchView: View {
 
     private var suggestedChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: .cfSpacing8) {
+            HStack(spacing: Space.xs) {
                 ForEach(model.suggestedCategories, id: \.self) { category in
                     Button {
                         model.applyQueryNow(category)
                         model.commitSearch(category)
                     } label: {
                         Text(category)
-                            .font(.cfCaption)
-                            .padding(.horizontal, .cfSpacing12)
-                            .padding(.vertical, .cfSpacing8)
-                            .background(Capsule().fill(Color.cfSecondaryBackground))
-                            .foregroundStyle(Color.cfLabel)
+                            .cfTextStyle(.footnote)
+                            .padding(.horizontal, Space.sm)
+                            .padding(.vertical, Space.xs)
+                            .background(Capsule().fill(Color.cfSurfaceSecondary))
+                            .foregroundStyle(Color.cfContentPrimary)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Browse \(category)")
@@ -177,10 +336,14 @@ public struct GlobalSearchView: View {
 
     @ViewBuilder
     private var searchResultSections: some View {
-        if !model.hasResults {
-            noResultsView
-                .listRowBackground(Color.clear)
+        if model.isShowingSearchSkeleton {
+            inQuerySkeleton
                 .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+        } else if model.isShowingNoResults {
+            noResultsState
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
         }
 
         if !model.bookResults.isEmpty {
@@ -209,23 +372,11 @@ public struct GlobalSearchView: View {
             model.commitSearch(model.rawQuery)
             onOpenBook(result.book.bookId)
         } label: {
-            HStack(spacing: .cfSpacing12) {
-                miniCover(result.book)
-                VStack(alignment: .leading, spacing: .cfSpacing4) {
-                    Text(result.book.title)
-                        .font(.cfSubheadline)
-                        .foregroundStyle(Color.cfLabel)
-                        .lineLimit(2)
-                    Text(result.book.author)
-                        .font(.cfCaption)
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.cfCaption2)
-                    .foregroundStyle(Color.cfTertiaryLabel)
-            }
-            .padding(.vertical, .cfSpacing4)
+            resultRowLabel(
+                book: result.book,
+                title: result.book.title,
+                subtitle: result.book.author
+            )
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
@@ -242,87 +393,147 @@ public struct GlobalSearchView: View {
                 onOpenBook(result.book.bookId)
             }
         } label: {
-            HStack(spacing: .cfSpacing12) {
-                miniCover(result.book)
-                VStack(alignment: .leading, spacing: .cfSpacing4) {
-                    Text(result.chapter.title)
-                        .font(.cfSubheadline)
-                        .foregroundStyle(Color.cfLabel)
-                        .lineLimit(2)
-                    Text("\(result.book.title) · Ch. \(result.chapter.number)")
-                        .font(.cfCaption)
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.cfCaption2)
-                    .foregroundStyle(Color.cfTertiaryLabel)
-            }
-            .padding(.vertical, .cfSpacing4)
+            resultRowLabel(
+                book: result.book,
+                title: result.chapter.title,
+                subtitle: "\(result.book.title) · Ch. \(result.chapter.number)"
+            )
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(result.chapter.title), chapter \(result.chapter.number) of \(result.book.title)")
-        .accessibilityHint("Double tap to open chapter")
+        .accessibilityLabel(
+            "\(result.chapter.title), chapter \(result.chapter.number) of \(result.book.title)"
+        )
+        .accessibilityHint(Self.chapterResultHint(opensChapter: onOpenChapter != nil))
+    }
+
+    /// Hint for a chapter row, truthful about where the tap actually lands.
+    ///
+    /// `onOpenChapter` is the only destination that carries the chapter number;
+    /// without it the tap opens the book, and the hint has to say so. Promising
+    /// "open chapter" and landing on the book's first page is the kind of small
+    /// lie that costs the user trust in every other label on the screen
+    /// (AGENTS §3).
+    ///
+    /// Returns a `LocalizedStringKey` rather than a `String` so the copy is
+    /// still extracted into the string catalog from in here.
+    static func chapterResultHint(opensChapter: Bool) -> LocalizedStringKey {
+        opensChapter ? "Double tap to open the chapter" : "Double tap to open the book"
+    }
+
+    private func resultRowLabel(
+        book: SearchIndexBook,
+        title: String,
+        subtitle: String
+    ) -> some View {
+        HStack(spacing: Space.sm) {
+            miniCover(book)
+            VStack(alignment: .leading, spacing: Space.xxs) {
+                Text(title)
+                    .cfTextStyle(.subhead)
+                    .foregroundStyle(Color.cfContentPrimary)
+                    .lineLimit(2)
+                Text(subtitle)
+                    .cfTextStyle(.footnote)
+                    .foregroundStyle(Color.cfContentSecondary)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .cfTextStyle(.caption)
+                .foregroundStyle(Color.cfContentTertiary)
+        }
+        .padding(.vertical, Space.xxs)
+        .frame(minHeight: .cfIconLarge)
     }
 
     // MARK: - Mini book cover
 
+    /// A book without emoji artwork still has to read as a book: the glyph
+    /// colour is derived from the tile fill (``CoverTilePalette``) rather than
+    /// pinned to a role, so it survives Light, Dark, and any brand cover colour
+    /// instead of going background-on-background.
     private func miniCover(_ book: SearchIndexBook) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: .cfRadius8)
-                .fill(coverBackground(book.cover?.color))
+        let hex = book.cover?.color
+        return ZStack {
+            RoundedRectangle(cornerRadius: CFCornerRadius.cover, style: .continuous)
+                .fill(CoverTilePalette.fill(forCoverHex: hex))
             if let emoji = book.cover?.emoji {
                 Text(emoji)
-                    .font(.system(size: 20))
+                    .cfTextStyle(.title)
             } else {
                 Image(systemName: "book.closed.fill")
-                    .foregroundStyle(Color.white.opacity(0.8))
+                    .foregroundStyle(CoverTilePalette.glyphTreatment(forCoverHex: hex).glyphColor)
             }
         }
-        .frame(width: 44, height: 44)
+        .frame(width: .cfIconLarge, height: .cfIconLarge)
         .accessibilityHidden(true)
-    }
-
-    private func coverBackground(_ hex: String?) -> Color {
-        guard let hex, hex.hasPrefix("#"), hex.count == 7,
-              let r = Int(hex.dropFirst(1).prefix(2), radix: 16),
-              let g = Int(hex.dropFirst(3).prefix(2), radix: 16),
-              let b = Int(hex.dropFirst(5).prefix(2), radix: 16) else {
-            return Color.cfSecondaryBackground
-        }
-        return Color(red: Double(r) / 255, green: Double(g) / 255, blue: Double(b) / 255)
     }
 
     // MARK: - Loading / empty / error
 
-    private var loadingView: some View {
-        VStack(spacing: .cfSpacing16) {
-            ProgressView()
-            Text("Loading search index…")
-                .font(.cfCallout)
-                .foregroundStyle(Color.cfSecondaryLabel)
+    /// DS-00 skeleton mirroring the final result-row layout, so results fill in
+    /// rather than re-lay-out (spec §State treatments: never a bare spinner).
+    private var loadingSkeleton: some View {
+        VStack(alignment: .leading, spacing: Space.md) {
+            skeletonRows
         }
+        .padding(.horizontal, Space.md)
+        .padding(.top, Space.md)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .announcedAsLoading(model.searchSkeletonAccessibilityLabel)
+    }
+
+    /// The same skeleton inside the results list, while a query is running.
+    ///
+    /// It carries its own announcement: the rows are decorative and hidden, so
+    /// an unlabelled group leaves a VoiceOver user with silence between the
+    /// keystroke and the results — unable to tell a running search from a dead
+    /// screen.
+    private var inQuerySkeleton: some View {
+        VStack(alignment: .leading, spacing: Space.md) {
+            skeletonRows
+        }
+        .announcedAsLoading(model.searchSkeletonAccessibilityLabel)
+    }
+
+    private var skeletonRows: some View {
+        ForEach(0..<5, id: \.self) { _ in
+            HStack(spacing: Space.sm) {
+                CFSkeleton(RoundedRectangle(cornerRadius: CFCornerRadius.cover, style: .continuous))
+                    .frame(width: .cfIconLarge, height: .cfIconLarge)
+                VStack(alignment: .leading, spacing: Space.xxs) {
+                    CFSkeleton().frame(maxWidth: 180, minHeight: Space.md)
+                    CFSkeleton().frame(maxWidth: 110, minHeight: Space.sm)
+                }
+                Spacer(minLength: 0)
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    private var noResultsState: some View {
+        CFEmptyState(
+            systemImage: "magnifyingglass",
+            title: "No results for “\(model.committedQuery)”",
+            description: "Try a different title, author, or topic.",
+            actionLabel: "Clear Search",
+            action: { model.applyQueryNow("") }
+        )
+        .frame(maxWidth: .infinity)
+        .padding(.top, Space.xl)
+    }
+
+    private var errorState: some View {
+        CFErrorState(
+            title: model.searchIssue?.title ?? "Search Unavailable",
+            message: model.searchIssue?.message
+                ?? "ChapterFlow couldn't load search right now. Try again in a moment.",
+            systemImage: "magnifyingglass",
+            retryLabel: model.isRetrying ? "Retrying…" : "Try Again",
+            retry: { model.retry() }
+        )
+        .disabled(model.isRetrying)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(.top, .cfSpacing64)
-    }
-
-    private var noResultsView: some View {
-        ContentUnavailableView.search(text: model.rawQuery)
-            .frame(maxWidth: .infinity)
-            .padding(.top, .cfSpacing40)
-    }
-
-    private func errorView(_ message: String) -> some View {
-        ContentUnavailableView {
-            Label("Search Unavailable", systemImage: "magnifyingglass")
-        } description: {
-            Text(message)
-        } actions: {
-            Button("Try Again") { Task { await model.fetch() } }
-                .buttonStyle(.borderedProminent)
-                .tint(.cfAccent)
-        }
     }
 
     // MARK: - Search suggestions (shown below search bar)
@@ -349,140 +560,26 @@ public struct GlobalSearchView: View {
     ) -> some View {
         HStack {
             Text(title)
-                .font(.cfCaption)
-                .foregroundStyle(Color.cfSecondaryLabel)
+                .cfTextStyle(.footnote)
+                .foregroundStyle(Color.cfContentSecondary)
                 .textCase(.uppercase)
+                .accessibilityAddTraits(.isHeader)
             Spacer()
             trailing()
         }
     }
 }
 
-// MARK: - SearchModel helper
+// MARK: - DS-00 skeleton announcement
 
-private extension SearchModel {
-    var indexIsEmpty: Bool { bookResults.isEmpty && chapterResults.isEmpty && suggestedCategories.isEmpty }
-}
-
-// MARK: - Previews
-
-#if DEBUG
-import Persistence
-
-#Preview("Search — loaded, no query") {
-    NavigationStack {
-        GlobalSearchView(
-            repository: SearchPreviewData.loadedRepo,
-            kvStore: KeyValueStore(defaults: .init()),
-            onOpenBook: { _ in },
-            onOpenChapter: { _, _ in }
-        )
+private extension View {
+    /// The DS-00 skeleton accessibility treatment: collapse the decorative rows
+    /// into one element, give it a single spoken label, and mark it
+    /// `updatesFrequently` so assistive tech treats it as live progress rather
+    /// than static content (the shape `DashboardSkeletonView` established).
+    func announcedAsLoading(_ label: String) -> some View {
+        accessibilityElement(children: .ignore)
+            .accessibilityLabel(label)
+            .accessibilityAddTraits(.updatesFrequently)
     }
 }
-
-#Preview("Search — results for 'habit'") {
-    NavigationStack {
-        GlobalSearchView(
-            repository: SearchPreviewData.loadedRepo,
-            kvStore: KeyValueStore(defaults: .init()),
-            onOpenBook: { _ in },
-            onOpenChapter: { _, _ in }
-        )
-    }
-}
-
-#Preview("Search — dark mode") {
-    NavigationStack {
-        GlobalSearchView(
-            repository: SearchPreviewData.loadedRepo,
-            kvStore: KeyValueStore(defaults: .init()),
-            onOpenBook: { _ in },
-            onOpenChapter: { _, _ in }
-        )
-    }
-    .preferredColorScheme(.dark)
-}
-
-#Preview("Search — XXL text") {
-    NavigationStack {
-        GlobalSearchView(
-            repository: SearchPreviewData.loadedRepo,
-            kvStore: KeyValueStore(defaults: .init()),
-            onOpenBook: { _ in },
-            onOpenChapter: { _, _ in }
-        )
-    }
-    .dynamicTypeSize(.accessibility3)
-}
-
-#Preview("Search — error / offline") {
-    NavigationStack {
-        GlobalSearchView(
-            repository: SearchPreviewData.errorRepo,
-            kvStore: KeyValueStore(defaults: .init()),
-            onOpenBook: { _ in },
-            onOpenChapter: { _, _ in }
-        )
-    }
-}
-
-enum SearchPreviewData {
-    static let searchIndex = SearchIndexResponse(books: [
-        SearchIndexBook(
-            bookId: "b-atomic-habits",
-            title: "Atomic Habits",
-            author: "James Clear",
-            categories: ["Productivity", "Psychology"],
-            tags: ["habits", "behavior-change"],
-            cover: Cover(emoji: "⚛️", color: "#2D6A4F"),
-            chapters: [
-                SearchIndexChapter(chapterId: "ch-ah-1", number: 1,
-                                   title: "The Surprising Power of Atomic Habits"),
-                SearchIndexChapter(chapterId: "ch-ah-2", number: 2,
-                                   title: "How Your Habits Shape Your Identity"),
-                SearchIndexChapter(chapterId: "ch-ah-3", number: 3,
-                                   title: "How to Build Better Habits in 4 Simple Steps"),
-            ]
-        ),
-        SearchIndexBook(
-            bookId: "b-deep-work",
-            title: "Deep Work",
-            author: "Cal Newport",
-            categories: ["Productivity", "Focus"],
-            tags: ["focus", "deep-work"],
-            cover: Cover(emoji: "🎯", color: "#1B4332"),
-            chapters: [
-                SearchIndexChapter(chapterId: "ch-dw-1", number: 1,
-                                   title: "Deep Work Is Valuable"),
-                SearchIndexChapter(chapterId: "ch-dw-2", number: 2,
-                                   title: "Deep Work Is Rare"),
-            ]
-        ),
-        SearchIndexBook(
-            bookId: "b-thinking",
-            title: "Thinking, Fast and Slow",
-            author: "Daniel Kahneman",
-            categories: ["Psychology", "Cognitive Science"],
-            tags: ["cognitive-bias", "decision-making"],
-            cover: Cover(emoji: "🧠", color: "#1A237E"),
-            chapters: [
-                SearchIndexChapter(chapterId: "ch-tfs-1", number: 1,
-                                   title: "The Characters of the Story"),
-                SearchIndexChapter(chapterId: "ch-tfs-2", number: 2,
-                                   title: "Attention and Effort"),
-            ]
-        ),
-    ])
-
-    static var loadedRepo: FakeLibraryRepository {
-        FakeLibraryRepository(
-            catalog: [],
-            searchIndex: searchIndex
-        )
-    }
-
-    static var errorRepo: FakeLibraryRepository {
-        FakeLibraryRepository(error: .offline)
-    }
-}
-#endif

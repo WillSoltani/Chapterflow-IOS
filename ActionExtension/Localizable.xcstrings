@@ -1,29 +1,216 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Ask ChapterFlow" : {
-
-    },
     "Cancel" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cancel"
+          }
+        }
+      }
     },
-    "ChapterFlow will save this question and you can ask it within the app when you're reading a related book." : {
-
+    "ChapterFlow couldn't reach its shared storage, so nothing was kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't reach its shared storage, so nothing was kept."
+          }
+        }
+      }
+    },
+    "ChapterFlow couldn't read the items already saved on this device, so it left them alone. Nothing new was kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't read the items already saved on this device, so it left them alone. Nothing new was kept."
+          }
+        }
+      }
+    },
+    "ChapterFlow couldn't read the text the other app handed over, so nothing has been saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't read the text the other app handed over, so nothing has been saved."
+          }
+        }
+      }
+    },
+    "ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device and will ask where it belongs the next time you open the app." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow couldn't tell which account is signed in, so it's holding this capture on this device and will ask where it belongs the next time you open the app."
+          }
+        }
+      }
+    },
+    "ChapterFlow is already holding as many saved items as it can, so this one wasn't kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow is already holding as many saved items as it can, so this one wasn't kept."
+          }
+        }
+      }
+    },
+    "ChapterFlow keeps this question with your other captures so you don't lose it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow keeps this question with your other captures so you don't lose it."
+          }
+        }
+      }
+    },
+    "ChapterFlow will add it to your captures the next time you open the app." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ChapterFlow will add it to your captures the next time you open the app."
+          }
+        }
+      }
+    },
+    "Couldn't read what was shared" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Couldn't read what was shared"
+          }
+        }
+      }
     },
     "No text selected" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No text selected"
+          }
+        }
+      }
     },
-    "Open ChapterFlow" : {
-
+    "Not saved" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not saved"
+          }
+        }
+      }
     },
-    "Open ChapterFlow and sign in to use Ask ChapterFlow." : {
-
+    "Reading your selection…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reading your selection…"
+          }
+        }
+      }
+    },
+    "Save Question" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save Question"
+          }
+        }
+      }
+    },
+    "Save to Captures" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Save to Captures"
+          }
+        }
+      }
+    },
+    "Select a passage and try again — there's nothing here to save." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select a passage and try again — there's nothing here to save."
+          }
+        }
+      }
     },
     "Selected text" : {
-
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Selected text"
+          }
+        }
+      }
     },
-    "Sign in Required" : {
-
+    "The items already saved here leave no room for this one, so it wasn't kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The items already saved here leave no room for this one, so it wasn't kept."
+          }
+        }
+      }
+    },
+    "The save didn't stick — nothing was kept. Try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The save didn't stick — nothing was kept. Try again."
+          }
+        }
+      }
+    },
+    "This item couldn't be prepared for saving, so nothing was kept." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This item couldn't be prepared for saving, so nothing was kept."
+          }
+        }
+      }
+    },
+    "This selection is too large to save. Share a shorter passage." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This selection is too large to save. Share a shorter passage."
+          }
+        }
+      }
+    },
+    "Try Again" : {
+      "comment" : "Button that retries an action that failed (used on many screens). Imperative.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Try Again"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

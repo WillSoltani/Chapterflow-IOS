@@ -21,7 +21,7 @@ struct ExtensionOutboxTests {
     @Test("Write and readAll round-trips a single item")
     func writeSingleItem() {
         let outbox = makeOutbox()
-        let item = PendingExtensionItem(kind: .text, text: "Hello, ChapterFlow")
+        let item = PendingExtensionItem(kind: .text, text: "Hello, ChapterFlow", attribution: .account(fingerprint: AccountFingerprint.of(accountSubject: "account-a")))
         outbox.write(item)
 
         let all = outbox.readAll()
@@ -33,9 +33,9 @@ struct ExtensionOutboxTests {
     @Test("Write multiple items preserves insertion order")
     func writeMultipleItems() {
         let outbox = makeOutbox()
-        let a = PendingExtensionItem(kind: .text, text: "first")
-        let b = PendingExtensionItem(kind: .link, text: "https://example.com")
-        let c = PendingExtensionItem(kind: .askQuery, text: "What is the main theme?")
+        let a = PendingExtensionItem(kind: .text, text: "first", attribution: .account(fingerprint: AccountFingerprint.of(accountSubject: "account-a")))
+        let b = PendingExtensionItem(kind: .link, text: "https://example.com", attribution: .account(fingerprint: AccountFingerprint.of(accountSubject: "account-a")))
+        let c = PendingExtensionItem(kind: .askQuery, text: "What is the main theme?", attribution: .account(fingerprint: AccountFingerprint.of(accountSubject: "account-a")))
         outbox.write(a)
         outbox.write(b)
         outbox.write(c)
@@ -50,7 +50,7 @@ struct ExtensionOutboxTests {
     @Test("Clear empties the outbox")
     func clearEmptiesOutbox() {
         let outbox = makeOutbox()
-        outbox.write(PendingExtensionItem(kind: .text, text: "to be removed"))
+        outbox.write(PendingExtensionItem(kind: .text, text: "to be removed", attribution: .account(fingerprint: AccountFingerprint.of(accountSubject: "account-a"))))
         outbox.clear()
         #expect(outbox.readAll().isEmpty)
     }
@@ -63,7 +63,8 @@ struct ExtensionOutboxTests {
             text: "https://example.com/article",
             userNote: "Read this",
             sourceTitle: "Example Domain",
-            sourceURL: "https://example.com/article"
+            sourceURL: "https://example.com/article",
+            attribution: .account(fingerprint: AccountFingerprint.of(accountSubject: "account-a"))
         )
         outbox.write(item)
 
@@ -78,7 +79,7 @@ struct ExtensionOutboxTests {
         let kinds: [PendingExtensionItem.Kind] = [.text, .link, .askQuery]
         #expect(kinds.count == 3)
         for kind in kinds {
-            let item = PendingExtensionItem(kind: kind, text: "test")
+            let item = PendingExtensionItem(kind: kind, text: "test", attribution: .unattributed(.noPublishedIdentity))
             let outbox = makeOutbox()
             outbox.write(item)
             let read = outbox.readAll().first

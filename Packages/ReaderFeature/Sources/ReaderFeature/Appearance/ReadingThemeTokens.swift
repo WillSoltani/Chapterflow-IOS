@@ -134,3 +134,35 @@ extension ReadingThemeTokens {
         surfaceBg:     Color(red: 0.941, green: 0.922, blue: 0.890)  // #F0EBE3
     )
 }
+
+// MARK: - The catalogue of themes
+
+/// The reader's theme set, named once so the panel, the previews and the
+/// snapshot lanes cannot drift apart on what "the themes" are.
+///
+/// ``fixedThemes`` is the four *page* designs the spec's Reader section names —
+/// Light, Sepia, Paper and Dark(OLED) — each a fixed palette that ignores the
+/// system appearance. ``ReadingTheme/system`` is deliberately not among them: it
+/// is not a fourth page design, it is a deferral to iOS, and it renders as one
+/// of two pictures depending on ambient state. A distinctness lane that included
+/// it would be comparing a design against a setting.
+///
+/// **A conflict with the spec, stated rather than papered over.**
+/// DESIGN_LANGUAGE_SPEC §Reader names the four as *Light / Sepia / Dark / Black
+/// (OLED)* — a mid-dark page and a true-black one. This repository's
+/// ``ReadingTheme`` (in `Persistence`, and outside WP-READER-03's write roots)
+/// has `light, sepia, paper, dark` where `dark` is already the OLED `#000000`
+/// page. So the shipped four are Light / Sepia / Paper / Dark(OLED): the same
+/// count, the same "one warm, one cool, one light, one black" spread, with a
+/// warm off-white in the place of a mid-grey dark. Adding a fifth case would
+/// mean editing `Persistence` and migrating a persisted `rawValue`, which is a
+/// different package's decision.
+public enum ReaderThemeCatalog {
+
+    /// The four fixed page designs, in the order the appearance panel shows
+    /// them: lightest to darkest, so the row reads as a dimmer.
+    public static let fixedThemes: [ReadingTheme] = [.light, .paper, .sepia, .dark]
+
+    /// Every theme the panel offers, including the deferral to the system.
+    public static let selectableThemes: [ReadingTheme] = [.system] + fixedThemes
+}

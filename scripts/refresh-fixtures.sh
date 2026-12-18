@@ -165,9 +165,9 @@ unique_operations=$(jq -r '.inventory.uniqueOperationCount' "$tmp_first")
 native_producers=$(jq -r '.inventory.nativeProducerCount' "$tmp_first")
 matrix_rows=$(jq -r '.inventory.matrixRowCount' "$tmp_first")
 relation_count=$(jq -r '.inventory.iosSourceEvidence.relationalRecordCount // 0' "$tmp_first")
-if [[ "$unique_operations" != "83" || "$native_producers" != "92" || \
-      "$matrix_rows" != "29" || "$relation_count" != "92" ]]; then
-  echo "error: expected exact 83/92/29 inventory with 92 relational records; got $unique_operations/$native_producers/$matrix_rows/$relation_count" >&2
+if [[ "$unique_operations" != "83" || "$native_producers" != "93" || \
+      "$matrix_rows" != "29" || "$relation_count" != "93" ]]; then
+  echo "error: expected exact 83/93/29 inventory with 93 relational records; got $unique_operations/$native_producers/$matrix_rows/$relation_count" >&2
   exit 1
 fi
 
@@ -197,7 +197,12 @@ if jq -r '.. | strings | select(test("^https?://"))' "$tmp_first" \
 fi
 
 if [[ "$mode" == "check" ]]; then
-  if [[ ! -f "$ios_bundle" ]] || ! cmp -s "$tmp_first" "$ios_bundle"; then
+  # The generator records the live trusted-main revision
+  # (.provenance.committedInputTree.trustedMainRevision), which moves whenever
+  # backend main moves. The compare normalizes that one field (both values must
+  # be full lowercase SHAs, the key must occur once) and requires every other
+  # byte to match (scripts/contracts/compare_contract_overlay.py).
+  if [[ ! -f "$ios_bundle" ]] || ! PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/scripts/contracts/compare_contract_overlay.py" "$ios_bundle" "$tmp_first"; then
     echo "error: committed iOS contract overlay has drifted from exact backend generation" >&2
     if [[ -f "$ios_bundle" ]]; then
       diff -u "$ios_bundle" "$tmp_first" || true

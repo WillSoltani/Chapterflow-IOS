@@ -1,0 +1,39 @@
+# WP-AX-02 — custom-action inventory: the sites the accessibility
+# matrix CANNOT see, and a reader therefore verifies by hand.
+#
+# One line per (file, mechanism): <path> <mechanism> <count>, where
+# <count> is OCCURRENCES of the mechanism in the file, not lines that
+# hold one — two chained on a single line are two sites.
+# scripts/accessibility-custom-actions.sh fails when this drifts in
+# EITHER direction. Regenerate with --update, and when you do, update
+# the worklist in docs/ACCESSIBILITY-MATRIX.md in the same commit:
+# a site added here is a site nobody has hand-verified yet.
+Packages/AIFeature/Sources/AIFeature/Views/Components/AskMessageView.swift context_menu 1
+Packages/EngagementFeature/Sources/EngagementFeature/Badges/BadgesView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/Commitments/CommitmentsView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/DailyGoal/DailyGoalView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/Dashboard/DashboardView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/FlowPoints/FlowPointsView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneyDetailView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/Journeys/JourneysListView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift swipe_actions 1
+Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsView.swift accessibility_action 1
+Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/Streak/StreakView.swift pull_to_refresh 1
+Packages/EngagementFeature/Sources/EngagementFeature/Tier/TierView.swift pull_to_refresh 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swift accessibility_action 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swift context_menu 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/BookCardView.swift drag_and_drop 2
+Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ShelfCoverCard.swift context_menu 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/Components/ShelfCoverCard.swift drag_and_drop 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift pull_to_refresh 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift accessibility_action 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift pull_to_refresh 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift accessibility_action 1
+Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift pull_to_refresh 1
+Packages/ReaderFeature/Sources/ReaderFeature/Controls/ReaderControlSurface.swift accessibility_action 2
+Packages/ReaderFeature/Sources/ReaderFeature/Views/Annotation/AnnotatedBlock.swift context_menu 1
+Packages/ReaderFeature/Sources/ReaderFeature/Views/Annotation/AnnotationsListView.swift swipe_actions 3

@@ -123,12 +123,12 @@ struct AccountPersistenceTests {
         }
     }
 
-    @Test("account loader leaves the shipping schema at V8")
+    @Test("account loader opens the shipping frozen schema, V9")
     func currentSchemaIsUnchanged() {
-        #expect(PersistenceMigrationPlan.currentVersion == PersistenceSchemaV8.versionIdentifier)
-        #expect(PersistenceMigrationPlan.currentVersion == Schema.Version(8, 0, 0))
-        #expect(PersistenceMigrationPlan.schemas.count == 8)
-        #expect(PersistenceMigrationPlan.stages.count == 7)
+        #expect(PersistenceMigrationPlan.currentVersion == FrozenSchemaV9.versionIdentifier)
+        #expect(PersistenceMigrationPlan.currentVersion == Schema.Version(9, 0, 0))
+        #expect(PersistenceMigrationPlan.schemas.count == 2)
+        #expect(PersistenceMigrationPlan.stages.count == 1)
     }
 
     private func makeRoot() -> URL {
@@ -191,7 +191,7 @@ struct AccountPrefixedKeyValueTests {
         let accountB = AppPreferences(defaults: defaults, keyPrefix: "account-b.")
         #expect(accountB.readingTone == .direct)
         #expect(accountB.depthVariant == .medium)
-        #expect(accountB.themeMode == .system)
+        #expect(accountB.themeMode == .dark) // device-level (OD-18): every account sees the device's appearance
         #expect(accountB.readerTheme == .system)
         #expect(accountB.readerFontScale == 1)
         #expect(accountB.readerLineSpacing == 6)

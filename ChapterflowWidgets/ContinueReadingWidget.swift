@@ -1,5 +1,8 @@
-import WidgetKit
 import SwiftUI
+import WidgetKit
+#if canImport(UIKit)
+import UIKit
+#endif
 
 // MARK: - Timeline Entry
 
@@ -34,6 +37,14 @@ struct BookCoverView: View {
     let emoji: String?
     let color: String?
     let size: CGFloat
+    /// The staged cover asset, already proved to belong to the book this view
+    /// is drawn beside. `nil` draws the generated cover.
+    ///
+    /// `nil` when the app had no cached cover to stage for this book — the
+    /// producer (WP-COVER-03, see ``WidgetStagedArtwork``) reuses cached assets
+    /// and never fetches, so the generated cover below is what a reader whose
+    /// shelf has not loaded this cover yet still sees.
+    var artwork: Data?
 
     private var bgColor: Color {
         Color(hexString: color) ?? Color.cfWidgetAccent.opacity(0.8)
@@ -41,12 +52,41 @@ struct BookCoverView: View {
 
     var body: some View {
         ZStack {
+            // The generated cover is always the ground: it is what shows when
+            // nothing is staged, and it is what shows through if a staged asset
+            // turns out not to be a decodable image. A widget timeline cannot
+            // go and get a better one, so there is no loading state to show —
+            // this IS the answer, not a wait for one.
             RoundedRectangle(cornerRadius: size * 0.14)
                 .fill(bgColor)
+            // A text style, shrunk to the cover's emoji box: the glyph keeps
+            // its proportion to the cover at every Dynamic Type size.
             Text(emoji ?? "📖")
-                .font(.system(size: size * 0.52))
+                .font(.largeTitle)
+                .minimumScaleFactor(0.1)
+                .lineLimit(1)
+                .frame(width: size * 0.6, height: size * 0.6)
+            if let image = stagedImage {
+                image
+                    .resizable()
+                    .scaledToFill()
+                    .clipShape(RoundedRectangle(cornerRadius: size * 0.14))
+            }
         }
         .frame(width: size, height: size * 1.3)
+        // Decorative: the title beside it is what VoiceOver reads. An image
+        // whose only description would be the title it sits next to adds a
+        // second stop for the same information.
+        .accessibilityHidden(true)
+    }
+
+    private var stagedImage: Image? {
+        #if canImport(UIKit)
+        guard let artwork, let decoded = UIImage(data: artwork) else { return nil }
+        return Image(uiImage: decoded)
+        #else
+        return nil
+        #endif
     }
 }
 
@@ -95,7 +135,8 @@ struct ContinueMediumView: View {
             BookCoverView(
                 emoji: snapshot.continueBookCoverEmoji,
                 color: snapshot.continueBookCoverColor,
-                size: 56
+                size: 56,
+                artwork: snapshot.continueArtwork
             )
             .shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
 
@@ -108,7 +149,7 @@ struct ContinueMediumView: View {
                     .tracking(0.3)
 
                 Text(snapshot.continueBookTitle ?? "")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -127,10 +168,10 @@ struct ContinueMediumView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             GeometryReader { geo in
                                 ZStack(alignment: .leading) {
-                                    RoundedRectangle(cornerRadius: 2)
+                                    RoundedRectangle(cornerRadius: WidgetRadius.track)
                                         .fill(Color.cfWidgetAccent.opacity(0.15))
                                         .frame(height: 4)
-                                    RoundedRectangle(cornerRadius: 2)
+                                    RoundedRectangle(cornerRadius: WidgetRadius.track)
                                         .fill(Color.cfWidgetAccent)
                                         .frame(width: geo.size.width * progress, height: 4)
                                 }
@@ -140,17 +181,20 @@ struct ContinueMediumView: View {
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                         }
-                        // Interactive button: opens the app directly to the reader
-                        Button(intent: StartReadingControlIntent()) {
-                            Label("Continue Reading", systemImage: "play.fill")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, .wS8)
-                                .padding(.vertical, 4)
-                                .background(Color.cfWidgetAccent, in: Capsule())
+                        // Opens this book's chapter: the same owned deep link
+                        // as the card. A control intent here would only open
+                        // the app and route nowhere, so no intent runs.
+                        if let link = deepLink {
+                            Link(destination: link) {
+                                Label("Continue Reading", systemImage: "play.fill")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, .wS8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.cfWidgetAccent, in: Capsule())
+                            }
+                            .accessibilityLabel("Continue reading \(snapshot.continueBookTitle ?? "your book")")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Continue reading \(snapshot.continueBookTitle ?? "your book")")
                     }
                 }
             }
@@ -184,7 +228,9 @@ struct ContinueReadingWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: ContinueProvider()) { entry in
-            if entry.snapshot.isAccountDataAvailable {
+            // An unknown card is not "no book": it is unavailable, not the
+            // empty state that says nothing is in progress.
+            if entry.snapshot.isAccountDataAvailable, entry.snapshot.isContinueReadingKnown {
                 ContinueMediumView(snapshot: entry.snapshot)
             } else {
                 WidgetAccountDataUnavailableView()

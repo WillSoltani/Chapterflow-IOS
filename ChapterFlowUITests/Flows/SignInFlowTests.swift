@@ -37,6 +37,102 @@ final class SignInFlowTests: CFUITestCase {
         XCTAssertFalse(appleButton.exists, "Unavailable Apple sign-in must not expose a false-success control")
     }
 
+    /// FEDERATED (OD-12, invariant 6): with no hosted UI configured, which is
+    /// the hermetic configuration and every build until the keys are wired,
+    /// Welcome and Log In are the email-only screens: no Apple or Google
+    /// control exists to reach the hosted UI.
+    func testWelcomeOffersNoFederatedProviderUnderHermeticConfig() throws {
+        app.terminate()
+
+        let freshApp = XCUIApplication()
+        freshApp.launchEnvironment[TestEnv.stubServer] = "1"
+        freshApp.launchEnvironment[TestEnv.hermeticConfiguration] = "1"
+        freshApp.launch()
+        defer { freshApp.terminate() }
+
+        let providerControl = NSPredicate(
+            format: "identifier BEGINSWITH 'auth.federated.' OR label CONTAINS[c] 'apple' OR label CONTAINS[c] 'google'"
+        )
+        // The email entry is drawn first, so an absent provider control is a
+        // real absence on a rendered screen, not a screen that never appeared.
+        let createAccount = freshApp.buttons["Create an account"]
+        XCTAssertTrue(createAccount.waitForExistence(timeout: 10))
+        XCTAssertFalse(freshApp.buttons.matching(providerControl).firstMatch.exists, "Welcome must be email-only")
+
+        let logIn = freshApp.buttons["Already have an account? Log in"]
+        XCTAssertTrue(logIn.waitForExistence(timeout: 3))
+        logIn.tap()
+        XCTAssertTrue(freshApp.secureTextFields.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(freshApp.buttons["Forgot password?"].waitForExistence(timeout: 3))
+        XCTAssertFalse(freshApp.buttons.matching(providerControl).firstMatch.exists, "Log In must be email-only")
+    }
+
+    /// VERIFY (CL-030): a person who signed up and relaunched gets back to the
+    /// code screen from Welcome, with Resend on offer, and a dismissed entry
+    /// stays gone across a relaunch.
+    func testWelcomeVerifyEntryOpensTheCodeScreenAndDismissIsDurable() throws {
+        app.terminate()
+
+        let seeded = XCUIApplication()
+        seeded.launchEnvironment[TestEnv.stubServer] = "1"
+        seeded.launchEnvironment[TestEnv.hermeticConfiguration] = "1"
+        seeded.launchEnvironment["CF_UITEST_PENDING_VERIFICATION"] = "reader@example.com"
+        seeded.launch()
+
+        let entry = seeded.buttons["Verify your email"]
+        XCTAssertTrue(entry.waitForExistence(timeout: 10), "A pending verification must offer the Verify entry")
+        entry.tap()
+
+        XCTAssertTrue(seeded.staticTexts["Check Your Email"].waitForExistence(timeout: 5))
+        let address = seeded.staticTexts.matching(NSPredicate(format: "label CONTAINS 'reader@example.com'")).firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 3), "The code screen must name the pending address")
+        let resend = seeded.buttons["Resend code"]
+        XCTAssertTrue(resend.waitForExistence(timeout: 3))
+        XCTAssertTrue(resend.isEnabled, "Resend must be available on the way back to the code screen")
+
+        seeded.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(entry.waitForExistence(timeout: 5), "Back must not lose the pending verification")
+        seeded.buttons["Dismiss the email verification reminder"].tap()
+        XCTAssertTrue(seeded.buttons["Create an account"].waitForExistence(timeout: 5))
+        XCTAssertFalse(entry.exists, "A dismissed verification must leave Welcome")
+        seeded.terminate()
+
+        let relaunched = XCUIApplication()
+        relaunched.launchEnvironment[TestEnv.stubServer] = "1"
+        relaunched.launchEnvironment[TestEnv.hermeticConfiguration] = "1"
+        relaunched.launch()
+        defer { relaunched.terminate() }
+        XCTAssertTrue(relaunched.buttons["Create an account"].waitForExistence(timeout: 10))
+        XCTAssertFalse(relaunched.buttons["Verify your email"].exists, "A dismissed verification must stay gone")
+    }
+
+    /// NL-app-store-submission-09 (OD-20): sign-up names both documents by
+    /// Create Account, each a link the reader can open. Recording the acceptance
+    /// is the first-run gate's job, not this screen's.
+    func testSignUpShowsTheTermsAndConductAgreement() throws {
+        app.terminate()
+
+        let freshApp = XCUIApplication()
+        freshApp.launchEnvironment[TestEnv.stubServer] = "1"
+        freshApp.launchEnvironment[TestEnv.hermeticConfiguration] = "1"
+        freshApp.launch()
+        defer { freshApp.terminate() }
+
+        let createAnAccount = freshApp.buttons["Create an account"]
+        XCTAssertTrue(createAnAccount.waitForExistence(timeout: 10))
+        createAnAccount.tap()
+
+        let createAccount = freshApp.buttons["Create Account"]
+        XCTAssertTrue(createAccount.waitForExistence(timeout: 8), "the sign-up form must be on screen")
+        let terms = freshApp.links["Terms of Service"]
+        let conduct = freshApp.links["Code of Conduct"]
+        XCTAssertTrue(terms.waitForExistence(timeout: 5), "sign-up must link the Terms of Service")
+        XCTAssertTrue(conduct.exists, "sign-up must link the Code of Conduct")
+        XCTAssertTrue(terms.isHittable, "the Terms link must be reachable by Create Account")
+        XCTAssertTrue(conduct.isHittable, "the Conduct link must be reachable by Create Account")
+        XCTAssertLessThan(terms.frame.minY, createAccount.frame.minY, "the agreement sits by Create Account, above it")
+    }
+
     /// Navigate to the log-in form and verify the field layout.
     func testLogInFormHasExpectedFields() throws {
         app.terminate()
@@ -243,6 +339,130 @@ final class GuestBrowsingFlowTests: CFUITestCase {
             app.cells.firstMatch.waitForExistence(timeout: 60),
             "Guest Library must show catalog content from the stub server"
         )
+    }
+
+    /// CL-171 / OD-18, red-team K: a guest's Settings tab is a reduced Settings
+    /// (legal, About, one create-account row), not a sign-up wall, and shows no
+    /// account section.
+    func testGuestSettingsShowsLegalAndAbout() {
+        openGuestSettings()
+
+        XCTAssertFalse(
+            app.staticTexts["Create a free account to access settings."].exists,
+            "Guest Settings must not be the sign-up wall"
+        )
+        XCTAssertTrue(
+            app.buttons["guest-settings-create-account"].waitForExistence(timeout: 10),
+            "Guest Settings must offer one way to create an account"
+        )
+        for label in [
+            "Open Privacy Policy in browser",
+            "Open Terms of Service in browser",
+            "Open Refund Policy in browser",
+            "Open Data Rights page in browser"
+        ] {
+            XCTAssertTrue(revealGuestSettingsElement(label), "Guest Settings must link \(label)")
+        }
+        XCTAssertTrue(
+            revealGuestSettingsElement("App version", prefixMatch: true),
+            "Guest Settings must show the app version in About"
+        )
+        for accountOnly in [
+            "Sign out of ChapterFlow",
+            "Export my ChapterFlow data",
+            "Delete account permanently",
+            "settings-analytics-consent"
+        ] {
+            XCTAssertFalse(
+                app.descendants(matching: .any)[accountOnly].exists,
+                "Guest Settings must not show the account-only control \(accountOnly)"
+            )
+        }
+    }
+
+    /// OD-18, red-team Z: a guest sets the app appearance from Settings with no
+    /// account; the device-level choice is restored to System before the test
+    /// ends so it cannot leak into a later journey on the same install.
+    func testGuestSettingsShowsLegalAboutAndAppearance() {
+        openGuestSettings()
+
+        let picker = app.segmentedControls["settings.appearance"]
+        XCTAssertTrue(picker.waitForExistence(timeout: 10), "Guest Settings must show the Appearance control")
+        let dark = picker.buttons["Dark"]
+        let system = picker.buttons["System"]
+        XCTAssertTrue(dark.waitForExistence(timeout: 5))
+        XCTAssertTrue(system.waitForSelection(timeout: 5), "A fresh device follows the system appearance")
+
+        dark.tap()
+        XCTAssertTrue(
+            dark.waitForSelection(timeout: 5),
+            "Choosing Dark must take effect for a guest with no account"
+        )
+        XCTAssertTrue(
+            app.navigationBars["Settings"].exists,
+            "Changing the appearance must not leave Settings or rebuild the shell"
+        )
+
+        system.tap()
+        XCTAssertTrue(system.waitForSelection(timeout: 5), "The device appearance must be restored to System")
+
+        XCTAssertTrue(
+            revealGuestSettingsElement("Open Privacy Policy in browser"),
+            "Guest Settings must keep its legal rows"
+        )
+        XCTAssertTrue(
+            revealGuestSettingsElement("App version", prefixMatch: true),
+            "Guest Settings must keep About"
+        )
+    }
+
+    // MARK: - Guest Settings helpers
+
+    private func openGuestSettings() {
+        let browseButton = app.buttons["Continue browsing without creating an account"]
+        XCTAssertTrue(
+            browseButton.waitForExistence(timeout: 10),
+            "Signed-out launch must expose the guest browsing action"
+        )
+        browseButton.tap()
+        XCTAssertTrue(
+            app.tabBars.firstMatch.waitForExistence(timeout: 20),
+            "Guest entry must reach the tab shell"
+        )
+        let settingsTab = app.tabBars.buttons.matching(
+            NSPredicate(format: "label CONTAINS[c] 'settings'")
+        ).firstMatch
+        XCTAssertTrue(settingsTab.waitForExistence(timeout: 5), "Guest Settings tab must be reachable")
+        // The guest account affordance occupies the upper part of the iOS 26
+        // tab-bar hit region; select the exposed lower portion of the tab.
+        settingsTab.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)).tap()
+        XCTAssertTrue(
+            app.navigationBars["Settings"].waitForExistence(timeout: 20),
+            "Guest Settings must render"
+        )
+    }
+
+    /// Scrolls the Settings form until an element labelled `label` exists.
+    private func revealGuestSettingsElement(_ label: String, prefixMatch: Bool = false) -> Bool {
+        let predicate = prefixMatch
+            ? NSPredicate(format: "label BEGINSWITH %@", label)
+            : NSPredicate(format: "label == %@", label)
+        let element = app.descendants(matching: .any).matching(predicate).firstMatch
+        for _ in 0..<6 {
+            if element.waitForExistence(timeout: 2) { return true }
+            app.swipeUp()
+        }
+        return element.exists
+    }
+}
+
+private extension XCUIElement {
+    /// Waits for a segment to report itself selected (gated on the element, not
+    /// on an instantaneous sample).
+    func waitForSelection(timeout: TimeInterval) -> Bool {
+        let selected = NSPredicate(format: "isSelected == true")
+        let expectation = XCTNSPredicateExpectation(predicate: selected, object: self)
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
     }
 }
 

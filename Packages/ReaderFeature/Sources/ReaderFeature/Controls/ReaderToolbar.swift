@@ -13,7 +13,6 @@ import Persistence
 /// — no network call is made.
 public struct ReaderToolbar: View {
     private let model: ReaderControlsModel
-    private let currentTopIndex: Int
     private let navModel: ChapterNavModel?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -21,13 +20,34 @@ public struct ReaderToolbar: View {
 
     public init(
         model: ReaderControlsModel,
-        currentTopIndex: Int,
         navModel: ChapterNavModel? = nil
     ) {
         self.model = model
-        self.currentTopIndex = currentTopIndex
         self.navModel = navModel
     }
+
+    /// The block a depth or tone switch has to preserve, read **at the moment
+    /// the switch is tapped**.
+    ///
+    /// Deliberately not an `Int` passed in from the reading surface. That made
+    /// the surface's own `body` read `currentTopBlockIndex`, so every measured
+    /// position report — one per block crossed during a drag — invalidated
+    /// `ReaderControlSurface` and rebuilt the whole reading column under the
+    /// moving finger. Read inside the button's action instead, it is not a body
+    /// dependency at all, and it is the block the reader is on when they tap
+    /// rather than the one they were on when the toolbar was last built.
+    ///
+    /// Measured (WP-READER-STALL-01, docs/PerfBudget.md): with this and the
+    /// header split below in place, the column's body is built **once** for a
+    /// whole reading session instead of once per block crossed. That is real
+    /// waste removed — and it was measured **not** to be what
+    /// `READER-SCROLL-STALL` was; the stall survived it and was fixed elsewhere.
+    private var topIndexAtTapTime: Int { model.currentTopBlockIndex }
+
+    /// The depth and tone chips' minimum height: the 44 pt touch target
+    /// (AGENTS §14, NL-codex-reconcile-14). They were 36 pt, which the
+    /// accessibility matrix measured and routed as `undersized-target`.
+    static let chipMinHeight: CGFloat = 44
 
     public var body: some View {
         VStack(spacing: 0) {
@@ -54,7 +74,7 @@ public struct ReaderToolbar: View {
            !recommended.isUnknown {
             VStack(spacing: 0) {
                 Button {
-                    model.switchVariant(recommended, currentTopIndex: currentTopIndex)
+                    model.switchVariant(recommended, currentTopIndex: topIndexAtTapTime)
                 } label: {
                     HStack(alignment: .top, spacing: .cfSpacing8) {
                         Image(systemName: "sparkles")
@@ -154,6 +174,7 @@ public struct ReaderToolbar: View {
             .foregroundStyle(nav.canGoPrevious ? Color.cfLabel : Color.cfTertiaryLabel)
             .padding(.horizontal, .cfSpacing12)
             .padding(.vertical, .cfSpacing8)
+            .cfTapTarget()
             .background(Color.cfSecondaryFill, in: RoundedRectangle(cornerRadius: .cfRadius8))
         }
         .buttonStyle(.plain)
@@ -162,9 +183,18 @@ public struct ReaderToolbar: View {
         .accessibilityHint(nav.canGoPrevious ? "" : "No previous chapter available")
     }
 
+    /// The reader's Contents control — a **toggle**, not an opener.
+    ///
+    /// On iPhone the contents are a sheet and the sheet's own Done button
+    /// writes the `false`, so an open-only control was survivable. At regular
+    /// width they are a sidebar with no Done button and no dismiss gesture
+    /// (`TableOfContentsView`, `isSheet: false`), so `isToCPresented = true`
+    /// left an iPad reader with no way to get the contents off the screen and
+    /// their reading column 300 pt narrower for the rest of the session.
+    /// Toggling is also what the control already looked like it did.
     private func tocButton(nav: ChapterNavModel) -> some View {
         Button {
-            nav.isToCPresented = true
+            nav.toggleTableOfContents()
         } label: {
             HStack(spacing: .cfSpacing4) {
                 Image(systemName: "list.bullet")
@@ -175,10 +205,14 @@ public struct ReaderToolbar: View {
             .foregroundStyle(Color.cfAccent)
             .padding(.horizontal, .cfSpacing12)
             .padding(.vertical, .cfSpacing8)
+            .cfTapTarget()
             .background(Color.cfAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: .cfRadius8))
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Table of Contents")
+        // The control's state, said out loud: VoiceOver announces the contents
+        // as selected while they are showing, so the toggle is not a silent one.
+        .accessibilityAddTraits(nav.isToCPresented ? .isSelected : [])
     }
 
     private func nextButton(nav: ChapterNavModel) -> some View {
@@ -194,6 +228,7 @@ public struct ReaderToolbar: View {
             .foregroundStyle(nav.canGoNext ? Color.cfLabel : Color.cfTertiaryLabel)
             .padding(.horizontal, .cfSpacing12)
             .padding(.vertical, .cfSpacing8)
+            .cfTapTarget()
             .background(Color.cfSecondaryFill, in: RoundedRectangle(cornerRadius: .cfRadius8))
         }
         .buttonStyle(.plain)
@@ -226,7 +261,7 @@ public struct ReaderToolbar: View {
             : (isRecommended ? Color.cfAccent.opacity(0.1) : Color.cfSecondaryFill)
 
         return Button {
-            model.switchVariant(variant, currentTopIndex: currentTopIndex)
+            model.switchVariant(variant, currentTopIndex: topIndexAtTapTime)
         } label: {
             HStack(spacing: 3) {
                 if isRecommended {
@@ -238,7 +273,7 @@ public struct ReaderToolbar: View {
                     .font(.cfSubheadline)
                     .foregroundStyle(isSelected ? Color.white : Color.cfLabel)
             }
-            .frame(maxWidth: .infinity, minHeight: 36)
+            .frame(maxWidth: .infinity, minHeight: Self.chipMinHeight)
             .background(
                 RoundedRectangle(cornerRadius: .cfRadius8)
                     .fill(bgColor)
@@ -271,12 +306,12 @@ public struct ReaderToolbar: View {
     private func toneButton(for tone: ToneKey) -> some View {
         let isSelected = model.selectedTone == tone
         return Button {
-            model.switchTone(tone, currentTopIndex: currentTopIndex)
+            model.switchTone(tone, currentTopIndex: topIndexAtTapTime)
         } label: {
             Text(model.displayName(for: tone))
                 .font(.cfSubheadline)
                 .foregroundStyle(isSelected ? Color.white : Color.cfLabel)
-                .frame(maxWidth: .infinity, minHeight: 36)
+                .frame(maxWidth: .infinity, minHeight: Self.chipMinHeight)
                 .background(
                     RoundedRectangle(cornerRadius: .cfRadius8)
                         .fill(isSelected ? Color.cfAccent : Color.cfSecondaryFill)
@@ -294,8 +329,11 @@ public struct ReaderToolbar: View {
         HStack {
             readingModeButton
             Spacer()
-            bookPreferencesButton
-            Spacer().frame(width: .cfSpacing16)
+            // Drawn only when the host can present the book's preferences (CL-081).
+            if model.offersBookPreferences {
+                bookPreferencesButton
+                Spacer().frame(width: .cfSpacing16)
+            }
             appearanceButton
             Spacer().frame(width: .cfSpacing16)
             focusModeButton

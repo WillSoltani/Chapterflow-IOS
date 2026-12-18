@@ -58,7 +58,7 @@ struct NotificationCoordinatorTests {
     @Test("reading reminder blocked when readingReminderEnabled is false")
     func readingReminderDisabledByPref() async {
         let coord = makeCoordinator()
-        var prefs = NotificationPreferences.default
+        var prefs = NotificationPreferences.fixtureDefault
         prefs.readingReminderEnabled = false
         let ok = await coord.shouldSchedule(
             type: .readingReminder, targetId: nil, prefs: prefs, priority: .normal
@@ -69,7 +69,7 @@ struct NotificationCoordinatorTests {
     @Test("streak reminder blocked when streakReminderEnabled is false")
     func streakReminderDisabledByPref() async {
         let coord = makeCoordinator()
-        var prefs = NotificationPreferences.default
+        var prefs = NotificationPreferences.fixtureDefault
         prefs.streakReminderEnabled = false
         let ok = await coord.shouldSchedule(
             type: .streakAtRisk, targetId: nil, prefs: prefs, priority: .critical
@@ -80,7 +80,7 @@ struct NotificationCoordinatorTests {
     @Test("review reminder blocked when reviewReminderEnabled is false")
     func reviewReminderDisabledByPref() async {
         let coord = makeCoordinator()
-        var prefs = NotificationPreferences.default
+        var prefs = NotificationPreferences.fixtureDefault
         prefs.reviewReminderEnabled = false
         let ok = await coord.shouldSchedule(
             type: .reviewDue, targetId: nil, prefs: prefs, priority: .normal
@@ -92,7 +92,7 @@ struct NotificationCoordinatorTests {
     func enabledTypePasses() async {
         let coord = makeCoordinator()
         let ok = await coord.shouldSchedule(
-            type: .readingReminder, targetId: nil, prefs: .default, priority: .normal
+            type: .readingReminder, targetId: nil, prefs: .fixtureDefault, priority: .normal
         )
         #expect(ok)
     }
@@ -104,7 +104,7 @@ struct NotificationCoordinatorTests {
         // Use distinct targetIds so dedup doesn't activate; only the cap blocks the 4th attempt.
         let cap = 3
         let coord = makeCoordinator(dailyCap: cap)
-        let prefs = NotificationPreferences.default
+        let prefs = NotificationPreferences.fixtureDefault
 
         for i in 0..<cap {
             let ok = await coord.shouldSchedule(
@@ -124,7 +124,7 @@ struct NotificationCoordinatorTests {
     func dailyCapBlocksLow() async {
         let cap = 2
         let coord = makeCoordinator(dailyCap: cap)
-        let prefs = NotificationPreferences.default
+        let prefs = NotificationPreferences.fixtureDefault
 
         for i in 0..<cap {
             _ = await coord.shouldSchedule(
@@ -143,7 +143,7 @@ struct NotificationCoordinatorTests {
     func criticalBypassesCap() async {
         let cap = 2
         let coord = makeCoordinator(dailyCap: cap)
-        let prefs = NotificationPreferences.default
+        let prefs = NotificationPreferences.fixtureDefault
 
         // Fill cap with normal notifications
         for _ in 0..<cap {
@@ -165,7 +165,7 @@ struct NotificationCoordinatorTests {
     @Test("local reminder is suppressed when push already marked type today")
     func dedupSuppressesLocalAfterPush() async {
         let coord = makeCoordinator()
-        let prefs = NotificationPreferences.default
+        let prefs = NotificationPreferences.fixtureDefault
 
         // Simulate push received for reading_reminder (marks ledger)
         await coord.didReceivePush(type: .readingReminder, targetId: nil)
@@ -180,7 +180,7 @@ struct NotificationCoordinatorTests {
     @Test("dedup is keyed by type — different types are not suppressed")
     func dedupKeysOnType() async {
         let coord = makeCoordinator()
-        let prefs = NotificationPreferences.default
+        let prefs = NotificationPreferences.fixtureDefault
 
         // Only mark reading_reminder
         await coord.didReceivePush(type: .readingReminder, targetId: nil)
@@ -195,7 +195,7 @@ struct NotificationCoordinatorTests {
     @Test("dedup is keyed by targetId — different IDs are not suppressed")
     func dedupKeysOnTargetId() async {
         let coord = makeCoordinator()
-        let prefs = NotificationPreferences.default
+        let prefs = NotificationPreferences.fixtureDefault
 
         // Mark commitment "A" as received
         await coord.didReceivePush(type: .commitmentFollowup, targetId: "commitA")
@@ -216,7 +216,7 @@ struct NotificationCoordinatorTests {
     @Test("didSchedule marks the ledger so subsequent scheduling of same type is suppressed")
     func didScheduleMarksLedger() async {
         let coord = makeCoordinator()
-        let prefs = NotificationPreferences.default
+        let prefs = NotificationPreferences.fixtureDefault
 
         // First schedule for reviewDue succeeds
         let first = await coord.shouldSchedule(
@@ -330,9 +330,9 @@ struct NotificationCoordinatorTests {
             coordinator: coord
         )
 
-        let prefs = NotificationPreferences(
+        let prefs = NotificationPreferences.fixture(
             readingReminderEnabled: true,
-            readingReminderTime: "23:30",   // inside quiet window
+            reminderTimeLocal: "23:30",   // inside quiet window
             quietHoursEnabled: true,
             quietHoursStart: "22:00",
             quietHoursEnd: "08:00"
@@ -369,14 +369,14 @@ struct NotificationCoordinatorTests {
         )
 
         // Build an input with two reminders that both qualify (reading + streak at risk)
-        let prefs = NotificationPreferences(
+        let prefs = NotificationPreferences.fixture(
             readingReminderEnabled: true,
-            readingReminderTime: "20:00",
+            reminderTimeLocal: "20:00",
             streakReminderEnabled: true,
             reviewReminderEnabled: false
         )
         let input = LocalSchedulerInput(
-            prefs: prefs, cards: [], commitments: [], readToday: false
+            prefs: prefs, cards: [], commitments: [], readToday: false, confirmedStreak: 4
         )
         await scheduler.reschedule(input: input)
 
@@ -394,5 +394,53 @@ struct NotificationCoordinatorTests {
         #expect(normalAdded == 1)
         // Critical (streakAtRisk) always passes
         #expect(criticalAdded == 1)
+    }
+}
+
+// MARK: - The review-due reminder from the server's due-now total
+
+/// The session owner reads the server's due total (`GET /book/me/reviews?mode=stats`,
+/// `stats.dueCards`), not a deck of future due dates, so the scheduler reminds a
+/// while after a pass that found cards waiting.
+@Suite("Review-due reminder from the due-now total")
+@MainActor
+struct ReviewsWaitingReminderTests {
+
+    /// 10:00 on 2025-06-15, as the scheduler tests use.
+    private func makeScheduler() -> (LocalNotificationScheduler, SpyNotificationCenter) {
+        let spy = SpyNotificationCenter(authorized: true)
+        return (LocalNotificationScheduler(center: spy, clock: FixedNotificationClock(now: makeDate(hour: 10))), spy)
+    }
+
+    @Test("the server's due-now total reminds reviewsWaitingDelay after the pass, out of quiet hours; zero removes it")
+    func reviewsDueNowRemindLater() async throws {
+        let (sched, spy) = makeScheduler()
+        let prefs = NotificationPreferences.fixture(reviewReminderEnabled: true)
+        await sched.reschedule(input: LocalSchedulerInput(
+            prefs: prefs, cards: [], commitments: [], readToday: false, reviewsDueNow: 4
+        ))
+        let request = try #require(spy.addedRequests.first { $0.identifier == LocalNotificationID.reviewDue })
+        #expect(request.content.body == "4 cards due for review.")
+        let trigger = try #require(request.trigger as? UNCalendarNotificationTrigger)
+        #expect(trigger.repeats == false)
+        #expect(trigger.dateComponents.hour == 12)
+        #expect(trigger.dateComponents.minute == 0)
+
+        // Inside quiet hours 11:00-13:30: moved to the window's end.
+        let (quiet, quietSpy) = makeScheduler()
+        await quiet.reschedule(input: LocalSchedulerInput(
+            prefs: .fixture(reviewReminderEnabled: true, quietHoursEnabled: true, quietHoursStart: "11:00", quietHoursEnd: "13:30"),
+            cards: [], commitments: [], readToday: false, reviewsDueNow: 4
+        ))
+        let moved = try #require(quietSpy.addedRequests.first { $0.identifier == LocalNotificationID.reviewDue }?
+            .trigger as? UNCalendarNotificationTrigger)
+        #expect(moved.dateComponents.hour == 13)
+        #expect(moved.dateComponents.minute == 30)
+
+        // The server says none is due: the reminder goes.
+        await sched.reschedule(input: LocalSchedulerInput(
+            prefs: prefs, cards: [], commitments: [], readToday: false, reviewsDueNow: 0
+        ))
+        #expect(!spy.hasPending(id: LocalNotificationID.reviewDue))
     }
 }

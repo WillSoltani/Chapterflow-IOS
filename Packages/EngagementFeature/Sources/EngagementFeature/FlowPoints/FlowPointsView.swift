@@ -5,14 +5,26 @@ import CoreKit
 
 // MARK: - FlowPointsView
 
-/// The Flow-Points economy screen.
+/// The Insight Points screen.
 ///
-/// Shows the user's balance, a transaction ledger, and the shop catalogue
-/// with buy / equip actions. Redemptions are always server-authoritative.
+/// Shows the server's balance ("—" until it answers) and the transaction
+/// ledger. The cosmetics shop is drawn only when the served flags explicitly
+/// enable `shop` (V2-16, OD-35 under OD-19): iOS has no equip route and nothing
+/// that applies a theme or frame, so by default it sells nothing. A purchase is
+/// shown only once the server confirms it. There is no equip, ownership, gift
+/// or referral surface: the server has none of them for iOS (OD-11).
 public struct FlowPointsView: View {
 
     private let model: FlowPointsModel
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.featureFlags) private var featureFlags
+
+    /// Whether the cosmetics shop is offered: only on an explicit served
+    /// `true`. Absent, `nil` (no config held) or `false` hide it; `false` also
+    /// removes the whole Insight Points route (`RemoteKillSwitches`).
+    static func offersCosmeticsShop(_ flags: FeatureFlags) -> Bool {
+        flags.served?[FeatureFlags.Flag.shop.rawValue] == true
+    }
 
     public init(model: FlowPointsModel) {
         self.model = model
@@ -29,7 +41,7 @@ public struct FlowPointsView: View {
                 errorView(error)
             }
         }
-        .navigationTitle("Flow Points")
+        .navigationTitle("Insight Points")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.large)
         #endif
@@ -43,22 +55,23 @@ public struct FlowPointsView: View {
             RedeemConfirmationSheet(
                 item: item,
                 currentBalance: model.balance,
-                isRedeeming: model.isRedeeming,
+                isPurchasing: model.isPurchasing,
                 onConfirm: { model.confirm() },
                 onCancel: { model.dismissConfirmation() }
             )
         }
         .alert(
-            "Redemption Failed",
+            // Drawn only while an outcome exists; the fallback is never shown.
+            Text((model.purchaseOutcome ?? .notConfirmed).title),
             isPresented: Binding(
-                get: { model.redeemError != nil },
-                set: { if !$0 { /* error clears on next attempt */ } }
+                get: { model.purchaseOutcome != nil },
+                set: { if !$0 { model.dismissOutcome() } }
             )
         ) {
-            Button("OK", role: .cancel) {}
+            Button("OK", role: .cancel) { model.dismissOutcome() }
         } message: {
-            if let error = model.redeemError {
-                Text(error.errorDescription ?? "Something went wrong. Please try again.")
+            if let outcome = model.purchaseOutcome {
+                Text(outcome.message)
             }
         }
     }
@@ -68,18 +81,31 @@ public struct FlowPointsView: View {
     private var loadedView: some View {
         ScrollView {
             VStack(spacing: .cfSpacing20) {
+                EngagementFreshnessNote(
+                    freshness: showsShop ? model.shopFreshness : model.freshness,
+                    refreshFailed: (showsShop ? model.shopRefreshFailure : model.refreshFailure) != nil
+                )
                 balanceHero
-                tabPicker
-                switch model.selectedTab {
-                case .ledger:
+                if Self.offersCosmeticsShop(featureFlags) {
+                    tabPicker
+                    switch model.selectedTab {
+                    case .ledger:
+                        ledgerSection
+                    case .shop:
+                        shopSection
+                    }
+                } else {
                     ledgerSection
-                case .shop:
-                    shopSection
                 }
             }
             .padding(.cfSpacing16)
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.selectedTab)
         }
+    }
+
+    /// The shop tab is on screen: offered and selected.
+    private var showsShop: Bool {
+        Self.offersCosmeticsShop(featureFlags) && model.selectedTab == .shop
     }
 
     // MARK: - Balance hero
@@ -93,12 +119,12 @@ public struct FlowPointsView: View {
                     .accessibilityHidden(true)
 
                 VStack(alignment: .leading, spacing: .cfSpacing4) {
-                    Text("\(model.balance)")
+                    Text(model.balanceText)
                         .font(.system(size: 48, weight: .bold, design: .rounded))
                         .foregroundStyle(Color.cfLabel)
                         .contentTransition(.numericText())
                         .animation(reduceMotion ? nil : .spring(duration: 0.4), value: model.balance)
-                    Text("Flow Points")
+                    Text("Insight Points")
                         .font(.cfCaption)
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
@@ -107,7 +133,7 @@ public struct FlowPointsView: View {
             }
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("Balance: \(model.balance) Flow Points")
+        .accessibilityLabel(model.balance.map { "Balance: \($0) Insight Points" } ?? "Balance not available yet")
     }
 
     // MARK: - Tab picker
@@ -153,7 +179,7 @@ public struct FlowPointsView: View {
         CFEmptyState(
             systemImage: "bolt.slash",
             title: "No Transactions Yet",
-            description: "Flow Points appear here as you read, quiz, and hit milestones."
+            description: "Insight Points appear here as you read, quiz, and hit milestones."
         )
         .padding(.top, .cfSpacing32)
     }
@@ -174,49 +200,66 @@ public struct FlowPointsView: View {
 
     private var shopContent: some View {
         VStack(spacing: .cfSpacing24) {
-            if !model.shopRewards.isEmpty {
-                shopSectionGroup(
-                    header: "Rewards",
-                    icon: "gift.fill",
-                    items: model.shopRewards
-                )
+            if FlowPointsModel.rewardsOffered && !model.rewards.isEmpty {
+                rewardsGroup
             }
-            if !model.shopCosmetics.isEmpty {
-                shopSectionGroup(
-                    header: "Cosmetics",
-                    icon: "paintpalette.fill",
-                    items: model.shopCosmetics
-                )
-            }
-            if model.shopRewards.isEmpty && model.shopCosmetics.isEmpty {
+            if model.shopItems.isEmpty {
                 CFEmptyState(
                     systemImage: "storefront",
                     title: "Shop is Empty",
                     description: "New items will appear here when they become available."
                 )
                 .padding(.top, .cfSpacing32)
+            } else {
+                VStack(alignment: .leading, spacing: .cfSpacing12) {
+                    Label("Cosmetics", systemImage: "paintpalette.fill")
+                        .font(.cfSubheadline)
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                    VStack(spacing: .cfSpacing8) {
+                        ForEach(model.shopItems) { item in
+                            ShopItemCardView(
+                                item: item,
+                                action: model.action(for: item),
+                                onTap: { model.showConfirmation(for: item) }
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 
-    private func shopSectionGroup(header: String, icon: String, items: [ShopItem]) -> some View {
+    /// Drawn only while ``FlowPointsModel/rewardsOffered`` is on (Q1): each
+    /// reward with the server's own status. Read-only.
+    private var rewardsGroup: some View {
         VStack(alignment: .leading, spacing: .cfSpacing12) {
-            Label(header, systemImage: icon)
+            Label("Rewards", systemImage: "gift.fill")
                 .font(.cfSubheadline)
                 .foregroundStyle(Color.cfSecondaryLabel)
-
-            VStack(spacing: .cfSpacing8) {
-                ForEach(items) { item in
-                    let itemAction = model.action(for: item)
-                    if itemAction != .hidden {
-                        ShopItemCardView(
-                            item: item,
-                            action: itemAction,
-                            onTap: { model.showConfirmation(for: item) }
-                        )
+            CFCard {
+                VStack(alignment: .leading, spacing: .cfSpacing12) {
+                    ForEach(model.rewards) { reward in
+                        HStack {
+                            Text(reward.name).font(.cfBody)
+                            Spacer()
+                            Text(rewardStatusText(reward.status))
+                                .font(.cfCaption)
+                                .foregroundStyle(Color.cfSecondaryLabel)
+                        }
+                        .accessibilityElement(children: .combine)
                     }
                 }
             }
+        }
+    }
+
+    private func rewardStatusText(_ status: FlowPointsRewardStatus) -> String {
+        switch status {
+        case .claimed:     return "Claimed"
+        case .unavailable: return "Unavailable"
+        case .available:   return "Available"
+        case .locked:      return "Locked"
+        case .unknown:     return "—"
         }
     }
 
@@ -353,6 +396,7 @@ private struct ShopSkeletonView: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Flow Points — light") {
     NavigationStack {
         FlowPointsView(model: .preview)
@@ -379,8 +423,11 @@ private struct ShopSkeletonView: View {
     }
 }
 
-#Preview("Flow Points — shop tab") {
+#Preview("Flow Points — shop tab (shop switch on)") {
     NavigationStack {
         FlowPointsView(model: .previewShop)
     }
+    // The cosmetics shop is drawn only on an explicit served `true` (V2-16).
+    .environment(\.featureFlags, FeatureFlags(served: [FeatureFlags.Flag.shop.rawValue: true]))
 }
+#endif

@@ -1,87 +1,122 @@
-# Push Notification Contract (B2)
+# Push and local notification contract
 
-Conventions for how permission state is surfaced and consumed across the iOS codebase.
-
----
-
-## Permission state lifecycle
-
-```
-OS status: notDetermined
-    │
-    ├─ suggest(trigger:) fires at a value moment
-    │        │
-    │        ▼
-    │   NotificationPrimingCoordinator
-    │   evaluates: hasPrimed == false && status == .notDetermined
-    │        │
-    │        ├─ shows NotificationPrimingView (priming sheet)
-    │        │
-    │        │   user taps "Enable"       user taps "Not Now"
-    │        │        │                        │
-    │        │        ▼                        ▼
-    │        │   coordinator.accept()    coordinator.dismiss()
-    │        │        │                  (marks hasPrimed, no OS prompt)
-    │        │        ▼
-    │        │   NotificationAuthorizer.requestAuthorization()
-    │        │        │
-    │        │        ▼
-    │   OS prompt shown → user taps Allow / Don't Allow
-    │
-    ▼
-OS status: authorized | denied | provisional
-```
+What the iOS app executes for notifications, as of W5-NOTIFY-PUSH. Every type named
+here is constructed or called by production code; `NotificationsFeatureReachabilityTests`
+fails if this document names a ChapterFlow type that production does not declare, or a
+NotificationsFeature screen or coordinator that production never constructs.
 
 ---
 
-## Provisional path
+## Permission
 
-For low-risk re-engagement content (e.g. a streak reminder delivered after the first
-login), call `NotificationAuthorizer.requestProvisionalAuthorization()` directly —
-no priming needed because provisional notifications are silent and never interrupt.
+- Onboarding's notifications step owns the one system prompt:
+  `NotificationPromptCoordinator` (OnboardingFeature) asks
+  `UNUserNotificationCenter.requestAuthorization` at most once, from the step the
+  reader reached.
+- Everything else only reads permission. `NotificationAuthorizer.currentStatus()`
+  feeds `APNSRegistrationManager` (it registers a device token only while permission
+  is authorized or provisional) and `NotificationSettingsModel` (Notification Settings
+  shows the status and, when it is denied, a link to iOS Settings).
+- Without permission the local scheduler adds nothing, and the Reminders section of
+  Notification Settings says reminders need permission.
 
-The provisional grant upgrades to full authorization when the user accepts the
-priming sheet later.
+## One owner per signed-in account
 
----
+`SessionPrivateGraph` builds one `SessionNotifications` per account session. It holds
+that account's `APNSRegistrationManager`, `NotificationSettingsModel` and
+`NotificationInboxModel`, and it is the only code that schedules a local notification.
+Guests have no session graph, so they schedule nothing.
 
-## Denied recovery
+### Local reminders
 
-When `authorizer.currentStatus()` returns `.denied`:
-- Do **not** call `requestAuthorization()` — the OS ignores it.
-- Present `NotificationDeniedView`, which deep-links to `UIApplication.openSettingsURLString`.
+- Kinds: the daily reading reminder, streak at risk, commitment follow-up and review
+  due (`LocalReminderKinds.locallyScheduledTypes`). The first three are the backend's
+  `IOS_LOCALLY_SCHEDULED_NOTIFICATION_TYPES` (`infra/lambda/lib/cron-push.ts:66-70`),
+  which the cron never pushes to an iOS device; no server path sends `review_due`.
+  So no nudge arrives twice.
+- Triggers: session activation and resume; every foreground and every move to the
+  background (`UIApplication.willEnterForegroundNotification` and
+  `didEnterBackgroundNotification`, observed by the owner itself; the background pass
+  re-reads the streak and the due-review total, so a reading or review done in this visit reaches
+  the reminders before the app is suspended. It runs in the seconds iOS grants after
+  the move and requests no extra background time: if it is suspended first, it
+  finishes on the next resume);
+  every change of the settings model's preferences, including the onboarding reminder
+  answer `OnboardingReminderBridge` writes into that model; and every commitment change
+  `CommitmentRepository` announces after the server confirmed it.
+- Inputs: the preferences the settings screen shows (server values with this device's
+  unsynced change laid over them; nothing is touched while they are unknown); the
+  streak from the account's engagement repository, re-read from the server on every
+  pass and accepted only when the server answered it today, never from a cached copy
+  (`readToday`, `confirmedStreak`); the server's total of cards due now from
+  `GET /book/me/reviews?mode=stats` through the same repository, also re-read on every
+  pass (the review-due reminder fires two hours after a pass that found cards due, and a
+  pass that finds none withdraws it; no deployed producer this app calls names a card's
+  future due date); the list from `GET /book/me/commitments`. A source that
+  failed leaves its kind's pending request as it was.
+- While the app stays in the foreground, a local request that fires reaches
+  `AppDelegate`'s `willPresent`, which asks `NotificationPresentationGate.shared` first.
+  The active session's owner re-reads the streak for the streak warning (and its snoozed
+  copy): when the server confirms a reading today the warning is not shown and a pass
+  withdraws it. An unknown streak, any other notification, or no session (or no answer
+  within three seconds) shows it.
+- Each pass derives every kind it may touch from scratch through
+  `LocalNotificationScheduler`, under stable `cf.local.*` identifiers, with the
+  category and `type`/`route` of the matching server push. Quiet hours move a request
+  only while `quietHoursEnabled` is true and both times are well formed.
+- The scheduler runs without the `NotificationCoordinator` gate, so no process-wide
+  ledger or daily cap is consulted, and one account's history cannot suppress another
+  account's reminders.
+- `CommitmentRepository` and `ReviewNotificationScheduler` schedule nothing.
 
----
+### Snooze
 
-## Analytics event names
+`PushRoutingBridge` hands every Snooze tap to `NotificationSnoozeResponder.shared`. While
+an account's session is active its owner has installed a handler there, so the account's
+current quiet hours apply. When the tap launches the app in the background (it was not
+running, so no session has started), the responder adds the copy itself, with the quiet
+hours that account's owner last recorded on this device (unknown preferences move
+nothing). Either way a tap adds exactly one `cf.local.snooze.*` copy of the notification at
+`NotificationCoordinator.snoozeFireDate(from:cal:)`, moved out of quiet hours
+(`NotificationSnoozePolicy`), and opens nothing. Session end removes the handler and the
+record, so with no account session live on this device (signed out, a guest) Snooze
+schedules nothing. `AppDelegate` awaits `PushRoutingBridge.respond(to:)` and only then
+calls its completion handler, so the handler runs after the add settles, bounded by
+`PushResponseDispatch.snoozeBound`.
 
-| Event | Fired when |
-|---|---|
-| `notification_priming_shown` | Priming sheet becomes visible |
-| `notification_priming_accepted` | User taps "Enable" on priming sheet |
-| `notification_priming_dismissed` | User taps "Not Now" on priming sheet |
-| `notification_os_granted` | OS prompt → Allow |
-| `notification_os_denied` | OS prompt → Don't Allow (or request errored) |
-| `notification_provisional_granted` | Provisional authorization succeeded |
+### Session end
 
-All events are fired through the shared `AnalyticsClient` injected into
-`NotificationAuthorizer` and `NotificationPrimingCoordinator`.
+- `quiesce()` (explicit sign-out, before it is confirmed) is the only step that sends
+  `POST /book/me/devices/unregister` (`APNSRegistrationManager.handleSignOut()`). A
+  removal the backend does not acknowledge stays as a removal claim in the account's
+  own namespace. It also clears the settings and inbox state and sets the icon badge
+  to 0.
+- `invalidate()` (every session end: sign-out, session expiry, Reauth "Sign In Again",
+  account switch, account deletion) sends no request. It retains a removal claim for a
+  device token the backend has not acknowledged removing, sets the icon badge to 0, and
+  removes every pending and delivered request the account created: `cf.local.*`
+  (snoozed copies included) and the retired `commitment_followup_<id>` and
+  `review-due-<epoch>` identifiers.
+- A retained removal claim is drained by the same account's next session start, before
+  any registration, and cleared only when the backend acknowledges. Another account's
+  session never reads, drains or clears it. Until the first account signs in again, its
+  device row may still deliver its pushes to this device (owner question 2 of the
+  W5-NOTIFY-PUSH report).
 
----
+## Icon badge
 
-## Rules for downstream consumers (P9.1, P9.3)
+`NotificationInboxModel` writes the badge through `AppIconBadge.system`
+(`SystemBadgeSink`, which writes nothing without badge permission): the server's
+`unreadCount` after an inbox answer from this attempt, 0 after an acknowledged
+mark-all-read, and 0 at every session end. A cached page, a failed fetch and an
+unacknowledged mark-all-read leave it unchanged.
 
-1. **Never call `UNUserNotificationCenter.requestAuthorization` directly.**
-   Always go through `NotificationAuthorizer`.
+## Server pushes
 
-2. **Never call `suggest(trigger:)` on first launch.**
-   The coordinator enforces this (status will not be `.notDetermined` on first
-   launch until a value moment occurs), but callers must choose a meaningful trigger.
-
-3. **APNs token registration (P9.1)** may only proceed once
-   `authorizer.currentStatus()` returns `.authorized` or `.provisional`.
-
-4. **Local notification scheduling (P9.3)** follows the same gate.
-
-5. **The `hasPrimed` flag persists in `UserDefaults.standard`.**
-   Do not clear it except in account-reset / sign-out flows.
+- `PushCategoryRegistrar` registers `PushCategoryTable`'s categories at launch; their
+  identifiers are the server's `aps.category` strings (`push-payload-core.ts:95-257`),
+  plus the local-only review-due category.
+- `AppModel.wirePushRouting()` installs the tap handler. Every registered action either
+  opens the notification's route or snoozes (`PushResponseDispatch`).
+- `PushRoutingBridge.notificationCoordinator` is not set by production code, so no
+  notification open or receipt is reported to analytics.

@@ -4,27 +4,6 @@ import DesignSystem
 import Persistence
 import SwiftUI
 
-/// A privacy-safe required-session bootstrap failure.
-public struct AppBootstrapSessionFailure: Equatable, Sendable {
-    public static let supportCode = "CF-BOOT-SESSION-001"
-
-    public init() {}
-
-    public var supportCode: String { Self.supportCode }
-}
-
-/// Closed launch state. Exactly one configured graph is published only after
-/// configuration validation, required storage, and required session setup pass.
-@MainActor
-public enum AppBootstrapState {
-    case preparing
-    case waitingForProtectedData(AppBootstrapStorageFailure)
-    case ready(config: ValidatedAppConfig, model: AppModel)
-    case invalidConfiguration(AppConfigurationDiagnosticRecord)
-    case storageUnavailable(AppBootstrapStorageFailure)
-    case sessionConfigurationFailed(AppBootstrapSessionFailure)
-}
-
 @MainActor
 protocol AppGraphFactory {
     func makeConfiguredGraph(
@@ -35,6 +14,9 @@ protocol AppGraphFactory {
 
 @MainActor
 struct LiveAppGraphFactory: AppGraphFactory {
+    /// The account loader the session opens stores with, recording each open for the account screen's reset (CL-063).
+    var accountStoreRecovery: AccountStoreRecovery?
+
     func makeConfiguredGraph(
         config: ValidatedAppConfig,
         persistence: AppPersistenceResources
@@ -58,16 +40,24 @@ struct LiveAppGraphFactory: AppGraphFactory {
         authService = AuthService(config: config.value)
         #endif
         let session = SessionManager(authService: authService)
+        // AUTH-02: bind the persistence-owning sign-out wiper (else the retain+warn half is inert).
+        session.unsyncedRetentionWiper = Self.makeUnsyncedRetentionWiper(persistence: persistence)
         try session.configure()
 
         let model = AppModel(
-            config: config,
-            persistence: persistence,
-            authService: authService,
-            session: session
+            config: config, persistence: persistence, authService: authService, session: session,
+            accountPersistenceLoader: accountStoreRecovery?.loader ?? DefaultAccountPersistenceLoader(),
+            scopeBuilder: nil
         )
         model.activateRequiredServices()
         return model
+    }
+
+    /// Production sign-out wiper (retain unsynced + warn). Factored out so the
+    /// composition seam is testable without booting Amplify.
+    static func makeUnsyncedRetentionWiper(persistence: AppPersistenceResources)
+    -> @MainActor @Sendable (String) throws -> UnsyncedRetentionWarning? {
+        { try UserDataWipe.wipeCacheRetainingUnsyncedWrites(userId: $0, context: persistence.controller.mainContext) }
     }
 }
 
@@ -77,8 +67,13 @@ struct LiveAppGraphFactory: AppGraphFactory {
 @MainActor
 public final class AppBootstrapCoordinator {
     public private(set) var state: AppBootstrapState
+    /// The consented reset on offer, only while the app store failed to open or migrate with data available (CL-063).
+    private(set) var storeResetFlow: StoreResetFlow?
+    /// The account seam `ConfiguredAppRootView` hands to the session screens.
+    let accountStoreRecovery: AccountStoreRecovery?
 
     private let buildConfiguration: AppBuildConfiguration
+    private let storeResetter: (any AppStoreResetting)?
     private let diagnostics: any AppConfigurationDiagnosticsRecording
     private let persistenceLoader: any AppPersistenceLoading
     private let graphFactory: any AppGraphFactory
@@ -94,14 +89,18 @@ public final class AppBootstrapCoordinator {
         config: AppConfig,
         buildConfiguration: AppBuildConfiguration
     ) {
+        let loader = DefaultAppPersistenceLoader()
+        let accountStoreRecovery = AccountStoreRecovery.live()
         self.init(
             config: config,
             buildConfiguration: buildConfiguration,
             diagnostics: NoopAppConfigurationDiagnosticsRecorder(),
-            persistenceLoader: DefaultAppPersistenceLoader(),
-            graphFactory: LiveAppGraphFactory(),
+            persistenceLoader: loader,
+            graphFactory: LiveAppGraphFactory(accountStoreRecovery: accountStoreRecovery),
             protectedDataAvailability: SystemProtectedDataAvailabilityProvider(),
-            phaseRecorder: SignpostAppBootstrapPhaseRecorder()
+            phaseRecorder: SignpostAppBootstrapPhaseRecorder(),
+            storeResetter: loader,
+            accountStoreRecovery: accountStoreRecovery
         )
     }
 
@@ -112,8 +111,12 @@ public final class AppBootstrapCoordinator {
         persistenceLoader: any AppPersistenceLoading,
         graphFactory: any AppGraphFactory,
         protectedDataAvailability: any ProtectedDataAvailabilityProviding = SystemProtectedDataAvailabilityProvider(),
-        phaseRecorder: any AppBootstrapPhaseRecording = NoopAppBootstrapPhaseRecorder()
+        phaseRecorder: any AppBootstrapPhaseRecording = NoopAppBootstrapPhaseRecorder(),
+        storeResetter: (any AppStoreResetting)? = nil,
+        accountStoreRecovery: AccountStoreRecovery? = nil
     ) {
+        self.storeResetter = storeResetter
+        self.accountStoreRecovery = accountStoreRecovery
         self.buildConfiguration = buildConfiguration
         self.diagnostics = diagnostics
         self.persistenceLoader = persistenceLoader
@@ -169,6 +172,7 @@ public final class AppBootstrapCoordinator {
     public func retry() {
         switch state {
         case .storageUnavailable(let failure) where failure.isRetryMeaningful:
+            storeResetFlow = nil
             state = .preparing
             beginAttempt()
         case .sessionConfigurationFailed:
@@ -309,6 +313,9 @@ public final class AppBootstrapCoordinator {
         }
         attempt = nil
         state = .storageUnavailable(AppBootstrapStorageFailure(category: category))
+        storeResetFlow = category == .persistentStoreOpenOrMigration
+            ? StoreResetFlow.appStore(storeResetter, protectedDataAvailable: protectedDataAvailability.isAvailable) { [weak self] in self?.retry() }
+            : nil
         recordPhase(phase)
     }
 
@@ -366,8 +373,9 @@ public struct ConfiguredAppRootView: View {
                 ProtectedDataWaitingView(supportCode: failure.supportCode.rawValue)
 
             case .ready(let validated, let model):
-                AppRootView(model: model)
+                AppRootView(model: model).analyticsConsentPrompt(model).appAppearance().remoteKillSwitches(model.appConfigService).exportLeftoverSweep()
                     .environment(\.appConfig, validated.value)
+                    .environment(\.accountStoreRecovery, bootstrap.accountStoreRecovery)
 
             case .invalidConfiguration(let diagnostic):
                 InvalidDevelopmentConfigurationView(diagnostic: diagnostic)
@@ -376,7 +384,8 @@ public struct ConfiguredAppRootView: View {
                 BootstrapFailureView(
                     kind: .storage,
                     supportCode: failure.supportCode.rawValue,
-                    onRetry: bootstrap.retry
+                    onRetry: bootstrap.retry,
+                    resetFlow: bootstrap.storeResetFlow
                 )
 
             case .sessionConfigurationFailed(let failure):
@@ -505,14 +514,11 @@ struct InvalidDevelopmentConfigurationView: View {
     }
 
     private var guidance: String {
-        if isDebugBuild {
-            return "Copy Secrets.example.xcconfig to Secrets.xcconfig, replace every example API and Cognito value with your authorized development configuration, then rebuild the app."
-        }
-        return "Contact ChapterFlow support and include the support code below."
+        InvalidConfigurationGuidance.guidance(for: diagnostic.buildConfiguration)
     }
 
     private var supportCode: some View {
-        Text("Support code: \(diagnostic.supportCode)")
+        Text(InvalidConfigurationGuidance.supportCodeLine(diagnostic.supportCode))
             .font(.cfFootnote.monospaced())
             .foregroundStyle(Color.cfSecondaryLabel)
             .textSelection(.enabled)

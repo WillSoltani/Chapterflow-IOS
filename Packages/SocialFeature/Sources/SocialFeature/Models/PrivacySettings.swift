@@ -1,7 +1,12 @@
-/// The user's privacy preferences — persisted server-side via `PATCH /book/me/settings`.
+/// A privacy-preferences value used for client-side enforcement on
+/// ``PublicProfile`` (the visibility helpers below). It holds exactly the two
+/// toggles the server stores, `showStreak` and `showBooksFinished`, under
+/// `settings.privacy.publicProfile`; the Privacy screen reads and writes them
+/// through ``PartnerVisibility`` (CL-005 iOS half). OD-30 removed the four
+/// toggles no server surface consumes; a body that still carries them decodes,
+/// and they are ignored.
 ///
-/// All toggles default to the MORE-private option: no sharing, no leaderboards,
-/// not discoverable. Users opt in on the Profile → Privacy Settings screen (P7.8).
+/// Both toggles default to the MORE-private option: nothing shared.
 ///
 /// **Server contract:** The server applies these settings when building the
 /// ``PublicProfile`` for a partner; fields the user has hidden are returned as `nil`.
@@ -17,54 +22,27 @@ public struct PrivacySettings: Codable, Sendable, Equatable {
     /// Reveal the total books-finished count to partners (default: hidden).
     public var showBooksFinished: Bool
 
-    /// Reveal per-chapter reading progress to partners (default: hidden).
-    public var showProgress: Bool
-
-    // MARK: - Identity
-
-    /// Show the display name (chosen by the user) instead of the account real name
-    /// on public-facing surfaces (default: `true` — display name is privacy-respecting
-    /// because the user controls it; `false` would expose the account/real name).
-    public var useDisplayName: Bool
-
-    // MARK: - Social surfaces
-
-    /// Opt in to leaderboards and ranking surfaces (default: `false` — not ranked).
-    public var leaderboardOptIn: Bool
-
-    /// Allow other users to find this account via discovery or people-search
-    /// (default: `false` — not discoverable).
-    public var discoverabilityOptIn: Bool
-
     // MARK: - Init
 
     public init(
         showStreak: Bool = false,
-        showBooksFinished: Bool = false,
-        showProgress: Bool = false,
-        useDisplayName: Bool = true,
-        leaderboardOptIn: Bool = false,
-        discoverabilityOptIn: Bool = false
+        showBooksFinished: Bool = false
     ) {
         self.showStreak = showStreak
         self.showBooksFinished = showBooksFinished
-        self.showProgress = showProgress
-        self.useDisplayName = useDisplayName
-        self.leaderboardOptIn = leaderboardOptIn
-        self.discoverabilityOptIn = discoverabilityOptIn
     }
 
-    /// Privacy-respecting defaults: all sharing off, not ranked, not discoverable.
+    /// Privacy-respecting defaults: nothing shared.
     public static let `default` = PrivacySettings()
 
     // MARK: - Tolerant decoding (contract-reconciliation trap §5.4)
 
     /// A partial settings object (e.g. a user who never touched privacy, or a
     /// server that adds/removes a toggle) must decode — every missing key falls
-    /// back to its privacy-respecting default rather than throwing.
+    /// back to its privacy-respecting default rather than throwing, and a key
+    /// this type does not hold is ignored.
     private enum CodingKeys: String, CodingKey {
-        case showStreak, showBooksFinished, showProgress
-        case useDisplayName, leaderboardOptIn, discoverabilityOptIn
+        case showStreak, showBooksFinished
     }
 
     public init(from decoder: any Decoder) throws {
@@ -74,14 +52,6 @@ public struct PrivacySettings: Codable, Sendable, Equatable {
             .flatMap { $0 } ?? defaults.showStreak
         showBooksFinished = (try? c.decodeIfPresent(Bool.self, forKey: .showBooksFinished))
             .flatMap { $0 } ?? defaults.showBooksFinished
-        showProgress = (try? c.decodeIfPresent(Bool.self, forKey: .showProgress))
-            .flatMap { $0 } ?? defaults.showProgress
-        useDisplayName = (try? c.decodeIfPresent(Bool.self, forKey: .useDisplayName))
-            .flatMap { $0 } ?? defaults.useDisplayName
-        leaderboardOptIn = (try? c.decodeIfPresent(Bool.self, forKey: .leaderboardOptIn))
-            .flatMap { $0 } ?? defaults.leaderboardOptIn
-        discoverabilityOptIn = (try? c.decodeIfPresent(Bool.self, forKey: .discoverabilityOptIn))
-            .flatMap { $0 } ?? defaults.discoverabilityOptIn
     }
 }
 

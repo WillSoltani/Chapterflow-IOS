@@ -2,7 +2,6 @@ import Foundation
 import Observation
 import Models
 import CoreKit
-@preconcurrency import Network
 
 /// Observable model driving the server-authoritative quiz experience.
 @Observable
@@ -26,6 +25,30 @@ public final class QuizModel {
         case failed(String)
     }
 
+    /// Server-confirmed disposition of this chapter's quiz.
+    ///
+    /// Only ever set from a response that genuinely reached the server — never
+    /// inferred locally, and never accompanied by a locally computed score.
+    public enum ServerRecordedAttempt: Equatable, Sendable {
+        /// The server reports this chapter's quiz as passed.
+        case passed
+        /// The server consumed the attempt and has not (yet) opened a usable one.
+        case recordedAwaitingRetry
+
+        var message: String {
+            switch self {
+            case .passed:
+                String(localized: "The server has already recorded a passing attempt for this chapter.")
+            case .recordedAwaitingRetry:
+                String(localized: "The server already recorded that attempt. Refresh to see where this chapter stands.")
+            }
+        }
+    }
+
+    static let unverifiedSubmissionMessage = String(
+        localized: "We couldn't confirm whether your answers reached the server. Refresh this quiz before submitting again."
+    )
+
     public private(set) var phase: Phase = .idle
     public private(set) var session: QuizClientSession?
     public private(set) var result: QuizAttemptResult?
@@ -34,6 +57,23 @@ public final class QuizModel {
     public private(set) var isOnline: Bool = true
     public private(set) var draftState: DraftState = .none
     public private(set) var submissionMessage: String?
+    /// Set only when a server-confirmed response proves this chapter's quiz
+    /// already has a recorded outcome — whether that response arrived as a
+    /// stale-submit refresh or as an ordinary load. `nil` means the server has
+    /// told us nothing of the kind.
+    public private(set) var serverRecordedAttempt: ServerRecordedAttempt?
+    /// True while a sent submission's fate is unknown — it may or may not have
+    /// been graded. Never a pass, never a fail.
+    public private(set) var submissionIsUnverified: Bool = false
+    /// Server-reported unlock that came back with a recorded attempt. Derived
+    /// from `BookProgress.unlockedThroughChapterNumber`, never from a local guess.
+    public private(set) var serverConfirmedUnlockedNextChapter: Bool = false
+    /// The score the server says it recorded for this chapter's latest attempt:
+    /// the quiz GET's `quiz.result` block, exposed only for a server-confirmed
+    /// load whose session is `cooldown` or `passed`. Never computed on the
+    /// device; `nil` for a cache-served load, a `ready` session, or a body
+    /// without `result`. See ``QuizModel/serverRecordedScore(in:)``.
+    public private(set) var serverRecordedScore: RecordedQuizAttempt?
 
     public let bookId: String
     public let chapterNumber: Int
@@ -42,18 +82,37 @@ public final class QuizModel {
     private let repository: any QuizRepository
     private let analytics: any AnalyticsClient
     private let workPermit: SessionWorkPermit
-    @ObservationIgnored private var connectivityMonitor: NWPathMonitor?
+    /// The NET-02 reachability probe: a point-in-time read of the ONE shared
+    /// path monitor, never a monitor of this model's own.
+    @ObservationIgnored private var isConnected: @Sendable () -> Bool
+    /// The ONE time source for the retry gate and the displayed remaining
+    /// cooldown: the device clock unless a test injects one.
+    @ObservationIgnored private let now: @Sendable () -> Date
     @ObservationIgnored private var draftSaveTask: Task<Void, Never>?
-    @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var draftRevision = 0
 
+    /// - Parameter isConnected: the reachability probe used until ``load()``
+    ///   adopts the repository's own — see ``QuizRepository/connectivityProbe()``.
+    ///   Tests inject a deterministic one. In the app the adopted probe is the
+    ///   ONE shared `ReachabilityService` that `LiveQuizRepository` already reads
+    ///   before putting a submit on the wire, so the banner and the primary
+    ///   action cannot disagree with the transport, and the adoption runs on a
+    ///   path that executes on every load rather than through an environment hop
+    ///   that may not resolve. The `true` default therefore governs only the
+    ///   window before the first load reaches the repository — previews and
+    ///   render guards. `QuizConnectivityTests` pins each of those claims.
+    /// - Parameter now: the clock the retry cooldown is anchored to (the device
+    ///   clock plus the server's `cooldownSeconds`). Tests inject one to watch
+    ///   ``canRetry(at:)`` flip at exactly the eligible instant.
     public init(
         bookId: String,
         chapterNumber: Int,
         tone: ToneKey? = nil,
         repository: any QuizRepository,
         workPermit: SessionWorkPermit = SessionWorkPermit(),
-        analytics: any AnalyticsClient = NoopAnalyticsClient()
+        analytics: any AnalyticsClient = NoopAnalyticsClient(),
+        isConnected: @escaping @Sendable () -> Bool = { true },
+        now: @escaping @Sendable () -> Date = { Date() }
     ) {
         self.bookId = bookId
         self.chapterNumber = chapterNumber
@@ -61,31 +120,41 @@ public final class QuizModel {
         self.repository = repository
         self.workPermit = workPermit
         self.analytics = analytics
+        self.isConnected = isConnected
+        self.now = now
     }
 
-    // MARK: - Lifecycle
+    // MARK: - Connectivity
 
-    public func startConnectivityMonitor() {
-        let monitor = NWPathMonitor()
-        connectivityMonitor = monitor
-        let queue = DispatchQueue(label: "com.chapterflow.quiz.connectivity", qos: .utility)
-        monitor.pathUpdateHandler = { [weak self] path in
-            let connected = path.status == .satisfied
-            Task { @MainActor [weak self] in
-                guard let self, let ticket = try? self.workPermit.begin() else { return }
-                try? self.workPermit.commit(ticket) {
-                    self.isOnline = connected
-                }
-            }
+    /// Adopts the composition root's shared reachability probe and publishes it.
+    ///
+    /// Replaces the probe rather than starting an observer, so calling it twice
+    /// leaks nothing: there is no monitor, no queue and no handler to cancel.
+    /// The previous implementation built a `Network` path monitor per call and
+    /// dropped the earlier one without cancelling it — a duplicate of the single
+    /// shared `ReachabilityService` monitor, and a leak on the second call.
+    public func adoptConnectivityProbe(_ probe: @escaping @Sendable () -> Bool) {
+        isConnected = probe
+        refreshConnectivity()
+    }
+
+    /// Re-reads the probe and publishes it, under this scope's permit.
+    public func refreshConnectivity() {
+        guard let ticket = try? workPermit.begin() else { return }
+        try? workPermit.commit(ticket) {
+            publishMeasuredConnectivity()
         }
-        monitor.start(queue: queue)
     }
 
-    public func stopConnectivityMonitor() {
-        connectivityMonitor?.cancel()
-        connectivityMonitor = nil
-        eventTask?.cancel()
-        eventTask = nil
+    /// The ONE production assignment site of ``isOnline``: every write is a
+    /// fresh read of the adopted probe, never a value inferred from an outcome.
+    /// (The `#if DEBUG` preview injector at the bottom of this file is the other
+    /// writer, and never compiles into a release build.)
+    ///
+    /// Must be called inside an existing `workPermit.commit`, or through
+    /// ``refreshConnectivity()`` — never nested inside another commit.
+    private func publishMeasuredConnectivity() {
+        isOnline = isConnected()
     }
 
     // MARK: - Actions
@@ -95,6 +164,10 @@ public final class QuizModel {
         draftRevision += 1
         draftSaveTask?.cancel()
         draftSaveTask = nil
+        // Only a load that genuinely reaches the server may settle what the
+        // server already knows about an attempt this device sent. A cache-served
+        // or failed load confirms nothing, so its markers are put back.
+        let pending = pendingServerConfirmation
         try? workPermit.commit(ticket) {
             phase = .loading
             selectedAnswers = [:]
@@ -102,28 +175,50 @@ public final class QuizModel {
             retryEligibleAt = nil
             draftState = .none
             submissionMessage = nil
+            clearServerConfirmationState()
         }
+        // NET-02: take connectivity from the repository's own probe — the same
+        // read it makes before a submit reaches the wire. This runs on every
+        // load, so the screen never shows a connectivity value the app has not
+        // measured, and it happens BEFORE the request so a load that fails or is
+        // served from cache still leaves the banner and the primary action
+        // measured.
+        adoptConnectivityProbe(await repository.connectivityProbe())
         do {
             let loaded = try await repository.loadQuiz(
                 bookId: bookId,
                 n: chapterNumber,
                 tone: tone
             )
+            let confirmation = serverConfirmation(in: loaded, submittedAttempt: nil)
             try workPermit.commit(ticket) {
                 session = loaded.response.quiz
                 selectedAnswers = loaded.selectedAnswers
                 draftState = loaded.selectedAnswers.isEmpty ? .none : .saved
                 phase = .active
+                // The one gate (server-confirmed, cooldown or passed) lives in
+                // `serverRecordedScore(in:)`; a cache-served load yields nil.
+                serverRecordedScore = Self.serverRecordedScore(in: loaded)
+                if loaded.isServerConfirmed {
+                    apply(confirmation, answeringPending: pending)
+                } else {
+                    restore(pending)
+                }
             }
-        } catch is CancellationError {
-            try? workPermit.commit(ticket) { phase = .idle }
+        } catch where error.isCancellation {
+            try? workPermit.commit(ticket) {
+                phase = .idle
+                restore(pending)
+            }
         } catch let error as AppError {
             try? workPermit.commit(ticket) {
                 phase = .error(error.errorDescription ?? error.code)
+                restore(pending)
             }
         } catch {
             try? workPermit.commit(ticket) {
                 phase = .error(error.localizedDescription)
+                restore(pending)
             }
         }
     }
@@ -167,7 +262,7 @@ public final class QuizModel {
                 try self.workPermit.commit(ticket) {
                     self.draftState = .saved
                 }
-            } catch is CancellationError {
+            } catch where error.isCancellation {
                 return
             } catch {
                 guard let self, self.draftRevision == revision else { return }
@@ -193,6 +288,7 @@ public final class QuizModel {
             phase = .submitting
             draftState = .saving
             submissionMessage = nil
+            clearServerConfirmationState()
         }
         await pendingDraftSave?.value
         if Task.isCancelled {
@@ -210,7 +306,7 @@ public final class QuizModel {
             case .graded(let graded, let draftCleared):
                 try workPermit.commit(ticket) {
                     if !graded.passed, graded.cooldownSeconds > 0 {
-                        retryEligibleAt = Date().addingTimeInterval(
+                        retryEligibleAt = now().addingTimeInterval(
                             TimeInterval(graded.cooldownSeconds)
                         )
                     } else {
@@ -222,26 +318,26 @@ public final class QuizModel {
                         : .failed("The server graded this quiz, but the local draft still needs cleanup.")
                     phase = .result
                 }
-                recordServerResult(graded, ticket: ticket)
+                recordServerResult(graded)
 
             case .draftSavedRequiresConnection:
                 try workPermit.commit(ticket) {
                     draftState = .savedRequiresConnection
                     phase = .active
+                    // The repository declined to transmit. Re-READ the probe
+                    // rather than inferring "offline" from that outcome: the
+                    // banner then reports a measurement taken at the moment of
+                    // refusal even if no path-change signal ever reached this
+                    // screen.
+                    publishMeasuredConnectivity()
                 }
 
             case .refreshedAfterStale(let loaded):
                 try workPermit.commit(ticket) {
-                    self.session = loaded.response.quiz
-                    selectedAnswers = loaded.selectedAnswers
-                    draftState = loaded.selectedAnswers.isEmpty ? .none : .saved
-                    submissionMessage = "The quiz changed on the server. Review it before submitting again."
-                    result = nil
-                    retryEligibleAt = nil
-                    phase = .active
+                    applyRefreshedSession(loaded, submittedAttempt: session.attemptNumber)
                 }
             }
-        } catch is CancellationError {
+        } catch where error.isCancellation {
             try? workPermit.commit(ticket) { phase = .active }
         } catch let error as QuizDraftError {
             try? workPermit.commit(ticket) {
@@ -252,7 +348,12 @@ public final class QuizModel {
         } catch let error as AppError {
             try? workPermit.commit(ticket) {
                 draftState = .saved
-                submissionMessage = error.errorDescription ?? error.code
+                if Self.leavesSubmissionUnverified(error) {
+                    submissionIsUnverified = true
+                    submissionMessage = Self.unverifiedSubmissionMessage
+                } else {
+                    submissionMessage = error.errorDescription ?? error.code
+                }
                 phase = .active
             }
         } catch {
@@ -272,7 +373,96 @@ public final class QuizModel {
         }
     }
 
-    private func recordServerResult(_ graded: QuizAttemptResult, ticket: UInt64) {
+    private func clearServerConfirmationState() {
+        serverRecordedAttempt = nil
+        submissionIsUnverified = false
+        serverConfirmedUnlockedNextChapter = false
+        serverRecordedScore = nil
+    }
+
+    /// What the server has told us so far about an attempt this device sent.
+    private struct PendingServerConfirmation {
+        let recorded: ServerRecordedAttempt?
+        let unverified: Bool
+        let unlockedNextChapter: Bool
+        let message: String?
+
+        var isEmpty: Bool { recorded == nil && !unverified }
+    }
+
+    private var pendingServerConfirmation: PendingServerConfirmation {
+        PendingServerConfirmation(
+            recorded: serverRecordedAttempt,
+            unverified: submissionIsUnverified,
+            unlockedNextChapter: serverConfirmedUnlockedNextChapter,
+            message: submissionMessage
+        )
+    }
+
+    private func restore(_ pending: PendingServerConfirmation) {
+        guard !pending.isEmpty else { return }
+        serverRecordedAttempt = pending.recorded
+        submissionIsUnverified = pending.unverified
+        serverConfirmedUnlockedNextChapter = pending.unlockedNextChapter
+        submissionMessage = pending.message
+    }
+
+    /// Reads what the server confirmed about this chapter, from the one
+    /// derivation in ``QuizServerConfirmation``.
+    private func serverConfirmation(
+        in loaded: LoadedQuiz,
+        submittedAttempt: Int?
+    ) -> ServerConfirmation {
+        Self.serverConfirmation(
+            in: loaded,
+            chapterNumber: chapterNumber,
+            submittedAttempt: submittedAttempt
+        )
+    }
+
+    /// Writes what a server-confirmed load settled.
+    ///
+    /// The notice at the top of the quiz reports on an attempt *this device
+    /// sent*, so it is written only when there was one waiting on an answer.
+    /// Simply opening an already-passed chapter has no attempt to report; the
+    /// sticky area's own copy and its Continue action carry that state.
+    private func apply(
+        _ confirmation: ServerConfirmation,
+        answeringPending pending: PendingServerConfirmation
+    ) {
+        serverRecordedAttempt = confirmation.recorded
+        submissionIsUnverified = false
+        serverConfirmedUnlockedNextChapter = confirmation.unlockedNextChapter
+        submissionMessage = pending.isEmpty ? nil : confirmation.recorded?.message
+    }
+
+    /// Applies a server session fetched because the submitted attempt was stale.
+    ///
+    /// When the refreshed session proves the server already consumed the attempt,
+    /// the user is told exactly that. Only a session the server has genuinely
+    /// re-opened is described as "changed — review it".
+    private func applyRefreshedSession(_ loaded: LoadedQuiz, submittedAttempt: Int?) {
+        session = loaded.response.quiz
+        selectedAnswers = loaded.selectedAnswers
+        draftState = loaded.selectedAnswers.isEmpty ? .none : .saved
+        result = nil
+        retryEligibleAt = nil
+        phase = .active
+
+        let confirmation = serverConfirmation(in: loaded, submittedAttempt: submittedAttempt)
+        serverRecordedScore = Self.serverRecordedScore(in: loaded)
+        serverRecordedAttempt = confirmation.recorded
+        submissionIsUnverified = false
+        serverConfirmedUnlockedNextChapter = confirmation.unlockedNextChapter
+        submissionMessage = confirmation.recorded?.message
+            ?? String(localized: "The quiz changed on the server. Review it before submitting again.")
+    }
+
+    /// Client analytics only (consent-gated, W4-SETTINGS-ANALYTICS). Nothing is
+    /// posted to the quiz events route: the server records `quiz_passed` /
+    /// `quiz_failed` itself on submit (`_lib/quiz-submit-service.ts:821`), and the
+    /// route rejects both types with 400 `invalid_event` (`events/route.ts:30-38`).
+    private func recordServerResult(_ graded: QuizAttemptResult) {
         let score = graded.scorePercent
         analytics.track(.quizSubmitted(bookId: bookId, chapter: chapterNumber, score: score))
         if graded.passed {
@@ -282,26 +472,10 @@ public final class QuizModel {
                 "score": String(score),
             ]))
         }
-
-        eventTask?.cancel()
-        eventTask = Task { [weak self] in
-            guard let self,
-                  (try? self.workPermit.validate(ticket)) != nil else {
-                return
-            }
-            let event = QuizEventPayload(
-                eventType: graded.passed ? "quiz_passed" : "quiz_failed"
-            )
-            try? await self.repository.postEvent(
-                bookId: self.bookId,
-                n: self.chapterNumber,
-                event: event
-            )
-        }
     }
 
     public func retry() async {
-        guard canRetry else { return }
+        guard canRetry(at: now()) else { return }
         await load()
     }
 
@@ -320,6 +494,17 @@ public final class QuizModel {
         session != nil && !sessionCanSubmit
     }
 
+    /// True when only fresh server truth can make the next action meaningful.
+    ///
+    /// Wider than ``requiresSessionRefresh``: a session can still be perfectly
+    /// submittable while the server's view of the attempt this device already
+    /// sent is unknown (``submissionIsUnverified``) or already recorded
+    /// (``serverRecordedAttempt``). Screens use this to keep the copy and the
+    /// offered control in agreement.
+    public var requiresServerRefresh: Bool {
+        requiresSessionRefresh || submissionIsUnverified || serverRecordedAttempt != nil
+    }
+
     private var sessionCanSubmit: Bool {
         guard let session,
               let attemptNumber = session.attemptNumber,
@@ -335,16 +520,27 @@ public final class QuizModel {
         return session.questions.allSatisfy { selectedAnswers[$0.questionId] != nil }
     }
 
-    public var canRetry: Bool {
+    /// Whether a failed attempt may be retried at `date`. A view passes its
+    /// `TimelineView` date, so the gate opens on screen at the eligible instant
+    /// with no model mutation.
+    public func canRetry(at date: Date) -> Bool {
         guard let result, !result.passed else { return false }
         guard let eligibleAt = retryEligibleAt else { return true }
-        return Date() >= eligibleAt
+        return date >= eligibleAt
     }
 
-    public var cooldownRemaining: TimeInterval {
+    /// Seconds left before a retry is allowed, measured at `date`.
+    public func cooldownRemaining(at date: Date) -> TimeInterval {
         guard let eligibleAt = retryEligibleAt else { return 0 }
-        return max(0, eligibleAt.timeIntervalSinceNow)
+        return max(0, eligibleAt.timeIntervalSince(date))
     }
+
+    /// ``canRetry(at:)`` on this model's clock, read when called. Not a live
+    /// signal: a screen that must change at expiry reads ``canRetry(at:)``.
+    public var canRetry: Bool { canRetry(at: now()) }
+
+    /// ``cooldownRemaining(at:)`` on this model's clock, read when called.
+    public var cooldownRemaining: TimeInterval { cooldownRemaining(at: now()) }
 
     public var passingScorePercent: Int {
         session?.passingScorePercent ?? 70
@@ -366,7 +562,7 @@ extension QuizModel {
         self.result = result
         self.phase = .result
         if !result.passed, cooldownSeconds > 0 {
-            self.retryEligibleAt = Date().addingTimeInterval(TimeInterval(cooldownSeconds))
+            self.retryEligibleAt = now().addingTimeInterval(TimeInterval(cooldownSeconds))
         }
         self.selectedAnswers = Dictionary(
             uniqueKeysWithValues: result.questionResults.compactMap { questionResult in

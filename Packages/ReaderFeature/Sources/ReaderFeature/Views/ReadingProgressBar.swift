@@ -48,7 +48,17 @@ public struct ReadingProgressBar: View {
         .padding(.top, .cfSpacing4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(Self.accessibilityIdentifier)
     }
+
+    /// The name the on-device lane asks for this bar by.
+    ///
+    /// Its accessibility *label* is the read percentage, which is the right
+    /// thing for a person and the wrong thing for a query — it changes with
+    /// every block the reader crosses. The identifier is stable, so
+    /// `ReaderCraftJourneyTests` can assert this bar is on screen with the
+    /// chrome and off it in immersion without matching on a moving string.
+    public static let accessibilityIdentifier = "reader-progress-bar"
 
     // MARK: - Helpers
 

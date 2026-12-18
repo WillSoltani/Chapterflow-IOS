@@ -5,11 +5,18 @@ import Persistence
 import NotificationsFeature
 import SyncEngine
 
-// MARK: - Legal URL constants (company website)
+// MARK: - Legal URL constants
 
-private enum LegalURL {
-    static let privacy   = URL(string: "https://chapterflow.ca/legal/privacy")!
-    static let terms     = URL(string: "https://chapterflow.ca/legal/terms")!
+/// Internal rather than private: the Privacy & Safety section lives in
+/// `SettingsView+PrivacySafetySection.swift`, extracted to keep this file inside
+/// the 600-line budget.
+///
+/// Terms and Privacy are the OD-21 app-host pages, shared with the paywall footer
+/// through ``ChapterFlowWebLinks``. Refund and data rights stay on the company
+/// website: OD-21 names no app-host page for them.
+enum LegalURL {
+    static let privacy   = ChapterFlowWebLinks.privacy
+    static let terms     = ChapterFlowWebLinks.terms
     static let refund    = URL(string: "https://chapterflow.ca/legal/refund")!
     static let dataRights = URL(string: "https://chapterflow.ca/legal/data-rights")!
 }
@@ -22,30 +29,64 @@ private enum LegalURL {
 /// options, and general app preferences. Keeps subscription upgrade prompts
 /// non-intrusive — they are informational rows, not modal banners.
 ///
-/// All subscription state is injected from `AppFeature` via `EntitlementService`;
-/// SettingsFeature itself has no StoreKit dependency.
+/// All subscription state is injected from `AppFeature` via `EntitlementService`
+/// as an explicit ``SettingsPlanState``; SettingsFeature itself has no StoreKit
+/// dependency. A plan the server has not confirmed renders "couldn't confirm"
+/// with Retry, never Free (CL-049). The subscription rows live in
+/// `SettingsView+SubscriptionSection.swift`.
 public struct SettingsView: View {
 
     // MARK: Subscription / plan (passed from AppModel.entitlementService)
 
-    let isPro: Bool
-    let remainingFreeStarts: Int
-    let currentPeriodEnd: Date?
-    let cancelAtPeriodEnd: Bool?
+    /// What the server has said about the plan. Production passes it explicitly.
+    let planState: SettingsPlanState
+    /// Re-reads the plan from the server (the "couldn't confirm" state's Retry).
+    let onRetryPlan: (() -> Void)?
     let onShowPaywall: (() -> Void)?
     let onManageSubscription: (() -> Void)?
 
     // MARK: Push / notification state (P9.2)
 
     let pushStatus: NotificationPermissionStatus?
+    /// What the backend has acknowledged for THIS device and account. The push
+    /// row combines it with `pushStatus`; a permission grant alone never renders
+    /// as "On".
+    let pushRegistrationState: DeviceRegistrationState
     let pushRegistrationError: Error?
     let onManagePushSettings: (() -> Void)?
+    /// Retries a retained registration claim that the backend has not confirmed.
+    let onRetryPushRegistration: (() async -> Void)?
 
     // MARK: Privacy (P7.8)
 
     /// Called when the user taps "Privacy Settings" — navigate to
     /// ``PrivacySettingsView`` in your feature's navigation stack.
     let onShowPrivacySettings: (() -> Void)?
+
+    // MARK: Safety
+
+    /// Called when the user taps "Blocked People" — present the blocked list,
+    /// where a block can be seen and lifted.
+    ///
+    /// Optional, and the row is offered ONLY when it is wired: a blocked person
+    /// is filtered out of every other surface, so this row is the reachable way
+    /// back to them, and a row that did nothing would be worse than no row at
+    /// all (AGENTS §14).
+    let onShowBlockedPeople: (() -> Void)?
+
+    // MARK: Captures (WP-EXT-02)
+
+    /// How many captures the last import measured as still waiting on the
+    /// reader — held, refused, or captured with no account to name. `nil` means
+    /// no import has run yet this launch, which is not the same as zero.
+    let capturesWaitingCount: Int?
+
+    /// Called when the user taps "Captures" — present the captures surface.
+    ///
+    /// Optional, and the row is offered ONLY when it is wired, for the reason
+    /// the blocked-people row is: this is the only permanent route to that
+    /// screen, and an unwired row would be a door onto nothing.
+    let onShowCaptures: (() -> Void)?
 
     // MARK: Notification preferences (P9.2)
 
@@ -63,58 +104,64 @@ public struct SettingsView: View {
     /// appears showing idle/syncing/error phase, pending count, and last-synced time.
     let syncStatus: SyncStatus?
 
+    /// Re-sends the writes held at the retry ceiling (the held row's Try Again).
+    /// Optional, and the control is offered only when it is wired.
+    let onRetryHeldWrites: (() async -> Void)?
+
+    /// Offline, a retry could only spend attempts, so Try Again waits for a link.
+    let heldWritesRetryIsOffline: Bool
+
     /// The user's email displayed in the Account section.
     let userEmail: String?
 
     /// Called to sign the user out (routes through `AppModel.signOut`).
     let onSignOut: (() async -> Void)?
 
-    // MARK: What's New (P10.9)
-
-    /// Drives the always-available "What's New" entry in the About section.
-    @State private var whatsNewModel = WhatsNewModel()
-    @State private var showWhatsNew = false
-
-    // MARK: App version
-
-    private var appVersion: String {
-        let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "—"
-        let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "—"
-        return "\(ver) (\(build))"
-    }
-
     // MARK: - Init
 
+    /// The production initializer: the plan state is explicit, so no default can
+    /// turn an unconfirmed plan into Free. `SettingsView(isPro:remainingFreeStarts:)`
+    /// in `SettingsView+SubscriptionSection.swift` remains for tests and previews.
     public init(
-        isPro: Bool = false,
-        remainingFreeStarts: Int = 0,
-        currentPeriodEnd: Date? = nil,
-        cancelAtPeriodEnd: Bool? = nil,
+        planState: SettingsPlanState,
+        onRetryPlan: (() -> Void)?,
         onShowPaywall: (() -> Void)? = nil,
         onManageSubscription: (() -> Void)? = nil,
         pushStatus: NotificationPermissionStatus? = nil,
+        pushRegistrationState: DeviceRegistrationState = .unknown,
         pushRegistrationError: Error? = nil,
         onManagePushSettings: (() -> Void)? = nil,
+        onRetryPushRegistration: (() async -> Void)? = nil,
         onShowPrivacySettings: (() -> Void)? = nil,
+        onShowBlockedPeople: (() -> Void)? = nil,
+        capturesWaitingCount: Int? = nil,
+        onShowCaptures: (() -> Void)? = nil,
         notificationSettingsModel: NotificationSettingsModel? = nil,
         settingsModel: SettingsModel? = nil,
         syncStatus: SyncStatus? = nil,
+        onRetryHeldWrites: (() async -> Void)? = nil,
+        heldWritesRetryIsOffline: Bool = false,
         userEmail: String? = nil,
         onSignOut: (() async -> Void)? = nil
     ) {
-        self.isPro = isPro
-        self.remainingFreeStarts = remainingFreeStarts
-        self.currentPeriodEnd = currentPeriodEnd
-        self.cancelAtPeriodEnd = cancelAtPeriodEnd
+        self.planState = planState
+        self.onRetryPlan = onRetryPlan
         self.onShowPaywall = onShowPaywall
         self.onManageSubscription = onManageSubscription
         self.pushStatus = pushStatus
+        self.pushRegistrationState = pushRegistrationState
         self.pushRegistrationError = pushRegistrationError
         self.onManagePushSettings = onManagePushSettings
+        self.onRetryPushRegistration = onRetryPushRegistration
         self.onShowPrivacySettings = onShowPrivacySettings
+        self.onShowBlockedPeople = onShowBlockedPeople
+        self.capturesWaitingCount = capturesWaitingCount
+        self.onShowCaptures = onShowCaptures
         self.notificationSettingsModel = notificationSettingsModel
         self.settingsModel = settingsModel
         self.syncStatus = syncStatus
+        self.onRetryHeldWrites = onRetryHeldWrites
+        self.heldWritesRetryIsOffline = heldWritesRetryIsOffline
         self.userEmail = userEmail
         self.onSignOut = onSignOut
     }
@@ -126,15 +173,18 @@ public struct SettingsView: View {
             Form {
                 accountSection
                 subscriptionSection
+                appearanceSection
                 readingSection
                 if pushStatus != nil {
                     pushSection
                 }
-                appLockSection
                 downloadsSection
+                capturesSection
                 syncSection
                 privacyLegalSection
+                accessibilitySection
                 dataSection
+                supportSection
                 aboutSection
                 dangerZoneSection
                 signOutSection
@@ -145,20 +195,19 @@ public struct SettingsView: View {
             #endif
         }
         .task { await settingsModel?.load() }
-        .sheet(isPresented: $showWhatsNew) {
-            if let release = whatsNewModel.displayRelease {
-                WhatsNewView(release: release)
-            }
-        }
         #if os(iOS)
-        .sheet(isPresented: Binding(
-            get: { settingsModel?.showShareSheet ?? false },
-            set: { settingsModel?.showShareSheet = $0 }
-        )) {
-            if let data = settingsModel?.exportData {
-                ShareSheet(items: [data])
+        // The export is shared as its file, typed JSON (CR2-…-12). Closing the
+        // sheet, however it closes, removes the file.
+        .sheet(
+            item: Binding(
+                get: { settingsModel?.exportFile },
+                set: { if $0 == nil { settingsModel?.exportShareDidClose() } }
+            ),
+            onDismiss: { settingsModel?.exportShareDidClose() },
+            content: { file in
+                ShareSheet(items: [ExportShareItem(file: file)])
             }
-        }
+        )
         #endif
         .sheet(isPresented: Binding(
             get: { settingsModel?.showDeleteConfirm ?? false },
@@ -170,6 +219,9 @@ public struct SettingsView: View {
                     set: { settingsModel?.showDeleteConfirm = $0 }
                 ),
                 isLoading: settingsModel?.isDangerousOperationInProgress ?? false,
+                disclosure: settingsModel?.deletionDisclosure,
+                stage: settingsModel?.deletionStage ?? .idle,
+                onPrepare: { await settingsModel?.prepareDeletion() },
                 onConfirm: { await settingsModel?.confirmDelete() }
             )
         }
@@ -182,7 +234,12 @@ public struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Your account will be paused. Sign in again to reactivate it.")
+            Text("""
+            Your account is paused and you are signed out. Sign in again to \
+            reactivate it. Nothing is deleted. A subscription bought on the web \
+            stops renewing at the end of the current period; an App Store \
+            subscription is managed in the App Store.
+            """)
         }
     }
 
@@ -196,104 +253,6 @@ public struct SettingsView: View {
                     .accessibilityLabel("Account email: \(email)")
             }
         }
-    }
-
-    // MARK: - Subscription section
-
-    private var subscriptionSection: some View {
-        Section("Subscription") {
-            planRow
-            if isPro {
-                periodEndRow
-                manageSubscriptionRow
-            } else {
-                if remainingFreeStarts > 0 {
-                    freeStartsRow
-                }
-                upgradeRow
-            }
-        }
-    }
-
-    private var planRow: some View {
-        HStack {
-            Text("Plan")
-                .foregroundStyle(Color.cfLabel)
-            Spacer()
-            Text(isPro ? "Pro" : "Free")
-                .font(.cfSubheadline.weight(isPro ? .semibold : .regular))
-                .foregroundStyle(isPro ? Color.cfAccent : Color.cfSecondaryLabel)
-                .padding(.horizontal, .cfSpacing8)
-                .padding(.vertical, 3)
-                .background(Capsule().fill(isPro ? Color.cfAccent.opacity(0.12) : Color.cfSecondaryFill))
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Subscription plan: \(isPro ? "Pro" : "Free")")
-    }
-
-    @ViewBuilder
-    private var periodEndRow: some View {
-        if let date = currentPeriodEnd {
-            let isCancelling = cancelAtPeriodEnd == true
-            HStack {
-                Text(isCancelling ? "Cancels" : "Renews")
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                Spacer()
-                Text(date, style: .date)
-                    .foregroundStyle(isCancelling ? Color.orange : Color.cfSecondaryLabel)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(
-                isCancelling
-                    ? "Subscription cancels on \(date.formatted(date: .long, time: .omitted))"
-                    : "Subscription renews on \(date.formatted(date: .long, time: .omitted))"
-            )
-        }
-    }
-
-    private var manageSubscriptionRow: some View {
-        Button {
-            onManageSubscription?()
-        } label: {
-            Label("Manage Subscription", systemImage: "creditcard")
-                .foregroundStyle(Color.cfAccent)
-        }
-        .accessibilityLabel("Manage your subscription in the App Store")
-    }
-
-    private var freeStartsRow: some View {
-        HStack(spacing: .cfSpacing8) {
-            Image(systemName: "books.vertical")
-                .foregroundStyle(Color.cfSecondaryLabel)
-            Text(remainingFreeStarts == 1
-                 ? "1 free book start remaining"
-                 : "\(remainingFreeStarts) free book starts remaining")
-                .font(.cfSubheadline)
-                .foregroundStyle(Color.cfSecondaryLabel)
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            "\(remainingFreeStarts) free book \(remainingFreeStarts == 1 ? "start" : "starts") remaining"
-        )
-    }
-
-    private var upgradeRow: some View {
-        Button {
-            onShowPaywall?()
-        } label: {
-            HStack {
-                Label("Upgrade to ChapterFlow Pro", systemImage: "crown")
-                    .foregroundStyle(Color.cfAccent)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.cfCaption)
-                    .foregroundStyle(Color.cfTertiaryLabel)
-            }
-        }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("settings-upgrade-to-pro")
-        .accessibilityLabel("Upgrade to ChapterFlow Pro")
-        .accessibilityHint("Opens the subscription upgrade screen")
     }
 
     // MARK: - Reading preferences section
@@ -375,24 +334,6 @@ public struct SettingsView: View {
         }
     }
 
-    // MARK: - App Lock section
-
-    @ViewBuilder
-    private var appLockSection: some View {
-        if let model = settingsModel {
-            Section("Security") {
-                Toggle(isOn: Binding(
-                    get: { model.appLockEnabled },
-                    set: { model.appLockEnabled = $0 }
-                )) {
-                    Label("Face ID / Touch ID Lock", systemImage: "faceid")
-                        .foregroundStyle(Color.cfLabel)
-                }
-                .accessibilityLabel("Require Face ID or Touch ID when opening the app")
-            }
-        }
-    }
-
     // MARK: - Downloads section
 
     @ViewBuilder
@@ -411,9 +352,10 @@ public struct SettingsView: View {
                         Label("Downloads", systemImage: "arrow.down.circle")
                             .foregroundStyle(Color.cfLabel)
                         Spacer()
-                        if model.totalDownloadBytes > 0 {
+                        // Only a measured figure is shown (CL-089).
+                        if let total = model.downloadsInventory.totalBytes, total > 0 {
                             Text(ByteCountFormatter.string(
-                                fromByteCount: model.totalDownloadBytes,
+                                fromByteCount: total,
                                 countStyle: .file
                             ))
                             .font(.cfCaption)
@@ -422,53 +364,12 @@ public struct SettingsView: View {
                     }
                 }
                 .accessibilityLabel("Downloads settings")
-            }
-        }
-    }
-
-    // MARK: - Privacy & Legal section
-
-    private var privacyLegalSection: some View {
-        Section("Privacy & Legal") {
-            Link(destination: LegalURL.privacy) {
-                Label("Privacy Policy", systemImage: "lock.shield")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Privacy Policy in browser")
-
-            Link(destination: LegalURL.terms) {
-                Label("Terms of Service", systemImage: "doc.text")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Terms of Service in browser")
-
-            Link(destination: LegalURL.refund) {
-                Label("Refund Policy", systemImage: "arrow.uturn.backward.circle")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Refund Policy in browser")
-
-            Link(destination: LegalURL.dataRights) {
-                Label("Data Rights", systemImage: "person.badge.shield.checkmark")
-                    .foregroundStyle(Color.cfLabel)
-            }
-            .accessibilityLabel("Open Data Rights page in browser")
-
-            Button {
-                onShowPrivacySettings?()
-            } label: {
-                HStack {
-                    Label("Privacy Settings", systemImage: "hand.raised")
-                        .foregroundStyle(Color.cfLabel)
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.cfCaption)
-                        .foregroundStyle(Color.cfTertiaryLabel)
+                if model.downloadsInventory == .unavailable {
+                    DownloadsUnreadableRow(isRetrying: false) {
+                        Task { await model.reloadDownloads() }
+                    }
                 }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Privacy Settings")
-            .accessibilityHint("Control what reading partners can see on your profile")
         }
     }
 
@@ -492,37 +393,29 @@ public struct SettingsView: View {
                 }
                 .disabled(model.isDangerousOperationInProgress)
                 .accessibilityLabel("Export my ChapterFlow data")
-                .accessibilityHint("Downloads a JSON file with all your account data")
+                .accessibilityHint("Prepares a JSON file with your account data to share or save")
+
+                if let failure = model.exportFailure {
+                    exportFailureRow(failure)
+                }
             }
         }
     }
 
+    /// Why the last export could not be shared, in the Data section where it
+    /// was asked for.
+    private func exportFailureRow(_ failure: SettingsExportFailure) -> some View {
+        Label(failure.message, systemImage: "exclamationmark.triangle")
+            .font(.cfFootnote)
+            .foregroundStyle(Color.cfSecondaryLabel)
+            .accessibilityLabel(failure.message)
+    }
+
     // MARK: - About section
 
+    /// Version and What's New; the same section guests see.
     private var aboutSection: some View {
-        Section("About") {
-            LabeledContent("Version", value: appVersion)
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("App version: \(appVersion)")
-
-            if whatsNewModel.displayRelease != nil {
-                Button {
-                    showWhatsNew = true
-                } label: {
-                    HStack {
-                        Label("What's New", systemImage: "sparkles")
-                            .foregroundStyle(Color.cfLabel)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.cfCaption)
-                            .foregroundStyle(Color.cfTertiaryLabel)
-                    }
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("What's New")
-                .accessibilityHint("Shows the latest features in this release")
-            }
-        }
+        SettingsAboutSection()
     }
 
     // MARK: - Danger zone section
@@ -538,7 +431,7 @@ public struct SettingsView: View {
                 }
                 .disabled(model.isDangerousOperationInProgress)
                 .accessibilityLabel("Deactivate account")
-                .accessibilityHint("Temporarily pauses your account. You can reactivate by signing in.")
+                .accessibilityHint("Pauses your account and signs you out. Sign in again to reactivate it.")
 
                 Button(role: .destructive) {
                     model.showDeleteConfirm = true
@@ -547,11 +440,14 @@ public struct SettingsView: View {
                 }
                 .disabled(model.isDangerousOperationInProgress)
                 .accessibilityLabel("Delete account permanently")
-                .accessibilityHint("Opens a confirmation screen before deleting")
+                .accessibilityHint("Opens a confirmation screen that shows what you would lose")
             } header: {
                 Text("Danger Zone")
             } footer: {
-                Text("Deletion is permanent and immediately signs you out.")
+                Text("""
+                Deactivating is reversible. Deleting is not: it closes the \
+                account for good and clears this device.
+                """)
                     .foregroundStyle(.secondary)
             }
         }

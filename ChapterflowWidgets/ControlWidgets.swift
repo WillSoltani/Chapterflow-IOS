@@ -31,6 +31,9 @@ extension StartReadingControl {
     }
 }
 
+/// A control value the App Group cannot vouch for (WP-ID-01B).
+struct ControlValueUnavailable: Error {}
+
 // MARK: - StartReviewControl
 
 /// iOS 18 Control for "Review Now" — shows the count of due cards and launches
@@ -57,8 +60,11 @@ extension StartReviewControl {
     struct Provider: ControlValueProvider {
         var previewValue: Int { 7 }
 
+        /// Throws rather than answer a count the snapshot cannot vouch for:
+        /// unknown, or not the signed-in account's, is never `0`.
         func currentValue() async throws -> Int {
-            WidgetSnapshot.load().dueReviewCount
+            guard let due = WidgetSnapshot.load().dueReviewCount else { throw ControlValueUnavailable() }
+            return due
         }
     }
 }
@@ -96,8 +102,9 @@ extension AudioPlaybackControl {
         var previewValue: Bool { false }
 
         func currentValue() async throws -> Bool {
-            // The legacy App Group playback bit is ownerless. Keep the control
-            // neutral until WP-ID-01B can bind external-process state.
+            // The legacy App Group playback bit is ownerless (WP-ID-01B
+            // stamped the widget snapshot, not this bit). Keep the control
+            // neutral; it is not registered in the bundle.
             false
         }
     }
@@ -115,7 +122,7 @@ private struct ControlTile: View {
     var body: some View {
         VStack(spacing: 6) {
             ZStack {
-                RoundedRectangle(cornerRadius: 16)
+                RoundedRectangle(cornerRadius: WidgetRadius.tile)
                     .fill(isOn ? Color.cfWidgetAccent : Color(.systemFill))
                     .frame(width: 56, height: 56)
                 Image(systemName: systemImage)

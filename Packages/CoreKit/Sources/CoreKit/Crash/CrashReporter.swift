@@ -36,10 +36,11 @@ public struct CrashBreadcrumb: Sendable {
 /// Nothing outside CoreKit imports the concrete vendor SDK (Sentry). Callers
 /// depend only on this protocol; obtain an instance via
 /// ``CrashReporterFactory/make(dsn:environment:)``.
+///
+/// Crash reports are NOT linked to the account (OD-15, CL-142): the interface
+/// has no way to attach a user or account identifier, and the privacy
+/// manifest declares crash, performance and other diagnostic data not linked.
 public protocol CrashReporter: Sendable {
-    /// Configures the reporter for a signed-in user. Pass the Cognito `sub`
-    /// (never email, name, or any other PII).
-    func setUser(id: String?)
     /// Records a breadcrumb for the trail-of-events leading to a crash.
     func addBreadcrumb(_ breadcrumb: CrashBreadcrumb)
     /// Captures a non-fatal error for diagnostic review.
@@ -53,7 +54,6 @@ public protocol CrashReporter: Sendable {
 /// A no-op ``CrashReporter`` for empty DSN, tests, and previews.
 public struct NoopCrashReporter: CrashReporter {
     public init() {}
-    public func setUser(id: String?) {}
     public func addBreadcrumb(_ breadcrumb: CrashBreadcrumb) {}
     public func captureError(_ error: any Error, context: [String: String]) {}
     public func captureMessage(_ message: String, level: CrashBreadcrumb.Level) {}
@@ -77,42 +77,7 @@ public enum CrashReporterFactory {
 
 // MARK: - PII Scrubbing
 
-/// Strips PII from strings before they reach any external sink.
-///
-/// Applied at every call site that produces breadcrumb/event data so that
-/// the constraint "no email or token appears in any payload" is enforced
-/// close to the source rather than relying on an after-the-fact SDK hook.
-public enum PIIScrubber {
-    private static let emailPattern =
-        #"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"#
-    private static let bearerPattern =
-        #"(?i)(Bearer\s+)[A-Za-z0-9\._\-]+"#
-
-    private static let emailRegex: NSRegularExpression = {
-        // Regex is a constant literal; try! is safe here.
-        try! NSRegularExpression(pattern: emailPattern)
-    }()
-
-    private static let bearerRegex: NSRegularExpression = {
-        try! NSRegularExpression(pattern: bearerPattern)
-    }()
-
-    /// Replaces email addresses and Bearer tokens with safe placeholders.
-    public static func scrub(_ value: String) -> String {
-        var result = value
-        let full = NSRange(result.startIndex..., in: result)
-        result = emailRegex.stringByReplacingMatches(
-            in: result, range: full, withTemplate: "[email]"
-        )
-        let full2 = NSRange(result.startIndex..., in: result)
-        result = bearerRegex.stringByReplacingMatches(
-            in: result, range: full2, withTemplate: "$1[token]"
-        )
-        return result
-    }
-
-    /// Scrubs all values in a string dictionary.
-    public static func scrub(_ dict: [String: String]) -> [String: String] {
-        dict.mapValues { scrub($0) }
-    }
-}
+// The redaction pass itself lives in `Logging/DiagnosticRedaction.swift`, which
+// also exports the `PIIScrubber` name this file's callers use. There is exactly
+// one implementation so a breadcrumb, a crash attachment and a forced-`.public`
+// log line cannot drift apart on what they consider safe to disclose.

@@ -12,7 +12,10 @@ public struct BookShelfView: View {
     let books: [BookCatalogItem]
     let savedBookIds: Set<String>
     let onSeeAll: (() -> Void)?
-    let onToggleSaved: (String) -> Void
+    /// `nil` when the presenting screen has no honest save control to offer —
+    /// e.g. the saved lane never confirmed a set, so a tap would have nothing to
+    /// flip. The cards then render no bookmark instead of an inert one (AGENTS §3).
+    let onToggleSaved: ((String) -> Void)?
     let onBookTapped: (String) -> Void
 
     public init(
@@ -20,7 +23,7 @@ public struct BookShelfView: View {
         books: [BookCatalogItem],
         savedBookIds: Set<String> = [],
         onSeeAll: (() -> Void)? = nil,
-        onToggleSaved: @escaping (String) -> Void,
+        onToggleSaved: ((String) -> Void)? = nil,
         onBookTapped: @escaping (String) -> Void
     ) {
         self.title = title
@@ -32,47 +35,48 @@ public struct BookShelfView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: .cfSpacing12) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             shelfHeader
             booksScroll
         }
     }
 
-    // MARK: - Header
+    // MARK: - Header (titleXL section head — spec §Typography)
 
     private var shelfHeader: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(.cfTitle3)
-                .foregroundStyle(Color.cfLabel)
+                .cfTextStyle(.titleXL)
+                .foregroundStyle(Color.cfContentPrimary)
+                .accessibilityAddTraits(.isHeader)
 
             Spacer()
 
             if let onSeeAll {
                 Button("See All", action: onSeeAll)
-                    .font(.cfSubheadline)
+                    .cfTextStyle(.subhead)
                     .foregroundStyle(Color.cfAccent)
                     .accessibilityLabel("See all \(title) books")
             }
         }
-        .padding(.horizontal, .cfSpacing16)
+        .padding(.horizontal, Space.md)
     }
 
     // MARK: - Books
 
     private var booksScroll: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            LazyHStack(alignment: .top, spacing: .cfSpacing12) {
+            LazyHStack(alignment: .top, spacing: Space.sm) {
                 ForEach(books) { book in
                     ShelfCoverCard(
                         book: book,
                         isSaved: savedBookIds.contains(book.bookId),
-                        onSave: { onToggleSaved(book.bookId) },
+                        onSave: onToggleSaved.map { toggle in { toggle(book.bookId) } },
                         onTap: { onBookTapped(book.bookId) }
                     )
                 }
             }
-            .padding(.horizontal, .cfSpacing16)
+            .padding(.horizontal, Space.md)
         }
     }
 }
@@ -86,32 +90,32 @@ struct BookShelfSkeleton: View {
     @State private var phase: CGFloat = 0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: .cfSpacing12) {
+        VStack(alignment: .leading, spacing: Space.sm) {
             // Header placeholder
-            RoundedRectangle(cornerRadius: .cfRadius4, style: .continuous)
+            RoundedRectangle(cornerRadius: CFCornerRadius.badge, style: .continuous)
                 .fill(shimmerFill)
-                .frame(width: 120, height: 18)
-                .padding(.horizontal, .cfSpacing16)
+                .frame(width: 140, height: 24)
+                .padding(.horizontal, Space.md)
 
-            // Card row
+            // Card row — mirrors the 2:3 editorial cover (110 × 165).
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: .cfSpacing12) {
+                HStack(spacing: Space.sm) {
                     ForEach(0..<4, id: \.self) { _ in
-                        VStack(alignment: .leading, spacing: .cfSpacing8) {
-                            RoundedRectangle(cornerRadius: .cfRadius12, style: .continuous)
+                        VStack(alignment: .leading, spacing: Space.xs) {
+                            RoundedRectangle(cornerRadius: CFCornerRadius.cover, style: .continuous)
                                 .fill(shimmerFill)
-                                .frame(width: 110, height: 154) // cover aspect
-                            RoundedRectangle(cornerRadius: .cfRadius4, style: .continuous)
+                                .frame(width: 104, height: 104 * CFCoverMetrics.editorialAspect)
+                            RoundedRectangle(cornerRadius: CFCornerRadius.badge, style: .continuous)
                                 .fill(shimmerFill)
                                 .frame(width: 90, height: 12)
-                            RoundedRectangle(cornerRadius: .cfRadius4, style: .continuous)
+                            RoundedRectangle(cornerRadius: CFCornerRadius.badge, style: .continuous)
                                 .fill(shimmerFill)
                                 .frame(width: 60, height: 10)
                         }
                         .frame(width: 110)
                     }
                 }
-                .padding(.horizontal, .cfSpacing16)
+                .padding(.horizontal, Space.md)
             }
         }
         .onAppear {

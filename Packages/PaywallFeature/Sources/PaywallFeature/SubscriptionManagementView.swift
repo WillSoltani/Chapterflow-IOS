@@ -11,13 +11,19 @@ import CoreKit
 /// and auto-renew state. Routes each billing source to the correct management
 /// destination:
 /// - **Apple** — `.manageSubscriptionsSheet` + in-app refund request.
-/// - **Stripe** — clear web-redirect guidance (chapterflow.ca).
-/// - **License / Gift / Admin** — informational; no self-serve management in-app.
+/// - **Stripe** — one neutral "Manage on the Web" link to the OD-21 account-billing
+///   page (`ChapterFlowWebLinks.accountBilling`); no copy asks anyone to pay on the
+///   web (OD-11).
+/// - **License / Gift / Admin / unknown source** — informational; no self-serve
+///   management in-app and no App Store affordance.
 ///
 /// Handles billing-lifecycle states (grace period, billing retry, expired,
-/// revoked) with honest messaging and a recovery path (resubscribe or update
-/// payment). Price-increase consent messages are intercepted and displayed by
-/// `SubscriptionManagementModel`.
+/// revoked) with honest messaging and a recovery path (resubscribe in the app, or
+/// the App Store's payment settings). Before the server confirms a plan, and after
+/// a failed load with nothing honored, it shows "Plan not confirmed" with the load
+/// error and Retry, never Free (CL-049). Every state-dependent string lives in
+/// ``SubscriptionCopy``. Price-increase consent messages are intercepted and
+/// displayed by `SubscriptionManagementModel`.
 public struct SubscriptionManagementView: View {
 
     @State private var model: SubscriptionManagementModel
@@ -33,6 +39,8 @@ public struct SubscriptionManagementView: View {
         NavigationStack {
             List {
                 planHeaderSection
+                planStatusSection
+                needsHelpSection
                 billingAttentionSection
                 detailsSection
                 actionsSection
@@ -89,7 +97,58 @@ public struct SubscriptionManagementView: View {
 
     private var planHeaderSection: some View {
         Section {
-            PlanHeaderRow(state: model.detailState)
+            SubscriptionPlanHeaderRow(state: model.detailState)
+        }
+    }
+
+    // MARK: - Unknown plan / load error (CL-049)
+
+    /// The load error and Retry. Shown while the plan is not confirmed, and after
+    /// any failed refresh (the last confirmed state stays on screen above it).
+    @ViewBuilder
+    private var planStatusSection: some View {
+        if let message = model.planStatusMessage {
+            Section {
+                Text(message)
+                    .font(.cfFootnote)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .accessibilityIdentifier("subscription-plan-status")
+                Button {
+                    Task { await model.refresh() }
+                } label: {
+                    Label(SubscriptionCopy.retryLabel, systemImage: "arrow.clockwise")
+                        .foregroundStyle(Color.cfAccent)
+                }
+                .disabled(model.isLoading)
+                .accessibilityIdentifier("subscription-plan-retry")
+                .accessibilityLabel(SubscriptionCopy.retryAccessibilityLabel)
+            }
+        }
+    }
+
+    // MARK: - Needs help (CL-051 / CL-118)
+
+    @ViewBuilder
+    private var needsHelpSection: some View {
+        if let needsHelp = model.needsHelp {
+            let notice = PaywallNotice.make(.needsHelp(needsHelp.reason))
+            Section {
+                VStack(alignment: .leading, spacing: .cfSpacing4) {
+                    Label(notice.title, systemImage: "exclamationmark.octagon")
+                        .font(.cfHeadline)
+                        .foregroundStyle(Color.cfStateDanger)
+                    Text(notice.message)
+                        .font(.cfFootnote)
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("subscription-needs-help")
+                Link(destination: needsHelp.supportURL) {
+                    Label(PaywallNotice.Action.contactSupport(needsHelp.supportURL).title, systemImage: "questionmark.circle")
+                        .foregroundStyle(Color.cfAccent)
+                }
+            }
         }
     }
 
@@ -99,7 +158,7 @@ public struct SubscriptionManagementView: View {
     private var billingAttentionSection: some View {
         if model.detailState.requiresBillingAttention {
             Section {
-                BillingAttentionBanner(state: model.detailState) {
+                SubscriptionBillingAttentionBanner(state: model.detailState) {
                     model.manageAppleSubscription()
                 }
             }
@@ -110,44 +169,46 @@ public struct SubscriptionManagementView: View {
 
     @ViewBuilder
     private var detailsSection: some View {
-        Section("Details") {
-            switch model.detailState {
-            case .appleActive(_, let renewsAt):
-                dateRow(label: "Renews", date: renewsAt)
-                autoRenewRow(autoRenews: true)
-            case .applyCancelling(_, let expiresAt):
-                dateRow(label: "Cancels", date: expiresAt, tint: .orange)
-                autoRenewRow(autoRenews: false)
-            case .appleGracePeriod(_, let expiresAt):
-                dateRow(label: "Grace period ends", date: expiresAt, tint: .orange)
-                autoRenewRow(autoRenews: true)
-            case .appleBillingRetry(let pid):
-                sourceRow(source: .apple, detail: pid.isEmpty ? nil : pid)
-            case .appleExpired(let pid):
-                sourceRow(source: .apple, detail: pid.isEmpty ? nil : pid)
-            case .appleRevoked, .applePending:
-                sourceRow(source: .apple)
-            case .stripeActive(let renewsAt, let cancels):
-                dateRow(label: cancels ? "Cancels" : "Renews", date: renewsAt, tint: cancels ? .orange : nil)
-                autoRenewRow(autoRenews: !cancels)
-            case .stripePastDue(let renewsAt):
-                dateRow(label: "Billing paused since", date: renewsAt, tint: .red)
-            case .licenseActive(let key, let expiresAt):
-                if let key {
-                    LabeledContent("License Key", value: key)
-                        .font(.cfBody)
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("License key: \(key)")
+        // Nothing to detail before a plan is confirmed, or for the server's FREE.
+        if model.detailState != .unknown && model.detailState != .free {
+            Section("Details") {
+                switch model.detailState {
+                case .appleActive(_, let renewsAt):
+                    dateRow(label: "Renews", date: renewsAt)
+                    autoRenewRow(autoRenews: true)
+                case .applyCancelling(_, let expiresAt):
+                    dateRow(label: "Cancels", date: expiresAt, tint: .orange)
+                    autoRenewRow(autoRenews: false)
+                case .appleGracePeriod(_, let expiresAt):
+                    dateRow(label: "Grace period ends", date: expiresAt, tint: .orange)
+                    autoRenewRow(autoRenews: true)
+                case .appleBillingRetry(let pid):
+                    sourceRow(source: .apple, detail: pid.isEmpty ? nil : pid)
+                case .appleExpired(let pid):
+                    sourceRow(source: .apple, detail: pid.isEmpty ? nil : pid)
+                case .appleRevoked, .applePending:
+                    sourceRow(source: .apple)
+                case .stripeActive(let renewsAt, let cancels):
+                    dateRow(label: cancels ? "Cancels" : "Renews", date: renewsAt, tint: cancels ? .orange : nil)
+                    autoRenewRow(autoRenews: !cancels)
+                case .stripePastDue(let renewsAt):
+                    dateRow(label: "Billing paused since", date: renewsAt, tint: .red)
+                case .licenseActive(let key, let expiresAt):
+                    if let key {
+                        LabeledContent("License Key", value: key)
+                            .font(.cfBody)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("License key: \(key)")
+                    }
+                    dateRow(label: "Expires", date: expiresAt)
+                case .giftActive(let expiresAt):
+                    dateRow(label: "Gift expires", date: expiresAt)
+                case .adminOrOther(_, let expiresAt):
+                    sourceRow(source: model.detailState.proSourceKind)
+                    dateRow(label: "Expires", date: expiresAt)
+                case .free, .unknown:
+                    EmptyView()
                 }
-                dateRow(label: "Expires", date: expiresAt)
-            case .giftActive(let expiresAt):
-                dateRow(label: "Gift expires", date: expiresAt)
-            case .adminOrOther(let source, let expiresAt):
-                LabeledContent("Source", value: source.capitalized)
-                    .font(.cfBody)
-                dateRow(label: "Expires", date: expiresAt)
-            case .free:
-                EmptyView()
             }
         }
     }
@@ -171,13 +232,11 @@ public struct SubscriptionManagementView: View {
                 }
             case .appleExpired, .appleRevoked:
                 resubscribeButton
-            case .stripeActive:
-                manageStripeButton()
-            case .stripePastDue:
-                manageStripeButton(label: "Update Payment Method")
+            case .stripeActive, .stripePastDue:
+                webBillingLink
             case .licenseActive:
                 manageLicenseInfo
-            case .giftActive, .adminOrOther, .free:
+            case .giftActive, .adminOrOther, .free, .unknown:
                 EmptyView()
             }
         }
@@ -213,21 +272,12 @@ public struct SubscriptionManagementView: View {
 
     @ViewBuilder
     private var recoverySection: some View {
-        switch model.detailState {
-        case .appleExpired, .appleRevoked:
+        if let message = SubscriptionCopy.recoveryMessage(model.detailState) {
             Section {
-                Text("Your previous subscription has ended. Subscribe again to restore Pro access.")
+                Text(message)
                     .font(.cfFootnote)
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
-        case .stripePastDue:
-            Section {
-                Text("Your payment method needs attention. Update it at chapterflow.ca to keep your Pro access.")
-                    .font(.cfFootnote)
-                    .foregroundStyle(Color.cfSecondaryLabel)
-            }
-        default:
-            EmptyView()
         }
     }
 
@@ -318,32 +368,36 @@ public struct SubscriptionManagementView: View {
         .accessibilityHint("Opens an Apple refund request")
     }
 
-    private func manageStripeButton(label: String = "Manage on Web") -> some View {
-        Link(destination: URL(string: "https://chapterflow.ca/account/billing")!) {
-            HStack {
-                Label(label, systemImage: "globe")
-                    .foregroundStyle(Color.cfAccent)
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .font(.cfCaption)
-                    .foregroundStyle(Color.cfTertiaryLabel)
+    /// The Stripe-only account-billing link (CL-048, invariant 17).
+    @ViewBuilder
+    private var webBillingLink: some View {
+        if let url = SubscriptionManagementLinks.webBillingURL(for: model.detailState) {
+            Link(destination: url) {
+                HStack {
+                    Label(SubscriptionCopy.webBillingLabel, systemImage: "globe")
+                        .foregroundStyle(Color.cfAccent)
+                    Spacer()
+                    Image(systemName: "arrow.up.right")
+                        .font(.cfCaption)
+                        .foregroundStyle(Color.cfTertiaryLabel)
+                }
             }
+            .accessibilityLabel(SubscriptionCopy.webBillingAccessibilityLabel)
         }
-        .accessibilityLabel("\(label) — opens chapterflow.ca in your browser")
     }
 
     private var manageLicenseInfo: some View {
         VStack(alignment: .leading, spacing: .cfSpacing4) {
-            Label("License Management", systemImage: "key.horizontal")
+            Label(SubscriptionCopy.licenseTitle, systemImage: "key.horizontal")
                 .font(.cfHeadline)
                 .foregroundStyle(Color.cfLabel)
-            Text("To renew or transfer your license, visit chapterflow.ca/account.")
+            Text(SubscriptionCopy.licenseMessage)
                 .font(.cfFootnote)
                 .foregroundStyle(Color.cfSecondaryLabel)
         }
         .padding(.vertical, .cfSpacing4)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("License management: visit chapterflow.ca/account to renew or transfer.")
+        .accessibilityLabel(SubscriptionCopy.licenseAccessibilityLabel)
     }
 
     // MARK: - Refund alert
@@ -374,7 +428,7 @@ public struct SubscriptionManagementView: View {
 
 // MARK: - Plan Header Row
 
-private struct PlanHeaderRow: View {
+struct SubscriptionPlanHeaderRow: View {
     let state: SubscriptionDetailState
 
     var body: some View {
@@ -388,11 +442,11 @@ private struct PlanHeaderRow: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: .cfSpacing4) {
-                Text(planLabel)
+                Text(SubscriptionCopy.planLabel(state))
                     .font(.cfTitle3.weight(.semibold))
                     .foregroundStyle(Color.cfLabel)
 
-                Text(sourceLabel)
+                Text(SubscriptionCopy.sourceLabel(state))
                     .font(.cfCaption)
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
@@ -400,16 +454,16 @@ private struct PlanHeaderRow: View {
             Spacer()
 
             // Status chip
-            Text(statusChipLabel)
+            Text(SubscriptionCopy.statusChipLabel(state))
                 .font(.cfCaption.weight(.semibold))
                 .foregroundStyle(statusChipForeground)
                 .padding(.horizontal, .cfSpacing8)
                 .padding(.vertical, .cfSpacing4)
-                .background(statusChipBackground, in: Capsule())
+                .background(statusChipForeground.opacity(0.12), in: Capsule())
         }
         .padding(.vertical, .cfSpacing4)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(planLabel) — \(sourceLabel) — Status: \(statusChipLabel)")
+        .accessibilityLabel(SubscriptionCopy.headerAccessibilityLabel(state))
     }
 
     private var iconName: String {
@@ -429,77 +483,32 @@ private struct PlanHeaderRow: View {
             return "shield.lefthalf.filled"
         case .free:
             return "books.vertical"
+        case .unknown:
+            return "questionmark.circle"
         }
     }
 
     private var iconColor: Color {
         switch state {
-        case .appleGracePeriod, .appleBillingRetry, .stripePastDue: return .orange
-        case .appleExpired, .appleRevoked: return Color.cfSecondaryLabel
-        case .free: return Color.cfSecondaryLabel
+        case .appleGracePeriod, .appleBillingRetry, .stripePastDue: return Color.cfStateWarning
+        case .appleExpired, .appleRevoked, .free, .unknown: return Color.cfSecondaryLabel
         default: return Color.cfAccent
-        }
-    }
-
-    private var planLabel: String {
-        state.isPro ? "ChapterFlow Pro" : "ChapterFlow Free"
-    }
-
-    private var sourceLabel: String {
-        switch state {
-        case .appleActive:         return "Apple subscription"
-        case .applyCancelling:     return "Apple subscription"
-        case .appleGracePeriod:    return "Apple subscription"
-        case .appleBillingRetry:   return "Apple subscription"
-        case .appleExpired:        return "Apple subscription (expired)"
-        case .appleRevoked:        return "Apple subscription (refunded)"
-        case .applePending:        return "Apple subscription"
-        case .stripeActive:        return "Web subscription"
-        case .stripePastDue:       return "Web subscription"
-        case .licenseActive:       return "License"
-        case .giftActive:          return "Gift"
-        case .adminOrOther(let s, _): return s.capitalized
-        case .free:                return "No active subscription"
-        }
-    }
-
-    private var statusChipLabel: String {
-        switch state {
-        case .appleActive:         return "Active"
-        case .applyCancelling:     return "Cancelling"
-        case .appleGracePeriod:    return "Grace Period"
-        case .appleBillingRetry:   return "Payment Issue"
-        case .appleExpired:        return "Expired"
-        case .appleRevoked:        return "Refunded"
-        case .applePending:        return "Pending"
-        case .stripeActive(_, let cancels):
-            return cancels ? "Cancelling" : "Active"
-        case .stripePastDue:       return "Past Due"
-        case .licenseActive:       return "Active"
-        case .giftActive:          return "Active"
-        case .adminOrOther:        return "Active"
-        case .free:                return "Free"
         }
     }
 
     private var statusChipForeground: Color {
         switch state {
-        case .appleGracePeriod, .appleBillingRetry, .stripePastDue: return .orange
-        case .appleExpired, .appleRevoked: return Color.cfSecondaryLabel
-        case .applyCancelling, .stripeActive(_, true): return .orange
-        case .free: return Color.cfSecondaryLabel
+        case .appleGracePeriod, .appleBillingRetry, .stripePastDue: return Color.cfStateWarning
+        case .appleExpired, .appleRevoked, .free, .unknown: return Color.cfSecondaryLabel
+        case .applyCancelling, .stripeActive(_, true): return Color.cfStateWarning
         default: return Color.cfAccent
         }
-    }
-
-    private var statusChipBackground: Color {
-        statusChipForeground.opacity(0.12)
     }
 }
 
 // MARK: - Billing Attention Banner
 
-private struct BillingAttentionBanner: View {
+struct SubscriptionBillingAttentionBanner: View {
     let state: SubscriptionDetailState
     let onManage: () -> Void
 
@@ -511,29 +520,29 @@ private struct BillingAttentionBanner: View {
                 .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: .cfSpacing4) {
-                Text(title)
+                Text(SubscriptionCopy.bannerTitle(state))
                     .font(.cfHeadline)
                     .foregroundStyle(Color.cfLabel)
-                Text(bannerMessage)
+                Text(SubscriptionCopy.bannerMessage(state))
                     .font(.cfFootnote)
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .fixedSize(horizontal: false, vertical: true)
 
-                if showManageCTA {
+                if SubscriptionCopy.bannerOffersAppStorePayment(state) {
                     Button(action: onManage) {
-                        Text("Update Payment Method")
+                        Text(SubscriptionCopy.appStorePaymentLabel)
                             .font(.cfFootnote.weight(.semibold))
                             .foregroundStyle(bannerColor)
                     }
                     .buttonStyle(.plain)
                     .padding(.top, .cfSpacing4)
-                    .accessibilityLabel("Update payment method in the App Store")
+                    .accessibilityLabel(SubscriptionCopy.appStorePaymentAccessibilityLabel)
                 }
             }
         }
         .padding(.vertical, .cfSpacing4)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(title). \(bannerMessage)")
+        .accessibilityLabel(SubscriptionCopy.bannerAccessibilityLabel(state))
     }
 
     private var iconName: String {
@@ -547,41 +556,8 @@ private struct BillingAttentionBanner: View {
 
     private var bannerColor: Color {
         switch state {
-        case .appleBillingRetry: return .red
-        default: return .orange
-        }
-    }
-
-    private var title: String {
-        switch state {
-        case .appleGracePeriod:
-            return "Payment Failed"
-        case .appleBillingRetry:
-            return "Billing Unavailable"
-        case .stripePastDue:
-            return "Payment Overdue"
-        default:
-            return "Attention Required"
-        }
-    }
-
-    private var bannerMessage: String {
-        switch state {
-        case .appleGracePeriod:
-            return "Your payment failed. Apple will retry billing before your grace period ends. Update your payment method to keep Pro access."
-        case .appleBillingRetry:
-            return "Your grace period has ended and billing is still failing. Update your payment method immediately to restore full Pro access."
-        case .stripePastDue:
-            return "Your Stripe payment could not be processed. Update your payment method at chapterflow.ca to restore Pro access."
-        default:
-            return "Your subscription requires attention."
-        }
-    }
-
-    private var showManageCTA: Bool {
-        switch state {
-        case .appleGracePeriod, .appleBillingRetry: return true
-        default: return false
+        case .appleBillingRetry: return Color.cfStateDanger
+        default: return Color.cfStateWarning
         }
     }
 }

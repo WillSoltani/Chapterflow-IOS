@@ -1,10 +1,11 @@
+import Networking
 import Testing
 import Foundation
 @testable import ReaderFeature
 import Models
 import Persistence
 
-// MARK: - Reading session lifecycle tests
+// MARK: - Reading-time lifecycle tests
 
 @MainActor
 struct ReadingSessionTests {
@@ -12,12 +13,13 @@ struct ReadingSessionTests {
     // MARK: - Helpers
 
     private func makeModel(
+        bookId: String = "test-book",
         chapterNumber: Int = 1,
         repo: FakeReaderRepository = FakeReaderRepository()
     ) -> ReaderModel {
         let prefs = AppPreferences(defaults: UserDefaults(suiteName: "test.session.\(UUID().uuidString)"))
         return ReaderModel(
-            bookId: "test-book",
+            bookId: bookId,
             chapterNumber: chapterNumber,
             variantFamily: .emh,
             repository: repo,
@@ -25,43 +27,42 @@ struct ReadingSessionTests {
         )
     }
 
-    // MARK: - Session start
+    // MARK: - Accrual start
 
-    @Test("startReadingSession is called after a successful load")
-    func sessionStartedAfterLoad() async {
+    @Test("the reader starts accruing reading time after a successful load")
+    func accrualStartsAfterLoad() async {
         let fake = FakeReaderRepository()
         let model = makeModel(repo: fake)
         model.load()
-        await waitUntil(timeout: .seconds(5)) { !fake.startSessionCalls.isEmpty }
+        await waitUntil(timeout: .seconds(5)) { model.session.isAccruing }
 
-        #expect(!fake.startSessionCalls.isEmpty)
-        #expect(fake.startSessionCalls.first?.bookId == "test-book")
+        #expect(model.session.isAccruing)
     }
 
-    @Test("sessionId from startReadingSession is passed to heartbeats")
-    func sessionIdPassedToHeartbeat() async {
+    @Test("reading time is reported for the book that was actually read")
+    func readingTimeCarriesTheBookIdentity() async {
         let fake = FakeReaderRepository()
-        fake.startSessionId = "test-session-42"
-        let model = makeModel(repo: fake)
+        let clock = TestClock()
+        let model = makeModel(bookId: "book-being-read", repo: fake)
+        model.readingClock = clock.read
         model.load()
-        await waitUntil(timeout: .seconds(5)) { !fake.startSessionCalls.isEmpty }
+        await waitUntil(timeout: .seconds(5)) { model.session.isAccruing }
 
-        // Session should be started with our injected id.
-        #expect(fake.startSessionCalls.count == 1)
+        clock.advance(6)
+        model.onDisappear()
+        await waitUntil(timeout: .seconds(5)) { !fake.readingTimeReports.isEmpty }
 
-        // Manually fire one heartbeat to verify sessionId threading.
-        // (Normally fires after 30 s; we call the internal method via the model's repo.)
-        guard case .loaded(let controls) = model.phase else {
-            Issue.record("Expected loaded phase")
-            return
-        }
-        let chapterId = controls.resolvedChapter.chapterId
-        await fake.postReadingHeartbeat(bookId: "test-book", chapterId: chapterId, sessionId: "test-session-42")
-        #expect(fake.heartbeatCalls.last?.sessionId == "test-session-42")
+        #expect(fake.readingTimeReports.map(\.bookId) == ["book-being-read"])
+        #expect(fake.totalReportedMs == 6_000)
+        // …and for the chapter and the session identity that were actually read.
+        // The identity is what keeps two sittings' durable rows apart, so a post
+        // that lost it would collide the second sitting onto the first.
+        #expect(fake.readingTimeReports.map(\.sessionId) == [model.readingSessionIdentity])
+        #expect(fake.readingTimeReports.first?.chapterId == "ch-ah-1")
     }
 
-    @Test("startReadingSession is NOT called when chapter fails to load")
-    func sessionNotStartedOnError() async {
+    @Test("no reading time accrues when the chapter fails to load")
+    func accrualDoesNotStartOnError() async {
         let fake = FakeReaderRepository(
             chapterResponse: .failure(URLError(.notConnectedToInternet))
         )
@@ -73,37 +74,80 @@ struct ReadingSessionTests {
             return true
         }
 
-        #expect(fake.startSessionCalls.isEmpty)
+        #expect(!model.session.isAccruing)
+        #expect(fake.readingTimeReports.isEmpty)
     }
 
-    // MARK: - Session end
+    // MARK: - Accrual end
 
-    @Test("endReadingSession is called on onDisappear")
-    func sessionEndedOnDisappear() async {
+    @Test("onDisappear reports the reader's accrued time")
+    func readingTimeReportedOnDisappear() async {
         let fake = FakeReaderRepository()
+        let clock = TestClock()
         let model = makeModel(repo: fake)
+        model.readingClock = clock.read
         model.load()
-        // Ensure startReadingSession has completed (phase = .loaded AND session set up).
-        await waitUntil(timeout: .seconds(5)) { !fake.startSessionCalls.isEmpty }
+        await waitUntil(timeout: .seconds(5)) { model.session.isAccruing }
+        clock.advance(2)
 
         model.onDisappear()
-        await waitUntil(timeout: .seconds(5)) { !fake.endSessionCalls.isEmpty }
+        await waitUntil(timeout: .seconds(5)) { !fake.readingTimeReports.isEmpty }
 
-        #expect(!fake.endSessionCalls.isEmpty)
-        #expect(fake.endSessionCalls.first?.bookId == "test-book")
+        #expect(fake.readingTimeReports.first?.bookId == "test-book")
+        #expect(fake.readingTimeReports.first?.deltaMs == 2_000)
     }
 
-    @Test("endReadingSession is NOT called when the reader never loaded")
-    func sessionEndNotCalledWithoutLoad() async {
+    @Test("nothing is reported when the reader never loaded")
+    func nothingReportedWithoutLoad() async {
         let fake = FakeReaderRepository()
         let model = makeModel(repo: fake)
 
-        // Phase is still .loading — onDisappear's `if case .loaded` block never executes,
-        // so no endReadingSession Task is enqueued.
+        // No accrual window was ever opened, so there is no time to report and no
+        // chapter identity to attach to one.
         model.onDisappear()
         await Task.yield()
 
-        #expect(fake.endSessionCalls.isEmpty)
+        #expect(fake.readingTimeReports.isEmpty)
+    }
+
+    // MARK: - Cancellation is not rejection
+
+    @Test("a report in flight when the screen closes is not cancelled and re-sent")
+    func teardownDoesNotCancelAnInFlightReport() async {
+        // The exact sequence that used to bill 30 s of reading as 60 s: a
+        // heartbeat's POST reaches the server, the reader taps Done ~200 ms later,
+        // teardown cancels the request, the repository cannot tell "cancelled"
+        // from "rejected" and answers 0, and the controller restores the delta and
+        // sends the very same window again on a route with no idempotency key.
+        let fake = FakeReaderRepository()
+        // The conservative repository: cancellation reads as "nothing recorded".
+        // The controller must not need a smarter one to stay honest.
+        fake.incrementIsUnrecordedWhenCancelled = true
+        let gate = AsyncGate()
+        fake.heartbeatBarrier = { await gate.wait() }
+        let clock = TestClock()
+        let model = makeModel(repo: fake)
+        model.readingClock = clock.read
+        model.readingTimeReportInterval = .milliseconds(10)
+        model.load()
+        await waitUntil(timeout: .seconds(5)) { model.session.isAccruing }
+
+        clock.advance(30)
+        // The heartbeat's report is now parked in the repository, provably in flight.
+        await waitUntil(timeout: .seconds(5)) { fake.readingTimeReports.count == 1 }
+
+        model.onDisappear()
+        gate.open()
+        await model.session.settle()
+
+        #expect(
+            !fake.postSawCancellation,
+            "teardown cancelled a reading-time report that was already on the wire"
+        )
+        #expect(
+            fake.totalReportedMs == 30_000,
+            "the reader was billed \(fake.totalReportedMs) ms for 30 s of reading"
+        )
     }
 
     // MARK: - Inactivity

@@ -35,10 +35,9 @@ struct SyncStatusLastSyncedDateTests {
         ))
         try ctx.save()
 
-        let mock = MockAPIClient()
+        let mock = MockAPIClient(responseDelay: .milliseconds(800))
         let engine = SyncEngine(apiClient: mock, container: container)
-        await engine.triggerDrain(userId: "u-synced")
-        try await Task.sleep(for: .milliseconds(400))
+        await engine.drainAndWait(userId: "u-synced")
 
         #expect(engine.status.lastSyncedDate != nil)
     }
@@ -56,12 +55,14 @@ struct SyncStatusLastSyncedDateTests {
         ))
         try ctx.save()
 
-        let mock = MockAPIClient()
+        let mock = MockAPIClient(responseDelay: .milliseconds(800))
         mock.stubbedError = AppError.invalidInput("server rejected")
         let engine = SyncEngine(apiClient: mock, container: container)
-        await engine.triggerDrain(userId: "u-fail")
-        try await Task.sleep(for: .milliseconds(400))
+        await engine.drainAndWait(userId: "u-fail")
 
+        let rows = try ModelContext(container).fetch(FetchDescriptor<PendingMutation>())
+        #expect(rows.count == 1)
+        #expect(rows.first?.status == .failed, "the drain recorded the rejected write")
         // Drain finished with failures — lastSyncedDate should stay nil.
         #expect(engine.status.lastSyncedDate == nil)
     }
@@ -73,14 +74,20 @@ private func makeInMemoryContainer() -> ModelContainer {
     let schema = Schema(PersistenceSchemaV7.models)
     let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
     // swiftlint:disable:next force_try
-    return try! ModelContainer(for: schema, configurations: config)
+    return try! ModelStoreOpener.open(for: schema, configurations: config)
 }
 
 /// Minimal API client mock for SyncStatus tests.
 final class MockAPIClient: APIClientProtocol, @unchecked Sendable {
     var stubbedError: Error?
+    private let responseDelay: Duration?
+
+    init(responseDelay: Duration? = nil) {
+        self.responseDelay = responseDelay
+    }
 
     func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+        if let responseDelay { try await Task.sleep(for: responseDelay) }
         if let error = stubbedError { throw error }
         return try JSONDecoder().decode(T.self, from: Data("{}".utf8))
     }

@@ -235,6 +235,8 @@ WP-DEV-00 performed no App Store Connect metadata action, TestFlight upload, Sto
 
 ## WP-DEV-01 - Deterministic Development Bootstrap
 
+> **MERGED as PR #119 (82f6674fd180cb787a4b4c5366dfdd938cb76f5b, 2026-07-13).** Recorded 2026-09-27 by W0-RECONCILE from git history, ancestry of the integration line verified; the status below is the pre-merge record, kept as history.
+
 **Last remediation update:** 2026-07-13, America/Halifax
 
 **Branch:** `codex/wp-dev-01-bootstrap`
@@ -648,6 +650,8 @@ branch protection, CI architecture, release state, and unrelated user work remai
 
 ## WP-CONTRACT-01 closeout and WP-CONTRACT-01F blocked local implementation — 2026-07-14
 
+> **MERGED as PR #122 (5df81f7722e856130854add1590585acddb9d6e7, 2026-07-14).** Recorded 2026-09-27 by W0-RECONCILE from git history, ancestry of the integration line verified; the status below is the pre-merge record, kept as history.
+
 The draft-state statement above is retained as historical evidence from the finalization run. PR
 #120 subsequently merged through real merge commit
 `72d4a1a90a6f360479dfccfda5cafd7f193af7b5`, with parents
@@ -741,6 +745,8 @@ checks remain mandatory for the final merge verdict. WP-CONTRACT-01F remains unm
 ---
 
 ## WP-BOOT-01A deterministic launch and storage health — 2026-07-14
+
+> **MERGED as PR #124 (73acead1b24e9bfbd1ef7c9b8e822f72ea42f874, 2026-07-14).** Recorded 2026-09-27 by W0-RECONCILE from git history, ancestry of the integration line verified; the status below is the pre-merge record, kept as history.
 
 **Phase:** A, local implementation only
 
@@ -869,6 +875,8 @@ unrelated user state changed during the rebase and local revalidation.
 
 ## WP-BOOT-01B storage recovery, migration confidence, and launch evidence — 2026-07-14
 
+> **MERGED as PR #126 (d6445b9ea908736944a8b53654e87b1b638b0b22, 2026-07-14).** Recorded 2026-09-27 by W0-RECONCILE from git history, ancestry of the integration line verified; the status below is the pre-merge record, kept as history.
+
 **Phase:** local implementation and pre-publication evidence
 
 **Branch/worktree:** `codex/wp-boot-01b-storage-recovery` at
@@ -976,6 +984,8 @@ claim.
 ---
 
 ## WP-ID-01A account context, session scope, and deterministic sign-out — 2026-07-15
+
+> **MERGED as PR #130 (b5593e753720cd2926a17d60577d85a475fc0e60, 2026-07-15).** Recorded 2026-09-27 by W0-RECONCILE from git history, ancestry of the integration line verified; the status below is the pre-merge record, kept as history.
 
 **Phase:** local implementation, integrated validation, and the fixed-checklist independent review
 are complete; publication and merge are pending
@@ -1096,6 +1106,20 @@ rather than claimed as XCUITest coverage. No signed-device two-account claim is 
 - Complete recovery/discard UX for retained pending work in coordination with `WP-SYNC-01`; do not
   introduce a second mutation journal in this package.
 
+> **Later status (W4-WIDGETS-INTENTS, wave 4; this list above is left as it was written).** Of the
+> App Group item, only the widget snapshot was bound. Every flush stamps it with the writing account's
+> capture fingerprint (`shared.ownerStamp`, removed first and written last). The widgets, the in-app Live
+> Activity code and the Continue Reading quick action show it only when the stamp equals the signed-in
+> account's published capture identity, and any other snapshot renders as unavailable. No producer writes
+> the continue-reading card yet: the only publisher (`EngagementRepository.publishSharedState`, ENGAGE-02)
+> marks it unknown on every publish. So in production the Continue Reading widget renders unavailable, the
+> quick action opens the library and the Live Activity takes no book name from the snapshot; the
+> owned-card paths are proved only by tests until the EngagementFeature owner adds a producer. The legacy App
+> Intent and control keys (`audioControlCommand`, `controlIntent.pendingAction`,
+> `controlIntent.isAudioPlaying`, `appIntent.pendingReadingMinutes`) still have no owner. They stay
+> preserved and unread, and the account-deletion purge removes them. The Share/Action extension artifacts were
+> not part of that package. Signed physical-device widget evidence is still owed, as a W9 device check.
+
 This slice changes no backend source, endpoint contract, retry policy, mutation semantics,
 navigation architecture, release configuration, signing, App Store/TestFlight/deployment state, or
 frozen PR #117 state. The primary checkout and unrelated user work remain untouched. This local
@@ -1104,6 +1128,8 @@ record makes no commit, push, pull-request, exact-head CI, merge, or post-merge-
 ---
 
 ## WP-SYNC-02A quiz draft persistence and canonical submit — 2026-07-17
+
+> **MERGED as PR #136 (d0d1112131415aee015b22e20b3fb106b359c0fc, 2026-07-17).** Recorded 2026-09-27 by W0-RECONCILE from git history, ancestry of the integration line verified; the status below is the pre-merge record, kept as history.
 
 **Phase:** local implementation, merged-backend contract refresh, focused validation, and fixed
 count-gate correction are complete; iOS publication and merge are pending
@@ -1189,6 +1215,8 @@ checkout or unrelated user work. This record makes no green final exact-head, iO
 post-merge-main claim; those remain required before terminal completion.
 
 ## WP-REC-01 recovery baseline and external evidence runner — 2026-07-19
+
+> **Archived (W0-RECONCILE, 2026-09-27, owner decision OD-01):** the Codex upgrade program is not resumed. `scripts/validation/run_evidence.py` and `scripts/tests/test_upgrade_evidence_runner.py` now live, unchanged, under `docs/archive/codex-upgrade-program/scripts/` and are not run; see `docs/archive/codex-upgrade-program/SUPERSEDED.md`.
 
 **Outcome:** live ChapterFlow work was re-inventoried from supported local Git/process sources and
 paginated GitHub API captures before the recovery baseline was recorded. No historical source was

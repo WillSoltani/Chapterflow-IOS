@@ -59,12 +59,12 @@ public struct Chapter: Codable, Sendable {
     }
 
     // MARK: - Wire-shape tolerance (contract reconciliation)
-    // The deployed route emits the canonical shape, but individual keys can be
+    // The deployed route emits the canonical shape, but optional keys can be
     // dropped by the serializer when a book/package lacks them (`undefined` is
-    // omitted from JSON). Only `chapterId` (identity) and SOME content are
-    // required; everything else defaults so a partial chapter renders instead
-    // of failing the reader. A chapter with no content at all still throws —
-    // there is nothing to render.
+    // omitted from JSON). `chapterId` (identity), `number`, `examples` (both always
+    // sent, V5-01) and SOME content are required; the optional keys default so a
+    // partial chapter renders instead of failing the reader. A chapter with no
+    // content at all still throws — there is nothing to render.
 
     private enum WireKeys: String, CodingKey {
         case chapterId, id
@@ -77,7 +77,10 @@ public struct Chapter: Codable, Sendable {
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: WireKeys.self)
         chapterId = try c.decodeRequiredFirst(String.self, keys: [.chapterId, .id])
-        number = c.decodeFirst(Int.self, keys: [.number]) ?? 0
+        // Always sent (`books/[bookId]/chapters/[chapterNumber]/route.ts:80` @ f6c776d,
+        // the start seed `_lib/initial-chapter-content.ts:107`): a chapter without a
+        // number is not chapter 0, it fails the decode (V5-01, Invariant 13).
+        number = try c.decodeRequiredFirst(Int.self, keys: [.number])
         title = c.decodeFirst(String.self, keys: [.title]) ?? ""
         readingTimeMinutes = c.decodeFirst(Int.self, keys: [.readingTimeMinutes, .minutes]) ?? 0
         let variants =
@@ -103,7 +106,10 @@ public struct Chapter: Codable, Sendable {
                     debugDescription: "Chapter has neither `content` nor any `contentVariants`."))
         }
         content = resolvedContent
-        examples = (try? c.decodeLossy(Example.self, forKey: .examples)) ?? []
+        // Always sent (chapter route :90; ingestion requires an array,
+        // `_lib/validate-book-package.ts:487-490`, `_lib/ingestion.ts:380` @ f6c776d):
+        // a missing list is not "no examples" (V5-01).
+        examples = try c.decodeLossy(Example.self, forKey: .examples)
         implementationPlan = c.decodeFirst(ImplementationPlan.self, keys: [.implementationPlan])
         reviewCards = try? c.decodeLossy(ReviewCard.self, forKey: .reviewCards)
         keyTakeawayCard = c.decodeFirst(ToneKeyed.self, keys: [.keyTakeawayCard])

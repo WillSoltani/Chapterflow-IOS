@@ -26,6 +26,16 @@ public struct APIObservationHealthSnapshot: Sendable, Equatable {
 public final class APIObservationHealthRecorder: APIClientObserver, Sendable {
     public static let capacity = 128
 
+    /// The exact privacy-safe field keys an `api_observation_health` diagnostic
+    /// snapshot may expose (AGENTS §12): a curated projection of the
+    /// non-identifying fields of the `APIRequestObservation` this recorder stores
+    /// — `statusCode` surfaced as `status`, `elapsed` as `timing`. This is the
+    /// single source of truth the privacy inventory reconciles against, so a
+    /// fabricated field added here or in `docs/privacy-inventory.json` fails
+    /// `PrivacyInventoryReconciliationTests`.
+    public static let privacySafeDiagnosticFieldKeys: [String] =
+        ["method", "route", "status", "timing", "requestId"]
+
     private struct State: Sendable {
         var events: [APIRequestObservation] = []
         var sessionGeneration: UInt64 = 0

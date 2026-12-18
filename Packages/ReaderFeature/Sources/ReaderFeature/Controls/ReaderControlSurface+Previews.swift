@@ -83,7 +83,6 @@ private func makeStore(_ name: String) -> KeyValueStore {
 // MARK: - Toolbar-only previews
 
 #Preview("Toolbar Only — EMH, Light") {
-    @Previewable @State var topIndex = 0
     VStack {
         Spacer()
         ReaderToolbar(
@@ -93,8 +92,7 @@ private func makeStore(_ name: String) -> KeyValueStore {
                 variantFamily: .emh,
                 preferences: makePrefs(),
                 store: makeStore("toolbar-emh")
-            ),
-            currentTopIndex: topIndex
+            )
         )
     }
     .background(Color.cfBackground)
@@ -102,7 +100,6 @@ private func makeStore(_ name: String) -> KeyValueStore {
 }
 
 #Preview("Toolbar — With Recommendation") {
-    @Previewable @State var topIndex = 0
     let model = ReaderControlsModel(
         chapter: previewChapterRaw,
         bookId: "preview-recommended",
@@ -112,7 +109,7 @@ private func makeStore(_ name: String) -> KeyValueStore {
     )
     VStack {
         Spacer()
-        ReaderToolbar(model: model, currentTopIndex: topIndex)
+        ReaderToolbar(model: model)
     }
     .background(Color.cfBackground)
     .ignoresSafeArea()

@@ -1,4 +1,5 @@
 #if os(iOS)
+import DesignSystem
 import SwiftUI
 
 public struct LogInView: View {
@@ -42,10 +43,16 @@ public struct LogInView: View {
                         || model.isLoading
                 )
 
-                CFTextButton("Forgot password?") {
+                CFTextButton(String(localized: "Forgot password?")) {
                     model.navigate(to: .forgotPassword)
                 }
                 .disabled(model.isLoading)
+
+                FederatedSignInButtons(
+                    providers: model.federatedProviders,
+                    isLoading: model.isLoading,
+                    signIn: model.performFederatedSignIn
+                )
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 40)
@@ -55,9 +62,16 @@ public struct LogInView: View {
     }
 }
 
+#if DEBUG
 #Preview("Log In") {
     NavigationStack {
         LogInView(model: previewAuthFlowModel())
     }
 }
+#Preview("Log In, Apple and Google configured") {
+    NavigationStack {
+        LogInView(model: previewAuthFlowModel(federated: true))
+    }
+}
+#endif
 #endif // os(iOS)

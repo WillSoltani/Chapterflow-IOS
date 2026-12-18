@@ -4,8 +4,13 @@ import CoreKit
 
 /// Generates a reading-partner invite and lets the user share it.
 ///
-/// Calls `POST /book/me/pairs/invite` on appear, then surfaces the resulting
-/// Universal Link via `ShareLink` and the raw invite code as a copyable fallback.
+/// Creating an invite is a pairing action, so ``PairingConsentView`` comes
+/// first (CL-033, OD-20): on appear the screen asks for consent, and no
+/// `POST /book/me/pairs/invite` is sent, on appear or from "Generate New Code",
+/// until the reader taps I Agree in this presentation. Decline shows no code.
+/// The invite's `inviteUrl` is shared exactly as the server sent it
+/// (`me/pairs/invite/route.ts:23-27`); the raw `inviteCode` is the copyable
+/// fallback.
 public struct InvitePairView: View {
 
     private let repository: any SocialRepository
@@ -13,6 +18,11 @@ public struct InvitePairView: View {
     @State private var invite: PairInvite?
     @State private var isLoading = false
     @State private var errorMessage: String?
+    /// Whether the last failure may be retried: never for a request the server
+    /// refused as `blocked`.
+    @State private var offersRetry = true
+    /// This presentation's pairing consent. A new presentation asks again.
+    @State private var consent = PairingConsentGate()
     @Environment(\.dismiss) private var dismiss
 
     public init(repository: any SocialRepository) {
@@ -38,7 +48,8 @@ public struct InvitePairView: View {
                 Button("Close") { dismiss() }
             }
         }
-        .task { await generateInvite() }
+        .pairingConsent(consent)
+        .task { await requestInvite() }
     }
 
     // MARK: - Header
@@ -84,20 +95,47 @@ public struct InvitePairView: View {
                     .font(.cfBody)
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .multilineTextAlignment(.center)
-                Button("Try Again") {
-                    Task { await generateInvite() }
+                if offersRetry {
+                    Button("Try Again") {
+                        Task { await requestInvite() }
+                    }
+                    .buttonStyle(.borderedProminent)
                 }
-                .buttonStyle(.borderedProminent)
             }
         } else if let invite = invite {
             inviteCard(invite)
+        } else if !consent.isAsking {
+            // No code until the reader agrees: after Decline this is the way
+            // back to the consent sheet.
+            VStack(spacing: .cfSpacing16) {
+                Text("An invite is created only after you agree to the pairing terms.")
+                    .font(.cf(.body))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .multilineTextAlignment(.center)
+                Button("Create Invite Code") {
+                    Task { await requestInvite() }
+                }
+                .buttonStyle(.borderedProminent)
+            }
         }
+    }
+
+    /// Whether "Try Again" is offered after `error`: never for a request the
+    /// server refused as `blocked`. Internal for tests.
+    static func offersRetry(after error: AppError) -> Bool {
+        !PairsModel.isBlockedRefusal(error)
+    }
+
+    /// What the share button hands to the share sheet: the server's
+    /// `inviteUrl`, exactly as sent. Internal for tests.
+    static func shareURL(for invite: PairInvite) -> URL? {
+        URL(string: invite.inviteUrl)
     }
 
     private func inviteCard(_ invite: PairInvite) -> some View {
         VStack(spacing: .cfSpacing20) {
             // Share button (Universal Link)
-            if let url = URL(string: invite.inviteLink) {
+            if let url = Self.shareURL(for: invite) {
                 ShareLink(
                     item: url,
                     subject: Text("Join me on ChapterFlow"),
@@ -123,7 +161,7 @@ public struct InvitePairView: View {
                     .font(.cfCaption)
                     .foregroundStyle(Color.cfSecondaryLabel)
 
-                codeCard(invite.code)
+                codeCard(invite.inviteCode)
             }
 
             // Expiry
@@ -135,7 +173,7 @@ public struct InvitePairView: View {
 
             // Generate a fresh invite
             Button("Generate New Code") {
-                Task { await generateInvite() }
+                Task { await requestInvite() }
             }
             .font(.cfCaption)
             .foregroundStyle(Color.cfSecondaryLabel)
@@ -168,14 +206,23 @@ public struct InvitePairView: View {
 
     // MARK: - Actions
 
-    private func generateInvite() async {
+    /// Every invite creation goes through this presentation's consent.
+    private func requestInvite() async {
+        await consent.perform(conduct: PairingConductTerms(repository: repository)) { granted in
+            await generateInvite(consent: granted)
+        }
+    }
+
+    private func generateInvite(consent granted: PairingConsent) async {
         isLoading = true
         errorMessage = nil
+        offersRetry = true
         defer { isLoading = false }
         do {
-            invite = try await repository.createInvite()
+            invite = try await repository.createInvite(consent: granted)
         } catch let appError as AppError {
             errorMessage = appError.errorDescription ?? appError.code
+            offersRetry = Self.offersRetry(after: appError)
         } catch {
             errorMessage = error.localizedDescription
         }

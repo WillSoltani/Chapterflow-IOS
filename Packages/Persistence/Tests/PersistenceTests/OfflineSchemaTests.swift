@@ -17,7 +17,7 @@ import Models
 private let sharedV7Container: ModelContainer = try! {
     let schema = Schema(PersistenceSchemaV7.models)
     let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-    return try ModelContainer(for: schema, configurations: config)
+    return try ModelStoreOpener.open(for: schema, configurations: config)
 }()
 
 // MARK: - Offline Schema Tests
@@ -445,7 +445,7 @@ struct OfflineSchemaTests {
                 var answers: [String: String]
             }
             let original = Payload(sessionId: "s-1", answers: ["q-1": "c-1a", "q-2": "c-2b"])
-            let mutation = try PendingMutation.make(userId: "u", kind: .quizSubmit, payload: original)
+            let mutation = try PendingMutation.make(userId: "u", kind: .reviewGrade, payload: original)
             let decoded = try mutation.decodePayload(as: Payload.self)
             #expect(decoded == original)
         }
@@ -583,6 +583,69 @@ struct OfflineSchemaTests {
                 FetchDescriptor<PendingMutation>(predicate: #Predicate { $0.userId == "user-B" })
             )
             #expect(mutationsB.count == 1)
+        }
+
+        // D2-UNSYNCED-SIGNOUT = RETAIN_ENCRYPTED_ACCOUNT_BOUND_AND_WARN.
+        @MainActor
+        @Test("sign-out wipe retains the account's unsynced writes and warns")
+        func signOutRetainsUnsyncedWrites() throws {
+            let context = try OfflineSchemaTests().freshContext()
+
+            // Account A has rebuildable cache AND two unsynced writes; account B has one.
+            context.insert(try CachedBook.from(sampleBook, userId: "user-A"))
+            context.insert(try CachedManifest.from(sampleManifest, userId: "user-A"))
+            for _ in 0..<2 {
+                context.insert(PendingMutation(
+                    mutationId: UUID().uuidString,
+                    userId: "user-A",
+                    kindRaw: MutationKind.reviewGrade.rawValue,
+                    payloadJSON: "{}"
+                ))
+            }
+            context.insert(PendingMutation(
+                mutationId: UUID().uuidString,
+                userId: "user-B",
+                kindRaw: MutationKind.progressCursor.rawValue,
+                payloadJSON: "{}"
+            ))
+            try context.save()
+
+            // Contrast: the consented-erasure primitive DROPS unsynced writes.
+            // The sign-out primitive must RETAIN them instead.
+            let warning = try UserDataWipe.wipeCacheRetainingUnsyncedWrites(
+                userId: "user-A", context: context
+            )
+
+            // Rebuildable cache for A is gone.
+            #expect(try context.fetchCount(
+                FetchDescriptor<CachedBook>(predicate: #Predicate { $0.userId == "user-A" })
+            ) == 0)
+            // A's unsynced writes are RETAINED, account-scoped.
+            #expect(try context.fetchCount(
+                FetchDescriptor<PendingMutation>(predicate: #Predicate { $0.userId == "user-A" })
+            ) == 2)
+            // A typed warning is surfaced with the retained count.
+            #expect(warning == UnsyncedRetentionWarning(accountID: "user-A", retainedWriteCount: 2))
+            // Account B is untouched — no cross-account effect.
+            #expect(try context.fetchCount(
+                FetchDescriptor<PendingMutation>(predicate: #Predicate { $0.userId == "user-B" })
+            ) == 1)
+        }
+
+        @MainActor
+        @Test("sign-out wipe with nothing unsynced surfaces no warning")
+        func signOutNoUnsyncedNoWarning() throws {
+            let context = try OfflineSchemaTests().freshContext()
+            context.insert(try CachedBook.from(sampleBook, userId: "user-A"))
+            try context.save()
+
+            let warning = try UserDataWipe.wipeCacheRetainingUnsyncedWrites(
+                userId: "user-A", context: context
+            )
+            #expect(warning == nil)
+            #expect(try context.fetchCount(
+                FetchDescriptor<CachedBook>(predicate: #Predicate { $0.userId == "user-A" })
+            ) == 0)
         }
     }
 
@@ -734,15 +797,15 @@ struct OfflineSchemaTests {
 
     @Suite("MigrationPlan")
     struct MigrationPlanTests {
-        @Test("plan contains 8 schemas and 7 migration stages")
+        @Test("plan contains 2 frozen schemas and 1 migration stage")
         func schemaAndStageCounts() {
-            #expect(PersistenceMigrationPlan.schemas.count == 8)
-            #expect(PersistenceMigrationPlan.stages.count == 7)
+            #expect(PersistenceMigrationPlan.schemas.count == 2)
+            #expect(PersistenceMigrationPlan.stages.count == 1)
         }
 
-        @Test("final schema version identifier is 8.0.0")
+        @Test("final schema version identifier is 9.0.0")
         func finalVersionId() {
-            #expect(PersistenceSchemaV8.versionIdentifier == Schema.Version(8, 0, 0))
+            #expect(FrozenSchemaV9.versionIdentifier == Schema.Version(9, 0, 0))
         }
     }
 }

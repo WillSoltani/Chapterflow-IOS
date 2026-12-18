@@ -424,3 +424,55 @@ struct SearchIndexResponseDecodingTests {
         #expect(response.books[0].chapters.count == 2)
     }
 }
+
+// MARK: - Chapter search over the deployed document index (SEARCH-SHAPE)
+
+@Suite("SearchModel — chapter search over the deployed index")
+@MainActor
+struct SearchModelDeployedIndexTests {
+
+    @Test("a chapter-title query over the document index returns a ChapterResult opening (bookId, chapterNumber)")
+    func chapterTitleQueryOverDocuments() async throws {
+        let model = makeModel(index: try DeployedSearchIndex.decodedDocuments())
+        await model.fetch()
+
+        model.applyQueryNow("identity")
+
+        #expect(model.bookResults.isEmpty)
+        #expect(model.chapterResults.count == 1)
+        let hit = try #require(model.chapterResults.first)
+        #expect(hit.book.bookId == "b-atomic-habits")
+        #expect(hit.chapter.number == 2)
+        #expect(hit.chapter.title == "How Your Habits Shape Your Identity")
+    }
+
+    @Test("the document index yields one book result per book, not one per document")
+    func oneBookResultPerBook() async throws {
+        let model = makeModel(index: try DeployedSearchIndex.decodedDocuments())
+        await model.fetch()
+
+        model.applyQueryNow("Productivity")
+
+        #expect(model.bookResults.map(\.book.bookId) == ["b-atomic-habits", "b-deep-work"])
+    }
+
+    @Test("chapter results from different books keep distinct ids")
+    func chapterResultIdsUniqueAcrossBooks() async {
+        // A chapter id is only unique within its book: two books may both have
+        // "ch-1". Equal ids make `ForEach` drop one of the rows without a word.
+        let shared = SearchIndexChapter(chapterId: "ch-1", number: 1, title: "Introduction")
+        let index = SearchIndexResponse(books: [
+            SearchIndexBook(bookId: "b-one", title: "One", author: "A", categories: [], tags: [],
+                            cover: nil, chapters: [shared]),
+            SearchIndexBook(bookId: "b-two", title: "Two", author: "B", categories: [], tags: [],
+                            cover: nil, chapters: [shared]),
+        ])
+        let model = makeModel(index: index)
+        await model.fetch()
+
+        model.applyQueryNow("introduction")
+
+        #expect(model.chapterResults.count == 2)
+        #expect(Set(model.chapterResults.map(\.id)).count == 2, "chapter result ids collide across books")
+    }
+}

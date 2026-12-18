@@ -26,8 +26,89 @@ MANIFEST_SCHEMA = "chapterflow-ios-native-inventory-v2"
 IOS_REPOSITORY = "WillSoltani/Chapterflow-IOS"
 SOURCE_MAPPING_PATH = "contracts/native-ios/v1/ios-native-contract-inventory-source.json"
 GENERATOR_PATH = "scripts/contracts/generate_ios_native_inventory.py"
+# Fail-closed census of the hand-owned mapping. It moves ONLY when a producer
+# is deliberately added or removed, in the same change.
+#
+# 83 -> 82 operations, 92 -> 91 producers (WP-CONTRACT-04): the quiz-check.post
+# record was removed with its producer. Endpoints.checkQuizAnswer aimed at
+# /book/books/{bookId}/chapters/{n}/quiz/check, which the deployed backend does
+# not serve, and had no production caller, so it was deleted rather than
+# re-pointed — see the quiz-check.post entry in
+# contracts/native-ios/v1/contract-drift-ledger.json. Leaving the census at 92
+# would have made this generator refuse to run at all on a mapping that is now
+# correct. matrixRowCount is unchanged: quiz.get and quiz-event.post still
+# occupy the quiz-load-check-events row.
+#
+# 91 -> 92 producers, operations unchanged at 82 (W0-ENGAGE02 reopen):
+# Endpoints.getReviewStats (GET /book/me/reviews?mode=stats, the App Group
+# snapshot's due-review TOTAL) is a second producer of the existing reviews.get
+# operation, declared in EngagementFeature's Endpoints+Engagement.swift and
+# mapped as reviews.get:getreviewstats. Its query (mode=stats) is not part of
+# the record; W8-CONTRACT-REPIN carries it into the regenerated manifest.
+#
+# 82 -> 83 operations, 92 -> 93 producers, matrix rows unchanged at 29
+# (W1-SOCIAL-CONTRACT, CL-005 iOS half): Endpoints.patchMyProfile
+# (PATCH /book/me/profile, the display-name save) is a new producer of the new
+# operation own-profile.patch, declared in Networking's Endpoint+Profile.swift
+# and mapped as own-profile.patch:patchmyprofile in the existing profile-social
+# row. Its body ({"profile":{"displayName"}}) is not part of the record;
+# W8-CONTRACT-REPIN registers the operation when it mirrors the final manifest.
+#
+# 83 -> 84 operations, 93 -> 94 producers, matrix rows unchanged at 29
+# (W2-SURFACES stage 1, 2026-10-01, CR1-contract-decode-exhaustive-10):
+# Endpoints.purchaseShopItem (POST /book/me/shop {itemId}, the cosmetic
+# purchase) is the one producer of the new operation shop-purchase.post,
+# declared in Networking's Endpoint+Shop.swift and mapped as
+# shop-purchase.post:purchaseshopitem with matrixRowId null, like shop.get and
+# flow-points-redeem.post. Its body ({"itemId"}) and the redeem body change
+# ({"rewardId"} replacing {"itemId","action"}) are not part of the records;
+# W8-CONTRACT-REPIN registers the operation and the corrected request fixtures.
+#
+# 84 -> 82 operations, 94 -> 92 producers, matrix rows unchanged at 29
+# (W2-SURFACES stage 2, 2026-10-01, CL-044 / the CL-065 client halves, OD-07):
+# Endpoints.getCommitment (GET /book/me/commitments/{id}: the deployed route
+# exports PATCH only) and Endpoints.postEventProgress (POST
+# /book/me/events/{id}/progress: the route is GET-only and event progress is
+# server-derived) were deleted with their records commitment.get:getcommitment
+# and event-progress.post:posteventprogress. Each was the only producer of its
+# operation, so operations and producers each move by two; the commitments row
+# keeps commitments.get, commitment.post and commitment.patch, and
+# event-progress.post had no matrix row. The commitment.post and
+# commitment.patch bodies changed ({bookId, chapterNumber, ifThenPlan,
+# followUpDays}; {action, followThroughReflection?, outcome?}) under the same
+# symbols and path expressions; W8-CONTRACT-REPIN carries the bodies.
+#
+# 82 -> 81 operations, 92 -> 91 producers, matrix rows unchanged at 29
+# (W4-SETTINGS-ANALYTICS stage 1, CL-067): DefaultAnalyticsClient.Path.track
+# (POST /book/me/analytics/track) was deleted with its record
+# analytics-track.post:defaultanalyticsclient-path-track. The deployed track
+# route accepts only seven reader-funnel events (track/route.ts:21-29), none of
+# which any native signal is, and it rejected the native batch with 400; every
+# signal now goes to the beacon route, one object per event, through
+# AnalyticsWireMapping. The track operation had no other producer and no matrix
+# row. The beacon producer keeps its symbol and path expression; its one send
+# moved from deliverBeacon to sendMapped, and the transport now reads the
+# response (`let (data, response) = try await session.data(for: request)`) so it
+# can throw on every non-2xx. The beacon body ({type, event, occurredAt,
+# <declared fields>}) is not part of the record; W8-CONTRACT-REPIN carries it.
+#
+# 81 -> 83 operations, 91 -> 93 producers, matrix rows unchanged at 29
+# (W6-TERMS-ONBOARDING stage 1, NL-app-store-submission-09, OD-20):
+# Endpoints.getTermsStatus (GET /book/me/terms) and
+# Endpoints.postTermsAcceptance (POST /book/me/terms) are the one producer
+# each of the new operations terms.get and terms.post, declared in
+# Networking's Endpoint+Onboarding.swift with static paths and mapped as
+# terms.get:gettermsstatus and terms.post:posttermsacceptance in the existing
+# onboarding row. The route exists at backend f6c776d (not deployed until
+# W8-BE-SHIP). The POST body ({"version","documents":["terms"|"conduct"]})
+# and the status shape are not part of the records; W8-CONTRACT-REPIN
+# registers both operations in the backend registry and the manifest.
+#
+# .github/workflows/pr-v2.yml pins the same census against the COMMITTED
+# manifest, which is deliberately still at 83/92 (see regenerationDebt in the
+# ledger); those two sites move when the regenerated manifest lands, not before.
 EXPECTED_OPERATION_COUNT = 83
-EXPECTED_PRODUCER_COUNT = 92
+EXPECTED_PRODUCER_COUNT = 93
 EXPECTED_MATRIX_ROW_COUNT = 29
 
 EXPECTED_MATRIX_ROW_IDS = frozenset(
@@ -104,14 +185,8 @@ ANALYTICS_SOURCE_PATH = (
 )
 
 ANALYTICS_PRODUCER_BINDINGS = {
-    "track": {
-        "functionSymbol": "flush",
-        "sendCount": 2,
-        "sendBraceDepth": 3,
-        "sendScopePrefix": "do",
-    },
     "beacon": {
-        "functionSymbol": "deliverBeacon",
+        "functionSymbol": "sendMapped",
         "sendCount": 1,
         "sendBraceDepth": 2,
         "sendScopePrefix": "do",
@@ -376,8 +451,8 @@ def discover_producers(sources: Mapping[str, bytes]) -> set[tuple[str, str, str]
         raise InventoryError(f"analytics producer source is missing: {ANALYTICS_SOURCE_PATH}")
     analytics_source = analytics_raw.decode("utf-8")
     analytics_paths = _analytics_path_declarations(analytics_source)
-    if sorted(analytics_paths) != ["beacon", "track"]:
-        raise InventoryError("analytics path producer discovery must find exactly track and beacon")
+    if sorted(analytics_paths) != sorted(ANALYTICS_PRODUCER_BINDINGS):
+        raise InventoryError("analytics path producer discovery must find exactly beacon")
     for symbol in analytics_paths:
         discovered.add(
             (
@@ -985,7 +1060,7 @@ def _validate_analytics_transport_dataflow(
     send_position = _single_live_statement_position(
         region,
         re.compile(
-            r"^\s*_\s*=\s*try\s+await\s+session\.data\s*\(\s*for:\s*request\s*\)\s*$",
+            r"^\s*let\s*\(\s*data\s*,\s*response\s*\)\s*=\s*try\s+await\s+session\.data\s*\(\s*for:\s*request\s*\)\s*$",
             re.MULTILINE,
         ),
         "analytics URLSession send",

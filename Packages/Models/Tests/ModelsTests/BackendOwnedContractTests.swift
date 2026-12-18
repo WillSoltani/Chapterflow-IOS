@@ -5,6 +5,8 @@ import Testing
 struct ModelContractCase: Sendable, CustomTestStringConvertible {
     let operationID: String
     let decodeAndRoundTrip: @Sendable (Data) throws -> Void
+    /// Decodes the payload and evaluates the row's field assertion; nil when the row has none.
+    let fieldHolds: @Sendable (Data) throws -> Bool?
 
     var testDescription: String { operationID }
 }
@@ -29,6 +31,7 @@ let backendOwnedModelCases: [ModelContractCase] = [
     modelCase("badges.get", BadgesResponse.self),
     modelCase("scenarios.get", ScenariosResponse.self),
     modelCase("book-state.get", BookStateGetResponse.self),
+    modelCase("start-book.post", StartBookResponse.self) { $0.currentChapterNumber == 1 },
     modelCase("commitments.get", CommitmentsResponse.self),
     modelCase("dashboard.get", DashboardResponse.self),
     modelCase("entitlements.get", EntitlementResponse.self),
@@ -38,11 +41,28 @@ let backendOwnedModelCases: [ModelContractCase] = [
     modelCase("notifications.get", NotificationsResponse.self),
     modelCase("progress.get", ProgressOverviewResponse.self),
     modelCase("reviews.get", ReviewsResponse.self),
-    modelCase("saved.get", SavedBooksResponse.self),
+    modelCase("saved.get", SavedBooksResponse.self) { $0.savedBookIds.isEmpty },
     modelCase("shop.get", ShopResponse.self),
+    modelCase("shop-purchase.post", ShopPurchaseResponse.self) { $0.itemId == "obsidian" && $0.balance == 100 },
     modelCase("streak.get", StreakResponse.self),
     modelCase("tier.post", TierResponse.self),
+    modelCase("book-state.patch", BookStateResponse.self),
+    modelCase("commitment.post", CommitmentResponse.self),
+    modelCase("depth-recommendation.get", DepthRecommendation.self),
+    modelCase("event-join.post", JoinEventResponse.self),
+    modelCase("journey-start.post", UserJourneyResponse.self),
+    modelCase("quiz-submit.post", QuizAttemptResult.self),
+    modelCase("review-grade.post", ReviewCardResponse.self),
+    modelCase("saved-toggle.post", SavedBooksResponse.self) { $0.savedBookIds == ["book-synthetic"] },
+    modelCase("scenario.post", ScenarioResponse.self),
 ]
+
+/// Rows whose canonical fixture is the decoder's own empty default, so no field of the
+/// decoded value can tell it from `{}`. saved.get: the route's empty library
+/// (`{"saved":[],"savedBookIds":[]}`); `SavedBooksResponse` reads absent lists as `[]`.
+/// The guard below pins that this is still true, so a fixture that gains a book makes the
+/// row's assertion able to fail and this entry has to go.
+let backendOwnedRowsMatchingTheEmptyDefault: Set<String> = ["saved.get"]
 
 let progressAuthorityContractCases: [ProgressAuthorityContractCase] = [
     ProgressAuthorityContractCase(
@@ -75,10 +95,28 @@ struct BackendOwnedContractTests {
         let operation = try #require(try ModelContractBundle.load().operation(contract.operationID))
         let fixtures = try #require(operation.fixtures)
 
-        try contract.decodeAndRoundTrip(try fixtures.success.payload.data())
+        let canonical = try fixtures.success.payload.data()
+        try contract.decodeAndRoundTrip(canonical)
+        if let holds = try contract.fieldHolds(canonical) {
+            #expect(holds, "\(contract.operationID): the field assertion must hold on the canonical fixture")
+        }
         for alias in fixtures.deployedCompatibleSuccessAliases {
             try contract.decodeAndRoundTrip(try alias.payload.data())
         }
+    }
+
+    /// W8-CONTRACT-REPIN (OWNER_DECISIONS S106 (2)): every decode row can fail. Either the
+    /// row's type throws on `{}`, or the row asserts a field that `{}` does not satisfy.
+    @Test("every decode row can fail: its type throws on {} or its field assertion does", arguments: backendOwnedModelCases)
+    func everyDecodeRowCanFail(_ contract: ModelContractCase) throws {
+        let empty = Data("{}".utf8)
+        guard (try? contract.decodeAndRoundTrip(empty)) != nil else { return }
+        if backendOwnedRowsMatchingTheEmptyDefault.contains(contract.operationID) {
+            #expect(try contract.fieldHolds(empty) == true)
+            return
+        }
+        let holds = try contract.fieldHolds(empty)
+        #expect(holds == false, "\(contract.operationID) decodes {}: its row needs a field assertion that {} fails")
     }
 
     @Test("unknown additive root fields do not break canonical payloads", arguments: backendOwnedModelCases)
@@ -200,15 +238,23 @@ struct BackendOwnedContractTests {
 
 private func modelCase<Value: Codable & Sendable>(
     _ operationID: String,
-    _ type: Value.Type
+    _ type: Value.Type,
+    field: (@Sendable (Value) -> Bool)? = nil
 ) -> ModelContractCase {
-    ModelContractCase(operationID: operationID) { data in
-        let decoded = try JSONDecoder.chapterFlow.decode(Value.self, from: data)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        let cached = try encoder.encode(decoded)
-        _ = try JSONDecoder.chapterFlow.decode(Value.self, from: cached)
-    }
+    ModelContractCase(
+        operationID: operationID,
+        decodeAndRoundTrip: { data in
+            let decoded = try JSONDecoder.chapterFlow.decode(Value.self, from: data)
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            let cached = try encoder.encode(decoded)
+            _ = try JSONDecoder.chapterFlow.decode(Value.self, from: cached)
+        },
+        fieldHolds: { data in
+            guard let field else { return nil }
+            return field(try JSONDecoder.chapterFlow.decode(Value.self, from: data))
+        }
+    )
 }
 
 private enum ModelMutationError: Error { case pointer(String) }

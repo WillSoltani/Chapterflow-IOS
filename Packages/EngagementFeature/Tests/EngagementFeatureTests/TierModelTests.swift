@@ -4,6 +4,7 @@ import Foundation
 import Models
 import Networking
 import CoreKit
+import Persistence
 
 // MARK: - Test helpers
 
@@ -36,19 +37,41 @@ private func isolatedDefaults() -> UserDefaults {
     return UserDefaults(suiteName: "com.chapterflow.test.\(UUID().uuidString)")!
 }
 
-private func analystState(recentlyPromoted: Bool = false, previousTier: TierKey? = nil) -> TierState {
-    TierState(
-        currentTier: .analyst,
-        nextTier: .synthesizer,
-        overallProgress: 0.62,
-        metrics: TierProgressDetail(
-            loopsCompleted: 18, loopsTarget: 30,
-            averageQuizScore: 74, quizScoreTarget: 80,
-            categoriesExplored: 2, categoriesTarget: 3
-        ),
-        recentlyPromoted: recentlyPromoted,
-        previousTier: previousTier
-    )
+/// The deployed analyst body (`me/tier/route.ts:16-36`, `_lib/tier-repo.ts:374-434`).
+private let deployedAnalystBody = Data(#"""
+{"currentTier":"analyst","currentTierDisplay":"Analyst","loopsCompleted":31,"avgQuizScore":78,"categoriesExplored":3,
+ "nextTier":{"name":"synthesizer","displayName":"Synthesizer","loopsRequired":100,"loopsRemaining":69,"loopsPercent":31,
+             "avgScoreRequired":75,"avgScoreMet":true,"categoriesRequired":5,"categoriesRemaining":2,"categoriesPercent":60},
+ "tiers":[{"name":"reader","displayName":"Reader","loopsRequired":0,"avgScoreRequired":0,"categoriesRequired":0,
+           "identityStatement":"I'm engaging with ideas","reached":true}]}
+"""#.utf8)
+
+private func tierState(_ tier: TierKey) -> TierState {
+    TierState(currentTier: tier, nextTier: TierNextProgress(name: .luminary))
+}
+
+private func analystState() -> TierState {
+    // swiftlint:disable:next force_try
+    try! JSONCoding.decoder.decode(TierResponse.self, from: deployedAnalystBody).tier
+}
+
+/// A repository whose tier answer the test can change between loads.
+private final class TierSequence: @unchecked Sendable {
+    private let lock = NSLock()
+    private var tiers: [TierKey]
+    init(_ tiers: [TierKey]) { self.tiers = tiers }
+    func next() -> TierKey {
+        lock.lock(); defer { lock.unlock() }
+        return tiers.count > 1 ? tiers.removeFirst() : tiers[0]
+    }
+}
+
+private func sequencedRepository(_ sequence: TierSequence) -> EngagementRepository {
+    let client = StubAPIClient { endpoint in
+        guard endpoint.path == "/book/me/tier" else { throw AppError.notFound }
+        return try JSONCoding.encoder.encode(TierResponse(tier: tierState(sequence.next())))
+    }
+    return EngagementRepository(apiClient: client, modelContainer: nil)
 }
 
 // MARK: - TierModel load tests
@@ -116,206 +139,310 @@ struct TierModelLoadTests {
     }
 }
 
+// MARK: - Rapid re-trigger cancellation (TaskSlot integration)
+
+/// One-shot cross-isolation signal, awaited without polling.
+private final class Signal: Sendable {
+    private let stream: AsyncStream<Void>
+    private let continuation: AsyncStream<Void>.Continuation
+    init() { (stream, continuation) = AsyncStream<Void>.makeStream() }
+    func fire() { continuation.yield(()); continuation.finish() }
+    func wait() async { for await _ in stream { break } }
+}
+
+private actor CallLog {
+    private var count = 0
+    private(set) var firstObservedCancellation = false
+    func nextIndex() -> Int { count += 1; return count }
+    func recordFirstCancelled(_ cancelled: Bool) { firstObservedCancellation = cancelled }
+}
+
+@Suite("TierModel rapid re-trigger")
+@MainActor
+struct TierModelReTriggerTests {
+
+    /// Re-triggering `load()` while the first fetch is still in flight must
+    /// cancel the prior task. Deterministic: the first fetch parks on a
+    /// cancellation-sensitive sleep and signals through gates — no fixed
+    /// timing window, no sleeps racing an assertion.
+    @Test("re-triggering load cancels the prior in-flight fetch")
+    func reTriggerCancelsPriorFetch() async {
+        let firstEntered = Signal()
+        let firstSettled = Signal()
+        let log = CallLog()
+
+        let client = StubAPIClient { endpoint in
+            guard endpoint.path == "/book/me/tier" else { throw AppError.notFound }
+            let index = await log.nextIndex()
+            if index == 1 {
+                firstEntered.fire()
+                // Woken immediately when the task is cancelled by the re-trigger.
+                try? await Task.sleep(for: .seconds(60))
+                await log.recordFirstCancelled(Task.isCancelled)
+                firstSettled.fire()
+                throw CancellationError()
+            }
+            return try JSONCoding.encoder.encode(TierResponse(tier: analystState()))
+        }
+        let sut = TierModel(
+            repository: EngagementRepository(apiClient: client, modelContainer: nil),
+            celebrationPresenter: CelebrationPresenter()
+        )
+
+        sut.load()
+        await firstEntered.wait()   // first fetch is parked in flight
+        sut.load()                  // still .loading → re-trigger → cancels the first
+        await firstSettled.wait()   // first task woke via cancellation
+
+        #expect(await log.firstObservedCancellation)
+        // The replacement fetch still resolves the model to a loaded state.
+        await waitUntil { if case .loaded = sut.loadState { return true } else { return false } }
+        if case .loaded(let state) = sut.loadState {
+            #expect(state.currentTier == .analyst)
+        } else {
+            Issue.record("Expected the replacement fetch to load successfully")
+        }
+    }
+}
+
 // MARK: - TierModel derived state tests
 
 @Suite("TierModel derived state")
 @MainActor
 struct TierModelDerivedStateTests {
 
-    @Test("currentTier returns .reader before load")
-    func defaultTierBeforeLoad() {
-        let sut = TierModel(
-            repository: makeTierRepository(tier: analystState()),
-            celebrationPresenter: CelebrationPresenter()
-        )
-        #expect(sut.currentTier == .reader)
-    }
+    /// Red-team B (CR1-09): no `.reader` default, no invented overall fraction,
+    /// and the per-metric numbers are exactly the server's.
+    @Test("the tier screen shows server metrics and no tier before load or after a failed one")
+    func tierScreenShowsServerMetricsAndNoTierBeforeLoad() async throws {
+        let sut = TierModel(repository: makeTierRepository(tier: analystState()), celebrationPresenter: CelebrationPresenter())
+        #expect(sut.currentTier == nil)
+        #expect(sut.nextTier == nil)
+        #expect(sut.nextTier?.loopsPercent == nil)
+        #expect(!sut.isTopTier)
 
-    @Test("currentTier returns server value after load")
-    func currentTierAfterLoad() async throws {
-        let sut = TierModel(
-            repository: makeTierRepository(tier: analystState()),
-            celebrationPresenter: CelebrationPresenter()
-        )
-        sut.load()
-        await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
+        await sut.refresh()
         #expect(sut.currentTier == .analyst)
-    }
+        let next = sut.nextTier
+        #expect(next?.name == .synthesizer)
+        #expect(next?.loopsRequired == 100)
+        #expect(next?.avgScoreMet == true)
+        // V2-22: `loopsFraction` / `categoriesFraction` had no production caller
+        // and were removed; the screen's fractions are `TierView.metricRows` below.
+        #expect(next?.loopsPercent == 31)       // the server's loopsPercent, not loops/required
+        #expect(next?.categoriesPercent == 60)  // the server's categoriesPercent
+        guard case .loaded(let state) = sut.loadState else {
+            Issue.record("expected the deployed body to load")
+            return
+        }
+        let rows = TierView.metricRows(state, next: try #require(state.nextTier))
+        #expect(rows.map(\.value) == ["31 / 100", "78% / 75%", "3 / 5"])
+        #expect(rows.map(\.fraction) == [0.31, nil, 0.60])
 
-    @Test("overallProgress returns 0 before load")
-    func overallProgressBeforeLoad() {
-        let sut = TierModel(
-            repository: makeTierRepository(tier: analystState()),
+        let failing = TierModel(
+            repository: EngagementRepository(apiClient: StubAPIClient { _ in throw AppError.server(code: "boom", message: "", requestId: nil) }),
             celebrationPresenter: CelebrationPresenter()
         )
-        #expect(sut.overallProgress == 0)
-    }
-
-    @Test("loopsProgress computes correctly from metrics")
-    func loopsProgressComputed() async throws {
-        // loopsCompleted=18, target=30 → 18/30 = 0.6
-        let sut = TierModel(
-            repository: makeTierRepository(tier: analystState()),
-            celebrationPresenter: CelebrationPresenter()
-        )
-        sut.load()
-        await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
-        #expect(abs(sut.loopsProgress - 0.6) < 0.001)
-    }
-
-    @Test("quizScoreProgress computes correctly from metrics")
-    func quizScoreProgressComputed() async throws {
-        // avgScore=74, target=80 → 74/80 = 0.925
-        let sut = TierModel(
-            repository: makeTierRepository(tier: analystState()),
-            celebrationPresenter: CelebrationPresenter()
-        )
-        sut.load()
-        await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
-        #expect(abs(sut.quizScoreProgress - 0.925) < 0.001)
-    }
-
-    @Test("categoriesProgress computes correctly from metrics")
-    func categoriesProgressComputed() async throws {
-        // explored=2, target=3 → 2/3 ≈ 0.667
-        let sut = TierModel(
-            repository: makeTierRepository(tier: analystState()),
-            celebrationPresenter: CelebrationPresenter()
-        )
-        sut.load()
-        await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
-        #expect(abs(sut.categoriesProgress - (2.0 / 3.0)) < 0.001)
-    }
-
-    @Test("progress returns 0 when metrics is nil")
-    func progressIsZeroWithoutMetrics() async throws {
-        let state = TierState(
-            currentTier: .luminary,
-            nextTier: nil,
-            overallProgress: 1.0,
-            metrics: nil,
-            recentlyPromoted: false,
-            previousTier: nil
-        )
-        let sut = TierModel(
-            repository: makeTierRepository(tier: state),
-            celebrationPresenter: CelebrationPresenter()
-        )
-        sut.load()
-        await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
-        #expect(sut.loopsProgress == 0)
-        #expect(sut.quizScoreProgress == 0)
-        #expect(sut.categoriesProgress == 0)
-    }
-
-    @Test("progress clamps to 1.0 when completed exceeds target")
-    func progressClampedAtOne() async throws {
-        let state = TierState(
-            currentTier: .analyst,
-            nextTier: .synthesizer,
-            overallProgress: 1.0,
-            metrics: TierProgressDetail(
-                loopsCompleted: 50, loopsTarget: 30,
-                averageQuizScore: 95, quizScoreTarget: 80,
-                categoriesExplored: 5, categoriesTarget: 3
-            ),
-            recentlyPromoted: false,
-            previousTier: nil
-        )
-        let sut = TierModel(
-            repository: makeTierRepository(tier: state),
-            celebrationPresenter: CelebrationPresenter()
-        )
-        sut.load()
-        await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
-        #expect(sut.loopsProgress == 1.0)
-        #expect(sut.quizScoreProgress == 1.0)
-        #expect(sut.categoriesProgress == 1.0)
-    }
-}
-
-// MARK: - Celebration guard tests
-
-@Suite("TierModel celebration guard")
-@MainActor
-struct TierModelCelebrationTests {
-
-    @Test("fires tierUp celebration when recentlyPromoted is true")
-    func firesCelebrationOnPromotion() async throws {
-        let defaults = isolatedDefaults()
-        let presenter = CelebrationPresenter()
-        let state = analystState(recentlyPromoted: true, previousTier: .reader)
-        let sut = TierModel(
-            repository: makeTierRepository(tier: state),
-            celebrationPresenter: presenter,
-            userDefaults: defaults
-        )
-        sut.load()
-        await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
-        #expect(presenter.isPresenting, "Celebration should fire when recentlyPromoted is true")
-        if case .tierUp(let newTier, let prevTier) = presenter.currentEvent {
-            #expect(newTier == "analyst")
-            #expect(prevTier == "reader")
-        } else {
-            Issue.record("Expected .tierUp celebration event")
+        await failing.refresh()
+        #expect(failing.currentTier == nil, "a failed load must not show any tier as the user's")
+        guard case .error = failing.loadState else {
+            Issue.record("expected .error after a failed first load")
+            return
         }
     }
 
-    @Test("does not fire celebration when recentlyPromoted is false")
-    func noCelebrationWithoutPromotion() async throws {
-        let defaults = isolatedDefaults()
-        let presenter = CelebrationPresenter()
-        let state = analystState(recentlyPromoted: false)
-        let sut = TierModel(
-            repository: makeTierRepository(tier: state),
-            celebrationPresenter: presenter,
-            userDefaults: defaults
+    @Test("the top tier is the server's null nextTier; an absent nextTier is unknown")
+    func topTierOnlyWhenServerSaysSo() async {
+        let top = TierModel(
+            repository: makeTierRepository(tier: TierState(currentTier: .luminary, isTopTier: true)),
+            celebrationPresenter: CelebrationPresenter()
         )
-        sut.load()
-        await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
-        #expect(!presenter.isPresenting)
+        await top.refresh()
+        #expect(top.isTopTier)
+        #expect(top.nextTier == nil)
+
+        let unknown = TierModel(
+            repository: makeTierRepository(tier: TierState(currentTier: .analyst)),
+            celebrationPresenter: CelebrationPresenter()
+        )
+        await unknown.refresh()
+        #expect(!unknown.isTopTier)
+        #expect(unknown.nextTier == nil)
+        #expect(unknown.nextTier?.loopsPercent == nil)
     }
 
-    @Test("does not re-fire celebration for the same tier on second load")
-    func noDuplicateCelebration() async throws {
-        let defaults = isolatedDefaults()
-        let presenter = CelebrationPresenter()
-        let state = analystState(recentlyPromoted: true, previousTier: .reader)
-        let sut = TierModel(
-            repository: makeTierRepository(tier: state),
-            celebrationPresenter: presenter,
-            userDefaults: defaults
-        )
-        // First load
-        sut.load()
-        await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
-        presenter.dismissAll()
-
-        // Second load (refresh) — same state, same tier
+    @Test("a refresh that fails after a successful load is surfaced, and the loaded tier stays")
+    func refreshFailureAfterLoadIsSurfaced() async {
+        let fail = TierSequenceFlag()
+        let client = StubAPIClient { _ in
+            if fail.isOn { throw AppError.server(code: "server_error", message: "", requestId: nil) }
+            return try JSONCoding.encoder.encode(TierResponse(tier: analystState()))
+        }
+        let sut = TierModel(repository: EngagementRepository(apiClient: client), celebrationPresenter: CelebrationPresenter())
         await sut.refresh()
-        #expect(!presenter.isPresenting, "Second load with same tier must not re-fire celebration")
+        #expect(sut.refreshFailure == nil)
+        #expect(sut.freshness?.isFromCache == false)
+        fail.isOn = true
+        await sut.refresh()
+        #expect(sut.refreshFailure != nil)
+        #expect(sut.currentTier == .analyst)
     }
 
-    @Test("does not fire when recentlyPromoted is nil")
-    func noCelebrationWhenNilFlag() async throws {
-        let defaults = isolatedDefaults()
-        let presenter = CelebrationPresenter()
-        let state = TierState(
-            currentTier: .analyst,
-            nextTier: .synthesizer,
-            overallProgress: 0.5,
-            metrics: nil,
-            recentlyPromoted: nil,
-            previousTier: nil
-        )
-        let sut = TierModel(
-            repository: makeTierRepository(tier: state),
-            celebrationPresenter: presenter,
-            userDefaults: defaults
-        )
+    @Test("Try Again after a failed load actually loads again")
+    func retryAfterErrorLoads() async {
+        let fail = TierSequenceFlag()
+        fail.isOn = true
+        let client = StubAPIClient { _ in
+            if fail.isOn { throw AppError.server(code: "server_error", message: "", requestId: nil) }
+            return try JSONCoding.encoder.encode(TierResponse(tier: analystState()))
+        }
+        let sut = TierModel(repository: EngagementRepository(apiClient: client), celebrationPresenter: CelebrationPresenter())
         sut.load()
-        await waitUntil { if case .loading = sut.loadState { return false } else { return true } }
+        await waitUntil { if case .error = sut.loadState { return true } else { return false } }
+        fail.isOn = false
+        sut.load()
+        await waitUntil { if case .loaded = sut.loadState { return true } else { return false } }
+        #expect(sut.currentTier == .analyst)
+    }
+}
+
+private final class TierSequenceFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isOn: Bool {
+        get { lock.lock(); defer { lock.unlock() }; return value }
+        set { lock.lock(); value = newValue; lock.unlock() }
+    }
+}
+
+// MARK: - TierModel celebration guard tests
+
+@Suite("TierModel celebration guard (per account)")
+@MainActor
+struct TierModelCelebrationTests {
+
+    private func store(_ defaults: UserDefaults, account: String) -> KeyValueStore {
+        KeyValueStore(defaults: defaults, keyPrefix: "account.\(account).")
+    }
+
+    @Test("the first tier an account is seen at is recorded without a celebration")
+    func firstSightDoesNotCelebrate() async {
+        let presenter = CelebrationPresenter()
+        let sut = TierModel(
+            repository: sequencedRepository(TierSequence([.analyst])),
+            celebrationPresenter: presenter,
+            celebrationStore: store(isolatedDefaults(), account: "a"),
+            accountKey: "a"
+        )
+        await sut.refresh()
         #expect(!presenter.isPresenting)
+    }
+
+    @Test("a tier above the account's last celebrated tier fires one tierUp, once")
+    func promotionCelebratesOnce() async {
+        let presenter = CelebrationPresenter()
+        let sut = TierModel(
+            repository: sequencedRepository(TierSequence([.reader, .analyst, .analyst])),
+            celebrationPresenter: presenter,
+            celebrationStore: store(isolatedDefaults(), account: "a"),
+            accountKey: "a"
+        )
+        await sut.refresh()
+        #expect(!presenter.isPresenting)
+        await sut.refresh()
+        #expect(presenter.currentEvent == .tierUp(newTier: "analyst", previousTier: "reader"))
+        presenter.dismissAll()
+        await sut.refresh()
+        #expect(!presenter.isPresenting, "the same tier must not celebrate twice")
+    }
+
+    /// Red-team Z: one process, two accounts, ONE defaults suite. With the old
+    /// process-global key, account A's "analyst" suppressed account B's own
+    /// promotion to analyst.
+    @Test("the celebration guard is per account")
+    func tierCelebrationGuardIsPerAccount() async {
+        let defaults = isolatedDefaults()
+
+        let presenterA = CelebrationPresenter()
+        let modelA = TierModel(
+            repository: sequencedRepository(TierSequence([.reader, .analyst])),
+            celebrationPresenter: presenterA,
+            celebrationStore: store(defaults, account: "a"),
+            accountKey: "a"
+        )
+        await modelA.refresh()
+        await modelA.refresh()
+        #expect(presenterA.currentEvent == .tierUp(newTier: "analyst", previousTier: "reader"))
+
+        let presenterB = CelebrationPresenter()
+        let modelB = TierModel(
+            repository: sequencedRepository(TierSequence([.reader, .analyst])),
+            celebrationPresenter: presenterB,
+            celebrationStore: store(defaults, account: "b"),
+            accountKey: "b"
+        )
+        await modelB.refresh()
+        await modelB.refresh()
+        #expect(presenterB.currentEvent == .tierUp(newTier: "analyst", previousTier: "reader"),
+                "account B's own promotion must celebrate whatever account A celebrated")
+        #expect(defaults.object(forKey: "com.chapterflow.tier.celebratedTier") == nil)
+        #expect(UserDefaults.standard.object(forKey: "com.chapterflow.tier.celebratedTier") == nil)
+        // The guard lives in each account's INJECTED store (never UserDefaults.standard).
+        #expect(store(defaults, account: "a").value(String.self, forKey: TierModel.celebratedTierKey(account: "a")) == "analyst")
+        #expect(store(defaults, account: "b").value(String.self, forKey: TierModel.celebratedTierKey(account: "b")) == "analyst")
+    }
+
+    /// The storage key itself names the account: even two accounts handed the
+    /// SAME store instance keep separate guards.
+    @Test("the celebration key is the account's own, even inside one shared store")
+    func celebrationKeyNamesTheAccount() async {
+        let shared = store(isolatedDefaults(), account: "shared")
+        let presenterA = CelebrationPresenter()
+        let modelA = TierModel(
+            repository: sequencedRepository(TierSequence([.reader, .analyst])),
+            celebrationPresenter: presenterA, celebrationStore: shared, accountKey: "a"
+        )
+        await modelA.refresh()
+        await modelA.refresh()
+        #expect(presenterA.currentEvent == .tierUp(newTier: "analyst", previousTier: "reader"))
+
+        let presenterB = CelebrationPresenter()
+        let modelB = TierModel(
+            repository: sequencedRepository(TierSequence([.reader, .analyst])),
+            celebrationPresenter: presenterB, celebrationStore: shared, accountKey: "b"
+        )
+        await modelB.refresh()
+        await modelB.refresh()
+        #expect(presenterB.currentEvent == .tierUp(newTier: "analyst", previousTier: "reader"))
+    }
+
+    @Test("without an account store no tier-up is ever celebrated")
+    func noStoreNoCelebration() async {
+        let presenter = CelebrationPresenter()
+        let sut = TierModel(
+            repository: sequencedRepository(TierSequence([.reader, .analyst])),
+            celebrationPresenter: presenter
+        )
+        await sut.refresh()
+        await sut.refresh()
+        #expect(!presenter.isPresenting)
+    }
+
+    @Test("an unknown tier neither celebrates nor overwrites the record")
+    func unknownTierDoesNotCelebrate() async {
+        let presenter = CelebrationPresenter()
+        let defaults = isolatedDefaults()
+        let sut = TierModel(
+            repository: sequencedRepository(TierSequence([.analyst, .unknown("oracle"), .analyst])),
+            celebrationPresenter: presenter,
+            celebrationStore: store(defaults, account: "a"),
+            accountKey: "a"
+        )
+        await sut.refresh()
+        await sut.refresh()
+        await sut.refresh()
+        #expect(!presenter.isPresenting)
+        #expect(store(defaults, account: "a").value(String.self, forKey: TierModel.celebratedTierKey(account: "a")) == "analyst")
     }
 }
 
@@ -407,105 +534,36 @@ struct TierKeyTests {
 @Suite("TierState tolerant decoding")
 struct TierStateDecodingTests {
 
-    @Test("decodes all known fields correctly")
-    func decodesFullResponse() throws {
-        let json = """
-        {
-            "tier": {
-                "currentTier": "analyst",
-                "nextTier": "synthesizer",
-                "overallProgress": 0.62,
-                "metrics": {
-                    "loopsCompleted": 18,
-                    "loopsTarget": 30,
-                    "averageQuizScore": 74.5,
-                    "quizScoreTarget": 80.0,
-                    "categoriesExplored": 2,
-                    "categoriesTarget": 3
-                },
-                "recentlyPromoted": false,
-                "previousTier": null
-            }
-        }
-        """.data(using: .utf8)!
-        let resp = try JSONCoding.decoder.decode(TierResponse.self, from: json)
+    @Test("decodes the deployed flat body")
+    func decodesDeployedBody() throws {
+        let resp = try JSONCoding.decoder.decode(TierResponse.self, from: deployedAnalystBody)
         #expect(resp.tier.currentTier == .analyst)
-        #expect(resp.tier.nextTier == .synthesizer)
-        #expect(abs(resp.tier.overallProgress - 0.62) < 0.001)
-        #expect(resp.tier.metrics?.loopsCompleted == 18)
-        #expect(resp.tier.metrics?.loopsTarget == 30)
-        #expect(resp.tier.recentlyPromoted == false)
-        #expect(resp.tier.previousTier == nil)
+        #expect(resp.tier.nextTier?.name == .synthesizer)
+        #expect(resp.tier.nextTier?.loopsPercent == 31)
+        #expect(resp.tier.tiers?.count == 1)
     }
 
     @Test("decodes unknown tier to .unknown, not throws")
     func unknownTierDecodesGracefully() throws {
-        let json = """
-        {
-            "tier": {
-                "currentTier": "oracle",
-                "nextTier": null,
-                "overallProgress": 0.5,
-                "recentlyPromoted": false,
-                "previousTier": null
-            }
-        }
-        """.data(using: .utf8)!
+        let json = Data(#"{"currentTier":"oracle","nextTier":null,"tiers":[]}"#.utf8)
         let resp = try JSONCoding.decoder.decode(TierResponse.self, from: json)
         #expect(resp.tier.currentTier == .unknown("oracle"))
+        #expect(resp.tier.isTopTier)
     }
 
-    @Test("decodes when metrics is absent (server doesn't return it yet)")
-    func decodesWithoutMetrics() throws {
-        let json = """
-        {
-            "tier": {
-                "currentTier": "luminary",
-                "nextTier": null,
-                "overallProgress": 1.0,
-                "recentlyPromoted": false,
-                "previousTier": null
-            }
-        }
-        """.data(using: .utf8)!
+    @Test("a nextTier this client cannot read is unknown, not the top tier")
+    func unreadableNextTierIsUnknown() throws {
+        // The pre-W2 cache shape stored `nextTier` as a bare string.
+        let json = Data(#"{"tier":{"currentTier":"analyst","nextTier":"synthesizer","overallProgress":0.62}}"#.utf8)
         let resp = try JSONCoding.decoder.decode(TierResponse.self, from: json)
-        #expect(resp.tier.currentTier == .luminary)
-        #expect(resp.tier.metrics == nil)
-    }
-
-    @Test("decodes recentlyPromoted with previousTier present")
-    func decodesPromotion() throws {
-        let json = """
-        {
-            "tier": {
-                "currentTier": "analyst",
-                "nextTier": "synthesizer",
-                "overallProgress": 0.02,
-                "recentlyPromoted": true,
-                "previousTier": "reader"
-            }
-        }
-        """.data(using: .utf8)!
-        let resp = try JSONCoding.decoder.decode(TierResponse.self, from: json)
-        #expect(resp.tier.recentlyPromoted == true)
-        #expect(resp.tier.previousTier == .reader)
+        #expect(resp.tier.currentTier == .analyst)
+        #expect(resp.tier.nextTier == nil)
+        #expect(!resp.tier.isTopTier)
     }
 
     @Test("tolerates unknown future fields without throwing")
     func toleratesUnknownFields() throws {
-        let json = """
-        {
-            "tier": {
-                "currentTier": "analyst",
-                "nextTier": "synthesizer",
-                "overallProgress": 0.5,
-                "recentlyPromoted": false,
-                "previousTier": null,
-                "futureField": "value",
-                "anotherNew": 42
-            }
-        }
-        """.data(using: .utf8)!
+        let json = Data(#"{"currentTier":"analyst","nextTier":null,"futureField":"value","anotherNew":42}"#.utf8)
         let resp = try JSONCoding.decoder.decode(TierResponse.self, from: json)
         #expect(resp.tier.currentTier == .analyst)
     }

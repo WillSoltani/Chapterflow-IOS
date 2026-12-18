@@ -67,8 +67,9 @@ public struct QuizAttemptResult: Codable, Sendable {
         if root.contains(.quiz),
            let quiz = try? root.nestedContainer(keyedBy: SessionK.self, forKey: .quiz) {
             let result = try? quiz.nestedContainer(keyedBy: ResultK.self, forKey: .result)
-            let questions =
-                (try? quiz.decodeLossy(SessionQuestionGrade.self, forKey: .questions)) ?? []
+            // Always sent (`_lib/quiz-session.ts:453` @ f6c776d): a session with no
+            // question list is not an attempt with no graded questions (V5-01).
+            let questions = try quiz.decodeLossy(SessionQuestionGrade.self, forKey: .questions)
             let gradedResults = questions.compactMap(\.asQuestionResult)
             let status = quiz.decodeFirst(String.self, keys: [.status])
 
@@ -90,25 +91,31 @@ public struct QuizAttemptResult: Codable, Sendable {
             } else {
                 scorePercent = 0
             }
-            cooldownSeconds = quiz.decodeFirst(Int.self, keys: [.cooldownSeconds]) ?? 0
+            // Load-bearing and always sent by the deployed session
+            // (`_lib/quiz-session.ts:448,451` @ ef6f6a7ee): a missing cooldown is
+            // not "retry now" and a missing flag is not "nothing unlocked".
+            cooldownSeconds = try quiz.decodeRequiredFirst(Int.self, keys: [.cooldownSeconds])
             nextEligibleAttemptAt = quiz.decodeFirst(
                 String.self, keys: [.nextAttemptAvailableAt])
-            unlockedNextChapter =
-                quiz.decodeFirst(Bool.self, keys: [.unlockedNextChapter]) ?? false
+            unlockedNextChapter = try quiz.decodeRequiredFirst(Bool.self, keys: [.unlockedNextChapter])
             questionResults = gradedResults
             return
         }
 
-        // Canonical flat shape (caches, fixtures, future server versions).
-        passed = root.decodeFirst(Bool.self, keys: [.passed]) ?? false
-        scorePercent = root.decodeFirst(Int.self, keys: [.scorePercent]) ?? 0
-        correctCount = root.decodeFirst(Int.self, keys: [.correctCount]) ?? 0
-        totalQuestions = root.decodeFirst(Int.self, keys: [.totalQuestions]) ?? 0
-        cooldownSeconds = root.decodeFirst(Int.self, keys: [.cooldownSeconds]) ?? 0
+        // Canonical flat shape (caches, fixtures, future server versions). The
+        // client's own encoder always writes every one of these, so a flat body
+        // without them is not a failed 0% attempt that unlocked nothing: it
+        // fails to decode (CR2-persistence-schema-and-data-actors-05).
+        passed = try root.decodeRequiredFirst(Bool.self, keys: [.passed])
+        scorePercent = try root.decodeRequiredFirst(Int.self, keys: [.scorePercent])
+        correctCount = try root.decodeRequiredFirst(Int.self, keys: [.correctCount])
+        totalQuestions = try root.decodeRequiredFirst(Int.self, keys: [.totalQuestions])
+        cooldownSeconds = try root.decodeRequiredFirst(Int.self, keys: [.cooldownSeconds])
         nextEligibleAttemptAt = root.decodeFirst(String.self, keys: [.nextEligibleAttemptAt])
-        unlockedNextChapter = root.decodeFirst(Bool.self, keys: [.unlockedNextChapter]) ?? false
-        questionResults =
-            (try? root.decodeLossy(QuizQuestionResult.self, forKey: .questionResults)) ?? []
+        unlockedNextChapter = try root.decodeRequiredFirst(Bool.self, keys: [.unlockedNextChapter])
+        // The client's encoder always writes the list (no deployed route sends the
+        // flat shape): missing or mistyped fails, never "no graded questions" (V5-01).
+        questionResults = try root.decodeLossy(QuizQuestionResult.self, forKey: .questionResults)
     }
 
     /// Always encodes the canonical flat shape.
@@ -172,6 +179,10 @@ public struct QuizQuestionResult: Codable, Sendable {
         questionId = try c.decodeRequiredFirst(String.self, keys: [.questionId])
         selectedChoiceId = c.decodeFirst(String.self, keys: [.selectedChoiceId])
         correctChoiceId = c.decodeFirst(String.self, keys: [.correctChoiceId]) ?? ""
-        isCorrect = c.decodeFirst(Bool.self, keys: [.isCorrect]) ?? false
+        // Only the flat shape decodes this type, and the client's encoder always
+        // writes the grade; the deployed envelope's withheld grades go through
+        // `SessionQuestionGrade`, which omits an ungraded question. A missing grade
+        // is not "wrong" (V5-01).
+        isCorrect = try c.decodeRequiredFirst(Bool.self, keys: [.isCorrect])
     }
 }

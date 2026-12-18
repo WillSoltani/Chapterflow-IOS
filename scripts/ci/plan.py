@@ -116,6 +116,32 @@ UI_SAFE_SOURCE_PREFIXES = {
     ),
 }
 
+# The static localization guard (WP-L10N-02) lives in this package's tests and
+# scans the whole source tree, so it only runs when this package is selected.
+# Selecting it by dependency does not work: DesignSystem is a *dependency* of
+# every UI package and never a dependent, so a pull request that adds a
+# hardcoded user-facing string to a feature package would never run the lane
+# written to catch exactly that. See docs/LOCALIZATION.md §7A.
+LOCALIZATION_GUARD_PACKAGE = "DesignSystem"
+
+# Mirrors LocalizationScan.scanRoots, so the planner's trigger and the guard's
+# scope are the same set of files.
+LOCALIZATION_SCAN_PREFIXES = (
+    "ActionExtension/",
+    "ChapterFlow/",
+    "ChapterflowWidgets/",
+    "NotificationContent/",
+    "Packages/",
+    "ShareExtension/",
+    "SharedExtensionKit/",
+)
+
+# The extraction pipeline itself. `l10n-extract.sh` ends by sealing every
+# source-language unit `translated`, which is the only reason the catalogs
+# compile to a strings table at all (R8) — so a change to these scripts is a
+# change to what the guard asserts, and has to run it.
+LOCALIZATION_PIPELINE_PREFIX = "scripts/l10n"
+
 REASON_CODES = {
     "app_host",
     "ci_full_label",
@@ -129,6 +155,7 @@ REASON_CODES = {
     "empty_diff",
     "execution_policy_or_shared_config",
     "foundation_or_shared_package",
+    "localization_guard",
     "manifest_or_lockfile",
     "manual_package_override",
     "manual_ui_off_ignored",
@@ -501,6 +528,21 @@ def package_path_needs_ui(path: str, package: str) -> bool:
     return not any(path.startswith(prefix) for prefix in safe_prefixes)
 
 
+def path_needs_localization_guard(path: str) -> bool:
+    """Whether this path could break something the guard checks.
+
+    Three classes, because the guard reads three kinds of file:
+    Swift under a scan root (a new hardcoded string, R1–R7 and R9), a committed
+    catalog (R8 — an unsealed entry compiles to nothing), and the extraction
+    scripts that produce those catalogs.
+    """
+    if path.endswith(".xcstrings"):
+        return True
+    if path.startswith(LOCALIZATION_PIPELINE_PREFIX):
+        return True
+    return path.endswith(".swift") and path.startswith(LOCALIZATION_SCAN_PREFIXES)
+
+
 def path_needs_contract_semantics(path: str) -> bool:
     if path in CONTRACT_SEMANTICS_EXACT_PATHS:
         return True
@@ -617,6 +659,11 @@ def create_plan(
 
     impacted = reverse_closure(directly_changed_packages, graph)
     selected = set(full_packages) if force_full else impacted
+    if not force_full and any(
+        path_needs_localization_guard(path) for path in normalised
+    ):
+        selected.add(LOCALIZATION_GUARD_PACKAGE)
+        _add_reason(reasons, "localization_guard")
     selected.intersection_update(full_packages)
 
     run_full_packages = force_full
@@ -774,13 +821,35 @@ def _validate_semantic_risk_floor(
 
     if manual_override:
         required_reasons.add("manual_package_override")
-        override_closure = reverse_closure(affected, graph).intersection(allowed)
+        # The WP-L10N-02 guard adds LOCALIZATION_GUARD_PACKAGE to run its tests,
+        # not because it changed, so it does not seed the reverse-dependency
+        # closure unless it changed directly.
+        closure_seed = set(affected)
+        if LOCALIZATION_GUARD_PACKAGE not in directly_changed_packages and any(
+            path_needs_localization_guard(path) for path in changed_files
+        ):
+            closure_seed.discard(LOCALIZATION_GUARD_PACKAGE)
+        override_closure = reverse_closure(closure_seed, graph).intersection(allowed)
         missing_override_dependents = override_closure - affected
         if missing_override_dependents:
             raise PlanError(
                 "manual package override omitted reverse dependents: "
                 f"{sorted(missing_override_dependents)}"
             )
+
+    # The WP-L10N-02 guard: a guard path must select LOCALIZATION_GUARD_PACKAGE,
+    # and, outside a full run (which selects every package without naming the
+    # guard), must say why with the `localization_guard` reason.
+    if LOCALIZATION_GUARD_PACKAGE in allowed and any(
+        path_needs_localization_guard(path) for path in changed_files
+    ):
+        if LOCALIZATION_GUARD_PACKAGE not in affected:
+            raise PlanError(
+                "localization guard path changed but "
+                f"{LOCALIZATION_GUARD_PACKAGE} is not selected"
+            )
+        if not plan["run_full_packages"]:
+            required_reasons.add("localization_guard")
 
     if "manual_ui_on" in reasons:
         required_app_build = required_ui = True
@@ -944,6 +1013,23 @@ def validate_plan(
     _validate_semantic_risk_floor(plan, allowed_packages, graph)
 
 
+def changed_files_digest(changed_files: Sequence[str]) -> dict[str, object]:
+    encoded = json.dumps(list(changed_files), separators=(",", ":")).encode("utf-8")
+    return {"count": len(changed_files), "sha256": hashlib.sha256(encoded).hexdigest()}
+
+
+def published_plan(plan: dict[str, object]) -> dict[str, object]:
+    """The plan as a job output: a digest stands in for the changed paths.
+
+    CI / Required receives it in one environment variable, and Linux refuses to
+    start a process with an environment string over 128 KiB. The gate lists the
+    changed paths again from git and compares the digest. The plan file written
+    by ``--output`` keeps every path.
+    """
+
+    return {**plan, "changed_files": changed_files_digest(plan["changed_files"])}
+
+
 def write_github_outputs(path: Path, plan: dict[str, object]) -> None:
     output_values = {
         "docs_only": str(plan["docs_only"]).lower(),
@@ -957,7 +1043,9 @@ def write_github_outputs(path: Path, plan: dict[str, object]) -> None:
         "package_matrix": json.dumps(plan["package_matrix"], separators=(",", ":")),
         "high_risk": str(plan["high_risk"]).lower(),
         "reason_codes": json.dumps(plan["reason_codes"], separators=(",", ":")),
-        "plan_json": json.dumps(plan, separators=(",", ":"), sort_keys=True),
+        "plan_json": json.dumps(
+            published_plan(plan), separators=(",", ":"), sort_keys=True
+        ),
     }
     with path.open("a", encoding="utf-8") as stream:
         for key, value in output_values.items():

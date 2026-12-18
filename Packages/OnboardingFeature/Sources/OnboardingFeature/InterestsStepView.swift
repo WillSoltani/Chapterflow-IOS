@@ -36,13 +36,15 @@ struct InterestsStepView: View {
 
             continueButton(
                 label: "Continue",
-                isEnabled: !model.selectedInterestIds.isEmpty
+                isEnabled: !model.selectedInterestIds.isEmpty,
+                identifier: "onboarding-interests-continue"
             ) {
                 Task { await model.advance() }
             }
             .padding(.horizontal, .cfSpacing24)
             .padding(.bottom, .cfSpacing40)
         }
+        .onboardingBack(model)
     }
 
     private func toggleInterest(_ id: String) {
@@ -65,7 +67,7 @@ private struct InterestChip: View {
         Button(action: onToggle) {
             HStack(spacing: .cfSpacing8) {
                 Image(systemName: category.systemImage)
-                    .font(.system(size: 16, weight: .medium))
+                    .font(.cf(.subhead))
                     .accessibilityHidden(true)
                 Text(category.title)
                     .font(.cfSubheadline)
@@ -102,6 +104,7 @@ private struct InterestChip: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Interests — light") {
     OnboardingFlowPreviewContainer(step: .interests)
 }
@@ -115,3 +118,4 @@ private struct InterestChip: View {
     OnboardingFlowPreviewContainer(step: .interests)
         .dynamicTypeSize(.accessibility3)
 }
+#endif

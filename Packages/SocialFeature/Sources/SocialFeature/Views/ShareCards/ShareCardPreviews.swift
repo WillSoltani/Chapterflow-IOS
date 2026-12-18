@@ -11,8 +11,7 @@ extension ShareCardInput {
         chapterNumber: 3,
         chapterTitle: "The 1% Rule: Marginal Gains Add Up",
         userName: "Alice Reader",
-        tier: .analyst,
-        referralCode: "ALICE42"
+        tier: .analyst
     )
 
     public static let previewBadgeStreak = ShareCardInput.badge(
@@ -21,8 +20,7 @@ extension ShareCardInput {
         badgeIcon: "flame.fill",
         category: "streak",
         userName: "Alice Reader",
-        tier: .analyst,
-        referralCode: "ALICE42"
+        tier: .analyst
     )
 
     public static let previewBadgeReading = ShareCardInput.badge(
@@ -31,15 +29,13 @@ extension ShareCardInput {
         badgeIcon: "books.vertical.fill",
         category: "reading",
         userName: "Alice Reader",
-        tier: .analyst,
-        referralCode: "ALICE42"
+        tier: .analyst
     )
 
     public static let previewStreak = ShareCardInput.streak(
         days: 42,
         userName: "Alice Reader",
-        tier: .analyst,
-        referralCode: "ALICE42"
+        tier: .analyst
     )
 
     public static let previewBook = ShareCardInput.book(
@@ -48,15 +44,13 @@ extension ShareCardInput {
         authorName: "James Clear",
         totalChapters: 20,
         userName: "Alice Reader",
-        tier: .analyst,
-        referralCode: "ALICE42"
+        tier: .analyst
     )
 
     public static let previewLuminaryStreak = ShareCardInput.streak(
         days: 365,
         userName: "Carol Luminary",
-        tier: .luminary,
-        referralCode: nil
+        tier: .luminary
     )
 }
 
@@ -131,7 +125,7 @@ extension ShareCardInput {
         .environment(\.sizeCategory, .accessibilityExtraExtraExtraLarge)
 }
 
-#Preview("Luminary streak — no referral") {
+#Preview("Luminary streak") {
     ShareCardView(input: .previewLuminaryStreak).padding()
 }
 

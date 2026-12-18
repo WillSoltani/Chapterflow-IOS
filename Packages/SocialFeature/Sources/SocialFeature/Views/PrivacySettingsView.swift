@@ -2,29 +2,45 @@ import SwiftUI
 import DesignSystem
 import CoreKit
 
-/// Privacy controls for the user's social presence.
+/// What a reading partner can see: the reader's streak and books, the two
+/// partner-visibility settings the server stores
+/// (`settings.privacy.publicProfile`). Under OD-33 they control the Reading
+/// Partners screens (`GET /book/me/pairs`, V1-02) and the public profile
+/// (`GET /book/users/{id}/profile`), and the copy says exactly that (V1-05).
 ///
-/// Toggles govern what partners can see (streak, progress, books finished),
-/// how the user's name appears, and participation in leaderboards/discovery.
-/// Every toggle defaults to the privacy-RESPECTING option (sharing off).
-/// Changes are saved to the server automatically via ``PrivacySettingsModel``.
+/// Both start off. The screen shows what the server stored, reads it before
+/// offering a toggle, and says so when it cannot (no defaulted switches). A
+/// change is marked saved only once the server confirmed it
+/// (``PrivacySettingsModel``).
 public struct PrivacySettingsView: View {
 
     @State private var model: PrivacySettingsModel
 
-    public init(settings: PrivacySettings, repository: any SocialRepository) {
-        _model = State(initialValue: PrivacySettingsModel(settings: settings, repository: repository))
+    public init(repository: any SocialRepository) {
+        _model = State(initialValue: PrivacySettingsModel(repository: repository))
     }
 
     public var body: some View {
         Form {
-            profileVisibilitySection
-            identitySection
-            socialSurfacesSection
+            switch model.loadState {
+            case .loading:
+                Section {
+                    HStack(spacing: .cfSpacing12) {
+                        ProgressView()
+                        Text("Loading your privacy settings…")
+                            .font(.cf(.body))
+                            .foregroundStyle(Color.cfSecondaryLabel)
+                    }
+                }
+            case .unavailable(let reason):
+                unavailableSection(reason)
+            case .loaded:
+                profileVisibilitySection
+            }
             if case .error(let msg) = model.saveState {
                 Section {
                     Label(msg, systemImage: "exclamationmark.triangle")
-                        .font(.cfFootnote)
+                        .font(.cf(.footnote))
                         .foregroundStyle(.red)
                 }
             }
@@ -38,6 +54,7 @@ public struct PrivacySettingsView: View {
                 saveIndicator
             }
         }
+        .task { await model.load() }
     }
 
     // MARK: - Sections
@@ -46,90 +63,68 @@ public struct PrivacySettingsView: View {
         Section {
             privacyToggle(
                 title: "Show Reading Streak",
-                subtitle: "Partners can see your current streak",
+                subtitle: Copy.streakSubtitle,
                 systemImage: "flame",
                 isOn: Binding(
-                    get: { model.settings.showStreak },
-                    set: { model.settings.showStreak = $0; Task { await model.save() } }
+                    get: { model.visibility?.showStreak ?? false },
+                    set: { isOn in Task { await model.setShowStreak(isOn) } }
                 )
             )
             privacyToggle(
                 title: "Show Books Finished",
-                subtitle: "Partners can see how many books you've completed",
+                subtitle: Copy.booksSubtitle,
                 systemImage: "books.vertical",
                 isOn: Binding(
-                    get: { model.settings.showBooksFinished },
-                    set: { model.settings.showBooksFinished = $0; Task { await model.save() } }
-                )
-            )
-            privacyToggle(
-                title: "Show Reading Progress",
-                subtitle: "Partners can see your chapter-level progress",
-                systemImage: "chart.bar",
-                isOn: Binding(
-                    get: { model.settings.showProgress },
-                    set: { model.settings.showProgress = $0; Task { await model.save() } }
+                    get: { model.visibility?.showBooksFinished ?? false },
+                    set: { isOn in Task { await model.setShowBooksFinished(isOn) } }
                 )
             )
         } header: {
             Text("What Partners Can See")
         } footer: {
-            Text("These settings control what a reading partner sees on your public profile. All fields are hidden by default.")
-                .font(.cfCaption)
+            Text(Copy.footer)
+                .font(.cf(.caption))
         }
     }
 
-    private var identitySection: some View {
+    /// The stored settings could not be read: no switch is drawn, because any
+    /// position it showed would be a guess.
+    private func unavailableSection(_ reason: String) -> some View {
         Section {
-            privacyToggle(
-                title: "Use Display Name",
-                subtitle: "Show your chosen display name instead of your account name",
-                systemImage: "person.text.rectangle",
-                isOn: Binding(
-                    get: { model.settings.useDisplayName },
-                    set: { model.settings.useDisplayName = $0; Task { await model.save() } }
-                )
-            )
-        } header: {
-            Text("Name Display")
-        } footer: {
-            Text("Your display name is what you set in Edit Profile. Turning this off would show your account name instead.")
-                .font(.cfCaption)
+            VStack(alignment: .leading, spacing: .cfSpacing8) {
+                Label("Your privacy settings couldn't be loaded.", systemImage: "exclamationmark.triangle")
+                    .font(.cf(.body))
+                    .foregroundStyle(Color.cfLabel)
+                Text(reason)
+                    .font(.cf(.footnote))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            }
+            Button("Try Again") {
+                Task { await model.load() }
+            }
         }
     }
 
-    private var socialSurfacesSection: some View {
-        Section {
-            privacyToggle(
-                title: "Leaderboards",
-                subtitle: "Appear on reading leaderboards and rankings",
-                systemImage: "trophy",
-                isOn: Binding(
-                    get: { model.settings.leaderboardOptIn },
-                    set: { model.settings.leaderboardOptIn = $0; Task { await model.save() } }
-                )
-            )
-            privacyToggle(
-                title: "Discoverability",
-                subtitle: "Allow others to find your profile via people search",
-                systemImage: "magnifyingglass",
-                isOn: Binding(
-                    get: { model.settings.discoverabilityOptIn },
-                    set: { model.settings.discoverabilityOptIn = $0; Task { await model.save() } }
-                )
-            )
-        } header: {
-            Text("Social Surfaces")
-        } footer: {
-            Text("Opting out removes you from leaderboards and search results immediately. Your existing reading partners are not affected.")
-                .font(.cfCaption)
-        }
+    // MARK: - Copy
+
+    /// What each toggle controls, word for word (V1-05, OD-33). A partner sees
+    /// a figure the reader hid as "Hidden by your partner", never as 0.
+    enum Copy {
+        static let streakSubtitle = String(
+            localized: "Your reading partner sees your streak and last active day on the Reading Partners screens, and your streak on your public profile."
+        )
+        static let booksSubtitle = String(
+            localized: "Your reading partner sees how many books you're reading on the Reading Partners screens, and how many you've finished on your public profile."
+        )
+        static let footer = String(
+            localized: "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. A setting that is off shows as hidden. All fields are hidden by default."
+        )
     }
 
     // MARK: - Components
 
     private func privacyToggle(
-        title: String,
+        title: LocalizedStringKey,
         subtitle: String,
         systemImage: String,
         isOn: Binding<Bool>
@@ -138,10 +133,10 @@ public struct PrivacySettingsView: View {
             Label {
                 VStack(alignment: .leading, spacing: .cfSpacing2) {
                     Text(title)
-                        .font(.cfBody)
+                        .font(.cf(.body))
                         .foregroundStyle(Color.cfLabel)
                     Text(subtitle)
-                        .font(.cfCaption)
+                        .font(.cf(.caption))
                         .foregroundStyle(Color.cfSecondaryLabel)
                 }
             } icon: {
@@ -149,8 +144,8 @@ public struct PrivacySettingsView: View {
                     .foregroundStyle(Color.cfAccent)
             }
         }
-        .accessibilityLabel(title)
-        .accessibilityHint(subtitle)
+        .accessibilityLabel(Text(title))
+        .accessibilityHint(Text(subtitle))
     }
 
     @ViewBuilder
@@ -161,8 +156,9 @@ public struct PrivacySettingsView: View {
                 .scaleEffect(0.8)
         case .saved:
             Image(systemName: "checkmark")
-                .font(.cfCaption)
+                .font(.cf(.caption))
                 .foregroundStyle(Color.cfAccent)
+                .accessibilityLabel("Saved")
         case .idle, .error:
             EmptyView()
         }
@@ -172,47 +168,38 @@ public struct PrivacySettingsView: View {
 // MARK: - Previews
 
 #if DEBUG
-#Preview("PrivacySettings — defaults (all private)") {
+#Preview("PrivacySettings — stored off") {
+    NavigationStack {
+        PrivacySettingsView(repository: FakeSocialRepository.loaded)
+    }
+}
+
+#Preview("PrivacySettings — streak shared") {
     NavigationStack {
         PrivacySettingsView(
-            settings: .default,
-            repository: FakeSocialRepository.loaded
+            repository: FakeSocialRepository(
+                partnerVisibility: PartnerVisibility(showStreak: true, showBooksFinished: false)
+            )
         )
     }
 }
 
-#Preview("PrivacySettings — some shared") {
+#Preview("PrivacySettings — unavailable") {
     NavigationStack {
-        PrivacySettingsView(
-            settings: PrivacySettings(
-                showStreak: true,
-                showBooksFinished: false,
-                showProgress: false,
-                useDisplayName: true,
-                leaderboardOptIn: true,
-                discoverabilityOptIn: false
-            ),
-            repository: FakeSocialRepository.loaded
-        )
+        PrivacySettingsView(repository: FakeSocialRepository.errored)
     }
 }
 
 #Preview("PrivacySettings — dark mode") {
     NavigationStack {
-        PrivacySettingsView(
-            settings: .default,
-            repository: FakeSocialRepository.loaded
-        )
+        PrivacySettingsView(repository: FakeSocialRepository.loaded)
     }
     .preferredColorScheme(.dark)
 }
 
 #Preview("PrivacySettings — XXL text") {
     NavigationStack {
-        PrivacySettingsView(
-            settings: .default,
-            repository: FakeSocialRepository.loaded
-        )
+        PrivacySettingsView(repository: FakeSocialRepository.loaded)
     }
     .dynamicTypeSize(.accessibility3)
 }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import copy
 import json
 import statistics
@@ -62,6 +63,159 @@ def invalid_validation_step_conditions(source: str) -> list[str]:
         if conditions != wanted:
             failures.append(f"{name}: expected if={wanted!r}, observed {conditions!r}")
     return failures
+
+
+def _string_constants(node: ast.AST) -> list[str] | None:
+    """The string literals of a set/tuple/list literal, or None."""
+    if not isinstance(node, (ast.Set, ast.Tuple, ast.List)):
+        return None
+    values = [
+        element.value
+        for element in node.elts
+        if isinstance(element, ast.Constant) and isinstance(element.value, str)
+    ]
+    return values if len(values) == len(node.elts) else None
+
+
+def emitted_reason_literals(source_path: Path) -> tuple[set[str], list[str]]:
+    """Enumerate every reason code plan.py can put into a plan.
+
+    Emission sites: `_add_reason(reasons, <expr>)` calls, and the
+    `"reason_codes": reasons or [<fallback>]` entry. `<expr>` may be a string
+    literal, an f-string over one name guarded by `if <name> in {...}`, or a
+    name assigned from a module function (its returned string literals). Any
+    other form is reported as unresolved so the test fails closed.
+    """
+    tree = ast.parse(source_path.read_text(encoding="utf-8"))
+    parents: dict[ast.AST, ast.AST] = {}
+    for parent in ast.walk(tree):
+        for child in ast.iter_child_nodes(parent):
+            parents[child] = parent
+    functions = {
+        node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
+    }
+
+    def enclosing(node: ast.AST, kind: type) -> list[ast.AST]:
+        found = []
+        while node in parents:
+            node = parents[node]
+            if isinstance(node, kind):
+                found.append(node)
+        return found
+
+    emitted: set[str] = set()
+    unresolved: list[str] = []
+
+    def returned_literals(function: ast.FunctionDef) -> set[str]:
+        literals: set[str] = set()
+        for node in ast.walk(function):
+            if not isinstance(node, ast.Return):
+                continue
+            value = node.value
+            if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                literals.add(value.value)
+            elif value is not None and not (
+                isinstance(value, ast.Constant) and value.value is None
+            ):
+                unresolved.append(f"line {node.lineno}: {ast.unparse(node)}")
+        return literals
+
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "reasons"
+            and node.func.attr in {"add", "append", "extend", "insert", "update"}
+            and not any(
+                function.name == "_add_reason"
+                for function in enclosing(node, ast.FunctionDef)
+            )
+        ):
+            # Every emission must go through _add_reason (deduplicating) so
+            # the enumeration below stays complete.
+            unresolved.append(f"line {node.lineno}: {ast.unparse(node)}")
+        elif (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == "_add_reason"
+        ):
+            if len(node.args) != 2:
+                unresolved.append(f"line {node.lineno}: {ast.unparse(node)}")
+                continue
+            argument = node.args[1]
+            if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
+                emitted.add(argument.value)
+                continue
+            if isinstance(argument, ast.JoinedStr):
+                names = [
+                    part.value.id
+                    for part in argument.values
+                    if isinstance(part, ast.FormattedValue)
+                    and isinstance(part.value, ast.Name)
+                ]
+                fields = [
+                    part for part in argument.values if isinstance(part, ast.FormattedValue)
+                ]
+                domain = None
+                if len(names) == 1 == len(fields):
+                    for guard in enclosing(node, ast.If):
+                        test = guard.test
+                        if (
+                            isinstance(test, ast.Compare)
+                            and isinstance(test.left, ast.Name)
+                            and test.left.id == names[0]
+                            and len(test.ops) == 1
+                            and isinstance(test.ops[0], ast.In)
+                        ):
+                            domain = _string_constants(test.comparators[0])
+                            break
+                if domain:
+                    for value in domain:
+                        emitted.add(
+                            "".join(
+                                value if isinstance(part, ast.FormattedValue) else part.value
+                                for part in argument.values
+                            )
+                        )
+                    continue
+            if isinstance(argument, ast.Name):
+                owner = enclosing(node, ast.FunctionDef)
+                sources = [
+                    assignment.value.func.id
+                    for assignment in (ast.walk(owner[0]) if owner else [])
+                    if isinstance(assignment, ast.Assign)
+                    and any(
+                        isinstance(target, ast.Name) and target.id == argument.id
+                        for target in assignment.targets
+                    )
+                    and isinstance(assignment.value, ast.Call)
+                    and isinstance(assignment.value.func, ast.Name)
+                    and assignment.value.func.id in functions
+                ]
+                literals = set().union(
+                    *(returned_literals(functions[name]) for name in sources)
+                ) if sources else set()
+                if literals:
+                    emitted.update(literals)
+                    continue
+            unresolved.append(f"line {node.lineno}: {ast.unparse(node)}")
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if not (isinstance(key, ast.Constant) and key.value == "reason_codes"):
+                    continue
+                fallbacks = (
+                    value.values[1:]
+                    if isinstance(value, ast.BoolOp) and isinstance(value.op, ast.Or)
+                    else []
+                )
+                for fallback in fallbacks:
+                    literals = _string_constants(fallback)
+                    if literals is None:
+                        unresolved.append(f"line {value.lineno}: {ast.unparse(value)}")
+                    else:
+                        emitted.update(literals)
+    return emitted, unresolved
 
 
 class CIPlanTests(unittest.TestCase):
@@ -144,7 +298,9 @@ class CIPlanTests(unittest.TestCase):
                     "run_full_packages": False,
                     "high_risk": False,
                 },
-                "affected": {"AIFeature", "AppFeature", "LibraryFeature"},
+                # DesignSystem joins by localization-guard selection (see
+                # test_swift_ui_change_selects_the_localization_guard).
+                "affected": {"AIFeature", "AppFeature", "DesignSystem", "LibraryFeature"},
                 "reasons": {"package_impact", "contract_semantics"},
             },
             {
@@ -161,7 +317,8 @@ class CIPlanTests(unittest.TestCase):
                     "run_full_packages": False,
                     "high_risk": False,
                 },
-                "affected": {"AppFeature", "LibraryFeature"},
+                # DesignSystem joins by localization-guard selection.
+                "affected": {"AppFeature", "DesignSystem", "LibraryFeature"},
                 "reasons": {"package_impact", "ui_risk", "contract_semantics"},
             },
             {
@@ -333,6 +490,12 @@ class CIPlanTests(unittest.TestCase):
                 "package-tests": "success" if result["affected_packages"] else "skipped",
                 "app-and-ui": "success" if app_required else "skipped",
                 "compile-boundaries": "success" if result["run_app_build"] else "skipped",
+                "release-build": "success" if result["run_app_build"] else "skipped",
+                "scheduled-guards": (
+                    "success"
+                    if required_gate.scheduled_guards_required(result)
+                    else "skipped"
+                ),
             }
 
         docs = self.make_plan(["docs/README.md"])
@@ -364,6 +527,7 @@ class CIPlanTests(unittest.TestCase):
             "package-tests",
             "app-and-ui",
             "compile-boundaries",
+            "release-build",
         )
         for job in planned_jobs:
             for outcome in ("failure", "cancelled", "skipped", ""):
@@ -376,7 +540,14 @@ class CIPlanTests(unittest.TestCase):
                         )
                     )
 
-        for job in ("contract-semantics", "lint", "package-tests", "app-and-ui"):
+        for job in (
+            "contract-semantics",
+            "lint",
+            "package-tests",
+            "app-and-ui",
+            "release-build",
+            "scheduled-guards",
+        ):
             with self.subTest(unplanned_job=job):
                 results = expected_results(docs)
                 results[job] = "success"
@@ -429,6 +600,8 @@ class CIPlanTests(unittest.TestCase):
             "package-tests": "skipped",
             "app-and-ui": "skipped",
             "compile-boundaries": "skipped",
+            "release-build": "skipped",
+            "scheduled-guards": "skipped",
         }
         forged_errors = required_gate.verify_required(
             json.dumps(forged_workflow_plan),
@@ -649,6 +822,75 @@ class CIPlanTests(unittest.TestCase):
                     )
                 )
 
+    def test_published_plan_fits_one_linux_environment_value(self) -> None:
+        # Linux refuses to start a process with one environment string over
+        # 128 KiB. CI / Required receives plan_json that way, and a pull request
+        # with 1,802 changed files published 133,687 bytes.
+        paths = [
+            f"Packages/ReaderFeature/Sources/ReaderFeature/Generated/File{index:05}.swift"
+            for index in range(5_000)
+        ]
+        full = self.make_plan(paths)
+        self.assertGreater(len(json.dumps(full)), 128 * 1024)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "github-output.txt"
+            plan.write_github_outputs(output, full)
+            lines = output.read_text(encoding="utf-8").splitlines()
+        for line in lines:
+            with self.subTest(output=line.split("=", 1)[0]):
+                self.assertLess(len(line.encode("utf-8")), 16 * 1024)
+
+        raw = next(line for line in lines if line.startswith("plan_json="))
+        published = json.loads(raw.split("=", 1)[1])
+        self.assertEqual(published["changed_files"]["count"], len(paths))
+        self.assertEqual(
+            {key: value for key, value in published.items() if key != "changed_files"},
+            {key: value for key, value in full.items() if key != "changed_files"},
+        )
+
+    def test_required_gate_checks_the_published_changed_file_digest(self) -> None:
+        authority = self.make_plan([".github/workflows/pr-v2.yml", "docs/README.md"])
+        results = {
+            "plan": "success",
+            "contract-semantics": "success",
+            "contract-proof": json.dumps(required_gate.EXPECTED_CONTRACT_PROOF),
+            "lint": "success",
+            "package-tests": "success",
+            "app-and-ui": "success",
+            "compile-boundaries": "success",
+            "release-build": "success",
+            "scheduled-guards": "skipped",
+        }
+
+        def verify(payload: dict[str, object]) -> list[str]:
+            return required_gate.verify_required(
+                json.dumps(payload), results, self.all_packages, self.graph, authority
+            )
+
+        published = plan.published_plan(authority)
+        self.assertEqual(verify(published), [])
+        self.assertIsInstance(authority["changed_files"], list)
+
+        other = plan.published_plan(self.make_plan([".github/workflows/pr-v2.yml"]))
+        digest = published["changed_files"]
+        for name, changed_files in (
+            ("other-paths", other["changed_files"]),
+            ("count", {**digest, "count": digest["count"] + 1}),
+            ("sha256", {**digest, "sha256": "0" * 64}),
+            ("extra-key", {**digest, "note": "x"}),
+            ("empty", {}),
+            ("null", None),
+            ("hash-only", digest["sha256"]),
+        ):
+            with self.subTest(changed_files=name):
+                self.assertTrue(verify({**published, "changed_files": changed_files}))
+        without = {key: value for key, value in published.items() if key != "changed_files"}
+        self.assertTrue(verify(without))
+
+        for field, value in (("head_sha", "c" * 40), ("run_ui_tests", False)):
+            with self.subTest(forged_field=field):
+                self.assertTrue(verify({**published, field: value}))
+
     def test_markdown_only_selects_lightweight_validation(self) -> None:
         result = self.make_plan(["docs/ios/CI_PERFORMANCE_AND_OPTIMIZATION.md"])
         self.assertTrue(result["docs_only"])
@@ -704,10 +946,154 @@ class CIPlanTests(unittest.TestCase):
         )
         self.assertEqual(
             set(result["affected_packages"]),
-            {"AIFeature", "AppFeature", "LibraryFeature"},
+            # DesignSystem joins by localization-guard selection, not by the
+            # dependency graph — it is a dependency of AIFeature, never a
+            # dependent. See test_swift_ui_change_selects_the_localization_guard.
+            {"AIFeature", "AppFeature", "DesignSystem", "LibraryFeature"},
         )
         self.assertTrue(result["run_app_build"])
         self.assertFalse(result["run_ui_tests"])
+
+    def test_swift_ui_change_selects_the_localization_guard(self) -> None:
+        """WP-L10N-02's lane must run on the pull requests it exists to catch.
+
+        The drift it catches — a hardcoded user-facing string — arrives in a
+        feature package or an extension. Neither selects DesignSystem through
+        the dependency graph, and neither forces a full run, so before this the
+        lane only ever ran at or after merge.
+        """
+        for path in (
+            "Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift",
+            "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsView.swift",
+            "ChapterflowWidgets/StreakWidget.swift",
+            "ShareExtension/ShareViewController.swift",
+        ):
+            with self.subTest(path=path):
+                result = self.make_plan([path])
+                self.assertIn("DesignSystem", result["affected_packages"])
+                flattened = [
+                    package
+                    for shard in result["package_matrix"]["include"]
+                    for package in shard["packages"]
+                ]
+                self.assertEqual(flattened.count("DesignSystem"), 1)
+
+    def test_validator_rejects_a_plan_that_drops_the_localization_guard(self) -> None:
+        """The semantic risk floor must demand the guard, not only the planner.
+
+        A plan for a guard path that leaves DesignSystem out, or leaves out the
+        `localization_guard` reason that explains its selection, is an
+        under-selected plan and must not validate.
+        """
+        for path in (
+            "Packages/LibraryFeature/Sources/LibraryFeature/Views/DiscoverView.swift",
+            "ChapterflowWidgets/StreakWidget.swift",
+        ):
+            result = self.make_plan([path])
+            self.assertFalse(result["run_full_packages"])
+            self.assertIn("DesignSystem", result["affected_packages"])
+            self.assertIn("localization_guard", result["reason_codes"])
+            plan.validate_plan(result, self.all_packages, self.graph)
+
+            with self.subTest(path=path, dropped="DesignSystem"):
+                underselected = copy.deepcopy(result)
+                underselected["affected_packages"] = [
+                    package
+                    for package in underselected["affected_packages"]
+                    if package != "DesignSystem"
+                ]
+                underselected["package_matrix"] = {
+                    "include": [
+                        {
+                            **shard,
+                            "packages": [
+                                package
+                                for package in shard["packages"]
+                                if package != "DesignSystem"
+                            ],
+                        }
+                        for shard in underselected["package_matrix"]["include"]
+                        if any(package != "DesignSystem" for package in shard["packages"])
+                    ]
+                }
+                with self.assertRaises(plan.PlanError):
+                    plan.validate_plan(underselected, self.all_packages, self.graph)
+
+            with self.subTest(path=path, dropped="localization_guard"):
+                unexplained = copy.deepcopy(result)
+                unexplained["reason_codes"] = [
+                    reason
+                    for reason in unexplained["reason_codes"]
+                    if reason != "localization_guard"
+                ]
+                with self.assertRaises(plan.PlanError):
+                    plan.validate_plan(unexplained, self.all_packages, self.graph)
+
+    def test_catalog_and_pipeline_changes_select_the_localization_guard(self) -> None:
+        """R8 reads the committed catalogs, so a catalog-only PR has to run it.
+
+        An entry whose source-language unit is not `translated` compiles to
+        nothing — the whole app then resolves strings by key fallback and looks
+        perfect in English. That can arrive in a `.xcstrings` edit or in the
+        extraction scripts that write them, neither of which touches a `.swift`
+        file under a scan root.
+        """
+        for path in (
+            "ChapterFlow/Localizable.xcstrings",
+            "ChapterflowWidgets/Localizable.xcstrings",
+            "scripts/l10n-extract.sh",
+            "scripts/l10n-seal-source-language.py",
+        ):
+            with self.subTest(path=path):
+                result = self.make_plan([path])
+                self.assertIn("DesignSystem", result["affected_packages"])
+
+        # The app catalog and the scripts already force a full run, so the
+        # guard's own reason code only shows on the paths that do not: an
+        # extension catalog selected NO package at all before this.
+        for path in (
+            "ChapterflowWidgets/Localizable.xcstrings",
+            "ShareExtension/Localizable.xcstrings",
+        ):
+            with self.subTest(path=path):
+                result = self.make_plan([path])
+                self.assertFalse(result["run_full_packages"])
+                self.assertIn("localization_guard", result["reason_codes"])
+
+    def test_localization_guard_does_not_fire_on_non_swift_or_docs(self) -> None:
+        result = self.make_plan(["docs/LOCALIZATION.md"])
+        self.assertEqual(result["affected_packages"], [])
+        self.assertNotIn("localization_guard", result["reason_codes"])
+        result = self.make_plan(["Packages/DesignSystem/README.md"])
+        self.assertNotIn("localization_guard", result["reason_codes"])
+
+    def test_every_emitted_reason_code_is_declared(self) -> None:
+        """Every reason the planner can emit must be in REASON_CODES.
+
+        validate_plan rejects any undeclared reason, and required_gate.py
+        re-runs the planner, so one undeclared literal fails the whole required
+        check. The literals are enumerated from plan.py's source, never listed
+        by hand, so a new emission site cannot slip past this test.
+        """
+        emitted, unresolved = emitted_reason_literals(Path(plan.__file__))
+        self.assertEqual(unresolved, [], "unrecognised reason emission; extend the enumerator")
+        # Non-vacuity: the enumerator must see every emission family.
+        self.assertGreaterEqual(len(emitted), 20)
+        self.assertLessEqual(
+            {
+                "docs_only",
+                "localization_guard",
+                "mode_full",
+                "no_executable_impact",
+                "package_impact",
+                "workflow_or_ci_change",
+            },
+            emitted,
+        )
+        self.assertEqual(sorted(emitted - plan.REASON_CODES), [])
+        # The reverse direction proves the enumerator is complete: a declared
+        # code it cannot find means an emission form it does not understand.
+        self.assertEqual(sorted(plan.REASON_CODES - emitted), [])
 
     def test_appfeature_change_selects_full_app_and_ui(self) -> None:
         result = self.make_plan(
@@ -889,7 +1275,18 @@ class CIPlanTests(unittest.TestCase):
         )
         self.assertEqual(
             set(result["affected_packages"]),
-            {"AppFeature", "SettingsFeature", "SyncEngine"},
+            # The reverse-dependency closure of SyncEngine. EngagementFeature,
+            # LibraryFeature and ReaderFeature joined it during the v05 campaign
+            # (REVIEW-01's journal, DL-02's outbox use, READTIME-01's hand-off) —
+            # verified by generate_package_graph.py against SwiftPM semantics.
+            {
+                "AppFeature",
+                "EngagementFeature",
+                "LibraryFeature",
+                "ReaderFeature",
+                "SettingsFeature",
+                "SyncEngine",
+            },
         )
         self.assertFalse(result["run_full_packages"])
         self.assertNotIn("empty_diff", result["reason_codes"])
@@ -897,6 +1294,69 @@ class CIPlanTests(unittest.TestCase):
             self.make_plan(
                 [], event="workflow_dispatch", packages=["NotAPackage"]
             )
+
+    def test_manual_package_override_with_swift_diff_keeps_the_localization_guard(
+        self,
+    ) -> None:
+        """A manual affected dispatch on a branch with Swift changes must plan.
+
+        workflow_dispatch diffs against origin/main, so the diff usually holds
+        Swift files and the WP-L10N-02 guard adds DesignSystem. There DesignSystem
+        is a guard selection, not an overridden package, so the validator must
+        not demand its reverse-dependency closure (nearly every package, which
+        would defeat the override), and must still demand the closure of the
+        packages that really were selected.
+        """
+        swift = "Packages/SyncEngine/Sources/SyncEngine/SyncEngine.swift"
+        result = self.make_plan(
+            [swift], event="workflow_dispatch", packages=["SyncEngine"]
+        )
+        self.assertEqual(
+            set(result["affected_packages"]),
+            {
+                "AppFeature",
+                "DesignSystem",
+                "EngagementFeature",
+                "LibraryFeature",
+                "ReaderFeature",
+                "SettingsFeature",
+                "SyncEngine",
+            },
+        )
+        self.assertFalse(result["run_full_packages"])
+        self.assertIn("localization_guard", result["reason_codes"])
+        self.assertIn("manual_package_override", result["reason_codes"])
+
+        removed = "ReaderFeature"
+        underselected = copy.deepcopy(result)
+        underselected["affected_packages"] = [
+            package for package in underselected["affected_packages"] if package != removed
+        ]
+        underselected["package_matrix"] = {
+            "include": [
+                {
+                    **shard,
+                    "packages": [
+                        package for package in shard["packages"] if package != removed
+                    ],
+                }
+                for shard in underselected["package_matrix"]["include"]
+                if any(package != removed for package in shard["packages"])
+            ]
+        }
+        with self.assertRaises(plan.PlanError):
+            plan.validate_plan(underselected, self.all_packages, self.graph)
+
+        # An explicit DesignSystem override still selects its whole closure.
+        design = self.make_plan(
+            [swift], event="workflow_dispatch", packages=["DesignSystem"]
+        )
+        self.assertLessEqual(
+            plan.reverse_closure({"DesignSystem"}, self.graph).intersection(
+                self.all_packages
+            ),
+            set(design["affected_packages"]),
+        )
 
     def test_graph_represents_every_manifest_and_dependency(self) -> None:
         plan.verify_graph(ROOT, self.graph)

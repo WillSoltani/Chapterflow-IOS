@@ -9,8 +9,10 @@ Integration legacy workflow blob: `e3fdd1ef236d78a1f30ad916d2ffef7372a26aa1`
 
 This document records measured legacy behavior, the coverage-preserving CI v2
 candidate, its security model, and the evidence required before a later
-required-check cutover. The legacy `.github/workflows/pr.yml` remains unchanged
-from the integration base and authoritative throughout Stage A1 and Stage A2.
+required-check cutover. Throughout Stage A1 and Stage A2 the legacy `.github/workflows/pr.yml`
+stayed unchanged from the integration base and was authoritative. Since the cutover, "CI — Required"
+(`.github/workflows/pr-v2.yml`, check `CI / Required`) is authoritative and `pr.yml` is the legacy
+manual fallback, dispatched by hand only.
 
 ## 1. Goals and guardrails
 
@@ -319,6 +321,58 @@ The initial imbalance is accepted because separating AuthKit and SettingsFeature
 would duplicate their expensive dependency graph. Candidate cold and warm data
 must prove whether two shards remain the optimum.
 
+### 6.1 Per-package bound in the shard runner
+
+`scripts/ci/run_package_shard.py` first runs `swift build --build-tests` on
+the shard scratch path. This phase has a separate finite bound. The bound
+uses the largest cold-run lower bound in `scripts/ci/package-durations.json`
+with headroom. A build timeout reports `phase: build` and
+`timeout_reason: build_bound`, with tests unreported.
+
+`swift test --skip-build` then runs the compiled tests on the same path.
+It uses the existing CL-154 policy, `max(FLOOR_SECONDS, MULTIPLIER × base)`,
+where the measured package p50 or the committed unmeasured default supplies
+the base. The multiplier is 3.0 and the floor is 600 seconds. Coverage
+is enabled in both phases when selected. The shard's 2,700-second budget
+clamps both phases.
+
+Each Swift command starts in its own session. When a bound expires, the runner sends
+SIGTERM to the package's whole process group, then SIGKILL after a 10-second
+grace (`KILL_GRACE_SECONDS`), so `swift-build` and `xctest` do not outlive it.
+The output is read on a separate thread, so a silent hung child cannot block the
+deadline. A runner stopped by SIGTERM, SIGINT or SIGHUP kills the running
+package's group before it exits; a SIGKILL of the runner itself cannot be
+handled. The metrics file and the step summary list every requested package
+with exactly one of `passed`, `failed` or `timed_out`, plus its bound, its
+duration and, for a timeout, `timeout_reason` (`package_bound`,
+`shard_budget` or `shard_budget_exhausted`). `executed_packages` still equals
+`requested_packages`, and the runner exits 1 when any package failed or timed
+out.
+
+The job's 60-minute `timeout-minutes` does not exceed the sum of the bounds of
+the largest planned shard (10,200s for the 17-package shard of a two-shard
+plan; 11,542.5s for a one-shard dispatch), so the runner enforces a
+remaining-budget clamp instead (Invariant 4 of the W4-CI-LANES brief). The
+package job passes `--budget-seconds 2700`: each package's bound is clamped to
+the time left of 45 minutes, and once it is spent every package not yet started
+is recorded `timed_out` with `timeout_reason: shard_budget_exhausted` and
+`started: false`. The remaining 15 minutes of the job are for the steps before
+and after the runner (checkout, toolchain setup, source-cache restore, cache
+measurement, summary and upload). That split has not been measured on GitHub
+with this runner (the branch has not run there); §8 recorded whole package jobs
+finishing in 12:38 and 8:40 including setup.
+
+For tests and local demos only, `CF_SHARD_PACKAGE_BOUND_SECONDS=<seconds>`
+replaces every package's bound (a positive finite number; anything else exits 2
+before a package runs). The budget clamp still applies. CI never sets it.
+`scripts/tests/test_ci_package_shard.py` pins the group kill (including a group
+that ignores SIGTERM), the continue path, the budget clamp, the durations
+lookup, the cancelled-runner cleanup and the override validation.
+`ShardBudgetWiringTests` in the same file runs the committed shard step with a
+fake `python3` and pins that it passes `--budget-seconds 2700` exactly once,
+with coverage on and off, and that 2700s plus 15 minutes fits the job's
+60-minute timeout.
+
 ## 7. Cache design and security model
 
 ### 7.1 Dependency source cache
@@ -530,6 +584,155 @@ Manual full/benchmark/clean and scheduled contexts are named
 `CI Full / Required`, not the future PR-required context. Manual affected mode
 uses `CI Advisory / Required` and therefore cannot substitute for a protected
 full or release gate.
+
+The standalone `nightly-device-lanes.yml` workflow runs the iPad journeys
+and both accessibility matrix modes on a nightly schedule or manual
+dispatch. It has its own jobs and artifacts. The required PR aggregator
+has no dependency on those jobs.
+
+### 11.1 Package code coverage (informational, OD-28)
+
+The package job (`package-tests` in `pr-v2.yml`) sets `PACKAGE_COVERAGE` to
+`true` on the nightly schedule and on `full` and `benchmark` dispatches only.
+Pull requests, pushes to `main`, the merge queue and `affected`/`clean`
+dispatches run the plain lane, so no PR pays the coverage overhead (§6.1 records
+the measured overhead).
+
+With coverage on, `scripts/ci/run_package_shard.py` passes
+`--enable-code-coverage` to every `swift test`, then runs
+`swift test --show-codecov-path` for the same package and scratch path and copies
+that codecov JSON to `$RUNNER_TEMP/package-coverage-<shard>/<package>.codecov.json`.
+Collection never changes a package's result or the runner's exit code. The step
+**Write package coverage report** then runs `scripts/ci/coverage_report.py` over
+the shard's metrics and those copies. It writes one report per shard, markdown
+and JSON. The markdown goes into the step summary, and both files are uploaded
+as the `package-coverage-<shard>-<run id>-<attempt>` artifact (kept 14 days).
+
+Each shard's report has exactly one row for every package in
+`scripts/ci/package-graph.json` (19). A package in the shard has a measured line
+percentage: the executable lines of its own `Packages/<package>/Sources/` files
+that its own test run covered (its tests, dependencies compiled into the run and
+generated runners are excluded). Otherwise its row reads `not measured: <reason>`:
+`not in this shard (<shard>)`, `package timed out`, or `package tests failed; no
+codecov JSON was exported`. We chose per-shard reports over an aggregating job,
+so no new job or artifact download exists. A full picture is the shard reports
+read together: each package is measured in exactly one of them. The script can
+also merge several shards' metrics into one report (`--metrics` repeats), but no
+workflow step does that yet.
+
+The 7 app and extension targets in `xcodebuild -list` and `SharedExtensionKit`
+get no rows. App/UI coverage is not enabled in any lane
+(`ChapterFlow.xctestplan` keeps `codeCoverage: false`), and each report says so.
+
+Coverage is never a gate. The report has no threshold or baseline file. The
+report step fails only on a coverage-generation error: a package that ran to completion with a missing, empty or unusable
+codecov JSON, or a shard that ran without coverage. That failure fails the
+package job (the `required` aggregate then fails the run, as it does for any
+failed package job on those runs), but it never changes a package's test result.
+The report job is not a separate required check: no job was added to the
+`required` aggregator's `needs`. `scripts/tests/test_ci_coverage.py` pins the
+workflow wiring and the row-per-package rule. For the absence of a gate it
+checks, and no more than, this: `coverage_report.py` has no threshold option
+and exits 0 at any percentage; no workflow line has the shape of a coverage
+comparison (a threshold or baseline word, `percent <`, `< N %`, or a shell
+`-lt`/`-le`/`-gt`/`-ge`/`<`/`>` test on a coverage-named value); the only steps
+in any workflow whose text names code coverage are the shard, report, report
+upload and diagnostics upload steps of `package-tests`; the two run steps among
+them have exactly the listed exit-status sources (the report step's are
+`coverage_report.py`'s rc and the empty-output check); the committed report
+step exits 0 across a sweep from 0% to 100% on two packages;
+`run_package_shard.py` gives the same exit code, package statuses and coverage
+records whether the codecov JSON says 0%, 10%, 59%, 60%, 99% or 100% (with every package
+passing, and with one failing), and its source parses no JSON but its
+`--packages-json` argument and `package-durations.json` and names no percentage,
+totals, threshold or baseline; and no file in the working tree (tracked, or
+untracked and not ignored) is named for a coverage baseline, threshold, floor or
+ratchet, while under `scripts/`, `.github/` and the repository root the only
+coverage-named files are `coverage_report.py` and its test.
+None of this has run on GitHub yet (OD-02); it was run locally (W4-CI-LANES).
+
+### 11.2 Real-API live smoke (manual dispatch only, NL-runtime-probe-05)
+
+`.github/workflows/live-smoke.yml` (**Live Smoke — Manual**) runs only on
+`workflow_dispatch`. It is not a pull-request gate and not part of
+`CI — Required`: no job in any workflow needs it and `scripts/ci/required_gate.py`
+does not know it. It has `permissions: contents: read`, pinned action SHAs and
+`timeout-minutes: 60`, above the script's own 50-minute bound. GitHub has not run
+it (OD-02); it was checked locally with actionlint, zizmor and
+`scripts/tests/test_ci_workflow.py`.
+
+The job writes the OD-03 production values from these repository secrets into a
+runner-temp xcconfig (mode 600) under unprefixed keys. The repository secret names
+use the same `CF_*` prefix as the release workflow. The keys are `API_BASE_URL` (the plain URL
+`https://app.chapterflow.ca/app/api`; the job writes its `//` as `/$()/`),
+`COGNITO_REGION`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_DOMAIN`,
+`SK_MONTHLY_PRODUCT_ID` and `SK_ANNUAL_PRODUCT_ID`
+(`SK_ANNUAL_UPFRONT_PRODUCT_ID` is written empty, OD-05). The values are the
+owner's. If any of the seven is not set, the step fails with an error naming the
+missing secrets; it never skips. The file is deleted by an `if: always()` step.
+On failure or cancellation only the script's `summary.json` (counts, never a
+value) is uploaded; the configuration, the result bundle and the xcodebuild log
+are not.
+
+`scripts/ci/live_smoke.sh <production xcconfig>` is the only way to run the
+smoke, locally or in that job. In order, it:
+
+1. refuses, before it creates or builds anything (exit 2), a file whose
+   API or Cognito keys are missing, empty, unexpanded, a template value
+   (`example.com`, `your-domain`, ...) or an X-filled placeholder (`XXXX`),
+   or whose optional `SK_*` or `SENTRY_DSN` keys carry such a value (empty or
+   absent optional keys are accepted), following
+   `ConfigurationValueInspection.swift`, and any `API_BASE_URL` that is
+   not exactly `https://app.chapterflow.ca/app/api` after resolving `$()`
+   (the origin alone, a trailing slash, another host or path, or `http`). It
+   prints the failing key names only, never a value, and never prints the file;
+2. cuts a throwaway detached worktree under the scratch root
+   (`CF_LIVE_SMOKE_SCRATCH`, default `~/cf-wt/_scratch/W4-CI-LANES/live-smoke`)
+   with its own DerivedData, copies the file in as `Secrets.xcconfig` with
+   `SENTRY_DSN` blanked (the smoke never contacts Sentry), and installs a trap
+   that deletes the copy, the worktree and the DerivedData on every exit path;
+3. uninstalls the app and runner from the simulator (a signed-out first launch),
+   then builds with `xcodebuild build-for-testing`, signed ad hoc with
+   `CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES` (no
+   team, no profile), so the app carries its `group.com.chapterflow` App Group
+   entitlement; a failed build is exit 1;
+4. before any test runs, reads the built app's `__TEXT,__entitlements` section
+   with `xcrun otool -s __TEXT __entitlements` (never `codesign -d
+   --entitlements`, which is empty for a simulator build) and stops with exit 5,
+   `APP_GROUP_ENTITLEMENT_MISSING`, unless it lists `group.com.chapterflow`;
+5. runs `xcodebuild test-without-building
+   -only-testing:ChapterFlowUITests/SmokeLaneTests` on that build with
+   `TEST_RUNNER_CF_REAL_API=1`, the form xcodebuild forwards to the UI-test
+   runner (a bare `CF_REAL_API=1` does not reach it, and both tests then skip);
+6. reads the counts with `xcrun xcresulttool get test-results summary` and
+   `... tests`, and passes (exit 0) only when both `SmokeLaneTests` tests
+   (`testRealAPIGuestShell`, `testRealCatalogLoads`) executed and passed with
+   0 failed, 0 skipped and xcodebuild exit 0. Any other test outcome, a missing
+   result bundle or an unreadable one is exit 1.
+
+The other exits: 2 is a refusal (step 1, or a usage error); 3 is the whole-run
+bound `CF_LIVE_SMOKE_BOUND_SECONDS` (default 3000) firing, and when it fires
+during xcodebuild the xcodebuild process group is killed; 4 is an environment
+that cannot run the smoke (for example no repository or revision, no scratch
+directory or worktree, no available iPhone simulator, or a simulator that does
+not boot); 5 is the entitlement gate in step 4. INT, TERM and HUP end it with
+130, 143 and 129.
+`scripts/tests/test_ci_live_smoke.py` pins the refusals (each key with each
+category it can fail on: exit 2, no `xcodebuild` or `xcrun` call, only that key
+and category printed, no value), the ad hoc signing flags of the
+`build-for-testing` call, the entitlement gate (exit 5, read with `otool`, no
+test run), the counts rule, the cleanup (on failure and on SIGTERM) and the
+bound with a fake toolchain.
+
+The guest launch sends only unauthenticated GETs (listed with their route files
+in the W4-CI-LANES report). The smoke has not been run against production: the
+owner configuration `~/cf-wt/secrets/Secrets.production.xcconfig` did not exist
+in wave 4. W8-TESTFLIGHT or W9-DEVICE-PASS runs it once the file exists:
+
+```sh
+~/cf-wt/machine-lock.sh xcui <package-id> 10800 -- ~/cf-wt/bound.sh 3600 \
+  scripts/ci/live_smoke.sh "$HOME/cf-wt/secrets/Secrets.production.xcconfig"
+```
 
 ## 12. GitHub repository feature review
 

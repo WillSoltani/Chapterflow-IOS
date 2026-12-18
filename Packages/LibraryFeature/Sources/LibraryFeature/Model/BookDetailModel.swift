@@ -24,14 +24,51 @@ public final class BookDetailModel {
 
     // MARK: - Published state
 
-    public private(set) var loadState: LoadState = .idle
-    public private(set) var manifest: BookManifest?
-    public private(set) var privateState: BookDetailPrivateState = .loading
-    public private(set) var entitlementState: BookDetailEntitlementState = .loading
-    /// `true` while `startBook` is in flight.
+    public internal(set) var loadState: LoadState = .idle
+    public internal(set) var manifest: BookManifest?
+    public internal(set) var privateState: BookDetailPrivateState = .loading
+    public internal(set) var entitlementState: BookDetailEntitlementState = .loading
+    /// Non-nil when a metadata refresh failed while cached metadata is still on
+    /// screen. The cached detail stays rendered and this drives a quiet,
+    /// non-destructive notice (AGENTS §15).
+    public internal(set) var metadataError: UserFacingError?
+    /// Non-nil when a reading-state *refresh* failed while a server-confirmed
+    /// reading state is still on screen. The confirmed progress (chapter unlock,
+    /// completion, scores, resume target) stays put; this only records that it
+    /// was not re-confirmed just now (AGENTS §15).
+    public internal(set) var privateStateRefreshError: UserFacingError?
+    /// `true` while `startBook`, or the reading-state re-read that follows a
+    /// confirmed start, is in flight.
     public private(set) var isStarting = false
+    /// `true` once the server answered a start with `2xx`. From then on the
+    /// primary action is Continue, never a second Start, even while the reading
+    /// state that would name the chapter is not readable yet.
+    public private(set) var isStartConfirmed = false
+    /// The chapter the start reply named (`progress.currentChapterNumber`), the
+    /// fallback when the state re-read names none.
+    private var startReplyChapterNumber: Int?
     /// Non-nil when a start action failed.
     public private(set) var startError: UserFacingError?
+    /// `true` when `startError` describes a gate this composition cannot route
+    /// (no paywall / sign-in destination) rather than a failure a retry could fix.
+    public private(set) var isPrimaryActionRouteUnavailable = false
+
+    // MARK: - Saved ("save for later") lane
+
+    /// The single shared owner of the account's saved set — the same object the
+    /// Home / Library / Discover shelves read. `nil` when this composition has no
+    /// private saved-books authority (guest browse, previews), in which case the
+    /// save control is absent rather than unwired.
+    let savedBooks: SavedBooksStore?
+    /// What this screen knows about the shared lane (the value itself lives in
+    /// ``SavedBooksStore``, never here).
+    var savedLaneStatus: SavedLaneStatus = .loading
+    /// Non-nil when a save write failed and the toggle was rolled back.
+    public internal(set) var saveError: UserFacingError?
+    /// Non-nil when a saved-state *refresh* failed while a server-confirmed value
+    /// is still on screen. The confirmed value and its control stay put; this only
+    /// records that it was not re-confirmed just now (AGENTS §15).
+    public internal(set) var savedRefreshError: UserFacingError?
 
     /// The server's depth recommendation for this book.
     ///
@@ -56,8 +93,12 @@ public final class BookDetailModel {
     /// Called when the user taps Start/Continue and the book can be opened.
     /// Arguments: (bookId, chapterNumber, variantFamily).
     public var onOpenReader: ((String, Int, VariantFamily) -> Void)?
-    /// Called when the user taps Start but has no access — show the paywall.
+    /// Called when the user taps Start but has no access and no book-titled
+    /// route is set — show the paywall.
     public var onShowPaywall: (() -> Void)?
+    /// The book-titled paywall (CL-169), from the shell's environment; when set
+    /// it is the gate, raised with this book's manifest title.
+    @ObservationIgnored public var bookPaywall: BookPaywallAction?
 
     /// Async closure that fetches a depth recommendation for `bookId`.
     ///
@@ -68,21 +109,35 @@ public final class BookDetailModel {
     // MARK: - Download state
 
     /// Current offline-availability state of this book.
-    public private(set) var downloadState: DownloadButtonState = .notDownloaded
+    public internal(set) var downloadState: DownloadButtonState = .notDownloaded
 
     // MARK: - Private
 
     public let bookId: String
-    private let repository: any BookDetailRepository
+    let repository: any BookDetailRepository
     private let analytics: any AnalyticsClient
-    private let workPermit: SessionWorkPermit
+    let workPermit: SessionWorkPermit
     private let evaluator = EntitlementEvaluator()
+    /// Read-only view of the app's ENT-02 offline entitlement authority.
+    let entitlementLease: BookDetailEntitlementLease
+    /// The entitlement this screen last verified with the server, and when.
+    /// In-memory only: Book Detail is a reader of entitlement authority, never a
+    /// second store of it.
+    private(set) var verifiedEntitlement: (entitlement: Entitlement, verifiedAt: Date)?
+    /// Greatest instant observed while evaluating the lease on this screen.
+    var leaseHighWaterMark: Date?
     @MainActor private var recommendationTask: Task<Void, Never>?
-    private var downloadTask: Task<Void, Never>?
-    private var downloadManager: DownloadManager?
+    /// Cancellation-safe holder for the progress OBSERVER (never the transfer
+    /// itself — the download outlives this screen).
+    let downloadObserver = TaskSlot()
+    var downloadManager: DownloadManager?
     private var fetchGeneration = 0
-    private var privateStateGeneration = 0
-    private var entitlementGeneration = 0
+    // Per-lane generation tokens. `internal` so the per-lane retries in
+    // ``BookDetailModel+Lanes`` share exactly these counters.
+    var metadataGeneration = 0
+    var privateStateGeneration = 0
+    var entitlementGeneration = 0
+    private var savedGeneration = 0
     /// Immutable account authority for private download state. `nil` means the
     /// model has no private download capability (guest/preview/public catalog).
     let accountID: String?
@@ -92,17 +147,29 @@ public final class BookDetailModel {
     public init(
         bookId: String,
         repository: any BookDetailRepository,
+        savedBooks: SavedBooksStore? = nil,
         downloadManager: DownloadManager? = nil,
         accountID: String? = nil,
         analytics: any AnalyticsClient = NoopAnalyticsClient(),
-        workPermit: SessionWorkPermit = SessionWorkPermit()
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        entitlementLease: BookDetailEntitlementLease = .systemClock
     ) {
         self.bookId = bookId
         self.repository = repository
+        self.savedBooks = savedBooks
         self.downloadManager = downloadManager
         self.accountID = accountID
         self.analytics = analytics
         self.workPermit = workPermit
+        self.entitlementLease = entitlementLease
+    }
+
+    /// Records a server verification of the account's entitlement. The instant
+    /// comes from the injected clock so the lease can be evaluated deterministically.
+    func recordVerifiedEntitlement(_ entitlement: Entitlement) {
+        let verifiedAt = entitlementLease.now()
+        verifiedEntitlement = (entitlement, verifiedAt)
+        leaseHighWaterMark = max(leaseHighWaterMark ?? verifiedAt, verifiedAt)
     }
 
     // MARK: - Derived: overview
@@ -117,9 +184,22 @@ public final class BookDetailModel {
         return states
     }
 
+    /// The entitlement currently in force: the freshly verified one, or the one
+    /// the ENT-02 lease still honors. `nil` when no honored authority exists.
     public var entitlement: Entitlement? {
-        guard case .available(let entitlement) = entitlementState else { return nil }
-        return entitlement
+        switch entitlementState {
+        case .available(let entitlement), .leased(let entitlement, _):
+            return entitlement
+        case .loading, .unavailable, .notRequired:
+            return nil
+        }
+    }
+
+    /// `true` when the entitlement on screen is a leased (offline-honored) copy
+    /// rather than one just confirmed by the server.
+    public var isEntitlementLeased: Bool {
+        if case .leased = entitlementState { return true }
+        return false
     }
 
     public var hasAuthoritativeStartedState: Bool {
@@ -162,27 +242,82 @@ public final class BookDetailModel {
 
         switch privateState {
         case .started:
+            return isAwaitingReread ? .reread : .continueReading
+        case .notStarted where isStartConfirmed,
+             .unavailable where isStartConfirmed,
+             .compatibilityUnknown where isStartConfirmed:
+            // The server confirmed the start; its reading state has not caught up.
             return .continueReading
         case .notStarted:
-            guard case .available(let entitlement) = entitlementState else {
+            switch entitlementState {
+            case .available(let entitlement), .leased(let entitlement, _):
+                // Authority in force — freshly verified, or the last verified copy
+                // honored inside the ENT-02 window (which never grants more than
+                // the server did). This is the ONLY state in which the screen may
+                // claim the user is unentitled and offer to sell them the book.
+                return evaluator.canStart(bookId: bookId, entitlement: entitlement)
+                    ? .startReading
+                    : .showPaywall
+            case .unavailable:
+                // The entitlement could not be established at all (never verified,
+                // or the lease lapsed). "You must buy this" is a claim about the
+                // account that nothing here can support — an entitled user would
+                // be told to pay again. Fail CLOSED instead: no access is granted,
+                // the action is disabled, and the lane's retry notice is the
+                // designed way back (see `privateLaneNotice`).
+                return .disabled
+            case .loading, .notRequired:
                 return .disabled
             }
-            return evaluator.canStart(bookId: bookId, entitlement: entitlement)
-                ? .startReading
-                : .showPaywall
         case .loading, .unavailable, .compatibilityUnknown:
             return .disabled
         }
     }
 
-    /// The chapter number the reader should open at (1-based).
-    public var currentChapterNumber: Int {
-        guard let bookState else { return 1 }
+    /// `true` when the server reports every chapter of the current manifest as
+    /// complete. Derived only from authoritative started state — never guessed
+    /// from a local counter.
+    public var isBookComplete: Bool {
+        guard let chapters = manifest?.chapters, !chapters.isEmpty,
+              let bookState else { return false }
+        let completed = Set(bookState.completedChapterIds)
+        return chapters.allSatisfy { completed.contains($0.chapterId) }
+    }
+
+    /// `true` when the reader finished the book AND has not begun again: the
+    /// server's resume target is still parked at the end (or was never named).
+    ///
+    /// Completion is monotonic on the server, so it can never signal "offer a
+    /// re-read" on its own — that would pin the screen to chapter 1 forever. The
+    /// re-read offer is a ONE-SHOT: as soon as the reader starts again, the
+    /// server's position moves off the end and the action goes back to resuming
+    /// that live position.
+    public var isAwaitingReread: Bool {
+        guard isBookComplete, let lastChapter = manifest?.chapters.last else { return false }
+        guard let resume = serverResumeChapterNumber else { return true }
+        return resume >= lastChapter.number
+    }
+
+    /// The chapter the server says the reader is on, or `nil` when it named none
+    /// that this manifest contains.
+    var serverResumeChapterNumber: Int? {
+        guard let bookState else { return nil }
         let targetId = bookState.currentChapterId ?? bookState.lastReadChapterId
         guard let chapterId = targetId,
               let chapter = manifest?.chapters.first(where: { $0.chapterId == chapterId })
-        else { return 1 }
+        else { return nil }
         return chapter.number
+    }
+
+    /// The chapter number the reader should open at (1-based).
+    public var currentChapterNumber: Int { serverResumeChapterNumber ?? 1 }
+
+    /// The chapter the primary action actually opens. Continuing resumes at the
+    /// server's current chapter; re-reading a finished book restarts at the
+    /// manifest's first chapter instead of re-opening the last one read.
+    public var primaryActionChapterNumber: Int {
+        guard primaryAction == .reread else { return currentChapterNumber }
+        return manifest?.chapters.first?.number ?? 1
     }
 
     // MARK: - Derived: per-chapter
@@ -228,19 +363,49 @@ public final class BookDetailModel {
     /// When `isGuest == true`, only the public manifest is fetched.
     public func fetch() async {
         fetchGeneration &+= 1
+        metadataGeneration &+= 1
         privateStateGeneration &+= 1
         entitlementGeneration &+= 1
+        savedGeneration &+= 1
         let fetchID = fetchGeneration
+        let metadataID = metadataGeneration
         let stateID = privateStateGeneration
         let entitlementID = entitlementGeneration
+        let savedID = savedGeneration
 
-        loadState = .loading
-        privateState = .loading
-        entitlementState = isGuest ? .notRequired : .loading
+        // Only the not-yet-loaded screen goes back to the skeleton. A refresh
+        // over cached content keeps that content on screen (AGENTS §15).
+        //
+        // `fetch()` is not a once-per-lifetime call: the view's `.task` re-runs
+        // whenever the screen re-appears (returning from the reader is the common
+        // case) and the error retry calls it too. Every lane below therefore keeps
+        // whatever the server already confirmed and re-verifies underneath it —
+        // only a lane holding nothing authoritative goes back to the skeleton.
+        if manifest == nil { loadState = .loading }
+        // Server-confirmed reading state (started or not-started) survives the
+        // refresh: blanking it here would drop chapter unlock/completion/score
+        // state and disable the primary action on a transient blip.
+        if !hasAuthoritativeProgress { privateState = .loading }
+        if isGuest {
+            entitlementState = .notRequired
+        } else if entitlement == nil {
+            // Nothing honored to keep (never loaded, or already degraded).
+            entitlementState = .loading
+        }
+        // A confirmed saved value survives the refresh that is about to run: only
+        // a lane with nothing confirmed goes back to the skeleton (AGENTS §15).
+        if isGuest || savedBooks == nil {
+            savedLaneStatus = .unsupported
+        } else if savedBooks?.hasConfirmedSet == true {
+            savedLaneStatus = .confirmed
+        } else {
+            savedLaneStatus = .loading
+        }
 
         if isGuest {
             let outcome = await fetchManifestOutcome()
-            guard fetchID == fetchGeneration, !Task.isCancelled else { return }
+            guard fetchID == fetchGeneration, metadataID == metadataGeneration,
+                  !Task.isCancelled else { return }
             applyManifest(outcome)
             return
         }
@@ -248,9 +413,10 @@ public final class BookDetailModel {
         async let manifestOutcome = fetchManifestOutcome()
         async let stateOutcome = fetchPrivateStateOutcome()
         async let entitlementOutcome = fetchEntitlementOutcome()
+        async let savedOutcome = fetchSavedOutcome()
 
         let resolvedManifest = await manifestOutcome
-        if fetchID == fetchGeneration, !Task.isCancelled {
+        if fetchID == fetchGeneration, metadataID == metadataGeneration, !Task.isCancelled {
             applyManifest(resolvedManifest)
         }
 
@@ -267,153 +433,12 @@ public final class BookDetailModel {
            !Task.isCancelled {
             applyEntitlement(resolvedEntitlement)
         }
-    }
 
-    /// Retries only the private book-state request. Public metadata and a valid
-    /// entitlement remain untouched.
-    public func retryPrivateState() async {
-        guard !isGuest else { return }
-        switch privateState {
-        case .unavailable, .compatibilityUnknown:
-            break
-        case .loading, .started, .notStarted:
-            return
-        }
-
-        let previousState = privateState
-        privateStateGeneration &+= 1
-        let generation = privateStateGeneration
-        privateState = .loading
-
-        let outcome = await fetchPrivateStateOutcome()
-        guard generation == privateStateGeneration else { return }
-        if Task.isCancelled {
-            privateState = previousState
-            return
-        }
-        if case .cancelled = outcome {
-            privateState = previousState
-            return
-        }
-        applyPrivateState(outcome)
-    }
-
-    /// Retries only a failed entitlement request. Public metadata and book state
-    /// remain untouched.
-    public func retryEntitlement() async {
-        guard !isGuest, case .unavailable = entitlementState else { return }
-
-        let previousState = entitlementState
-        entitlementGeneration &+= 1
-        let generation = entitlementGeneration
-        entitlementState = .loading
-
-        let outcome = await fetchEntitlementOutcome()
-        guard generation == entitlementGeneration else { return }
-        if Task.isCancelled {
-            entitlementState = previousState
-            return
-        }
-        if case .cancelled = outcome {
-            entitlementState = previousState
-            return
-        }
-        applyEntitlement(outcome)
-    }
-
-    private enum ManifestOutcome: Sendable {
-        case value(BookManifest)
-        case failure(UserFacingError)
-        case cancelled
-    }
-
-    private enum PrivateStateOutcome: Sendable {
-        case value(BookStateGetResponse)
-        case failure(UserFacingError)
-        case cancelled
-    }
-
-    private enum EntitlementOutcome: Sendable {
-        case value(Entitlement)
-        case failure(UserFacingError)
-        case cancelled
-    }
-
-    private func fetchManifestOutcome() async -> ManifestOutcome {
-        do {
-            return .value(try await repository.getBook(id: bookId))
-        } catch is CancellationError {
-            return .cancelled
-        } catch {
-            return .failure(UserFacingError.mapping(error)
-                ?? UserFacingError(category: .serviceUnavailable))
-        }
-    }
-
-    private func fetchPrivateStateOutcome() async -> PrivateStateOutcome {
-        do {
-            return .value(try await repository.getBookState(id: bookId))
-        } catch is CancellationError {
-            return .cancelled
-        } catch {
-            return .failure(UserFacingError.mapping(error)
-                ?? UserFacingError(category: .serviceUnavailable))
-        }
-    }
-
-    private func fetchEntitlementOutcome() async -> EntitlementOutcome {
-        do {
-            return .value(try await repository.getEntitlements().entitlement)
-        } catch is CancellationError {
-            return .cancelled
-        } catch {
-            return .failure(UserFacingError.mapping(error)
-                ?? UserFacingError(category: .serviceUnavailable))
-        }
-    }
-
-    private func applyManifest(_ outcome: ManifestOutcome) {
-        switch outcome {
-        case .value(let manifest):
-            self.manifest = manifest
-            loadState = .loaded
-            loadDepthRecommendation()
-        case .failure(let error):
-            loadState = .error(error)
-        case .cancelled:
-            break
-        }
-    }
-
-    private func applyPrivateState(_ outcome: PrivateStateOutcome) {
-        switch outcome {
-        case .value(let response):
-            switch response.stateStatus {
-            case .started?:
-                privateState = .started(
-                    state: response.state,
-                    applicationStates: response.applicationStates ?? [:]
-                )
-            case .notStarted?:
-                privateState = .notStarted
-            case .unknown?, nil:
-                privateState = .compatibilityUnknown
-            }
-        case .failure(let error):
-            privateState = .unavailable(error)
-        case .cancelled:
-            break
-        }
-    }
-
-    private func applyEntitlement(_ outcome: EntitlementOutcome) {
-        switch outcome {
-        case .value(let entitlement):
-            entitlementState = .available(entitlement)
-        case .failure(let error):
-            entitlementState = .unavailable(error)
-        case .cancelled:
-            break
+        let resolvedSaved = await savedOutcome
+        if fetchID == fetchGeneration,
+           savedID == savedGeneration,
+           !Task.isCancelled {
+            applySaved(resolvedSaved)
         }
     }
 
@@ -421,7 +446,7 @@ public final class BookDetailModel {
     ///
     /// Only stores the recommendation when confidence is sufficient; silently
     /// discards errors and low-confidence responses.
-    private func loadDepthRecommendation() {
+    func loadDepthRecommendation() {
         guard fetchDepthRecommendation != nil else { return }
         recommendationTask?.cancel()
         let bId = bookId
@@ -440,19 +465,27 @@ public final class BookDetailModel {
 
     /// Executes the primary action: start, continue, paywall, or sign-in gate.
     public func performPrimaryAction() async {
+        isPrimaryActionRouteUnavailable = false
         switch primaryAction {
         case .signInRequired:
             // Guest mode: delegate to AppFeature to show the auth gate.
+            guard let onSignInRequired else { return routeUnavailable() }
             performIfSessionActive {
-                onSignInRequired?(bookId, manifest?.variantFamily ?? .emh)
+                onSignInRequired(bookId, manifest?.variantFamily ?? .emh)
             }
 
         case .showPaywall:
-            performIfSessionActive { onShowPaywall?() }
+            raisePaywall()
 
-        case .continueReading:
-            performIfSessionActive {
-                onOpenReader?(bookId, currentChapterNumber, manifest?.variantFamily ?? .emh)
+        case .continueReading, .reread:
+            if hasAuthoritativeStartedState {
+                openReader(at: primaryActionChapterNumber)
+            } else {
+                // Confirmed start whose reading state was not readable: re-read it.
+                guard !isStarting, let ticket = try? workPermit.begin() else { return }
+                isStarting = true
+                startError = nil
+                await openConfirmedStart(ticket: ticket)
             }
 
         case .startReading:
@@ -463,18 +496,15 @@ public final class BookDetailModel {
             privateStateGeneration &+= 1
             let generation = privateStateGeneration
             do {
-                let stateResponse = try await repository.startBook(id: bookId)
+                // A 2xx is the confirmation; the reply carries no reading state.
+                let reply = try await repository.startBook(id: bookId)
                 guard !Task.isCancelled, generation == privateStateGeneration else { return }
                 try workPermit.commit(ticket) {
-                    privateState = .started(
-                        state: stateResponse.state,
-                        applicationStates: stateResponse.applicationStates ?? [:]
-                    )
-                    isStarting = false
+                    isStartConfirmed = true
+                    startReplyChapterNumber = reply.currentChapterNumber
                     analytics.track(.bookStarted(bookId: bookId))
-                    // Navigate to the first unlocked chapter (typically ch. 1).
-                    onOpenReader?(bookId, currentChapterNumber, manifest?.variantFamily ?? .emh)
                 }
+                await openConfirmedStart(ticket: ticket)
             } catch is CancellationError {
                 return
             } catch {
@@ -490,70 +520,74 @@ public final class BookDetailModel {
         }
     }
 
-    /// Navigates to an unlocked chapter; no-ops for locked ones.
-    public func tapChapter(_ chapter: BookManifestChapter) {
-        guard isUnlocked(chapter) else { return }
-        performIfSessionActive {
-            onOpenReader?(bookId, chapter.number, manifest?.variantFamily ?? .emh)
-        }
-    }
-
-    private func performIfSessionActive(_ operation: () -> Void) {
-        guard let ticket = try? workPermit.begin() else { return }
-        try? workPermit.commit(ticket, operation)
-    }
-
-    // MARK: - Download actions
-
-    /// Checks the stored download state and updates `downloadState`.
-    public func refreshDownloadState() async {
-        guard let manager = downloadManager, let accountID else { return }
-        let isOffline = await manager.isDownloaded(bookId: bookId, userId: accountID)
-        downloadState = isOffline ? .downloaded : .notDownloaded
-    }
-
-    /// Begins or resumes a download, updating `downloadState` as events arrive.
-    public func startDownload() {
-        guard hasAuthoritativeStartedState,
-              let manager = downloadManager,
-              let accountID else { return }
-        downloadTask?.cancel()
-        let bid = bookId
-        let uid = accountID
-        downloadTask = Task { [weak self] in
-            guard let self else { return }
-            let stream = await manager.downloadBook(bookId: bid, userId: uid)
-            for await progress in stream {
-                guard !Task.isCancelled else { break }
-                switch progress.phase {
-                case .fetchingManifest, .downloadingChapters, .downloadingAudio:
-                    self.downloadState = .inProgress(fraction: progress.fractionCompleted)
-                case .complete:
-                    self.downloadState = .downloaded
-                case .failed(let msg):
-                    self.downloadState = .failed(msg)
-                }
+    /// Re-reads the reading state after a server-confirmed start and opens the
+    /// reader at the chapter the SERVER named: the state's `currentChapterId`
+    /// (resolved against the manifest), else the start reply's chapter. With
+    /// neither it does not navigate; the lane's own notice (a failed re-read) or
+    /// the designed retryable notice says so, and the action stays Continue.
+    /// `.started` only ever comes from the re-read, via `applyPrivateState`.
+    private func openConfirmedStart(ticket: UInt64) async {
+        privateStateGeneration &+= 1
+        let generation = privateStateGeneration
+        let outcome = await fetchPrivateStateOutcome()
+        try? workPermit.commit(ticket) {
+            isStarting = false
+            if case .cancelled = outcome { return }
+            guard !Task.isCancelled else { return }
+            // A newer lane result, if one landed meanwhile, wins over this one.
+            if generation == privateStateGeneration { applyPrivateState(outcome) }
+            var chapterNumber = startReplyChapterNumber
+            if case .started(let state, _) = privateState, let chapterId = state.currentChapterId,
+               let chapter = manifest?.chapters.first(where: { $0.chapterId == chapterId }) {
+                chapterNumber = chapter.number
+            }
+            if let chapterNumber {
+                onOpenReader?(bookId, chapterNumber, manifest?.variantFamily ?? .emh)
+            } else if privateStateRefreshError == nil, hasAuthoritativeProgress {
+                startError = UserFacingError(category: .unexpectedResponse)
             }
         }
     }
 
-    /// Cancels an in-progress download.
-    public func cancelDownload() {
-        downloadTask?.cancel()
-        downloadTask = nil
-        downloadState = .notDownloaded
-        guard let manager = downloadManager, let accountID else { return }
-        Task { await manager.cancelDownload(bookId: bookId, userId: accountID) }
+    /// Navigates to an unlocked chapter; no-ops for locked ones.
+    public func tapChapter(_ chapter: BookManifestChapter) {
+        guard isUnlocked(chapter) else { return }
+        openReader(at: chapter.number)
     }
 
-    /// Deletes the stored download.
-    public func deleteDownload() {
-        downloadTask?.cancel()
-        downloadTask = nil
-        downloadState = .notDownloaded
-        guard let manager = downloadManager, let accountID else { return }
-        Task {
-            try? await manager.deleteBookDownload(bookId: bookId, userId: accountID)
+    private func openReader(at chapterNumber: Int) {
+        performIfSessionActive {
+            onOpenReader?(bookId, chapterNumber, manifest?.variantFamily ?? .emh)
         }
     }
+
+    /// The gate this screen offered (paywall or sign-in) has no route in this
+    /// composition. Say so through the designed error surface rather than
+    /// swallowing the tap and leaving the user on a dead end.
+    ///
+    /// This is not a transient failure a retry could clear, so the notice must
+    /// not offer one — `isPrimaryActionRouteUnavailable` tells the view to render
+    /// the way back out instead of a Try Again button the copy would be promising
+    /// and the screen would not be showing.
+    private func routeUnavailable() {
+        isPrimaryActionRouteUnavailable = true
+        startError = UserFacingError(category: .serviceUnavailable, recovery: .none)
+    }
+
+    /// The gate a locked book raises: the shell's book-titled paywall with the
+    /// manifest title (CL-169) — never a title-less gate when no title is loaded.
+    private func raisePaywall() {
+        if let bookPaywall {
+            guard let title = manifest?.title, !title.isEmpty else { return routeUnavailable() }
+            return performIfSessionActive { bookPaywall(bookTitle: title) }
+        }
+        guard let onShowPaywall else { return routeUnavailable() }
+        performIfSessionActive { onShowPaywall() }
+    }
+
+    func performIfSessionActive(_ operation: () -> Void) {
+        guard let ticket = try? workPermit.begin() else { return }
+        try? workPermit.commit(ticket, operation)
+    }
+
 }

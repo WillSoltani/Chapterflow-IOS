@@ -63,97 +63,6 @@ struct ReportReasonTests {
     }
 }
 
-// MARK: - NudgeRateLimiter tests
-
-@Suite("NudgeRateLimiter")
-struct NudgeRateLimiterTests {
-
-    private func makeLimiter(max: Int = 3, window: TimeInterval = 3600) -> NudgeRateLimiter {
-        NudgeRateLimiter(
-            maxNudgesPerWindow: max,
-            windowDuration: window,
-            defaults: UserDefaults(suiteName: "cf.test.\(UUID().uuidString)")!
-        )
-    }
-
-    @Test("canSendNudge is true when no nudges sent")
-    func canSendInitially() {
-        let limiter = makeLimiter()
-        #expect(limiter.canSendNudge(to: "partner-1"))
-    }
-
-    @Test("nudgesRemaining starts at max")
-    func remainingStartsAtMax() {
-        let limiter = makeLimiter(max: 3)
-        #expect(limiter.nudgesRemaining(for: "partner-1") == 3)
-    }
-
-    @Test("recordNudge decrements remaining count")
-    func recordNudgeDecrementsRemaining() {
-        let limiter = makeLimiter(max: 3)
-        limiter.recordNudge(to: "partner-1")
-        #expect(limiter.nudgesRemaining(for: "partner-1") == 2)
-        limiter.recordNudge(to: "partner-1")
-        #expect(limiter.nudgesRemaining(for: "partner-1") == 1)
-    }
-
-    @Test("canSendNudge is false when cap is reached")
-    func blocksAtCap() {
-        let limiter = makeLimiter(max: 2)
-        limiter.recordNudge(to: "partner-1")
-        limiter.recordNudge(to: "partner-1")
-        #expect(!limiter.canSendNudge(to: "partner-1"))
-        #expect(limiter.nudgesRemaining(for: "partner-1") == 0)
-    }
-
-    @Test("rate limit is per-partner — other partners unaffected")
-    func rateLimitIsPerPartner() {
-        let limiter = makeLimiter(max: 1)
-        limiter.recordNudge(to: "partner-A")
-        #expect(!limiter.canSendNudge(to: "partner-A"))
-        #expect(limiter.canSendNudge(to: "partner-B"))
-    }
-
-    @Test("nextAvailableDate is nil when nudges remain")
-    func nextDateNilWhenAvailable() {
-        let limiter = makeLimiter(max: 3)
-        #expect(limiter.nextAvailableDate(for: "partner-1") == nil)
-    }
-
-    @Test("nextAvailableDate is non-nil when cap is reached")
-    func nextDateNonNilWhenCapped() {
-        let limiter = makeLimiter(max: 1)
-        limiter.recordNudge(to: "partner-1")
-        #expect(limiter.nextAvailableDate(for: "partner-1") != nil)
-    }
-
-    @Test("resetUsage restores full capacity")
-    func resetRestoresCapacity() {
-        let limiter = makeLimiter(max: 2)
-        limiter.recordNudge(to: "partner-1")
-        limiter.recordNudge(to: "partner-1")
-        #expect(!limiter.canSendNudge(to: "partner-1"))
-        limiter.resetUsage(for: "partner-1")
-        #expect(limiter.canSendNudge(to: "partner-1"))
-        #expect(limiter.nudgesRemaining(for: "partner-1") == 2)
-    }
-
-    @Test("expired nudges outside the window don't count toward the cap")
-    func expiredNudgesNotCounted() {
-        // Window of only 1 second — records from 5 s ago are stale.
-        let limiter = makeLimiter(max: 1, window: 1)
-        // Manually pre-seed an old timestamp via UserDefaults.
-        let suite = "cf.test.\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suite)!
-        let oldTimestamp = Date(timeIntervalSinceNow: -5)
-        let encoded = try? JSONEncoder().encode(["partner-1": [oldTimestamp]])
-        defaults.set(encoded, forKey: "cf.nudgeRateLimit.usage")
-        let limiter2 = NudgeRateLimiter(maxNudgesPerWindow: 1, windowDuration: 1, defaults: defaults)
-        // Stale record should NOT count — limiter2 should allow a nudge.
-        #expect(limiter2.canSendNudge(to: "partner-1"))
-    }
-}
-
 // MARK: - FakeSocialRepository safety tests
 
 @Suite("FakeSocialRepository Safety")
@@ -206,18 +115,30 @@ struct FakeSocialRepositorySafetyTests {
         #expect(recorded[0].reason == .harassment)
     }
 
-    @Test("submitReport returns a reportId")
-    func submitReportReturnsId() async throws {
+    // WP-SAFE-02 contract change, recorded rather than quietly dropped.
+    //
+    // This test used to assert `response.status == "received"` — that submitting
+    // a report yields a server acknowledgement synchronously. Under WP-SAFE-02 it
+    // cannot and must not: the report is written into the durable outbox and the
+    // server answers later (or refuses), so anything claiming "received" at
+    // submit time is the false success this package exists to remove. The
+    // assertion is not relaxed but tightened: a fresh report must be `.queued`,
+    // i.e. explicitly NOT received, and `.confirmed` is reachable only from a
+    // recorded server answer.
+    @Test("submitReport returns a key and claims nothing about the server yet")
+    func submitReportReturnsKeyAndIsNotYetReceived() async throws {
         let repo = FakeSocialRepository()
-        let response = try await repo.submitReport(
+        let key = try await repo.submitReport(
             targetUserId: "user-spam",
             contentId: nil,
             contentType: nil,
             reason: .spam,
             details: nil
         )
-        #expect(response.reportId != nil)
-        #expect(response.status == "received")
+        #expect(!key.isEmpty)
+        let state = await repo.reportDeliveryState(reportKey: key)
+        #expect(state == .queued)
+        #expect(state != .confirmed)
     }
 
     @Test("forced error propagates through all safety methods")

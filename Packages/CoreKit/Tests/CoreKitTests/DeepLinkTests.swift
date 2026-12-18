@@ -24,14 +24,27 @@ struct DeepLinkTests {
         #expect(link("chapterflow://pair/accept/XYZ") == .pairAccept(code: "XYZ"))
     }
 
-    @Test("parses a gift link")
-    func gift() {
-        #expect(link("chapterflow://gift/GIFT99") == .gift(code: "GIFT99"))
+    /// OD-11 removed in-app gift redemption: a gift link, custom scheme or
+    /// Universal Link on either domain, names no destination (W1 invariant 17).
+    @Test("gift links parse as .unknown", arguments: [
+        "chapterflow://gift/GIFT99",
+        "https://app.chapterflow.ca/gift/GIFTCODE",
+        "https://chapterflow.ca/gift/GIFTCODE",
+    ])
+    func giftLinksParseAsUnknown(_ string: String) throws {
+        let url = try #require(URL(string: string))
+        #expect(DeepLink(url: url) == .unknown(url))
     }
 
-    @Test("parses a referral invite link")
-    func referral() {
-        #expect(link("chapterflow://ref/ALICE42") == .referral(code: "ALICE42"))
+    /// OD-11 cut referrals: a referral link names no destination either.
+    @Test("referral links parse as .unknown", arguments: [
+        "chapterflow://ref/ALICE42",
+        "https://app.chapterflow.ca/ref/ALICE42",
+        "https://chapterflow.ca/ref/ALICE42",
+    ])
+    func referralLinksParseAsUnknown(_ string: String) throws {
+        let url = try #require(URL(string: string))
+        #expect(DeepLink(url: url) == .unknown(url))
     }
 
     @Test("referral link with missing code resolves to .unknown")
@@ -157,16 +170,6 @@ struct DeepLinkAppDomainTests {
     @Test("UL app-domain: pair accept")
     func pairAcceptUniversalLink() {
         #expect(link("https://app.chapterflow.ca/pair/accept/XYZ") == .pairAccept(code: "XYZ"))
-    }
-
-    @Test("UL app-domain: gift")
-    func giftUniversalLink() {
-        #expect(link("https://app.chapterflow.ca/gift/GIFTCODE") == .gift(code: "GIFTCODE"))
-    }
-
-    @Test("UL app-domain: referral")
-    func referralUniversalLink() {
-        #expect(link("https://app.chapterflow.ca/ref/ALICE42") == .referral(code: "ALICE42"))
     }
 
     @Test("UL app-domain: review")
@@ -300,5 +303,213 @@ struct DeepLinkRejectionTests {
     @Test("webAppDomain is app.chapterflow.ca")
     func webAppDomainConstant() {
         #expect(DeepLink.webAppDomain == "app.chapterflow.ca")
+    }
+}
+
+// MARK: - The server's route vocabulary (CL-057)
+
+/// RED PROOF (base fcb766b, ~/cf-wt/_scratch/W2-SURFACES/red/CL-057.txt): the
+/// parser had no `progress`, `journeys`, `events`, `commitments`, `scenarios`,
+/// `partner` or `home` root, so every engagement push route parsed to
+/// `.unknown` and the reader landed wherever the app already was.
+///
+/// Each row is a route the backend emits (`docs/ios/PUSH-CONTRACT.md` §5 and
+/// the id-less hubs `_lib/push-payload-core.ts` `routeSpecFor` :95-258 degrades
+/// to when a metadata id is absent, @ backend ef6f6a7ee).
+@Suite("DeepLink — server push routes")
+struct DeepLinkServerRouteTests {
+
+    static let serverRoutes: [(String, DeepLink)] = [
+        // PUSH-CONTRACT.md §5, every row.
+        ("chapterflow://home", .home),
+        ("chapterflow://library", .library),
+        ("chapterflow://notifications", .notifications),
+        ("chapterflow://progress", .progress),
+        ("chapterflow://progress/streak", .streak),
+        ("chapterflow://progress/tier", .tier),
+        ("chapterflow://progress/achievements", .achievements),
+        ("chapterflow://journeys/j-habits", .journey(id: "j-habits")),
+        ("chapterflow://events/ev-autumn", .event(id: "ev-autumn")),
+        ("chapterflow://partner", .partner),
+        ("chapterflow://commitments/c-123", .commitment(id: "c-123")),
+        ("chapterflow://scenarios/4f0c9a", .scenario(id: "4f0c9a")),
+        // routeSpecFor hubs (metadata id absent).
+        ("chapterflow://events", .events),
+        ("chapterflow://commitments", .commitments),
+        ("chapterflow://scenarios", .scenarios),
+    ]
+
+    @Test("every server push route parses to its exact destination", arguments: serverRoutes)
+    func serverPushRoutesParseToExactDestinations(_ route: String, _ expected: DeepLink) throws {
+        let url = try #require(URL(string: route))
+        #expect(DeepLink(url: url) == expected, "\(route)")
+    }
+
+    @Test("a malformed server route names no destination", arguments: [
+        "chapterflow://progress/badges",
+        "chapterflow://progress/tier/extra",
+        "chapterflow://journeys",
+        "chapterflow://events/ev-1/progress",
+        "chapterflow://home/feed",
+        "chapterflow://partner/u-1",
+    ])
+    func malformedServerRouteIsUnknown(_ route: String) throws {
+        let url = try #require(URL(string: route))
+        #expect(DeepLink(url: url) == .unknown(url))
+    }
+
+    /// The new rows are custom-scheme only: no Universal Link path is added
+    /// (the AASA claims `/pair/accept/*` and `/review` alone).
+    @Test("server routes add no Universal Link destination", arguments: [
+        "https://app.chapterflow.ca/progress/tier",
+        "https://app.chapterflow.ca/home",
+        "https://chapterflow.ca/journeys/j-habits",
+        "https://app.chapterflow.ca/commitments/c-1",
+        "https://app.chapterflow.ca/partner",
+    ])
+    func serverRoutesAreCustomSchemeOnly(_ string: String) throws {
+        let url = try #require(URL(string: string))
+        #expect(DeepLink(url: url) == .unknown(url))
+    }
+}
+
+// MARK: - W6-WIRE-SAFETY (V2-08 web grammar, CL-061 route values). Additions only.
+
+/// The web-minted forms parse (V2-08): `/pair/{code}` (`app/pair/[code]`) and
+/// `/book/library/{bookId}[/chapter/{n}]` (`app/book/library/[bookId]`), and the
+/// web's own `/book/<page>` names are never a book id.
+@Suite("DeepLink — web grammar")
+struct DeepLinkWebGrammarTests {
+    private func link(_ string: String) throws -> DeepLink? {
+        DeepLink(url: try #require(URL(string: string)))
+    }
+
+    @Test("/pair/{code} parses to .pairAccept", arguments: [
+        "chapterflow://pair/AB2C3D4E",
+        "https://app.chapterflow.ca/pair/AB2C3D4E",
+        "https://chapterflow.ca/pair/AB2C3D4E",
+    ])
+    func pairCodeParses(_ string: String) throws {
+        #expect(try link(string) == .pairAccept(code: "AB2C3D4E"))
+    }
+
+    @Test("/book/library/{id} parses to .book", arguments: [
+        "chapterflow://book/library/atomic-habits",
+        "https://app.chapterflow.ca/book/library/atomic-habits",
+        "https://chapterflow.ca/book/library/atomic-habits",
+    ])
+    func libraryBookParses(_ string: String) throws {
+        #expect(try link(string) == .book(id: "atomic-habits"))
+    }
+
+    @Test("/book/library/{id}/chapter/{n} parses to .chapter", arguments: [
+        "chapterflow://book/library/atomic-habits/chapter/3",
+        "https://app.chapterflow.ca/book/library/atomic-habits/chapter/3",
+    ])
+    func libraryChapterParses(_ string: String) throws {
+        #expect(try link(string) == .chapter(bookId: "atomic-habits", chapter: 3))
+    }
+
+    @Test("/book/library is the library, not a book named library", arguments: [
+        "chapterflow://book/library",
+        "https://app.chapterflow.ca/book/library",
+    ])
+    func bookLibraryIsNotABook(_ string: String) throws {
+        #expect(try link(string) != .book(id: "library"))
+        #expect(try link(string) == .library)
+    }
+
+    @Test("library, home and settings are never ids", arguments: [
+        "chapterflow://book/home",
+        "chapterflow://book/settings",
+        "https://app.chapterflow.ca/book/home",
+        "chapterflow://book/library/library",
+        "chapterflow://book/library/home",
+        "chapterflow://book/library/settings/chapter/2",
+        "chapterflow://book/home/chapter/1",
+    ])
+    func reservedWordsAreNeverIds(_ string: String) throws {
+        let url = try #require(URL(string: string))
+        #expect(DeepLink(url: url) == .unknown(url))
+    }
+
+    @Test("malformed web-grammar forms are inert", arguments: [
+        "chapterflow://book/library/atomic-habits/chapter",
+        "chapterflow://book/library/atomic-habits/chapter/0",
+        "chapterflow://book/library/atomic-habits/chapter/2/extra",
+        "chapterflow://pair/accept",
+        "chapterflow://pair/AB2C3D4E/extra",
+    ])
+    func malformedWebGrammarIsUnknown(_ string: String) throws {
+        let url = try #require(URL(string: string))
+        #expect(DeepLink(url: url) == .unknown(url))
+    }
+
+    @Test("existing forms keep working")
+    func existingFormsKeepWorking() throws {
+        #expect(try link("chapterflow://pair/accept/XYZ") == .pairAccept(code: "XYZ"))
+        #expect(try link("chapterflow://book/atomic-habits") == .book(id: "atomic-habits"))
+        #expect(try link("chapterflow://book/atomic-habits/chapter/2") == .chapter(bookId: "atomic-habits", chapter: 2))
+    }
+}
+
+/// CL-061: every value a link carries passes ``RouteValue`` on its DECODED form;
+/// a value that fails parses to `.unknown` and names nothing.
+@Suite("DeepLink — route values")
+struct DeepLinkRouteValueParsingTests {
+    static let badValues = [
+        "abc%3Fx%3D1", "a%2Fb", "%2e%2e", "..", ".", "a%23b", "a%25b", "a%5Cb", "a%20b", "a%01b", "a%7Fb",
+        "caf%C3%A9", String(repeating: "a", count: 129),
+    ]
+
+    @Test("a book link whose id fails validation is unknown", arguments: badValues)
+    func badBookIdIsUnknown(_ value: String) throws {
+        for form in ["chapterflow://book/\(value)", "https://app.chapterflow.ca/book/\(value)",
+                     "chapterflow://book/\(value)/chapter/2", "chapterflow://book/library/\(value)"] {
+            let url = try #require(URL(string: form))
+            #expect(DeepLink(url: url) == .unknown(url), "\(form)")
+        }
+    }
+
+    @Test("an id link whose value fails validation is unknown", arguments: badValues)
+    func badItemIdIsUnknown(_ value: String) throws {
+        for form in ["chapterflow://pair/accept/\(value)", "chapterflow://pair/\(value)", "chapterflow://journey/\(value)",
+                     "chapterflow://event/\(value)", "chapterflow://journeys/\(value)", "chapterflow://events/\(value)",
+                     "chapterflow://commitments/\(value)", "chapterflow://scenarios/\(value)"] {
+            let url = try #require(URL(string: form))
+            #expect(DeepLink(url: url) == .unknown(url), "\(form)")
+        }
+    }
+
+    @Test("a 128-character id is accepted; legitimate ids are unchanged")
+    func boundaryAndLegitimateValues() throws {
+        let max = String(repeating: "a", count: 128)
+        #expect(DeepLink(url: try #require(URL(string: "chapterflow://book/\(max)"))) == .book(id: max))
+        for value in ["atomic-habits", "AB2C3D4E", "3f1c2b9a-4d5e-4f60-8a7b-9c0d1e2f3a4b", "j_habits~x"] {
+            #expect(DeepLink(url: try #require(URL(string: "chapterflow://book/\(value)"))) == .book(id: value))
+            #expect(DeepLink(url: try #require(URL(string: "chapterflow://journeys/\(value)"))) == .journey(id: value))
+        }
+    }
+
+    @Test("RouteValue applies the same base rules to every kind", arguments: RouteValue.Kind.allCases)
+    func everyKindRejectsTheBaseSet(_ kind: RouteValue.Kind) {
+        for bad in ["", ".", "..", "a/b", "a?b", "a#b", "a%b", "a\\b", "a b", "a\tb", "a\nb", "a\u{0}b", "a\u{7F}b",
+                    "caf\u{e9}", "\u{FF0F}", String(repeating: "x", count: 129)] {
+            #expect(!RouteValue.isValid(bad, as: kind), "\(kind) accepted \(bad.debugDescription)")
+        }
+        for good in ["a", "..a", "a.b", "atomic-habits", "AB2C3D4E", "j_habits~x", String(repeating: "x", count: 128)] {
+            #expect(RouteValue.isValid(good, as: kind), "\(kind) refused \(good)")
+        }
+    }
+
+    @Test("a book id is never a reserved web page name; a chapter is positive")
+    func bookReservedWordsAndChapters() {
+        for word in ["library", "home", "settings"] {
+            #expect(!RouteValue.isValid(word, as: .bookId))
+            #expect(RouteValue.isValid(word, as: .journeyId))
+        }
+        #expect(RouteValue.isValidChapter(1))
+        #expect(!RouteValue.isValidChapter(0))
+        #expect(!RouteValue.isValidChapter(-3))
     }
 }

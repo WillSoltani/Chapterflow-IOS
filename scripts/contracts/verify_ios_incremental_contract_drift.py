@@ -153,19 +153,94 @@ GENERIC_BODY_CALLSITE_BINDINGS = {
     "updateSettings": {
         (
             "Packages/SettingsFeature/Sources/SettingsFeature/SettingsRepository.swift",
-            "patchReadingSettings",
-        ): {"bodyType": "ReadingSettingsPatch", "source": "local"},
+            "patchAnalyticsParticipation",
+        ): {"bodyType": "AnalyticsParticipationPatch", "source": "inline"},
         (
             "Packages/SocialFeature/Sources/SocialFeature/Repository/LiveSocialRepository.swift",
             "updateSettings",
         ): {"bodyType": "UpdateSettingsBody", "source": "parameter"},
+        # The SYNC-03 outbox replays a queued reading-settings patch offline. It
+        # rebuilds the `{ settings: {...} }` wire shape inline rather than
+        # depending on SettingsFeature, so it is a third, independent call site
+        # for the same producer and its body identity has to be proven here too.
+        (
+            "Packages/SyncEngine/Sources/SyncEngine/SyncDispatch.swift",
+            "dispatchReadingSettings",
+        ): {"bodyType": "ReadingSettingsBody", "source": "local"},
     },
     "patchNotificationSettings": {
         (
             "Packages/NotificationsFeature/Sources/NotificationsFeature/"
             "NotificationPreferencesRepository.swift",
             "savePreferences",
-        ): {"bodyType": "NotificationSettingsUpdate", "source": "local"},
+        ): {"bodyType": "NotificationSettingsUpdate", "source": "inline"},
+    },
+}
+# Root grant S118 class P (OWNER_DECISIONS S118): the only exception to the
+# fail-closed Endpoint producer proof. Each reviewed site is keyed by
+# (path, declaration) and pins the SHA-256 of the canonical Swift tokens of that
+# declaration (from the start of its line through its closing brace), a newline,
+# and the same tokens of the same-file helper its closure or binding is handed
+# to. A pinned site consumes Endpoints built by mapped factories, which stay
+# proven as before; it is consulted only at the producer-proof raise of
+# _resolved_endpoint_returning_callables. Removed by the after-v1 item "iOS
+# contract verifier: remove the seven reviewed-site pins" (WAVE_PLAN
+# after_v1.carried_items; OWNER_DECISIONS S118 (c)).
+REVIEWED_ENDPOINT_CONSUMER_SITES = {
+    (
+        "Packages/AIFeature/Sources/AIFeature/Repository/LiveAIRepository.swift",
+        "askBook",
+    ): {
+        "helper": "relay",
+        "sha256": "022c6828b8dd602e52ed27e3a6876501d20bf636e6aafce1d958d771f725d139",
+    },
+    (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "EngagementRepository.swift",
+        "readStreak",
+    ): {
+        "helper": "read",
+        "sha256": "f1b28f8771663ce9522368301f049c69c181e72dffbb54f3a232fc384a2bd406",
+    },
+    (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "EngagementRepository.swift",
+        "readBadges",
+    ): {
+        "helper": "read",
+        "sha256": "6eba31d05ddc508b8c51da9962a81b872000f0592de94ed161137a365c7b49ab",
+    },
+    (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "EngagementRepository.swift",
+        "readFlowPoints",
+    ): {
+        "helper": "read",
+        "sha256": "91b8b9369cf0ad6c69f71488f336424db28fa0924491ab946e2f15a7944eaf40",
+    },
+    (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "EngagementRepository.swift",
+        "readShop",
+    ): {
+        "helper": "read",
+        "sha256": "b96b51256e705fdc01f088ff3a83b61d0914fdb498a548db3c582c088ad716cc",
+    },
+    (
+        "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
+        "EngagementRepository.swift",
+        "readTier",
+    ): {
+        "helper": "read",
+        "sha256": "d5b1afd925033b1ea769d7fc16cc5ceeb26325537bf3ce2750647ffc68ea1d8f",
+    },
+    (
+        "Packages/SocialFeature/Sources/SocialFeature/Repository/"
+        "ReflectionFeedbackRepository.swift",
+        "streamFeedback",
+    ): {
+        "helper": "relay",
+        "sha256": "4246e38330db30d3f8b6dc5ce80eb1acc9b33c20d7ae29ae5972412b876dfd28",
     },
 }
 
@@ -343,6 +418,10 @@ def assert_incremental_policy_lock(policy_bytes: bytes, verifier_bytes: bytes) -
             "captured closure use leaves the proven local direct-call boundary"
         ),
         "unsupportedOrAmbiguous": "fail-closed",
+        "reviewedSiteException": (
+            "REVIEWED_ENDPOINT_CONSUMER_SITES, seven declarations pinned by "
+            "canonical-token SHA-256, is the only exception to fail-closed"
+        ),
     }
     if policy.get("classification") != expected_classification:
         raise DriftError("incremental drift policy classification is invalid")
@@ -3260,8 +3339,11 @@ def _resolved_endpoint_computed_properties(
     endpoint_factory_names: set[str],
 ) -> list[tuple[str, int, int]]:
     code = inventory._swift_code_projection(source)
+    # Only a `var` can be computed: Swift allows no accessor or observer on a
+    # `let`, so a `let` member is never a computed-property candidate (root
+    # grant S118 class L). Stored `let` producers stay with the stored scan.
     declaration = re.compile(
-        rf"\b(?:let|var)\s+({_SWIFT_IDENTIFIER_PATTERN})\s*:"
+        rf"\bvar\s+({_SWIFT_IDENTIFIER_PATTERN})\s*:"
     )
     properties: list[tuple[str, int, int]] = []
     for match in declaration.finditer(code):
@@ -3521,6 +3603,59 @@ def _resolved_endpoint_returning_callables(
     endpoint_factory_names: set[str] | None = None,
 ) -> list[tuple[str, int, int]]:
     declarations: list[tuple[str, int, int]] = []
+    # Root grant S118 class P: reviewed sites of this file (funcs only).
+    reviewed_sites = {
+        symbol: entry
+        for (site_path, symbol), entry in REVIEWED_ENDPOINT_CONSUMER_SITES.items()
+        if keyword == "func" and site_path == path
+    }
+    reviewed_at_raise = {symbol: 0 for symbol in reviewed_sites}
+
+    def reviewed_site_digest(
+        declaration: _CallableDeclarationHead,
+        closing_brace: int,
+        helper: str,
+    ) -> str:
+        helpers = [
+            candidate
+            for candidate in _callable_declaration_heads(source, path, "func")
+            if candidate.symbol == helper
+        ]
+        if len(helpers) != 1:
+            raise DriftError(
+                "reviewed Endpoint consumer site changed: "
+                f"path={path}; declaration={declaration.symbol}; "
+                f"same-file helper {helper} must be declared exactly once; "
+                f"found {len(helpers)}"
+            )
+        helper_opening = inventory._swift_code_projection(source).find(
+            "{",
+            helpers[0].closing_parenthesis + 1,
+        )
+        if helper_opening < 0:
+            raise DriftError(
+                "reviewed Endpoint consumer site changed: "
+                f"path={path}; declaration={declaration.symbol}; "
+                f"same-file helper {helper} has no body"
+            )
+        helper_closing = inventory._closing_delimiter_index(
+            source,
+            helper_opening,
+            "{",
+            "}",
+            f"reviewed helper {helper}@{path}",
+        )
+        spans = (
+            (declaration.start, closing_brace + 1),
+            (helpers[0].start, helper_closing + 1),
+        )
+        return _sha256(
+            "\n".join(
+                _canonical_swift_tokens(source[source.rfind("\n", 0, start) + 1:end])
+                for start, end in spans
+            ).encode("utf-8")
+        )
+
     for head in _callable_declaration_heads(source, path, keyword):
         result_and_body = _callable_result_and_body(source, path, head)
         if result_and_body is None:
@@ -3594,6 +3729,20 @@ def _resolved_endpoint_returning_callables(
             )
             if body_evidence.ambiguous_reason is not None:
                 line = source.count("\n", 0, head.start) + 1
+                reviewed = reviewed_sites.get(head.symbol)
+                if reviewed is not None:
+                    digest = reviewed_site_digest(head, closing_brace, reviewed["helper"])
+                    if digest != reviewed["sha256"]:
+                        raise DriftError(
+                            "reviewed Endpoint consumer site changed: "
+                            f"path={path}; declaration={head.symbol}@line-{line}; "
+                            f"helper={reviewed['helper']}; sha256={digest}; "
+                            "remediation=review the site again, then re-pin or remove "
+                            "its entry"
+                        )
+                    # Reviewed: consumes mapped-factory Endpoints, not a producer.
+                    reviewed_at_raise[head.symbol] += 1
+                    continue
                 raise DriftError(
                     "Endpoint producer proof is incomplete: "
                     f"path={path}; declaration={head.symbol}@line-{line}; "
@@ -3603,6 +3752,44 @@ def _resolved_endpoint_returning_callables(
                 )
         if type_produces_endpoint or body_evidence.is_endpoint_producing:
             declarations.append((head.symbol, head.start, closing_brace + 1))
+    if keyword == "func" and endpoint_factory_names is not None:
+        # The final discovery pass knows every factory: each entry must still
+        # name one existing declaration whose proof needs it.
+        for site_path, symbol in REVIEWED_ENDPOINT_CONSUMER_SITES:
+            if site_path not in resolver.sources:
+                raise DriftError(
+                    "reviewed Endpoint consumer site is stale: "
+                    f"path={site_path}; declaration={symbol}; "
+                    "the file is not a current production source"
+                )
+        for symbol, reviewed in reviewed_sites.items():
+            matching = 0
+            for head in _callable_declaration_heads(source, path, keyword):
+                if head.symbol != symbol:
+                    continue
+                result_and_body = _callable_result_and_body(source, path, head)
+                if result_and_body is None:
+                    continue
+                digest = reviewed_site_digest(head, result_and_body[2], reviewed["helper"])
+                matching += digest == reviewed["sha256"]
+            if matching == 0:
+                raise DriftError(
+                    "reviewed Endpoint consumer site is stale: "
+                    f"path={path}; declaration={symbol}; "
+                    "no declaration matches the pinned tokens"
+                )
+            if matching != 1:
+                raise DriftError(
+                    "reviewed Endpoint consumer site is ambiguous: "
+                    f"path={path}; declaration={symbol}; "
+                    f"{matching} declarations match the pinned tokens"
+                )
+            if reviewed_at_raise[symbol] == 0:
+                raise DriftError(
+                    "reviewed Endpoint consumer site no longer needs its entry: "
+                    f"path={path}; declaration={symbol}; "
+                    "the producer proof completes without it; remove the entry"
+                )
     return declarations
 
 
@@ -4158,7 +4345,10 @@ def _generic_body_callsite_witnesses(
                 ")",
                 f"{producer_symbol} call at {path}",
             )
-            if inventory._swift_without_comments(call_region[1:-1]).strip() != "body":
+            if (
+                binding["source"] != "inline"
+                and inventory._swift_without_comments(call_region[1:-1]).strip() != "body"
+            ):
                 raise DriftError(
                     f"generic request body call {producer_symbol}@{path} must pass body directly"
                 )
@@ -4186,6 +4376,16 @@ def _generic_body_callsite_witnesses(
                         f"generic request body constructor {body_type}@{path} "
                         f"must resolve once; found {len(origin)}"
                     )
+            elif binding["source"] == "inline":
+                origin = _inline_generic_body_origin(
+                    producer_symbol,
+                    path,
+                    call_region[1:-1],
+                    function_region,
+                    body_type,
+                    sources,
+                    type_index,
+                )
             else:
                 raise DriftError(f"unsupported generic body binding for {producer_symbol}@{path}")
             wire_types = _request_type_witnesses(
@@ -4220,6 +4420,115 @@ def _generic_body_callsite_witnesses(
             f"expected={expected_keys} discovered={discovered_keys}"
         )
     return [witness for _, witness in sorted(discovered, key=lambda item: item[0])]
+
+
+def _inline_generic_body_origin(
+    producer_symbol: str,
+    path: str,
+    argument: str,
+    function_region: str,
+    body_type: str,
+    sources: Mapping[str, bytes],
+    type_index: Mapping[str, Sequence[tuple[str, str, str]]],
+) -> list[str]:
+    """Prove an inline `BodyType(...)` generic-body argument (root grant S118 class B).
+
+    Used only for a GENERIC_BODY_CALLSITE_BINDINGS key whose source is "inline".
+    The producer call's sole argument must equal, token for token, the only
+    `BodyType(` constructor call in the enclosing function. BodyType must be
+    declared exactly once in the call site's module, as the top-level struct,
+    enum or class the wire witness resolves: any other declaration or binding of
+    that name counts (types, nested types, typealiases, associated types,
+    functions, properties, cases, generic parameters, parameters, pattern, loop
+    and closure bindings). Neither that declaration nor any extension of it in
+    the module may declare a failable initializer.
+    """
+
+    def rejected(reason: str) -> DriftError:
+        return DriftError(
+            f"generic request body call {producer_symbol}@{path} inline body rule "
+            f"(root grant S118 class B) rejected it: {reason}"
+        )
+
+    origin = _call_witnesses(function_region, (re.escape(body_type),))
+    if len(origin) != 1:
+        raise rejected(
+            f"expected exactly one {body_type}( constructor in the enclosing function; "
+            f"found {len(origin)}"
+        )
+    if _canonical_swift_tokens(argument) != origin[0]:
+        raise rejected(f"the argument is not exactly the {body_type}( constructor call")
+    module = _swift_module_key(path)
+    escaped = re.escape(body_type)
+    name = rf"(?P<name>{escaped})\b"
+    identifier = r"[A-Za-z_][A-Za-z0-9_]*"
+    declaration_patterns = tuple(
+        re.compile(pattern, re.MULTILINE)
+        for pattern in (
+            # types, nested types, typealiases, associated types, functions, properties, cases
+            rf"\b(?:struct|class|enum|actor|protocol|typealias|associatedtype|func|var|let|case|macro)"
+            rf"\s+{name}",
+            # a later binding of a let/var list: `let a = 0, NAME = 1`
+            rf"\b(?:let|var)\b[^\n;{{}}]*?,\s*{name}(?=\s*[:=,])",
+            # a later case of an enum case list: `case a, NAME`
+            rf"^[ \t]*(?:(?:indirect|public|private|fileprivate|internal|package)\s+)*case\b"
+            rf"[^\n;{{}}]*?,\s*{name}",
+            # a tuple pattern binding: `let (a, NAME) = ...`
+            rf"\b(?:let|var)\s*\([^)]*?\b{name}",
+            # a pattern binding after `case let` / `case var`: `case let .some(NAME)`
+            rf"\bcase\s+(?:let|var)\b[^\n:]*?\b{name}",
+            # generic parameters of a function, type, typealias, initializer or subscript
+            rf"\b(?:func|struct|class|enum|actor|typealias|protocol|init|subscript)\b"
+            rf"[^\n{{(=:]*<[^>]*?\b{name}",
+            # parameters and constrained generic parameters: `(_ NAME: T)`, `<A, NAME: P>`
+            rf"[(,<]\s*(?:{identifier}\s+)?{name}\s*:",
+            # loop bindings: `for NAME in`, `for (a, NAME) in`
+            rf"\bfor\s+(?:case\s+)?(?:(?:let|var)\s+)?\(?(?:{identifier}\s*,\s*)*{name}",
+            # closure parameters: `{ NAME in`, `{ [weak self] (a, NAME) in`
+            rf"\{{\s*(?:\[[^\]]*\]\s*)?\(?\s*(?:{identifier}\s*,\s*)*{name}\s*"
+            rf"(?:,\s*{identifier}\s*)*\)?\s*in\b",
+        )
+    )
+    extension_pattern = re.compile(
+        rf"\bextension\s+(?:{identifier}\s*\.\s*)*{escaped}\b[^{{]*\{{"
+    )
+    declarations: set[tuple[str, int]] = set()
+    extensions: list[str] = []
+    for other_path, raw_source in sorted(sources.items()):
+        if _swift_module_key(other_path) != module:
+            continue
+        source = raw_source.decode("utf-8")
+        code = inventory._swift_code_projection(source)
+        for pattern in declaration_patterns:
+            declarations.update(
+                (other_path, match.start("name")) for match in pattern.finditer(code)
+            )
+        for match in extension_pattern.finditer(code):
+            extensions.append(
+                inventory._extract_delimited_region(
+                    source,
+                    match.end() - 1,
+                    "{",
+                    "}",
+                    f"inline generic body type extension {body_type}@{other_path}",
+                )
+            )
+    types = [entry for entry in type_index.get(body_type, ()) if entry[0] == module]
+    if len(declarations) != 1 or len(types) != 1:
+        raise rejected(
+            f"{body_type} must be declared exactly once in {module}, as a top-level struct, "
+            f"enum or class; found {len(declarations)} declarations and {len(types)} "
+            "top-level types"
+        )
+    failable = re.compile(r"\binit\s*[?!]")
+    if any(
+        failable.search(inventory._swift_code_projection(region))
+        for region in (types[0][2], *extensions)
+    ):
+        raise rejected(
+            f"{body_type} declares a failable initializer in its declaration or an extension"
+        )
+    return origin
 
 
 def _initializer_witnesses(declaration: str) -> list[str]:
@@ -5017,6 +5326,190 @@ def _local_query_witness(body: str, name: str, producer_symbol: str) -> dict:
     return {"declaration": declarations[0], "mutations": mutations}
 
 
+def _member_static_query_witness(
+    *,
+    body: str,
+    name: str,
+    producer_symbol: str,
+    producer_source_path: str,
+    producer_source: str,
+    type_index: Mapping[str, Sequence[tuple[str, str, str]]],
+    extension_index: Mapping[tuple[str, str], Sequence[str]],
+) -> dict:
+    """Witness a bare query NAME that names one literal member `static let`.
+
+    Root grant S118 class Q (OWNER_DECISIONS S118). Called only from the bare
+    query-identifier branch of `_request_context`, and only when NAME occurs in
+    the factory body exactly once (as that Endpoint argument), so no local
+    binding of any form can shadow it. Accepted only when the producer is a
+    `static func` directly inside a top-level type or extension T declared in
+    its module; the module holds exactly one declaration or other unqualified
+    use of NAME besides Endpoint `query:` arguments, and it is
+    `static let NAME = [URLQueryItem(name: "<literal>", value: "<literal>" | nil), ...]`,
+    a direct member of T or of a same-file extension of T, under no `#if`. The
+    canonical tokens of that declaration are the witness. `Self.`- and
+    type-qualified references are not resolved here: their value is not
+    witnessed (disclosed gap).
+    """
+
+    def rejected(reason: str) -> DriftError:
+        return DriftError(
+            f"request semantics cannot resolve local query {name}@{producer_symbol}; "
+            "found 0 declarations; member static query rule (root grant S118 class Q) "
+            f"rejected it: {reason}"
+        )
+
+    code = inventory._swift_code_projection(producer_source)
+    header_pattern = re.compile(
+        r"(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^(){}]*\))?\s+)*"
+        r"(?:(?:public|package|internal|fileprivate|private)\s+)?"
+        r"(?:(?:final|nonisolated)\s+)*"
+        r"(?:extension|struct|enum|class|actor)\s+([A-Z][A-Za-z0-9_]*)"
+        r"(?:\s*(?:[:<]|where\b)[^{}]*)?"
+    )
+
+    def block_type(opening: int) -> str | None:
+        header_start = max(code.rfind(mark, 0, opening) for mark in "{};\n") + 1
+        header = header_pattern.fullmatch(code[header_start:opening].strip())
+        return None if header is None else header.group(1)
+
+    if producer_source.count(body) != 1:
+        raise rejected("the factory body is not unique in its source file")
+    body_start = producer_source.index(body)
+    signature_start = max(code.rfind(mark, 0, body_start) for mark in "{};") + 1
+    if re.search(r"\bstatic\s+func\s+[A-Za-z_]", code[signature_start:body_start]) is None:
+        raise rejected("the producer is not a static func")
+    factory_stack = _brace_stack_at(producer_source, body_start)
+    owner = block_type(factory_stack[0]) if len(factory_stack) == 1 else None
+    if owner is None:
+        raise rejected("the factory is not a direct member of a top-level type or extension")
+    module = _swift_module_key(producer_source_path)
+    if not any(item[0] == module for item in type_index.get(owner, ())):
+        raise rejected(f"the factory's type {owner} is not a struct, enum or class of {module}")
+
+    module_texts = [producer_source]
+    module_texts.extend(
+        declaration
+        for item_module, path, declaration in (
+            item for items in type_index.values() for item in items
+        )
+        if item_module == module and path != producer_source_path
+    )
+    same_file_copies: dict[str, int] = {}
+    for (item_module, _), declarations in sorted(extension_index.items()):
+        if item_module != module:
+            continue
+        for declaration in declarations:
+            if declaration not in same_file_copies:
+                same_file_copies[declaration] = producer_source.count(declaration)
+            if same_file_copies[declaration]:
+                same_file_copies[declaration] -= 1
+                continue
+            module_texts.append(declaration)
+    use_pattern = re.compile(
+        rf"(?<![A-Za-z0-9_]){re.escape(name)}(?![A-Za-z0-9_])"
+    )
+    uses: list[tuple[int, int]] = []
+    for index, text in enumerate(module_texts):
+        projection = inventory._swift_code_projection(text)
+        for use in use_pattern.finditer(inventory._swift_without_comments(text)):
+            if projection[use.start()] != name[0]:
+                # Inside a string literal or interpolation: always counted.
+                uses.append((index, use.start()))
+                continue
+            before = projection[:use.start()].rstrip()
+            if before.endswith("."):
+                continue
+            if (
+                re.search(r"(?:^|[(,])\s*query\s*:$", before) is not None
+                and re.match(r"\s*[,)]", projection[use.end():]) is not None
+            ):
+                depth = 0
+                cursor = len(before) - 1
+                while cursor >= 0:
+                    character = projection[cursor]
+                    if character in ")]}":
+                        depth += 1
+                    elif character in "([{":
+                        if depth == 0:
+                            break
+                        depth -= 1
+                    cursor -= 1
+                if (
+                    cursor >= 0
+                    and projection[cursor] == "("
+                    and re.search(r"(?<![A-Za-z0-9_.])Endpoint\s*$", projection[:cursor])
+                ):
+                    continue
+            uses.append((index, use.start()))
+    if len(uses) != 1 or uses[0][0] != 0:
+        raise rejected(
+            f"found {len(uses)} declarations or other unqualified uses of {name} in "
+            f"{module} besides Endpoint query arguments; exactly one in {producer_source_path} "
+            "is required"
+        )
+    position = uses[0][1]
+    declaration_stack = _brace_stack_at(producer_source, position)
+    if len(declaration_stack) != 1 or block_type(declaration_stack[0]) != owner:
+        raise rejected(
+            f"{name} is not declared as a direct member of {owner} or of a same-file "
+            f"extension of {owner}"
+        )
+    conditional_depth = 0
+    for line in code[:position].splitlines():
+        directive = line.strip()
+        if re.match(r"#if\b", directive):
+            conditional_depth += 1
+        elif re.match(r"#endif\b", directive):
+            conditional_depth -= 1
+    if conditional_depth:
+        raise rejected(f"the declaration of {name} is under #if")
+    line_start = code.rfind("\n", 0, position) + 1
+    declaration = re.compile(
+        r"[ \t]*(?:(?:public|package|internal|fileprivate|private)\s+)?"
+        rf"static\s+let\s+(?P<name>{re.escape(name)})"
+        r"\s*(?::\s*\[\s*URLQueryItem\s*\]\s*)?=\s*"
+    ).match(code, line_start)
+    if declaration is None or declaration.start("name") != position:
+        raise rejected(f"the declaration of {name} is not a plain static let")
+    end = _initializer_expression_end(
+        producer_source,
+        declaration.end(),
+        f"member static query {name}@{producer_symbol}",
+    )
+    literal_string = r'"[^"\\\r\n]*"'
+    query_item = (
+        r"URLQueryItem\s*\(\s*name\s*:\s*" + literal_string
+        + r"\s*,\s*value\s*:\s*(?:" + literal_string + r"|nil)\s*\)"
+    )
+    initializer = inventory._swift_without_comments(
+        producer_source[declaration.end():end]
+    ).strip()
+    if re.fullmatch(
+        r"\[\s*" + query_item + r"(?:\s*,\s*" + query_item + r")*\s*,?\s*\]",
+        initializer,
+    ) is None:
+        raise rejected(
+            f"the initializer of {name} is not an array literal of "
+            "URLQueryItem(name: \"<literal>\", value: \"<literal>\" | nil)"
+        )
+    following = re.match(r"\s*([^\s]*)", code[end:])
+    terminator = code[end:end + 1]
+    next_token = "" if following is None else following.group(1)
+    if (
+        terminator not in {"", "\n", "\r", "}"}
+        or (next_token and re.match(r"[}@#]|[A-Za-z_]", next_token) is None)
+        or re.match(r"(?:as|is)(?![A-Za-z0-9_])", next_token) is not None
+    ):
+        raise rejected(f"the declaration of {name} continues past its literal initializer")
+    return {
+        "memberStaticQuery": {
+            "type": owner,
+            "declaration": _canonical_swift_tokens(producer_source[line_start:end]),
+        }
+    }
+
+
 def _request_context(
     *,
     arguments: Mapping[str, str],
@@ -5058,9 +5551,29 @@ def _request_context(
             ]
             dependency_tokens.append(_canonical_swift_tokens("\n".join(lines)))
         elif label == "query":
-            dependency_tokens.append(
-                _local_query_witness(body, expression, producer_symbol)
+            body_uses = re.findall(
+                rf"(?<![A-Za-z0-9_]){re.escape(expression)}(?![A-Za-z0-9_])",
+                inventory._swift_without_comments(body),
             )
+            if len(body_uses) == 1:
+                # Root grant S118 class Q: the Endpoint argument is NAME's only
+                # use in the body, so no local binding exists; resolve it to
+                # one literal member `static let` or raise.
+                dependency_tokens.append(
+                    _member_static_query_witness(
+                        body=body,
+                        name=expression,
+                        producer_symbol=producer_symbol,
+                        producer_source_path=producer_source_path,
+                        producer_source=producer_source,
+                        type_index=type_index,
+                        extension_index=extension_index,
+                    )
+                )
+            else:
+                dependency_tokens.append(
+                    _local_query_witness(body, expression, producer_symbol)
+                )
         else:
             # Non-query local request bodies are uncommon and can involve
             # arbitrary data flow. Preserve the conservative seam unless a
@@ -5202,24 +5715,12 @@ def _scenario_outbox_witness(
     producer_source_path: str,
     type_index: Mapping[str, Sequence[tuple[str, str, str]]],
 ) -> dict:
-    enqueue = _function_region_in_scope(
-        source,
-        "enqueueUpload",
-        "ScenarioRepository.enqueueUpload",
-    )
     submit = _function_region_in_scope(
         source,
         "submitScenario",
         "ScenarioRepository.submitScenario",
     )
-    return {
-        "enqueueParameters": _canonical_swift_tokens(enqueue[:enqueue.find("{")]),
-        "bodyPersistenceGuard": _guard_binding_witness(
-            enqueue,
-            ("body", "json"),
-            "ScenarioRepository.enqueueUpload body persistence guard",
-        ),
-        "ticketCalls": _call_witnesses(enqueue, (r"PendingScenarioUpload",)),
+    witness = {
         "enqueueCalls": _call_witnesses(submit, (r"enqueueUpload",)),
         "submitEndpointCalls": _call_witnesses(
             submit,
@@ -5232,6 +5733,37 @@ def _scenario_outbox_witness(
             type_index=type_index,
         ),
     }
+    if not _has_function_in_scope(source, "enqueueUpload"):
+        # W2-SURFACES (CL-109): the outbox has no producer. submitScenario no
+        # longer enqueues and no ticket is constructed anywhere in the file, so
+        # the witness records exactly that; a re-added ticket write changes it.
+        witness["enqueueParameters"] = None
+        witness["bodyPersistenceGuard"] = None
+        witness["ticketCalls"] = _call_witnesses(source, (r"PendingScenarioUpload",))
+        return witness
+    enqueue = _function_region_in_scope(
+        source,
+        "enqueueUpload",
+        "ScenarioRepository.enqueueUpload",
+    )
+    witness["enqueueParameters"] = _canonical_swift_tokens(enqueue[:enqueue.find("{")])
+    witness["bodyPersistenceGuard"] = _guard_binding_witness(
+        enqueue,
+        ("body", "json"),
+        "ScenarioRepository.enqueueUpload body persistence guard",
+    )
+    witness["ticketCalls"] = _call_witnesses(enqueue, (r"PendingScenarioUpload",))
+    return witness
+
+
+def _has_function_in_scope(scope: str, function_symbol: str) -> bool:
+    pattern = re.compile(
+        rf"^\s*(?:(?:public|private|internal|fileprivate|package)\s+)?"
+        rf"(?:nonisolated\s+)?func\s+{re.escape(function_symbol)}"
+        r"(?:<[^>{}]*>)?\s*\(",
+        re.MULTILINE,
+    )
+    return pattern.search(inventory._swift_code_projection(scope)) is not None
 
 
 def _request_assignment_witnesses(source: str) -> list[str]:
@@ -5263,22 +5795,6 @@ def _analytics_request_witnesses(
         "send",
         "URLSessionAnalyticsTransport.send",
     )
-    wire_models = _request_type_witnesses(
-        {"AnalyticsTrackBatch", "AnalyticsWireEvent"},
-        inventory.ANALYTICS_SOURCE_PATH,
-        type_index,
-        extension_index,
-    )
-    encoder_properties = [
-        property_witness
-        for property_witness in _stored_property_witnesses(client_scope)[0]
-        if property_witness["name"] == "encoder"
-    ]
-    if len(encoder_properties) != 1:
-        raise DriftError(
-            "request semantics must resolve DefaultAnalyticsClient.encoder exactly once; "
-            f"found {len(encoder_properties)}"
-        )
     transport = {
         "parameters": _canonical_swift_tokens(send[:send.find("{")]),
         "calls": _call_witnesses(
@@ -5292,7 +5808,6 @@ def _analytics_request_witnesses(
             ),
         ),
         "assignments": _request_assignment_witnesses(send),
-        "encoder": encoder_properties[0],
     }
     result: dict[str, dict] = {}
     for path_symbol, binding in inventory.ANALYTICS_PRODUCER_BINDINGS.items():
@@ -5307,17 +5822,233 @@ def _analytics_request_witnesses(
             ),
             "producerCalls": _call_witnesses(
                 producer,
-                (
-                    r"AnalyticsWireEvent",
-                    r"AnalyticsTrackBatch",
-                    r"encoder\s*\.\s*encode",
-                    r"transport\s*\.\s*send",
-                ),
+                (r"transport\s*\.\s*send",),
             ),
             "transport": transport,
-            "wireModels": wire_models,
+            "beaconBody": _analytics_beacon_body_witness(
+                source,
+                client_scope,
+                producer,
+                binding["functionSymbol"],
+                path_symbol,
+                type_index,
+                extension_index,
+            ),
         }
     return result
+
+
+def _analytics_beacon_body_witness(
+    source: str,
+    client_scope: str,
+    producer: str,
+    function_symbol: str,
+    path_symbol: str,
+    type_index: Mapping[str, Sequence[tuple[str, str, str]]],
+    extension_index: Mapping[tuple[str, str], Sequence[str]],
+) -> dict:
+    """Witness what decides the analytics beacon body (root grant S118 class A, CL-067).
+
+    (i) The send function takes one unlabeled ``Data`` body and hands exactly
+    that to its single ``transport.send(path: Path.<symbol>, payload: body)``.
+    (ii) Its single call in CoreKit is in ``deliver`` and passes the
+    ``case .success(let ...)`` binding of the innermost
+    ``switch AnalyticsWireMapping.body(for:)`` (subject, pattern and call only).
+    (iii) Every declaration that decides the body bytes resolves exactly once
+    in CoreKit and is witnessed by canonical tokens, with its CoreKit
+    extensions. A missing named declaration raises.
+    """
+
+    def failure(reason: str) -> DriftError:
+        return DriftError(
+            f"analytics beacon request proof (root grant S118 class A) failed: {reason}"
+        )
+
+    module = _swift_module_key(inventory.ANALYTICS_SOURCE_PATH)
+    other_code = [
+        inventory._swift_code_projection(region)
+        for region in (
+            *(
+                declaration
+                for candidates in type_index.values()
+                for candidate_module, candidate_path, declaration in candidates
+                if candidate_module == module
+                and candidate_path != inventory.ANALYTICS_SOURCE_PATH
+            ),
+            *(
+                extension
+                for (extension_module, _), extensions in extension_index.items()
+                if extension_module == module
+                for extension in extensions
+                if extension not in source
+            ),
+        )
+    ]
+    file_code = inventory._swift_code_projection(source)
+
+    # (i) The send function and its single transport send of the body parameter.
+    opening_brace = producer.find("{")
+    parameter_match = re.fullmatch(
+        r"\(\s*_\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*Data\s*\)",
+        inventory._swift_code_projection(producer[:opening_brace]).strip(),
+    )
+    if parameter_match is None:
+        raise failure(f"{function_symbol} must take exactly one unlabeled Data body parameter")
+    body_name = parameter_match.group(1)
+    send_body = inventory._swift_code_projection(producer[opening_brace:])
+    sends = list(re.finditer(r"\btransport\s*\.\s*send\b", send_body))
+    expected_send = re.compile(
+        r"transport\s*\.\s*send\s*\(\s*path\s*:\s*Path\s*\.\s*"
+        rf"{re.escape(path_symbol)}\s*,\s*payload\s*:\s*{re.escape(body_name)}\s*\)"
+    )
+    if len(sends) != 1 or expected_send.match(send_body, sends[0].start()) is None:
+        raise failure(
+            f"{function_symbol} must make exactly one transport.send(path: Path.{path_symbol}, "
+            f"payload: {body_name}); found {len(sends)} transport sends"
+        )
+    for name, label in ((body_name, "its body parameter"), ("transport", "transport"), ("Path", "Path")):
+        mentions = len(re.findall(rf"\b{re.escape(name)}\b", send_body))
+        if mentions != 1:
+            raise failure(
+                f"{function_symbol} must use {label} only in its transport send; "
+                f"found {mentions} mentions"
+            )
+    send_patterns = (r"\btransport\s*\.\s*send\b", r"\.\s*send\s*\(\s*path\s*:")
+    file_sends = [len(re.findall(pattern, file_code)) for pattern in send_patterns]
+    other_sends = sum(len(re.findall(pattern, code)) for code in other_code for pattern in send_patterns)
+    if file_sends != [1, 1] or other_sends:
+        raise failure(
+            f"the analytics transport send must occur only in {function_symbol}; found "
+            f"{file_sends} transport.send and .send(path:) sites in the client file "
+            f"and {other_sends} in other CoreKit declarations"
+        )
+
+    # (ii) The single call of the send function: in deliver, with the mapped body.
+    function_pattern = rf"\b{re.escape(function_symbol)}\b"
+    file_mentions = len(re.findall(function_pattern, file_code))
+    declarations = len(re.findall(rf"\bfunc\s+{re.escape(function_symbol)}\b", file_code))
+    other_mentions = sum(len(re.findall(function_pattern, code)) for code in other_code)
+    if declarations != 1 or file_mentions != 2 or other_mentions:
+        raise failure(
+            f"{function_symbol} must be declared once and called once in CoreKit; found "
+            f"{declarations} declarations and {file_mentions} mentions in the client file "
+            f"and {other_mentions} mentions in other CoreKit declarations"
+        )
+    try:
+        deliver = _function_region_in_scope(client_scope, "deliver", "DefaultAnalyticsClient.deliver")
+    except DriftError as error:
+        raise failure(f"the caller deliver does not resolve: {error}") from error
+    deliver_code = inventory._swift_code_projection(deliver)
+    calls = list(re.finditer(rf"\b{re.escape(function_symbol)}\s*\(", deliver_code))
+    if len(calls) != 1:
+        raise failure(f"the one {function_symbol} call must be in deliver; found {len(calls)} there")
+    call = calls[0]
+    call_opening = deliver_code.find("(", call.start(), call.end())
+    call_closing = inventory._closing_delimiter_index(
+        deliver,
+        call_opening,
+        "(",
+        ")",
+        f"analytics beacon call {function_symbol}",
+    )
+    argument = deliver_code[call_opening + 1:call_closing].strip()
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", argument) is None:
+        raise failure(f"{function_symbol} must be passed a bare binding; found {argument!r}")
+    depth = 0
+    switch_opening = -1
+    for index in range(call.start() - 1, -1, -1):
+        if deliver_code[index] == "}":
+            depth += 1
+        elif deliver_code[index] == "{":
+            if depth == 0:
+                switch_opening = index
+                break
+            depth -= 1
+    subject = None
+    for match in re.finditer(r"\bswitch\s+AnalyticsWireMapping\s*\.\s*body\s*\(\s*for\s*:", deliver_code):
+        subject_opening = deliver_code.find("(", match.start(), match.end())
+        subject_closing = inventory._closing_delimiter_index(
+            deliver,
+            subject_opening,
+            "(",
+            ")",
+            "analytics beacon switch subject",
+        )
+        if subject_closing < switch_opening and not deliver_code[subject_closing + 1:switch_opening].strip():
+            subject = deliver[match.start():subject_closing + 1]
+    if subject is None:
+        raise failure(f"the {function_symbol} call must sit directly in switch AnalyticsWireMapping.body(for:)")
+    labels: list[int] = []
+    label_depth = 0
+    for index in range(switch_opening + 1, call.start()):
+        character = deliver_code[index]
+        if character == "{":
+            label_depth += 1
+        elif character == "}":
+            label_depth -= 1
+        elif (
+            label_depth == 0
+            and not (deliver_code[index - 1].isalnum() or deliver_code[index - 1] == "_")
+            and re.match(r"(?:case|default)\b", deliver_code[index:])
+        ):
+            labels.append(index)
+    case_match = (
+        re.compile(r"case\s+\.success\s*\(\s*let\s+([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*:").match(
+            deliver_code,
+            labels[-1],
+        )
+        if labels
+        else None
+    )
+    if case_match is None or case_match.group(1) != argument:
+        raise failure(
+            f"the {function_symbol} argument {argument} must be the case .success(let {argument}) "
+            "binding of switch AnalyticsWireMapping.body(for:)"
+        )
+    if re.search(rf"\b{re.escape(argument)}\b", deliver_code[case_match.end():call.start()]):
+        raise failure(f"deliver rebinds {argument} before the {function_symbol} call")
+    caller = {
+        "subject": _canonical_swift_tokens(subject),
+        "pattern": _canonical_swift_tokens(deliver[case_match.start():case_match.end()]),
+        "call": _canonical_swift_tokens(deliver[call.start():call_closing + 1]),
+    }
+
+    # (iii) Every declaration that decides the body bytes, whole, with its CoreKit extensions.
+    for region in (client_scope, *extension_index.get((module, "DefaultAnalyticsClient"), ())):
+        region_code = inventory._swift_code_projection(region)
+        for match in re.finditer(r"\bAnalyticsWireMapping\b", region_code):
+            if not re.match(r"\s*\.", region_code[match.end():]):
+                raise failure("DefaultAnalyticsClient must not declare or shadow AnalyticsWireMapping")
+    required_members = {
+        "AnalyticsWireMapping": (("body(for:)", r"\bstatic\s+func\s+body\s*\(\s*for\b"),),
+        "AnalyticsBeaconType": (),
+        "AnalyticsCollectionSurface": (("optionalAnalytics", r"\b(?:let|var)\s+optionalAnalytics\b"),),
+        "AnalyticsEvent": (
+            ("name", r"\bvar\s+name\b"),
+            ("properties", r"\bvar\s+properties\b"),
+            ("funnelSurface", r"\b(?:let|var)\s+funnelSurface\b"),
+            ("beaconType", r"\bvar\s+beaconType\b"),
+        ),
+        "AnalyticsSignalRecord": (),
+    }
+    declarations_witness: dict[str, dict] = {}
+    for type_name, members in required_members.items():
+        candidates = [candidate for candidate in type_index.get(type_name, ()) if candidate[0] == module]
+        if len(candidates) != 1:
+            raise failure(f"{type_name} must be declared exactly once in CoreKit; found {len(candidates)}")
+        _, declaration_path, declaration = candidates[0]
+        extensions = tuple(extension_index.get((module, type_name), ()))
+        member_code = [inventory._swift_code_projection(item) for item in (declaration, *extensions)]
+        for member, pattern in members:
+            found = sum(len(re.findall(pattern, code)) for code in member_code)
+            if found != 1:
+                raise failure(f"{type_name}.{member} must be declared exactly once; found {found}")
+        declarations_witness[type_name] = {
+            "path": declaration_path,
+            "declaration": _canonical_swift_tokens(declaration),
+            "extensions": sorted(_canonical_swift_tokens(item) for item in extensions),
+        }
+    return {"caller": caller, "declarations": declarations_witness}
 
 
 def _producer_request_witnesses(

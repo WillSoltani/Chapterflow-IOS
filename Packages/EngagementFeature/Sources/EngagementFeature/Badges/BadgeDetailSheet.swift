@@ -7,7 +7,8 @@ import Models
 /// A sheet showing full detail for a tapped badge.
 ///
 /// - Earned badge: icon, name, description, earned date.
-/// - Locked (visible): icon, name, "how to earn" description, progress if available.
+/// - Locked (visible): icon, name, "how to earn" description. No progress or
+///   target numbers: the server sends none.
 /// - Locked (hidden track): mysterious — no criteria revealed until earned.
 struct BadgeDetailSheet: View {
 
@@ -28,7 +29,6 @@ struct BadgeDetailSheet: View {
                 VStack(spacing: .cfSpacing24) {
                     iconSection
                     infoSection
-                    if !badge.isEarned { progressSection }
                 }
                 .padding(.cfSpacing24)
             }
@@ -58,6 +58,10 @@ struct BadgeDetailSheet: View {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 40, weight: .semibold))
                         .foregroundStyle(.secondary)
+                } else if let symbol = BadgeCatalog.systemImage(for: badge.badgeId) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 40, weight: .semibold))
+                        .foregroundStyle(trackColor)
                 } else if let emoji = badge.icon, !emoji.isEmpty {
                     Text(emoji)
                         .font(.system(size: 48))
@@ -104,8 +108,19 @@ struct BadgeDetailSheet: View {
                         .foregroundStyle(.primary)
                 }
 
+                if let howToEarn = BadgeCatalog.howToEarn(for: badge.badgeId) {
+                    VStack(alignment: .leading, spacing: .cfSpacing4) {
+                        Text("How to earn")
+                            .font(.cfCaption)
+                            .foregroundStyle(.secondary)
+                        Text(howToEarn)
+                            .font(.cfBody)
+                            .foregroundStyle(.primary)
+                    }
+                }
+
                 // Earned date
-                if badge.isEarned, let dateString = badge.earnedAt {
+                if badge.isEarned, let dateString = badge.earnedAt, !dateString.isEmpty {
                     VStack(alignment: .leading, spacing: .cfSpacing4) {
                         Text("Earned on")
                             .font(.cfCaption)
@@ -132,40 +147,6 @@ struct BadgeDetailSheet: View {
                 }
                 .frame(maxWidth: .infinity)
             }
-        }
-    }
-
-    // MARK: - Progress
-
-    @ViewBuilder
-    private var progressSection: some View {
-        if !isHiddenLocked, let fraction = badge.progressFraction,
-           let progress = badge.progress, let target = badge.target {
-            VStack(alignment: .leading, spacing: .cfSpacing8) {
-                HStack {
-                    Text("Progress")
-                        .font(.cfCaption)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text("\(progress) / \(target)")
-                        .font(.cfCaption)
-                        .foregroundStyle(.secondary)
-                }
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(Color.cfSecondaryFill)
-                            .frame(height: 8)
-                        Capsule()
-                            .fill(Color.cfAccent)
-                            .frame(width: geo.size.width * fraction, height: 8)
-                            .animation(.easeOut(duration: 0.5), value: fraction)
-                    }
-                }
-                .frame(height: 8)
-            }
-            .padding(.cfSpacing16)
-            .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: .cfRadius12))
         }
     }
 

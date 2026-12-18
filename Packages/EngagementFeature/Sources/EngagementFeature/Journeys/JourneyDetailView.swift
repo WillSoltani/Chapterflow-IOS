@@ -54,10 +54,12 @@ public struct JourneyDetailView: View {
                     .shadow(color: .black.opacity(0.4), radius: 6, x: 0, y: 2)
 
                 HStack(spacing: .cfSpacing12) {
-                    Label(durationLabel, systemImage: "calendar")
-                        .font(.cfFootnote)
-                        .foregroundStyle(.white.opacity(0.9))
-                    Label("\(model.journey.books.count) books", systemImage: "books.vertical")
+                    if let durationLabel {
+                        Label(durationLabel, systemImage: "calendar")
+                            .font(.cfFootnote)
+                            .foregroundStyle(.white.opacity(0.9))
+                    }
+                    Label("\(model.displayBooks.count) books", systemImage: "books.vertical")
                         .font(.cfFootnote)
                         .foregroundStyle(.white.opacity(0.9))
                 }
@@ -70,6 +72,7 @@ public struct JourneyDetailView: View {
 
     private var contentSection: some View {
         VStack(spacing: .cfSpacing20) {
+            EngagementFreshnessNote(freshness: model.freshness, refreshFailed: model.refreshFailure != nil)
             descriptionCard
             progressSection
             rewardsSection
@@ -100,6 +103,8 @@ public struct JourneyDetailView: View {
             CFSkeleton()
                 .frame(height: 80)
                 .clipShape(RoundedRectangle(cornerRadius: .cfRadius12))
+        case .loaded(let userJourney) where !userJourney.isStarted:
+            EmptyView()
         case .loaded(let userJourney):
             if userJourney.isCompleted {
                 completedBanner
@@ -111,7 +116,7 @@ public struct JourneyDetailView: View {
                                 .font(.cfSubheadline)
                                 .foregroundStyle(.primary)
                             Spacer()
-                            Text("\(userJourney.completedBookIds.count) / \(model.journey.books.count)")
+                            Text("\(userJourney.completedBookIds.count) / \(model.displayBooks.count)")
                                 .font(.cfCaption)
                                 .foregroundStyle(.secondary)
                         }
@@ -119,7 +124,7 @@ public struct JourneyDetailView: View {
                     }
                 }
             }
-        case .notStarted, .error:
+        case .error:
             EmptyView()
         }
     }
@@ -134,7 +139,7 @@ public struct JourneyDetailView: View {
                     Text("Journey Complete!")
                         .font(.cfHeadline)
                         .foregroundStyle(.primary)
-                    Text("You've finished all \(model.journey.books.count) books.")
+                    Text("You've finished all \(model.displayBooks.count) books.")
                         .font(.cfCallout)
                         .foregroundStyle(.secondary)
                 }
@@ -162,7 +167,7 @@ public struct JourneyDetailView: View {
                                 .foregroundStyle(.yellow)
                         }
                         if let pts = model.journey.bonusFlowPoints, pts > 0 {
-                            Label("+\(pts) Flow Points", systemImage: "bolt.fill")
+                            Label("+\(pts) Insight Points", systemImage: "bolt.fill")
                                 .font(.cfCallout)
                                 .foregroundStyle(.yellow)
                         }
@@ -182,7 +187,7 @@ public struct JourneyDetailView: View {
                 .padding(.leading, .cfSpacing4)
 
             VStack(spacing: .cfSpacing8) {
-                let sorted = model.journey.books.sorted { $0.order < $1.order }
+                let sorted = model.displayBooks
                 ForEach(Array(sorted.enumerated()), id: \.element.id) { index, book in
                     JourneyBookRowView(
                         book: book,
@@ -203,32 +208,40 @@ public struct JourneyDetailView: View {
         switch model.loadState {
         case .loading:
             EmptyView()
-        case .notStarted:
-            Button {
-                Task { await model.start() }
-            } label: {
-                Group {
-                    if model.isStarting {
-                        ProgressView()
-                            .tint(.white)
-                    } else {
-                        Text("Start Journey")
-                            .font(.cfHeadline)
+        case .loaded(let uj) where !uj.isStarted:
+            VStack(spacing: .cfSpacing8) {
+                Button {
+                    Task { await model.start() }
+                } label: {
+                    Group {
+                        if model.isStarting {
+                            ProgressView()
+                                .tint(.white)
+                        } else {
+                            Text("Start Journey")
+                                .font(.cfHeadline)
+                        }
                     }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 52)
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 52)
+                .buttonStyle(.borderedProminent)
+                .tint(.cfAccent)
+                .disabled(model.isStarting)
+                .accessibilityLabel("Start the \(model.journey.title) journey")
+                if let startError = model.startError {
+                    Text(startError)
+                        .font(.cfFootnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
             }
-            .buttonStyle(.borderedProminent)
-            .tint(.cfAccent)
-            .disabled(model.isStarting)
-            .accessibilityLabel("Start the \(model.journey.title) journey")
         case .loaded(let uj):
             if !uj.isCompleted, let activeBook = model.activeBook {
                 Button {
                     onOpenBook(activeBook.bookId)
                 } label: {
-                    Text("Continue: \(activeBook.title)")
+                    Text(activeBook.title.map { "Continue: \($0)" } ?? "Continue reading")
                         .font(.cfHeadline)
                         .lineLimit(1)
                         .frame(maxWidth: .infinity)
@@ -236,7 +249,7 @@ public struct JourneyDetailView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.cfAccent)
-                .accessibilityLabel("Continue reading \(activeBook.title)")
+                .accessibilityLabel(activeBook.title.map { "Continue reading \($0)" } ?? "Continue reading")
             }
         case .error(let error):
             VStack(spacing: .cfSpacing12) {
@@ -254,9 +267,9 @@ public struct JourneyDetailView: View {
 
     // MARK: - Helpers
 
-    private var durationLabel: String {
-        let w = model.journey.durationWeeks
-        return "\(w) week\(w == 1 ? "" : "s")"
+    /// `nil` when the server sent no `estimatedWeeks`.
+    private var durationLabel: String? {
+        model.journey.durationWeeks.map { w in "\(w) week\(w == 1 ? "" : "s")" }
     }
 
     private func isBookCompleted(_ bookId: String) -> Bool {
@@ -265,8 +278,8 @@ public struct JourneyDetailView: View {
     }
 
     private func isCurrentBook(_ index: Int) -> Bool {
-        guard case .loaded = model.loadState, !model.isCompleted else { return false }
-        return index == (model.currentBookIndex ?? 0)
+        guard model.isEnrolled, !model.isCompleted, let current = model.currentBookIndex else { return false }
+        return index == current
     }
 }
 
@@ -293,6 +306,7 @@ private struct CFProgressBar: View {
 
 // MARK: - Previews
 
+#if DEBUG
 #Preview("Journey Detail — not started") {
     NavigationStack {
         JourneyDetailView(
@@ -330,3 +344,4 @@ private struct CFProgressBar: View {
     }
     .environment(\.sizeCategory, .accessibilityExtraExtraExtraLarge)
 }
+#endif

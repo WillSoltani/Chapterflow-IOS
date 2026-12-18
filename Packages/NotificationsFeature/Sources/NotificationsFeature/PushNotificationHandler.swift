@@ -6,29 +6,36 @@ import CoreKit
 /// Parses an incoming push notification userInfo payload and produces the
 /// `chapterflow://` deep-link URL the app should navigate to.
 ///
-/// **Payload contract (per docs/ios/PUSH-CONTRACT.md):**
-/// The server SHOULD include a `"deepLink"` key with a `chapterflow://` URL.
-/// When present it is used verbatim. When absent the handler synthesises a
-/// sensible fallback from `"type"`, `"bookId"`, and `"chapterNumber"`.
+/// **Payload contract (per docs/ios/PUSH-CONTRACT.md §2, §4):** the server puts
+/// the destination in the top-level `"route"` key
+/// (`_lib/push-payload-core.ts` `buildApnsPayload`). Routing prefers, in order:
+/// 1. `"route"`, when it parses to a known ``DeepLink`` destination (CL-057);
+/// 2. a legacy `"deepLink"` key with a `chapterflow://` URL, used verbatim;
+/// 3. the per-type table below, from `"type"`, `"bookId"` and `"chapterNumber"`.
 ///
-/// **RF2:** An unrecognised `"type"` value falls through to a safe default
-/// (`chapterflow://engagement`) and never crashes.
+/// The inline action buttons (Review now, Open chapter) keep their behaviour:
+/// they name their own destination, so a tap on one is not overridden by the
+/// payload's `route` (it never was by anything but an explicit `deepLink`).
 ///
-/// **Routing table (per PUSH-CONTRACT.md):**
-/// | type                 | default deep-link               |
-/// |----------------------|---------------------------------|
-/// | badge_earned         | chapterflow://engagement        |
-/// | tier_up              | chapterflow://engagement        |
-/// | streak_milestone     | chapterflow://engagement        |
-/// | insight_spark        | chapterflow://book/{id}/ch/{n} or engagement |
-/// | reading_reminder     | chapterflow://book/{id}/ch/{n} or library    |
-/// | streak_at_risk       | chapterflow://review            |
-/// | partner_nudge        | chapterflow://profile           |
-/// | commitment_followup  | chapterflow://book/{id}/ch/{n} or library    |
-/// | event_reminder       | chapterflow://engagement        |
-/// | scenario_approved    | chapterflow://engagement        |
-/// | scenario_rejected    | chapterflow://engagement        |
-/// | unknown              | chapterflow://engagement        |
+/// **RF2:** an unrecognised `"type"` falls through to the notification inbox,
+/// the server's documented fallback, and never crashes. No row of the table
+/// emits `chapterflow://engagement`, which names no screen.
+///
+/// **Per-type table (used only when the payload carries no usable route):**
+/// | type                 | default deep-link                                  |
+/// |----------------------|----------------------------------------------------|
+/// | badge_earned         | chapterflow://progress/achievements                |
+/// | tier_up              | chapterflow://progress/tier                        |
+/// | streak_milestone     | chapterflow://progress/streak                      |
+/// | insight_spark        | chapterflow://book/{id}/chapter/{n} or progress    |
+/// | reading_reminder     | chapterflow://book/{id}/chapter/{n} or library     |
+/// | streak_at_risk       | chapterflow://review                               |
+/// | partner_nudge        | chapterflow://profile                              |
+/// | commitment_followup  | chapterflow://book/{id}/chapter/{n} or library     |
+/// | event_reminder       | chapterflow://events                               |
+/// | scenario_approved    | chapterflow://scenarios                            |
+/// | scenario_rejected    | chapterflow://scenarios                            |
+/// | unknown              | chapterflow://notifications                        |
 public enum PushNotificationHandler {
 
     // MARK: - Public API
@@ -38,43 +45,75 @@ public enum PushNotificationHandler {
     /// This overload is platform-independent and can be called from unit tests
     /// on macOS as well as from the UIKit `UNUserNotificationCenterDelegate`.
     ///
-    /// Never returns `nil` — every push type maps to at least the engagement
-    /// home as a safe fallback.
+    /// Never returns `nil` — every push type maps to a destination, the
+    /// notification inbox at worst.
     public static func routingURL(
         userInfo: [AnyHashable: Any],
         actionIdentifier: String
     ) -> URL {
-        // 1. Prefer an explicit deep link embedded in the payload.
+        // 0. Payload fields.
+        let typeRaw = userInfo["type"] as? String ?? ""
+        let pushType = PushNotificationType(rawValue: typeRaw)
+        let bookId = userInfo["bookId"] as? String
+        let chapterNumber = userInfo["chapterNumber"] as? Int
+            ?? (userInfo["chapterNumber"] as? String).flatMap(Int.init)
+        let actionURL = urlForAction(actionIdentifier, bookId: bookId, chapter: chapterNumber)
+
+        // 1. The server's route, when it names a screen this app knows — unless
+        //    an inline action button named its own destination.
+        if actionURL == nil, let route = serverRoute(userInfo["route"]) {
+            return route
+        }
+
+        // 2. An explicit legacy deep link embedded in the payload.
         if let urlString = userInfo["deepLink"] as? String,
            let url = URL(string: urlString),
            url.scheme?.lowercased() == "chapterflow" {
             return url
         }
 
-        // 2. Parse payload fields.
-        let typeRaw = userInfo["type"] as? String ?? ""
-        let pushType = PushNotificationType(rawValue: typeRaw)
-        let bookId = userInfo["bookId"] as? String
-        let chapterNumber = userInfo["chapterNumber"] as? Int
-            ?? (userInfo["chapterNumber"] as? String).flatMap(Int.init)
-
         // 3. Action-button overrides (inline notification actions).
-        if let actionURL = urlForAction(actionIdentifier, bookId: bookId, chapter: chapterNumber) {
+        if let actionURL {
             return actionURL
         }
 
-        // 4. Default per-type routing (RF2: unknown → engagement, never crashes).
+        // 4. Default per-type routing (RF2: unknown → the inbox, never crashes).
         return urlForType(pushType, bookId: bookId, chapter: chapterNumber)
+    }
+
+    /// The per-type destination for a push or inbox row that carries no usable
+    /// route of its own. Never `chapterflow://engagement`.
+    public static func defaultURL(forTypeRaw typeRaw: String) -> URL {
+        urlForType(PushNotificationType(rawValue: typeRaw), bookId: nil, chapter: nil)
     }
 
     // MARK: - Private helpers
 
+    /// `value` as a `chapterflow://` URL that parses to a known destination,
+    /// or `nil` (absent, not a string, another scheme, or `.unknown`).
+    private static func serverRoute(_ value: Any?) -> URL? {
+        guard let raw = value as? String, let url = URL(string: raw),
+              url.scheme?.lowercased() == DeepLink.scheme,
+              let link = DeepLink(url: url) else { return nil }
+        if case .unknown = link { return nil }
+        return url
+    }
+
+    /// The destination an action button names for itself, or `nil` when the
+    /// action opens the notification's own destination (a tap, the registered
+    /// ``PushActionIdentifier/open``) or opens nothing (Snooze, which
+    /// ``PushResponseRouting`` never routes). Registered actions and their
+    /// dispositions: ``PushCategoryTable``.
     private static func urlForAction(_ action: String, bookId: String?, chapter: Int?) -> URL? {
         switch action {
         case PushActionIdentifier.reviewNow:
             return deepLinkURL("review")
         case PushActionIdentifier.openChapter:
+            // Legacy (no registered category carries it): a notification
+            // delivered under the pre-OD-14 categories keeps its behaviour.
             return chapterOrFallback(bookId: bookId, chapter: chapter, fallback: "library")
+        case PushActionIdentifier.open, PushActionIdentifier.snooze:
+            return nil
         default:
             return nil
         }
@@ -82,11 +121,20 @@ public enum PushNotificationHandler {
 
     private static func urlForType(_ type: PushNotificationType, bookId: String?, chapter: Int?) -> URL {
         switch type {
-        case .badgeEarned, .tierUp, .streakMilestone, .eventReminder,
-             .scenarioApproved, .scenarioRejected, .unknown:
-            return deepLinkURL("engagement")
+        case .badgeEarned:
+            return deepLinkURL("progress/achievements")
+        case .tierUp:
+            return deepLinkURL("progress/tier")
+        case .streakMilestone:
+            return deepLinkURL("progress/streak")
+        case .eventReminder:
+            return deepLinkURL("events")
+        case .scenarioApproved, .scenarioRejected:
+            return deepLinkURL("scenarios")
+        case .unknown:
+            return deepLinkURL("notifications")
         case .insightSpark:
-            return chapterOrFallback(bookId: bookId, chapter: chapter, fallback: "engagement")
+            return chapterOrFallback(bookId: bookId, chapter: chapter, fallback: "progress")
         case .readingReminder, .commitmentFollowup:
             return chapterOrFallback(bookId: bookId, chapter: chapter, fallback: "library")
         case .streakAtRisk, .reviewDue:
@@ -127,33 +175,33 @@ public extension PushNotificationHandler {
 // MARK: - Push routing bridge
 
 /// A thread-safe bridge between UIKit app-delegate notification callbacks and
-/// the `@Observable` `AppModel` that owns navigation.
+/// the `@Observable` `AppModel` that owns navigation. What each response does is
+/// decided by the platform-neutral ``PushResponseDispatch`` (every registered
+/// action either routes or snoozes, invariant 20); this type only adapts
+/// `UNNotificationResponse` to it.
 ///
-/// **Wiring (P9.7):**
-/// 1. Set `notificationCoordinator` at app startup (before any notification fires).
-/// 2. Assign `onNotificationTapped` from `AppModel` / `AppRootView`.
-/// 3. Assign `onNotificationSnoozed` to handle snooze rescheduling (call
-///    `LocalNotificationScheduler.shared.snoozeRequest(identifier:content:until:)`).
-/// 4. Call `willPresentNotification(_:)` from `willPresent` delegate method to
-///    track foreground push-received analytics.
+/// **Wiring:**
+/// 1. `onNotificationTapped` — assigned by `AppModel.wirePushRouting()`.
+/// 2. Snooze goes to ``NotificationSnoozeResponder/shared``: the active
+///    session's owner installs its handler there; with no session running (the
+///    tap launched the app in the background) the responder adds the copy
+///    itself, and with no account session on this device it schedules nothing.
+/// 3. `notificationCoordinator` — optional open/received analytics attribution;
+///    not set in production.
 public final class PushRoutingBridge: @unchecked Sendable {
     public static let shared = PushRoutingBridge()
 
     // MARK: - Callbacks
 
-    /// Called on the main actor when the user taps a notification or an inline action
-    /// (excluding snooze). Set from `AppModel` / `AppRootView`.
+    /// Called on the main actor when the user taps a notification or an inline
+    /// action that opens a screen. Set from `AppModel`.
     @MainActor
     public var onNotificationTapped: ((URL) -> Void)?
 
-    /// Called on the main actor when the user triggers the Snooze inline action.
-    /// The handler should call `LocalNotificationScheduler.shared.snoozeRequest(…)`.
-    @MainActor
-    public var onNotificationSnoozed: ((UNNotificationResponse) -> Void)?
-
     // MARK: - Coordinator (for analytics)
 
-    /// Set at app startup to enable open/received analytics attribution.
+    /// Open/received analytics attribution. No production code sets it, so
+    /// nothing is attributed while it is `nil`.
     @MainActor
     public var notificationCoordinator: NotificationCoordinator?
 
@@ -161,30 +209,31 @@ public final class PushRoutingBridge: @unchecked Sendable {
 
     // MARK: - Delegate call-throughs
 
-    /// Call from `AppDelegate.userNotificationCenter(_:didReceive:withCompletionHandler:)`.
-    ///
-    /// Attributes the open or snooze action to analytics, then routes:
-    /// - Snooze action → `onNotificationSnoozed`
-    /// - All other actions / taps → `onNotificationTapped`
-    public nonisolated func didReceiveResponse(_ response: UNNotificationResponse) {
-        let url = PushNotificationHandler.routingURL(for: response)
+    /// Call from `AppDelegate.userNotificationCenter(_:didReceive:withCompletionHandler:)`
+    /// and call the delegate's completion handler when this returns: it returns
+    /// only after the response's action has settled (a Snooze add, bounded by
+    /// ``PushResponseDispatch/snoozeBound``); a tap returns at once.
+    @MainActor
+    public func respond(to response: UNNotificationResponse) async {
+        _ = await handle(response)
+    }
+
+    @MainActor
+    private func handle(_ response: UNNotificationResponse) async -> PushResponseDispatchOutcome {
         let userInfo = response.notification.request.content.userInfo
-        let typeRaw  = userInfo["type"] as? String ?? ""
-        let pushType = PushNotificationType(rawValue: typeRaw)
-        let action   = response.actionIdentifier
-
-        Task { @MainActor [self] in
-            // Analytics: attribute the open (or snooze action) by type
-            if let coord = notificationCoordinator {
-                await coord.didOpenNotification(type: pushType, action: action, url: url)
-            }
-
-            if action == PushActionIdentifier.snooze {
-                onNotificationSnoozed?(response)
-            } else {
-                onNotificationTapped?(url)
-            }
+        let action = response.actionIdentifier
+        if let coord = notificationCoordinator {
+            let pushType = PushNotificationType(rawValue: userInfo["type"] as? String ?? "")
+            let url = PushNotificationHandler.routingURL(userInfo: userInfo, actionIdentifier: action)
+            await coord.didOpenNotification(type: pushType, action: action, url: url)
         }
+        return await PushResponseDispatch.respond(
+            actionIdentifier: action,
+            content: response.notification.request.content,
+            requestIdentifier: response.notification.request.identifier,
+            route: onNotificationTapped,
+            responder: .shared
+        )
     }
 
     /// Call from `AppDelegate.userNotificationCenter(_:willPresent:withCompletionHandler:)`.

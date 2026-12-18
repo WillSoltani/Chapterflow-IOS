@@ -32,8 +32,8 @@ public struct ReviewSessionView: View {
                     if let card = model.currentCard {
                         sessionContent(card: card, frontVisible: false)
                     }
-                case .done(let count):
-                    doneView(reviewed: count)
+                case .done(let count, let completeness):
+                    doneView(reviewed: count, dueCompleteness: completeness)
                 }
             }
             .navigationTitle("Review")
@@ -194,40 +194,87 @@ public struct ReviewSessionView: View {
             if model.isGrading {
                 ProgressView("Saving review")
                     .font(.cfCaption)
+            } else if model.lastGradeWasNotSaved {
+                // Nothing was written anywhere. Say so plainly rather than let
+                // the card advance as if the grade had landed.
+                Text("That grade couldn't be saved. Try again.")
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfStateDanger)
+                    .multilineTextAlignment(.center)
+                    .accessibilityLabel("That grade was not saved. Try again.")
             } else if let error = model.gradeError {
                 Text(error.errorDescription ?? "The review could not be saved. Try again.")
                     .font(.cfCaption)
-                    .foregroundStyle(Color.red)
+                    .foregroundStyle(Color.cfStateDanger)
                     .multilineTextAlignment(.center)
                     .accessibilityLabel("Review not saved")
+            } else if model.pendingGradeCount > 0 {
+                // Durable, not synchronized — and never worded as synchronized.
+                Text("Saved on this device · waiting to sync")
+                    .font(.cfCaption)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .accessibilityLabel("^[\(model.pendingGradeCount) grade](inflect: true) saved on this device, waiting to sync")
             }
         }
     }
 
     // MARK: - Done view
 
-    private func doneView(reviewed: Int) -> some View {
-        VStack(spacing: .cfSpacing24) {
+    /// The end of what this session could ask. "All caught up" only when the
+    /// read behind the last page proved it held every due card; a page the
+    /// server said more follow says how many were reviewed, that more are due,
+    /// and offers to keep going.
+    private func doneView(reviewed: Int, dueCompleteness: ReviewsDueCompleteness) -> some View {
+        let caughtUp = dueCompleteness == .exact
+        return VStack(spacing: .cfSpacing24) {
             Spacer()
 
-            Image(systemName: "checkmark.seal.fill")
-                .font(.system(size: 64))
+            Image(systemName: caughtUp ? "checkmark.seal.fill" : "square.stack.3d.up.fill")
+                .font(.cf(.display))
                 .foregroundStyle(Color.cfAccent)
                 .accessibilityHidden(true)
 
             VStack(spacing: .cfSpacing8) {
-                Text("All caught up!")
+                Text(Self.doneHeadline(dueCompleteness: dueCompleteness))
                     .font(.cfTitle2)
                     .foregroundStyle(Color.cfLabel)
 
                 if reviewed > 0 {
-                    Text("Reviewed \(reviewed) \(reviewed == 1 ? "card" : "cards")")
+                    Text("Reviewed ^[\(reviewed) card](inflect: true)")
                         .font(.cfBody)
                         .foregroundStyle(Color.cfSecondaryLabel)
+                }
+                if model.pendingGradeCount > 0 {
+                    Text("^[\(model.pendingGradeCount) grade](inflect: true) still waiting to sync")
+                        .font(.cfFootnote)
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                }
+                if let problem = model.continueProblem {
+                    Text(Self.continueProblemCopy(problem))
+                        .font(.cf(.footnote))
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, .cfSpacing16)
                 }
             }
 
             Spacer()
+
+            if !caughtUp {
+                Button {
+                    model.continueSession()
+                } label: {
+                    Text("Keep Reviewing")
+                        .font(.cf(.headline))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, .cfSpacing16)
+                }
+                .buttonStyle(.bordered)
+                .tint(Color.cfAccent)
+                .disabled(model.isContinuing)
+                .padding(.horizontal, .cfSpacing16)
+                .accessibilityLabel("Keep reviewing the cards still due")
+            }
 
             Button {
                 model.endSession()
@@ -245,6 +292,24 @@ public struct ReviewSessionView: View {
             .accessibilityLabel("Finish and close the review session")
         }
         .frame(maxWidth: .infinity)
+    }
+
+    /// The done state's headline. Only a complete read may say "All caught up".
+    static func doneHeadline(dueCompleteness: ReviewsDueCompleteness) -> LocalizedStringResource {
+        switch dueCompleteness {
+        case .exact: "All caught up"
+        case .lowerBound: "More cards are due"
+        case .unknown: "More cards may be due"
+        }
+    }
+
+    static func continueProblemCopy(_ problem: ReviewsModel.ContinueProblem) -> LocalizedStringResource {
+        switch problem {
+        case .nothingAnswerableYet:
+            "Your other due cards will be ready once your grades sync. Try again in a moment."
+        case .couldNotLoad:
+            "We couldn't load more cards. Try again in a moment."
+        }
     }
 }
 
@@ -279,7 +344,7 @@ private struct GradeButton: View {
             .padding(.vertical, .cfSpacing12)
             .background(backgroundColor, in: RoundedRectangle(cornerRadius: .cfRadius12))
         }
-        .accessibilityLabel("\(grade.localizedTitle) — \(grade.intervalHint)")
+        .accessibilityLabel("\(String(localized: grade.localizedTitle)) — \(String(localized: grade.intervalHint))")
     }
 
     private var backgroundColor: Color {
@@ -344,7 +409,12 @@ private let sampleCard = FsrsCard(
 }
 
 #Preview("Session complete") {
-    let model = previewModel(sessionState: .done(reviewed: 12))
+    let model = previewModel(sessionState: .done(reviewed: 12, dueCompleteness: .exact))
+    return ReviewSessionView(model: model)
+}
+
+#Preview("Page complete, more due") {
+    let model = previewModel(sessionState: .done(reviewed: 20, dueCompleteness: .lowerBound))
     return ReviewSessionView(model: model)
 }
 

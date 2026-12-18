@@ -18,6 +18,10 @@ import Network
 /// ```swift
 /// guard reachability.isConnectedSync else { throw AppError.offline }
 /// ```
+/// concurrency-invariant: the `@MainActor`-isolated `isConnected` is only
+/// touched on the main actor; the `nonisolated isConnectedSync` reads the
+/// `NWPathMonitor`'s own thread-safe `currentPath`. No unsynchronized mutable
+/// state is shared across isolation domains.
 @Observable
 public final class ReachabilityService: @unchecked Sendable {
 

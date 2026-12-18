@@ -1,0 +1,80 @@
+{
+  "gates": [
+    {
+      "file": "ChapterFlowUITests/Accessibility/AccessibilityMatrixTestCase.swift",
+      "type": "AccessibilityMatrixTestCase",
+      "function": "requireCertifiableEnvironment",
+      "kind": "env",
+      "key": "CF_AX_MATRIX_REVISION",
+      "job": "accessibility-matrix"
+    },
+    {
+      "file": "ChapterFlowUITests/Accessibility/AccessibilityMatrixTests.swift",
+      "type": "AccessibilityAudioMatrixTests",
+      "function": "skipNamingTheRemainingReason",
+      "kind": "constant",
+      "key": "audioHasAnInAppEntryPoint",
+      "manualReason": "Legacy guard of the audio journey. The flag is true after reader-cover wiring.",
+      "owner": "iOS"
+    },
+    {
+      "file": "ChapterFlowUITests/Flows/SmokeLaneTests.swift",
+      "type": "SmokeLaneTests",
+      "function": "requireRealAPI",
+      "kind": "env",
+      "key": "CF_REAL_API",
+      "job": "live-smoke"
+    },
+    {
+      "file": "ChapterFlowUITests/Journeys/AudioListenJourneyTests.swift",
+      "type": "AudioListenJourneyTests",
+      "function": "testListenFromReaderShowsPlayingTransport",
+      "kind": "constant",
+      "key": "readerCoverReceivesThePlayer",
+      "manualReason": "Legacy guard of the audio journey. The flag is true after reader-cover wiring.",
+      "owner": "iOS"
+    },
+    {
+      "file": "ChapterFlowUITests/Journeys/IPadContextJourneyTests.swift",
+      "type": "IPadContextJourneyTests",
+      "function": "requireIPad",
+      "kind": "idiom",
+      "key": "pad",
+      "job": "ipad"
+    },
+    {
+      "file": "ChapterFlowUITests/Screenshots/AppStoreScreenshotTests.swift",
+      "type": "AppStoreScreenshotTests",
+      "function": "setUp",
+      "kind": "env",
+      "key": "CF_APPSTORE_SCREENSHOTS",
+      "manualReason": "App Store capture lane, re-run by W9-SUBMISSION before upload; not a CI job",
+      "owner": "W7-SCREENSHOTS-EULA"
+    }
+  ],
+  "appLaunchingLanes": [
+    {
+      "file": "scripts/ci/live_smoke.sh",
+      "signing": "ad-hoc"
+    },
+    {
+      "file": "scripts/ipad-ui-lane.sh",
+      "signing": "hermetic",
+      "reason": "JourneyTestCase installs the hermetic configuration and stub server before app launch."
+    },
+    {
+      "file": "scripts/accessibility-matrix.sh",
+      "signing": "hermetic",
+      "reason": "AccessibilityMatrixTestCase inherits JourneyTestCase and launches with the hermetic configuration and stub server."
+    },
+    {
+      "file": "scripts/l10n-pseudo-run.sh",
+      "signing": "ad-hoc"
+    },
+    {
+      "file": "scripts/appstore/capture-screenshots.sh",
+      "signing": "hermetic",
+      "reason": "AppStoreScreenshotTests inherits JourneyTestCase, whose CFUITestCase setUp launches with the hermetic configuration and stub server."
+    }
+  ]
+}

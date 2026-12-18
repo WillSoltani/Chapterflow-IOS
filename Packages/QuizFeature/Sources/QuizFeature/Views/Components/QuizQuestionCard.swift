@@ -52,7 +52,11 @@ public struct QuizQuestionCard: View {
                 ForEach(question.choices) { choice in
                     QuizChoiceButton(
                         choice: choice,
-                        state: displayState(for: choice),
+                        state: Self.displayState(
+                            for: choice,
+                            selectedChoiceId: selectedChoiceId,
+                            questionResult: questionResult
+                        ),
                         onTap: {
                             guard questionResult == nil else { return }
                             onSelect(choice.choiceId)
@@ -76,7 +80,13 @@ public struct QuizQuestionCard: View {
 
     // MARK: - Helpers
 
-    private func displayState(for choice: QuizChoice) -> QuizChoiceButton.DisplayState {
+    /// Review mode (a `questionResult` is present) never yields an active
+    /// state, so no post-submission row is offered as a button.
+    static func displayState(
+        for choice: QuizChoice,
+        selectedChoiceId: String?,
+        questionResult: QuizQuestionResult?
+    ) -> QuizChoiceButton.DisplayState {
         guard let result = questionResult else {
             // Active mode: just show selection
             return choice.choiceId == selectedChoiceId ? .selected : .idle
@@ -88,7 +98,7 @@ public struct QuizQuestionCard: View {
         if choice.choiceId == result.selectedChoiceId && !result.isCorrect {
             return .incorrectSelected
         }
-        return .idle
+        return .reviewDistractor
     }
 
     @ViewBuilder

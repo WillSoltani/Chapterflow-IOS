@@ -4,6 +4,7 @@ import DesignSystem
 
 // MARK: - ScenariosView Previews
 
+#if DEBUG
 #Preview("Scenarios Hub — light", traits: .sizeThatFitsLayout) {
     NavigationStack {
         ScenariosView(model: ScenariosModel.preview)
@@ -51,6 +52,7 @@ import DesignSystem
     ComposeScenarioView(model: ScenariosModel.preview)
         .dynamicTypeSize(.accessibility3)
 }
+#endif
 
 // MARK: - ScenarioDetailView Previews
 

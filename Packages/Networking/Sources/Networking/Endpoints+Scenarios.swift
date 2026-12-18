@@ -8,24 +8,28 @@ import Foundation
 public extension Endpoints {
 
     /// `GET /book/me/books/{bookId}/chapters/{n}/scenarios`
-    /// → `{ scenarios: [...], community?: [...] }`.
+    /// → `{ approvedScenarios: [...], mySubmissions: [...], points }` (`scenarios/route.ts:86-146`).
     static func getScenarios(bookId: String, chapterNumber: Int) -> Endpoint {
         Endpoint(
             method: .get,
-            path: "/book/me/books/\(bookId)/chapters/\(chapterNumber)/scenarios",
+            path: "/book/me/books/\(bookId.pathSegment)/chapters/\(chapterNumber)/scenarios",
             requiresAuth: true
         )
     }
 
     /// `POST /book/me/books/{bookId}/chapters/{n}/scenarios`
-    /// → `{ scenario: UserScenario }`.
+    /// → `{ submission, points }` (`scenarios/route.ts:427-440`).
+    ///
+    /// Not idempotent: every accepted POST spends one of the day's submissions and
+    /// an AI moderation call, so it is never retried automatically (the POST
+    /// method default is no retry, `Endpoint+Reliability.swift`).
     ///
     /// Use ``ScenarioPostBody`` to bundle the seven fields that would otherwise
     /// exceed the five-parameter SwiftLint threshold.
     static func postScenario(bookId: String, chapterNumber: Int, body: ScenarioPostBody) throws -> Endpoint {
         try Endpoint(
             method: .post,
-            path: "/book/me/books/\(bookId)/chapters/\(chapterNumber)/scenarios",
+            path: "/book/me/books/\(bookId.pathSegment)/chapters/\(chapterNumber)/scenarios",
             body: body
         )
     }

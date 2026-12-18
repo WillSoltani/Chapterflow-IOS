@@ -36,7 +36,8 @@ public struct DailyGoalView: View {
         .navigationBarTitleDisplayMode(.large)
         #endif
         .background(Color.cfGroupedBackground.ignoresSafeArea())
-        .task { model.load() }
+        // A session-owned model: every visit re-states it with the current clock.
+        .task { model.appear() }
         .sheet(isPresented: $showGoalPicker) {
             GoalPickerSheet(
                 currentGoal: model.goalMinutes,
@@ -70,20 +71,30 @@ public struct DailyGoalView: View {
         CFCard {
             VStack(spacing: .cfSpacing16) {
                 ZStack {
-                    CFProgressRing(progress: state.goalFraction, lineWidth: 12)
+                    ring(state)
                         .frame(width: 160, height: 160)
                         .accessibilityHidden(true)
 
                     VStack(spacing: .cfSpacing4) {
-                        Text("\(state.todayMinutes)")
-                            .font(.cfLargeTitle)
-                            .foregroundStyle(state.isGoalMet ? Color.green : Color.cfAccent)
-                            .monospacedDigit()
-                            .contentTransition(.numericText())
-                            .animation(.easeInOut(duration: 0.3), value: state.todayMinutes)
-                        Text("of \(state.goalMinutes) min")
-                            .font(.cfCaption)
-                            .foregroundStyle(Color.cfTertiaryLabel)
+                        if let todayMinutes = state.todayMinutes {
+                            Text("\(todayMinutes)")
+                                .font(.cf(.display))
+                                .foregroundStyle(state.isGoalMet ? Color.green : Color.cfAccent)
+                                .monospacedDigit()
+                                .contentTransition(.numericText())
+                                .animation(.easeInOut(duration: 0.3), value: todayMinutes)
+                            Text("of \(state.goalMinutes) min")
+                                .font(.cf(.caption))
+                                .foregroundStyle(Color.cfTertiaryLabel)
+                        } else {
+                            // Unknown is not zero: no number, and no "0 of N".
+                            Text(verbatim: "—")
+                                .font(.cf(.display))
+                                .foregroundStyle(Color.cfTertiaryLabel)
+                            Text("Goal: \(state.goalMinutes) min")
+                                .font(.cf(.caption))
+                                .foregroundStyle(Color.cfTertiaryLabel)
+                        }
                     }
                 }
 
@@ -98,11 +109,37 @@ public struct DailyGoalView: View {
             .padding(.vertical, .cfSpacing8)
         }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(
-            "Today's reading: \(state.todayMinutes) of \(state.goalMinutes) minutes. " +
-            "\(Int(state.goalFraction * 100)) percent complete." +
-            (state.isGoalMet ? " Daily goal complete." : "")
-        )
+        .accessibilityLabel(ringAccessibilityLabel(state))
+        .accessibilityValue(state.ringAccessibilityValue.map { Text($0) } ?? Text(verbatim: ""))
+    }
+
+    /// The ring itself (V0-02): a measured day draws its fraction, zero
+    /// included; an unknown day draws a dashed outline with no fill, so it
+    /// never reads as a 0% ring.
+    @ViewBuilder
+    private func ring(_ state: DailyGoalState) -> some View {
+        switch state.ringStyle {
+        case .progress(let fraction):
+            CFProgressRing(progress: fraction, lineWidth: 12)
+        case .unknown:
+            Circle()
+                .strokeBorder(Color.cfTertiaryLabel, style: StrokeStyle(lineWidth: 2, dash: [6, 6]))
+                .padding(5)
+        }
+    }
+
+    /// The ring's spoken summary: "not available" when today is unknown, never
+    /// "0 of N". A known day is one whole localized sentence, met or not (V0-04),
+    /// so a translator gets the sentence rather than three fragments.
+    private func ringAccessibilityLabel(_ state: DailyGoalState) -> Text {
+        guard let todayMinutes = state.todayMinutes else {
+            return Text("Today's reading: not available. Goal: \(state.goalMinutes) minutes.")
+        }
+        let goal = state.goalMinutes
+        let percent = Int(state.goalFraction * 100)
+        return state.isGoalMet
+            ? Text("Today's reading: \(todayMinutes) of \(goal) minutes. \(percent) percent complete. Daily goal complete.")
+            : Text("Today's reading: \(todayMinutes) of \(goal) minutes. \(percent) percent complete.")
     }
 
     // MARK: - Week section
@@ -114,13 +151,26 @@ public struct DailyGoalView: View {
                 .foregroundStyle(Color.cfSecondaryLabel)
 
             CFCard {
-                HStack(spacing: 0) {
-                    ForEach(state.weekActivity, id: \.date) { day in
-                        DayActivityPill(day: day)
-                            .frame(maxWidth: .infinity)
+                if let gap = state.weekGap {
+                    Text(DailyGoalState.unknownMessage(gap))
+                        .font(.cf(.footnote))
+                        .foregroundStyle(Color.cfSecondaryLabel)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    HStack(spacing: 0) {
+                        ForEach(state.weekActivity, id: \.date) { day in
+                            DayActivityPill(day: day)
+                                .frame(maxWidth: .infinity)
+                        }
                     }
+                    .padding(.vertical, .cfSpacing4)
                 }
-                .padding(.vertical, .cfSpacing4)
+            }
+
+            if state.daysAreUTC && state.weekGap == nil {
+                Text("Days are counted in UTC.")
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfTertiaryLabel)
             }
         }
     }
@@ -199,14 +249,25 @@ private struct DayActivityPill: View {
                 .fontWeight(day.isToday ? .semibold : .regular)
 
             ZStack(alignment: .bottom) {
-                RoundedRectangle(cornerRadius: .cfRadius4)
-                    .fill(Color.cfFill)
-                    .frame(width: 24, height: 36)
+                if day.barStyle == .unknown {
+                    // Unknown is not an empty day: an outlined track, no fill, a dash.
+                    RoundedRectangle(cornerRadius: CFCornerRadius.badge)
+                        .strokeBorder(Color.cfTertiaryLabel, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                        .frame(width: 24, height: 36)
+                    Text(verbatim: "–")
+                        .font(.cf(.caption))
+                        .foregroundStyle(Color.cfTertiaryLabel)
+                        .frame(width: 24, height: 36)
+                } else {
+                    RoundedRectangle(cornerRadius: CFCornerRadius.badge)
+                        .fill(Color.cfFill)
+                        .frame(width: 24, height: 36)
 
-                RoundedRectangle(cornerRadius: .cfRadius4)
-                    .fill(barColor(for: day))
-                    .frame(width: 24, height: max(4, 36 * day.fraction))
-                    .animation(.easeInOut(duration: 0.4), value: day.fraction)
+                    RoundedRectangle(cornerRadius: CFCornerRadius.badge)
+                        .fill(barColor(for: day))
+                        .frame(width: 24, height: max(4, 36 * day.fraction))
+                        .animation(.easeInOut(duration: 0.4), value: day.fraction)
+                }
             }
 
             if day.isToday {
@@ -224,9 +285,11 @@ private struct DayActivityPill: View {
     }
 
     private func barColor(for day: DailyGoalDay) -> Color {
-        if day.isGoalMet { return .green }
-        if day.hasActivity { return Color.cfAccent }
-        return Color.cfFill
+        switch day.barStyle {
+        case .goalMet: return .green
+        case .partial: return Color.cfAccent
+        case .empty, .unknown: return Color.cfFill
+        }
     }
 }
 
@@ -291,8 +354,10 @@ private struct GoalPickerSheet: View {
 
 // MARK: - Previews
 
-// Fixture has todayReadingMinutes: 25 — vary goal to show different ring states.
+// The preview repository serves the canonical dashboard shape, which carries
+// no `readingDays`: these render today's minutes as UNKNOWN, as the app would.
 
+#if DEBUG
 @MainActor
 private func previewModel(goal: Int, repo: EngagementRepository = .preview) -> DailyGoalModel {
     // Each preview uses an isolated UserDefaults suite so they don't share state.
@@ -301,32 +366,29 @@ private func previewModel(goal: Int, repo: EngagementRepository = .preview) -> D
     return DailyGoalModel(repository: repo, store: store)
 }
 
-#Preview("Daily Goal — in progress (light)") {
-    // 25 of 30 min = 83 %
+#Preview("Daily Goal — 30 min goal (light)") {
     NavigationStack {
         DailyGoalView(model: previewModel(goal: 30))
     }
 }
 
-#Preview("Daily Goal — goal met (dark)") {
-    // 25 of 20 min = 100 %
+#Preview("Daily Goal — 20 min goal (dark)") {
     NavigationStack {
         DailyGoalView(model: previewModel(goal: 20))
     }
     .preferredColorScheme(.dark)
 }
 
-#Preview("Daily Goal — early in the day") {
-    // 25 of 60 min = 42 %
+#Preview("Daily Goal — 60 min goal") {
     NavigationStack {
         DailyGoalView(model: previewModel(goal: 60))
     }
 }
 
 #Preview("Daily Goal — XXL text") {
-    // 25 of 30 min, large Dynamic Type
     NavigationStack {
         DailyGoalView(model: previewModel(goal: 30))
     }
     .dynamicTypeSize(.accessibility3)
 }
+#endif

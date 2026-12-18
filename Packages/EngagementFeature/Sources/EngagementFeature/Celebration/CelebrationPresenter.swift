@@ -1,3 +1,4 @@
+import DesignSystem
 import Foundation
 import Observation
 
@@ -28,29 +29,48 @@ public final class CelebrationPresenter {
     /// `true` while a celebration sequence is actively running.
     public var isPresenting: Bool { currentEvent != nil }
 
+    /// Monotonic counter incremented each time a *new* event is presented.
+    ///
+    /// This is the trigger for the milestone haptic in ``CelebrationView`` via
+    /// the DesignSystem `Haptics.milestone` map (`.cfHaptic`). It changes only
+    /// on presentation — never on dismissal — so tearing a celebration down can
+    /// never fire a stray haptic.
+    public private(set) var celebrationTick = 0
+
     // MARK: Private state
 
     private var queue: [CelebrationEvent] = []
     private var autoAdvanceTask: Task<Void, Never>?
+    /// Speaks each celebration as it becomes current (CL-059).
+    private let announcer: CFAnnouncer
 
     // MARK: Init
 
-    public init() {}
+    public init(announcer: CFAnnouncer = .system) {
+        self.announcer = announcer
+    }
 
     // MARK: - Public API
 
     /// Add an event to the pending queue.
     ///
-    /// Events are played in the order they are enqueued. Calling this while a
-    /// sequence is already running simply appends to the tail — the new event
-    /// will appear after the current one finishes.
+    /// Every event is gated through ``MilestonePolicy`` — the single decision
+    /// point for the celebration layer. Non-milestone events (a daily streak
+    /// increment, a flow-point gain, an insight-spark prompt) are dropped here
+    /// so they can never inflate into a full-screen celebration
+    /// (`DESIGN_LANGUAGE_SPEC.md` §Motion: "celebration inflation is a defect").
+    ///
+    /// Milestones are played in the order they are enqueued. Calling this while
+    /// a sequence is already running simply appends to the tail.
     public func enqueue(_ event: CelebrationEvent) {
+        guard MilestonePolicy.isMilestone(event) else { return }
         queue.append(event)
     }
 
-    /// Enqueue multiple events at once.
+    /// Enqueue multiple events at once. Non-milestone events are dropped; the
+    /// surviving milestones keep their relative order.
     public func enqueue(_ events: [CelebrationEvent]) {
-        queue.append(contentsOf: events)
+        queue.append(contentsOf: events.filter(MilestonePolicy.isMilestone))
     }
 
     /// Start presenting the queued events. If already presenting, this is a no-op
@@ -67,8 +87,14 @@ public final class CelebrationPresenter {
         if queue.isEmpty {
             currentEvent = nil
         } else {
-            currentEvent = queue.removeFirst()
-            scheduleAutoAdvance(after: currentEvent?.autoAdvanceDuration ?? 2.5)
+            let event = queue.removeFirst()
+            currentEvent = event
+            celebrationTick &+= 1
+            let label = [event.headline, event.subheadline, "Tap anywhere to continue"]
+                .compactMap { $0 }
+                .joined(separator: ". ")
+            scheduleAutoAdvance(after: event.autoAdvanceDuration)
+            announcer.announce(label)
         }
     }
 

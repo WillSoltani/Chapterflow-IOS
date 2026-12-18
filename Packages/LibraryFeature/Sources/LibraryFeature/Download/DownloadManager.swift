@@ -21,17 +21,39 @@ struct DownloadManagerLifecycleSnapshot: Sendable, Equatable {
 
 /// An actor that manages book downloads: fetches manifests, chapters, quizzes,
 /// and audio segments; stores them in SwiftData / FileStore; tracks progress via
-/// `AsyncStream`; and enforces a configurable storage cap with LRU eviction.
+/// `AsyncStream`; and enforces a configurable storage cap by evicting the
+/// oldest-COMPLETED downloads first (by `completedAt`, not by last use).
+///
+/// It is the single owner of download truth for one account. Every inventory
+/// read reconciles the durable records against the file store first, so no
+/// surface can render a claim (available offline, N megabytes used) that the
+/// device cannot back.
 ///
 /// Conforms to `DownloadInfoProviding` so the Settings screen can query and
 /// delete downloads without taking a dependency on the full actor.
 public actor DownloadManager: DownloadInfoProviding {
 
+    typealias ProgressSink = @Sendable (DownloadProgress) async -> Void
+
     typealias DownloadOperation = @Sendable (
-        _ bookID: String,
+        _ bookId: String,
         _ userID: String,
-        _ continuation: AsyncStream<DownloadProgress>.Continuation
+        _ emit: ProgressSink
     ) async throws -> Void
+
+    /// One in-flight download and everyone watching it.
+    ///
+    /// Subscribers are per-run: a screen that goes away removes only its own
+    /// continuation, and a run that ends finishes only the streams it owns.
+    private struct DownloadRun {
+        let id: UUID
+        var task: Task<Void, Never>?
+        var subscribers: [UUID: AsyncStream<DownloadProgress>.Continuation] = [:]
+        var lastProgress: DownloadProgress?
+        /// Set the moment a terminal event is published, so a tap arriving while
+        /// the run winds down starts a NEW run instead of joining a dead one.
+        var isTerminal = false
+    }
 
     // MARK: - Dependencies
 
@@ -40,7 +62,30 @@ public actor DownloadManager: DownloadInfoProviding {
     let apiClient: any APIClientProtocol
     let preferences: AppPreferences
     private let workPermit: SessionWorkPermit
-    private let segmentSession: any SegmentDownloading
+    let segmentSession: any SegmentDownloading
+    /// Whether a Wi-Fi-only transfer may start on the current path
+    /// (``DownloadNetworkPolicy``: satisfied, Wi-Fi, not expensive).
+    ///
+    /// Injected rather than read from the OS inside the transfer, so the
+    /// Wi-Fi-only refusal — a failure users really hit, on cellular, before any
+    /// durable record exists — is reachable from a test.
+    let isOnWifi: @Sendable () async -> Bool
+    /// Bytes the device can still take for this account's downloads, or `nil`
+    /// when that cannot be read (then nothing is refused on it).
+    let availableCapacity: @Sendable () -> Int64?
+    /// The books the audio player holds right now (at most one; empty when it
+    /// holds none), which eviction never takes (CL-088). Set when the
+    /// account's scope activates. A set of book ids, not an optional string:
+    /// this is never an identity provider (WP-ID-01A).
+    var audioHeldBooks: (@MainActor @Sendable () -> Set<String>)?
+    /// Whether the scope activated this manager, so a resume re-claims its
+    /// background events and a pause lets them wait (CL-023).
+    var isClaimingBackgroundEvents = false
+    /// A store failure a test stands in for, thrown where the inventory is
+    /// read: SwiftData gives an in-memory store no way to fail on demand.
+    private(set) var inventoryReadFault: (any Error)?
+
+    func failInventoryReadsForTesting(with error: (any Error)?) { inventoryReadFault = error }
     private let downloadOperation: DownloadOperation?
     private let beforeDeleteCommit: (@Sendable () async -> Void)?
     private let deleteCommitObserver: (@Sendable () -> Void)?
@@ -48,11 +93,13 @@ public actor DownloadManager: DownloadInfoProviding {
     /// Privacy-safe identifier for the account-bound background URLSession.
     public nonisolated let backgroundSessionIdentifier: String
 
-    // MARK: - Active task registry
+    // MARK: - Active run registry
 
-    var activeTasks: [String: Task<Void, Never>] = [:]
-    private var activeTaskIDs: [String: UUID] = [:]
-    private var lifecycleState: DownloadManagerLifecycleState = .active
+    private var runs: [String: DownloadRun] = [:]
+    private var startedRunCounts: [String: Int] = [:]
+    /// Readable across this module's `DownloadManager` files; only this file
+    /// may move it, so the account lifetime stays owned in one place.
+    private(set) var lifecycleState: DownloadManagerLifecycleState = .active
 
     var acceptsNewWork: Bool { lifecycleState == .active }
 
@@ -69,7 +116,8 @@ public actor DownloadManager: DownloadInfoProviding {
         workPermit: SessionWorkPermit = SessionWorkPermit()
     ) {
         let segmentSession = SegmentDownloadSession(
-            accountNamespace: resources.storageNamespace
+            accountNamespace: resources.storageNamespace,
+            landingStore: resources.downloadFileStore
         )
         self.container = resources.controller.container
         self.fileStore = resources.downloadFileStore
@@ -77,6 +125,9 @@ public actor DownloadManager: DownloadInfoProviding {
         self.preferences = preferences
         self.workPermit = workPermit
         self.segmentSession = segmentSession
+        self.isOnWifi = { await DownloadPathMonitor.permitsWifiOnlyTransfer() }
+        let fileStore = resources.downloadFileStore
+        self.availableCapacity = { Self.deviceCapacity(of: fileStore) }
         self.downloadOperation = nil
         self.beforeDeleteCommit = nil
         self.deleteCommitObserver = nil
@@ -91,13 +142,18 @@ public actor DownloadManager: DownloadInfoProviding {
         downloadOperation: DownloadOperation?,
         beforeDeleteCommit: (@Sendable () async -> Void)? = nil,
         deleteCommitObserver: (@Sendable () -> Void)? = nil,
-        workPermit: SessionWorkPermit = SessionWorkPermit()
+        workPermit: SessionWorkPermit = SessionWorkPermit(),
+        isOnWifi: @escaping @Sendable () async -> Bool = { await DownloadPathMonitor.permitsWifiOnlyTransfer() },
+        availableCapacity: (@Sendable () -> Int64?)? = nil
     ) {
         self.container = resources.controller.container
         self.fileStore = resources.downloadFileStore
         self.apiClient = apiClient
         self.preferences = preferences
         self.segmentSession = segmentSession
+        self.isOnWifi = isOnWifi
+        let fileStore = resources.downloadFileStore
+        self.availableCapacity = availableCapacity ?? { Self.deviceCapacity(of: fileStore) }
         self.downloadOperation = downloadOperation
         self.beforeDeleteCommit = beforeDeleteCommit
         self.deleteCommitObserver = deleteCommitObserver
@@ -108,9 +164,18 @@ public actor DownloadManager: DownloadInfoProviding {
     var lifecycleSnapshotForTesting: DownloadManagerLifecycleSnapshot {
         DownloadManagerLifecycleSnapshot(
             state: lifecycleState,
-            activeTaskCount: activeTasks.count
+            activeTaskCount: runs.count
         )
     }
+
+    /// How many transfer runs this manager has actually started for a book.
+    /// A repeated tap must not increase it.
+    func startedRunCountForTesting(bookId: String) -> Int {
+        startedRunCounts[bookId] ?? 0
+    }
+
+    /// Whether this book has a transfer run registered (eviction skips it).
+    func hasRun(bookId: String) -> Bool { runs[bookId] != nil }
 
     // MARK: - Account lifetime
 
@@ -125,6 +190,7 @@ public actor DownloadManager: DownloadInfoProviding {
         guard lifecycleState == .active else { return }
         lifecycleState = .paused
         workPermit.quiesce()
+        BackgroundURLSessionEvents.shared.unregister(identifier: backgroundSessionIdentifier)
         await cancelAndAwaitActiveTasks(invalidateSegmentSession: false)
     }
 
@@ -133,6 +199,7 @@ public actor DownloadManager: DownloadInfoProviding {
         guard lifecycleState == .paused else { return }
         workPermit.resume()
         lifecycleState = .active
+        if isClaimingBackgroundEvents { claimBackgroundEvents() }
     }
 
     /// Permanently invalidates this account manager and rejects all future work.
@@ -140,82 +207,162 @@ public actor DownloadManager: DownloadInfoProviding {
         guard lifecycleState != .invalidated else { return }
         lifecycleState = .invalidated
         workPermit.invalidate()
+        BackgroundURLSessionEvents.shared.unregister(identifier: backgroundSessionIdentifier)
         await cancelAndAwaitActiveTasks(invalidateSegmentSession: true)
     }
 
     // MARK: - Public API
 
-    /// Starts (or resumes) a book download and returns a stream of progress events.
+    /// Starts a book download, or joins the one already running for this book,
+    /// and returns a stream of progress events.
     ///
-    /// If a download is already in progress for this book, the existing task is
-    /// cancelled and a new one replaces it.
+    /// Single-flight per book: a repeated tap attaches to the transfer already
+    /// in flight instead of cancelling and restarting it, so rapid taps can
+    /// neither duplicate work nor lose the progress already made.
+    ///
+    /// The returned stream is an OBSERVER. Dropping it (navigating away, the
+    /// screen being torn down) unsubscribes and nothing more — a download the
+    /// user asked for is never silently abandoned because a view went away.
+    /// Stopping a transfer is an explicit act: ``cancelDownload(bookId:userId:)``.
     public func downloadBook(bookId: String, userId: String) async -> AsyncStream<DownloadProgress> {
         guard lifecycleState == .active else {
             return inactiveProgressStream(bookId: bookId)
         }
 
-        if let existing = activeTasks.removeValue(forKey: bookId) {
-            activeTaskIDs.removeValue(forKey: bookId)
-            existing.cancel()
-            await existing.value
+        let stream = AsyncStream<DownloadProgress>.makeStream()
+        let subscriberID = UUID()
+
+        if let existing = runs[bookId] {
+            guard existing.isTerminal else {
+                attach(subscriberID: subscriberID, continuation: stream.continuation, bookId: bookId)
+                return stream.stream
+            }
+            // The previous run already delivered its outcome; release its
+            // observers now so the replacement owns this book cleanly.
+            runs.removeValue(forKey: bookId)
+            finish(existing)
         }
 
-        let stream = AsyncStream<DownloadProgress>.makeStream()
-        let taskID = UUID()
+        let runID = UUID()
+        runs[bookId] = DownloadRun(id: runID)
+        attach(subscriberID: subscriberID, continuation: stream.continuation, bookId: bookId)
+        startedRunCounts[bookId, default: 0] += 1
+        publish(DownloadProgress(bookId: bookId, phase: .queued, fractionCompleted: 0))
+
         let operation = downloadOperation
         let task: Task<Void, Never> = Task { [weak self] in
-            guard let self else {
-                stream.continuation.finish()
-                return
-            }
-            do {
-                if let operation {
-                    try await operation(bookId, userId, stream.continuation)
-                } else {
-                    try await self.performDownload(
-                        bookId: bookId,
-                        userId: userId,
-                        continuation: stream.continuation
-                    )
+            guard let self else { return }
+            // Everything this run does — including the cap enforcement that
+            // follows a completed transfer — is tagged with the book it belongs
+            // to. That tag is what stops any deletion reached from in here from
+            // waiting on this very task. See ``DownloadRunContext``.
+            await DownloadRunContext.$executingRunBookId.withValue(bookId) {
+                do {
+                    if let operation {
+                        try await operation(bookId, userId) { [weak self] progress in
+                            await self?.publish(progress)
+                        }
+                    } else {
+                        try await self.performDownload(bookId: bookId, userId: userId)
+                    }
+                } catch is CancellationError {
+                    // Cancellation is a benign stop, never a user-facing failure.
+                } catch {
+                    await self.publishFailure(bookId: bookId, userId: userId, error: error)
                 }
-                stream.continuation.finish()
-            } catch is CancellationError {
-                stream.continuation.finish()
-            } catch {
-                stream.continuation.yield(DownloadProgress(
-                    bookId: bookId,
-                    phase: .failed(error.localizedDescription),
-                    fractionCompleted: 0
-                ))
-                stream.continuation.finish()
+                await self.runDidFinish(bookId: bookId, runID: runID)
             }
-            await self.downloadTaskDidFinish(bookId: bookId, taskID: taskID)
         }
-        activeTasks[bookId] = task
-        activeTaskIDs[bookId] = taskID
-        stream.continuation.onTermination = { [weak self] termination in
-            guard case .cancelled = termination else { return }
-            Task { await self?.cancelDownload(bookId: bookId, userId: userId) }
-        }
+        runs[bookId]?.task = task
         return stream.stream
     }
 
-    /// Cancels an in-progress download and marks it failed in the store.
+    /// Stops an in-progress download at the user's explicit request.
+    ///
+    /// Whatever was already stored stays on the device and stays accounted for,
+    /// so the record settles as interrupted-but-resumable rather than failed:
+    /// the next attempt continues from here instead of starting over.
+    ///
+    /// A cancel is also recorded as distinct from an app-kill interruption. The
+    /// record leaves `.downloading`, so the background processing lane — which
+    /// exists to repair transfers the app never got to finish — cannot silently
+    /// restart the one the user just stopped.
     public func cancelDownload(bookId: String, userId: String) async {
-        let task = activeTasks.removeValue(forKey: bookId)
-        activeTaskIDs.removeValue(forKey: bookId)
-        task?.cancel()
-        await task?.value
+        guard let run = runs.removeValue(forKey: bookId) else { return }
+        run.task?.cancel()
+        await run.task?.value
+        finish(run)
         guard lifecycleState == .active else { return }
         let bg = BackgroundStore(modelContainer: container)
-        try? await bg.markDownloadFailed(bookId: bookId, userId: userId, message: "Cancelled")
+        _ = try? await bg.reconcileDownload(bookId: bookId, userId: userId, fileStore: fileStore)
+        try? await bg.markDownloadStopped(bookId: bookId, userId: userId)
+    }
+
+    /// Attaches to the transfer already in flight for this book, or returns
+    /// `nil` when nothing is running.
+    ///
+    /// Unlike ``downloadBook(bookId:userId:)`` this never starts work, so a
+    /// screen re-entered mid-transfer can follow the run it finds without a
+    /// re-appearance ever becoming a download the user did not ask for.
+    public func observeDownload(bookId: String) -> AsyncStream<DownloadProgress>? {
+        guard lifecycleState == .active,
+              let run = runs[bookId], !run.isTerminal else { return nil }
+        let stream = AsyncStream<DownloadProgress>.makeStream()
+        attach(subscriberID: UUID(), continuation: stream.continuation, bookId: bookId)
+        return stream.stream
+    }
+
+    private func attach(
+        subscriberID: UUID,
+        continuation: AsyncStream<DownloadProgress>.Continuation,
+        bookId: String
+    ) {
+        runs[bookId]?.subscribers[subscriberID] = continuation
+        if let last = runs[bookId]?.lastProgress {
+            continuation.yield(last)
+        }
+        continuation.onTermination = { [weak self] _ in
+            Task { await self?.detach(subscriberID: subscriberID, bookId: bookId) }
+        }
+    }
+
+    private func detach(subscriberID: UUID, bookId: String) {
+        runs[bookId]?.subscribers.removeValue(forKey: subscriberID)
+    }
+
+    /// Delivers one progress event to every screen watching this book.
+    func publish(_ progress: DownloadProgress) {
+        guard var run = runs[progress.bookId] else { return }
+        run.lastProgress = progress
+        switch progress.phase {
+        case .complete, .failed:
+            run.isTerminal = true
+        case .queued, .fetchingManifest, .downloadingChapters, .downloadingAudio:
+            break
+        }
+        runs[progress.bookId] = run
+        for continuation in run.subscribers.values {
+            continuation.yield(progress)
+        }
+    }
+
+    private func publishFailure(bookId: String, userId: String, error: any Error) async {
+        let message = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        if lifecycleState == .active {
+            let bg = BackgroundStore(modelContainer: container)
+            try? await bg.markDownloadFailed(bookId: bookId, userId: userId, message: message)
+        }
+        publish(DownloadProgress(
+            bookId: bookId,
+            phase: .failed(message),
+            fractionCompleted: runs[bookId]?.lastProgress?.fractionCompleted ?? 0
+        ))
     }
 
     private func cancelAndAwaitActiveTasks(invalidateSegmentSession: Bool) async {
-        let retainedTasks = Array(activeTasks.values)
-        activeTasks.removeAll()
-        activeTaskIDs.removeAll()
-        retainedTasks.forEach { $0.cancel() }
+        let retained = Array(runs.values)
+        runs.removeAll()
+        retained.forEach { $0.task?.cancel() }
 
         if invalidateSegmentSession {
             await segmentSession.invalidate()
@@ -223,15 +370,20 @@ public actor DownloadManager: DownloadInfoProviding {
             await segmentSession.cancelAll()
         }
 
-        for task in retainedTasks {
-            await task.value
+        for run in retained {
+            await run.task?.value
+            finish(run)
         }
     }
 
-    private func downloadTaskDidFinish(bookId: String, taskID: UUID) {
-        guard activeTaskIDs[bookId] == taskID else { return }
-        activeTaskIDs.removeValue(forKey: bookId)
-        activeTasks.removeValue(forKey: bookId)
+    private func runDidFinish(bookId: String, runID: UUID) {
+        guard let run = runs[bookId], run.id == runID else { return }
+        runs.removeValue(forKey: bookId)
+        finish(run)
+    }
+
+    private func finish(_ run: DownloadRun) {
+        run.subscribers.values.forEach { $0.finish() }
     }
 
     private func inactiveProgressStream(bookId: String) -> AsyncStream<DownloadProgress> {
@@ -245,35 +397,88 @@ public actor DownloadManager: DownloadInfoProviding {
         }
     }
 
+    // MARK: - Verified inventory
+
+    /// What this book's download can actually deliver right now.
+    ///
+    /// A record left `.downloading` by an app kill has no transfer behind it, so
+    /// it reports `interrupted` — resumable, never a row stuck at "Downloading…".
+    ///
+    /// A live run is checked BEFORE the durable record, because the record is
+    /// only opened once the manifest request returns: for the whole wifi-check
+    /// and manifest round trip a running transfer has nothing durable behind it,
+    /// and a screen re-reading state in that window must not be told the book is
+    /// not downloading.
+    ///
+    /// A manager that is not active, or a store that cannot be read, answers
+    /// `unavailable` — never `notDownloaded`, which would offer a download of a
+    /// book that may already be on the device (CL-089).
+    public func downloadAvailability(bookId: String, userId: String) async -> DownloadAvailability {
+        guard lifecycleState == .active else { return .unavailable }
+        await adoptLandedSegments(userId: userId)
+        let bg = BackgroundStore(modelContainer: container)
+        let reconciled: VerifiedDownload?
+        do {
+            if let inventoryReadFault { throw inventoryReadFault }
+            reconciled = try await bg.reconcileDownload(
+                bookId: bookId, userId: userId, fileStore: fileStore
+            )
+        } catch {
+            logger.error("Download state for \(bookId) could not be read: \(error.localizedDescription)")
+            return .unavailable
+        }
+
+        // A run that already published its outcome is not in progress; its
+        // durable record carries the truth and is read below.
+        if let live = runs[bookId], !live.isTerminal {
+            guard let last = live.lastProgress else { return .queued }
+            if case .queued = last.phase { return .queued }
+            return .inProgress(fraction: last.fractionCompleted)
+        }
+
+        guard let record = reconciled else { return .notDownloaded }
+
+        switch record.status {
+        case .downloaded:
+            return .downloaded
+        case .downloading:
+            return .interrupted(fraction: record.fraction)
+        case .failed:
+            return .failed(
+                message: record.errorMessage ?? DownloadIntegrity.missingFilesMessage,
+                fraction: record.fraction
+            )
+        case .idle:
+            return record.fraction > 0 ? .interrupted(fraction: record.fraction) : .notDownloaded
+        }
+    }
+
     // MARK: - DownloadInfoProviding
-
-    public func downloadedBooks(userId: String) async -> [DownloadedBookInfo] {
-        guard lifecycleState == .active else { return [] }
-        let bg = BackgroundStore(modelContainer: container)
-        return (try? await bg.fetchDownloadedBooks(userId: userId)) ?? []
-    }
-
-    public func totalUsedBytes(userId: String) async -> Int64 {
-        guard lifecycleState == .active else { return 0 }
-        let bg = BackgroundStore(modelContainer: container)
-        return (try? await bg.totalDownloadBytes(userId: userId)) ?? 0
-    }
-
-    public func isDownloaded(bookId: String, userId: String) async -> Bool {
-        guard lifecycleState == .active else { return false }
-        let bg = BackgroundStore(modelContainer: container)
-        return (try? await bg.isDownloaded(bookId: bookId, userId: userId)) ?? false
-    }
+    //
+    // The read-only half — what this account holds and how many bytes it is —
+    // lives in `DownloadManager+Reporting.swift`.
 
     public func deleteBookDownload(bookId: String, userId: String) async throws {
         guard lifecycleState == .active else { throw DownloadError.inactive }
         let ticket = try workPermit.begin()
-        let task = activeTasks.removeValue(forKey: bookId)
-        activeTaskIDs.removeValue(forKey: bookId)
-        task?.cancel()
-        await task?.value
+        if let run = runs.removeValue(forKey: bookId) {
+            run.task?.cancel()
+            // Never wait on the run this call is executing inside: that is a
+            // task awaiting its own completion, which never returns. See
+            // ``DownloadRunContext``. Cancellation has already been delivered,
+            // so the run winds down on its own.
+            if DownloadRunContext.executingRunBookId != bookId {
+                await run.task?.value
+            }
+            finish(run)
+        }
         let bg = BackgroundStore(modelContainer: container)
         let segmentIds = try await bg.segmentIds(bookId: bookId, userId: userId)
+        // The download record is what makes this book's chapters, quizzes and
+        // manifest a download's footprint. Without one there is no download, and
+        // the cached chapters belong to the reader — reading a book online is
+        // not a download, and removing one must not empty that cache.
+        let ownsCachedPayload = try await bg.hasDownloadRecord(bookId: bookId, userId: userId)
         await beforeDeleteCommit?()
         try workPermit.commit(ticket) {
             guard lifecycleState == .active else { throw DownloadError.inactive }
@@ -283,20 +488,41 @@ public actor DownloadManager: DownloadInfoProviding {
                     named: CachedDownloadedSegment.fileStoreKey(segmentId: segmentID)
                 )
             }
-            try deleteBookDownloadRecords(bookId: bookId, userId: userId)
+            // The offline-playback plan records go with the audio they describe,
+            // unconditionally: nothing but this manager ever writes them, so —
+            // like the segment files above — they are this download's footprint
+            // whether or not a durable record survived. Enumerated from the
+            // directory so an interrupted run's leftovers are reclaimed too.
+            DownloadedAudioPlanFile.removeAll(bookId: bookId, in: fileStore)
+            try deleteBookDownloadRecords(
+                bookId: bookId, userId: userId, reclaimingCachedPayload: ownsCachedPayload
+            )
         }
     }
 
+    /// Deletes every download this account holds — including interrupted and
+    /// failed ones, whose bytes are on the device just as much as a finished
+    /// download's and would otherwise never be reclaimable from any surface.
     public func deleteAllBookDownloads(userId: String) async throws {
         guard lifecycleState == .active else { throw DownloadError.inactive }
         let bg = BackgroundStore(modelContainer: container)
-        let books = (try? await bg.fetchDownloadedBooks(userId: userId)) ?? []
-        for book in books {
-            try? await deleteBookDownload(bookId: book.bookId, userId: userId)
+        let bookIds = (try? await bg.allDownloadBookIds(userId: userId)) ?? []
+        for bookId in bookIds {
+            try? await deleteBookDownload(bookId: bookId, userId: userId)
         }
     }
 
-    private func deleteBookDownloadRecords(bookId: String, userId: String) throws {
+    /// Removes this book's download rows.
+    ///
+    /// `reclaimingCachedPayload` is false when no download record exists: the
+    /// audio segments are still this manager's (nothing else writes them), but
+    /// the chapters, quizzes and manifest are then the reader's online cache
+    /// and are left alone.
+    private func deleteBookDownloadRecords(
+        bookId: String,
+        userId: String,
+        reclaimingCachedPayload: Bool
+    ) throws {
         let context = ModelContext(container)
         do {
             let uid = userId
@@ -305,6 +531,31 @@ public actor DownloadManager: DownloadInfoProviding {
                 model: CachedDownloadedSegment.self,
                 where: #Predicate { $0.bookId == bid && $0.userId == uid }
             )
+            if reclaimingCachedPayload {
+                // The chapter payloads are what the byte total counted alongside
+                // the audio files; leaving them behind would make "deleted"
+                // reclaim less than the screen said it would.
+                try context.delete(
+                    model: CachedChapter.self,
+                    where: #Predicate { $0.bookId == bid && $0.userId == uid }
+                )
+                // The quiz and manifest payloads this download wrote are counted
+                // in the same total, and nothing else can ever reach them once
+                // the record is gone. A quiz the reader has answered is exempt:
+                // those choices are user work, not the download's cached copy.
+                let reclaimableQuiz = DownloadPayload.reclaimableQuizStatusRaw
+                try context.delete(
+                    model: CachedQuizState.self,
+                    where: #Predicate {
+                        $0.bookId == bid && $0.userId == uid && $0.statusRaw == reclaimableQuiz
+                    }
+                )
+                let manifestRowID = CachedManifest.makeRowId(userId: userId, bookId: bookId)
+                try context.delete(
+                    model: CachedManifest.self,
+                    where: #Predicate { $0.rowId == manifestRowID }
+                )
+            }
             let rowID = CachedBookDownload.makeRowId(userId: userId, bookId: bookId)
             let descriptor = FetchDescriptor<CachedBookDownload>(
                 predicate: #Predicate { $0.rowId == rowID }
@@ -317,244 +568,5 @@ public actor DownloadManager: DownloadInfoProviding {
             context.rollback()
             throw error
         }
-    }
-
-    // MARK: - Storage accounting + eviction
-
-    /// Enforces the storage cap by evicting the oldest completed downloads (LRU).
-    public func enforceStorageCap(userId: String) async {
-        guard lifecycleState == .active else { return }
-        guard let limitBytes = await MainActor.run(body: { preferences.downloadStorageLimitBytes })
-        else { return }
-        let total = await totalUsedBytes(userId: userId)
-        guard total > limitBytes else { return }
-        let bg = BackgroundStore(modelContainer: container)
-        guard let downloads = try? await bg.allCompletedDownloads(userId: userId) else { return }
-        let sorted = downloads.sorted { ($0.completedAt ?? .distantPast) < ($1.completedAt ?? .distantPast) }
-        var remaining = total
-        for download in sorted {
-            guard remaining > limitBytes else { break }
-            let freed = download.totalBytes
-            try? await deleteBookDownload(bookId: download.bookId, userId: userId)
-            remaining -= freed
-            logger.info("Evicted \(download.bookId) (\(freed) bytes) — cap enforcement")
-        }
-    }
-
-    // MARK: - Download orchestration
-
-    private func performDownload(
-        bookId: String,
-        userId: String,
-        continuation: AsyncStream<DownloadProgress>.Continuation
-    ) async throws {
-        try Task.checkCancellation()
-
-        // Wifi-only check
-        let wifiOnly = await MainActor.run { preferences.downloadOverWifiOnly }
-        if wifiOnly {
-            let onWifi = NetworkReachability.isOnWifi()
-            guard onWifi else {
-                throw DownloadError.wifiRequired
-            }
-        }
-
-        // 1. Manifest
-        continuation.yield(DownloadProgress(
-            bookId: bookId, phase: .fetchingManifest, fractionCompleted: 0
-        ))
-        let manifest: BookManifest = try await apiClient.send(
-            Endpoints.getManifestForDownload(bookId: bookId)
-        )
-        try Task.checkCancellation()
-        let bg = BackgroundStore(modelContainer: container)
-        try await bg.upsertManifest(manifest, userId: userId)
-
-        // Create or reset the CachedBookDownload record
-        let chapterCount = manifest.chapters.count
-        try await bg.upsertBookDownload(
-            bookId: bookId,
-            userId: userId,
-            title: manifest.title,
-            chapterCount: chapterCount
-        )
-
-        try Task.checkCancellation()
-
-        // 2. Chapters + quizzes
-        for (idx, chapter) in manifest.chapters.enumerated() {
-            try Task.checkCancellation()
-            let fraction = Double(idx) / Double(max(1, chapterCount)) * 0.5
-            continuation.yield(DownloadProgress(
-                bookId: bookId,
-                phase: .downloadingChapters(current: idx + 1, total: chapterCount),
-                fractionCompleted: fraction
-            ))
-            try await downloadChapter(
-                bookId: bookId,
-                chapterNumber: chapter.number,
-                userId: userId,
-                bg: bg
-            )
-            try await bg.incrementDownloadedChapters(bookId: bookId, userId: userId)
-        }
-
-        try Task.checkCancellation()
-
-        // 3. Audio segments (resume-aware)
-        try await downloadAudioPhase(
-            bookId: bookId, userId: userId, manifest: manifest, bg: bg, continuation: continuation
-        )
-
-        try Task.checkCancellation()
-
-        // Mark complete
-        try await bg.markDownloadComplete(bookId: bookId, userId: userId)
-        continuation.yield(DownloadProgress(bookId: bookId, phase: .complete, fractionCompleted: 1))
-
-        // Enforce cap after successful download
-        await enforceStorageCap(userId: userId)
-    }
-
-    private func downloadAudioPhase(
-        bookId: String,
-        userId: String,
-        manifest: BookManifest,
-        bg: BackgroundStore,
-        continuation: AsyncStream<DownloadProgress>.Continuation
-    ) async throws {
-        let storedSegIds = Set(try await bg.segmentIds(bookId: bookId, userId: userId))
-        var allSegmentCount = 0
-        var segmentsToFetch: [(chapterNumber: Int, segment: AudioSegment)] = []
-
-        for chapter in manifest.chapters {
-            try Task.checkCancellation()
-            let plan: AudioNarrationResponse = try await apiClient.send(
-                Endpoints.getAudioPlanFreshURLs(bookId: bookId, chapterNumber: chapter.number)
-            )
-            for seg in plan.plan.segments {
-                allSegmentCount += 1
-                if !storedSegIds.contains(seg.segmentId) {
-                    segmentsToFetch.append((chapter.number, seg))
-                }
-            }
-        }
-
-        try await bg.setAudioSegmentCount(bookId: bookId, userId: userId, count: allSegmentCount)
-        let alreadyDownloaded = allSegmentCount - segmentsToFetch.count
-        if alreadyDownloaded > 0 {
-            try await bg.setDownloadedAudioSegmentCount(
-                bookId: bookId, userId: userId, count: alreadyDownloaded
-            )
-        }
-
-        for (idx, entry) in segmentsToFetch.enumerated() {
-            try Task.checkCancellation()
-            let done = alreadyDownloaded + idx
-            let fraction = 0.5 + Double(done) / Double(max(1, allSegmentCount)) * 0.5
-            continuation.yield(DownloadProgress(
-                bookId: bookId,
-                phase: .downloadingAudio(current: done + 1, total: allSegmentCount),
-                fractionCompleted: fraction
-            ))
-            try await downloadSegment(
-                segment: entry.segment,
-                bookId: bookId,
-                chapterNumber: entry.chapterNumber,
-                userId: userId,
-                bg: bg
-            )
-            try await bg.incrementDownloadedSegments(bookId: bookId, userId: userId)
-        }
-    }
-
-    func downloadChapter(
-        bookId: String,
-        chapterNumber: Int,
-        userId: String,
-        bg: BackgroundStore
-    ) async throws {
-        let response: ChapterResponse = try await apiClient.send(
-            Endpoints.getChapterForDownload(bookId: bookId, chapterNumber: chapterNumber)
-        )
-        try Task.checkCancellation()
-        try await bg.upsertChapter(response.chapter, userId: userId, bookId: bookId)
-
-        // Quiz
-        do {
-            let quizResponse: QuizResponse = try await apiClient.send(
-                Endpoints.getQuizForDownload(bookId: bookId, chapterNumber: chapterNumber)
-            )
-            try Task.checkCancellation()
-            try await bg.upsertQuiz(
-                quizResponse.quiz, userId: userId, bookId: bookId, chapterNumber: chapterNumber
-            )
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            // Quiz may not exist for every chapter — log and continue
-            logger.info("No quiz for chapter \(chapterNumber) of \(bookId): \(error)")
-        }
-
-        // Accumulate bytes for the chapter JSON
-        let chapterData = try JSONEncoder().encode(response.chapter)
-        try await bg.addBytes(bookId: bookId, userId: userId, bytes: Int64(chapterData.count))
-    }
-
-    private func downloadSegment(
-        segment: AudioSegment,
-        bookId: String,
-        chapterNumber: Int,
-        userId: String,
-        bg: BackgroundStore
-    ) async throws {
-        let fileKey = CachedDownloadedSegment.fileStoreKey(segmentId: segment.segmentId)
-        let destURL = fileStore.url(for: fileKey)
-        try await segmentSession.download(from: segment.url, to: destURL)
-        try Task.checkCancellation()
-        let fileSize = (try? FileManager.default.attributesOfItem(atPath: destURL.path)[.size] as? Int64) ?? 0
-        try await bg.insertDownloadedSegment(
-            segmentId: segment.segmentId,
-            bookId: bookId,
-            chapterNumber: chapterNumber,
-            userId: userId,
-            fileSize: fileSize
-        )
-        try await bg.addBytes(bookId: bookId, userId: userId, bytes: fileSize)
-    }
-}
-
-// MARK: - Download errors
-
-public enum DownloadError: LocalizedError, Sendable {
-    case wifiRequired
-    case inactive
-
-    public var errorDescription: String? {
-        switch self {
-        case .wifiRequired:
-            return "Download over Wi-Fi required. Connect to Wi-Fi or disable the Wi-Fi-only setting."
-        case .inactive:
-            return "Downloads are unavailable for this session."
-        }
-    }
-}
-
-// MARK: - NetworkReachability helper
-
-private enum NetworkReachability {
-    static func isOnWifi() -> Bool {
-        // A lightweight check using getifaddrs is sufficient here;
-        // a full NWPathMonitor integration belongs in a future CoreKit module.
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return false }
-        defer { freeifaddrs(ifaddr) }
-        var current: UnsafeMutablePointer<ifaddrs>? = firstAddr
-        while let addr = current {
-            let name = String(cString: addr.pointee.ifa_name)
-            if name.hasPrefix("en") { return true }  // en0 = Wi-Fi on iOS
-            current = addr.pointee.ifa_next
-        }
-        return false
     }
 }

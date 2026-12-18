@@ -1,6 +1,7 @@
 import SwiftUI
 import StoreKit
 import Networking
+import CoreKit
 import DesignSystem
 
 // MARK: - PaywallView
@@ -13,7 +14,7 @@ import DesignSystem
 /// localisation.
 public struct PaywallView: View {
 
-    @State private var model: PaywallModel
+    @State var model: PaywallModel
     @Environment(\.dismiss) private var dismiss
     @State private var showSuccessOverlay = false
 
@@ -39,7 +40,7 @@ public struct PaywallView: View {
                                 } else if !model.productInfos.isEmpty {
                                     productsSection
                                 }
-                                if let error = model.errorMessage {
+                                if let error = model.errorMessage, model.restoreOutcome == nil {
                                     Text(error)
                                         .font(.cfCaption)
                                         .foregroundStyle(.red)
@@ -48,6 +49,7 @@ public struct PaywallView: View {
                                 }
                                 ctaSection
                             }
+                            noticesSection
                         }
                         footerSection
                     }
@@ -86,6 +88,9 @@ public struct PaywallView: View {
                 }
             }
         }
+        .cfAnnouncement(
+            showSuccessOverlay ? String(localized: "Purchase successful. You're now a Pro member.") : nil
+        )
         #if os(iOS)
         .offerCodeRedemption(isPresented: Bindable(model).showOfferCodeRedemption) { _ in
             // Resulting transaction flows through Transaction.updates in StoreKitService,
@@ -146,15 +151,11 @@ public struct PaywallView: View {
                 .tint(Color.cfAccent)
                 .accessibilityLabel("Manage Subscription — opens App Store")
             } else {
-                // Non-Apple source (Stripe, license, gift, etc.): explain where to manage.
-                Text("Your Pro access comes from your \(sourceKind.displayName) subscription.")
+                // Non-Apple source (Stripe, license, gift, etc.): name the source only.
+                // No manage/cancel-on-the-web steering (OD-11).
+                Text(PaywallAlreadyProCopy.nonAppleSource(sourceKind.displayName))
                     .font(.cfSubheadline)
                     .foregroundStyle(Color.cfSecondaryLabel)
-                    .multilineTextAlignment(.center)
-
-                Text("To manage or cancel, visit app.chapterflow.ca from any browser.")
-                    .font(.cfFootnote)
-                    .foregroundStyle(Color.cfTertiaryLabel)
                     .multilineTextAlignment(.center)
             }
         }
@@ -256,7 +257,7 @@ public struct PaywallView: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(Color.cfAccent)
-            .disabled(model.purchaseState.isInProgress || model.selectedProductID == nil)
+            .disabled(model.purchaseState.disablesPurchaseCTAs || model.selectedProductID == nil)
             .accessibilityLabel(ctaTitle)
 
             introTrialDisclosure
@@ -270,6 +271,7 @@ public struct PaywallView: View {
         case .purchasing:       return "Processing…"
         case .restoring:        return "Restoring…"
         case .pendingApproval:  return "Awaiting Approval"
+        case .awaitingConfirmation: return "Confirming…"
         case .success:          return "Welcome to Pro!"
         case .idle, .failed:
             if let id = model.selectedProductID,
@@ -297,47 +299,6 @@ public struct PaywallView: View {
         }
     }
 
-    // MARK: - Billing status banner
-
-    @ViewBuilder
-    private var billingStatusBanner: some View {
-        switch model.subscriptionStatus {
-        case .inGracePeriod:
-            statusBanner(
-                icon: "exclamationmark.triangle.fill",
-                text: "Payment failed — update your payment method to keep Pro.",
-                tint: .orange
-            )
-        case .inBillingRetry:
-            statusBanner(
-                icon: "creditcard.trianglebadge.exclamationmark",
-                text: "We're having trouble billing you. Update your payment method.",
-                tint: .red
-            )
-        case .pending:
-            statusBanner(
-                icon: "clock.fill",
-                text: "Your purchase is awaiting approval.",
-                tint: .yellow
-            )
-        default:
-            EmptyView()
-        }
-    }
-
-    private func statusBanner(icon: String, text: String, tint: Color) -> some View {
-        HStack(spacing: .cfSpacing8) {
-            Image(systemName: icon)
-                .foregroundStyle(tint)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.cfCaption)
-                .foregroundStyle(Color.cfLabel)
-        }
-        .padding(.cfSpacing12)
-        .background(tint.opacity(0.12), in: RoundedRectangle(cornerRadius: .cfRadius12))
-    }
-
     // MARK: - Footer
 
     private var footerSection: some View {
@@ -349,6 +310,7 @@ public struct PaywallView: View {
                     Text(model.purchaseState == .restoring ? "Restoring…" : "Restore Purchases")
                         .font(.cfFootnote)
                         .foregroundStyle(Color.cfAccent)
+                        .cfTapTarget()
                 }
                 .disabled(model.purchaseState.isInProgress)
                 .accessibilityLabel("Restore previous purchases")
@@ -359,20 +321,19 @@ public struct PaywallView: View {
                     Text("Redeem Offer Code")
                         .font(.cfFootnote)
                         .foregroundStyle(Color.cfAccent)
+                        .cfTapTarget()
                 }
                 .accessibilityLabel("Redeem a promotional offer code")
             }
 
-            HStack(spacing: .cfSpacing16) {
-                if let termsURL = URL(string: "https://app.chapterflow.ca/terms") {
-                    Link("Terms of Service", destination: termsURL)
-                }
-                if let privacyURL = URL(string: "https://app.chapterflow.ca/privacy") {
-                    Link("Privacy Policy", destination: privacyURL)
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: .cfSpacing16) { footerLinks }
+                    .fixedSize(horizontal: true, vertical: false)
+                VStack(spacing: .cfSpacing8) { footerLinks }
             }
-            .font(.cfCaption)
+            .font(.cf(.caption))
             .foregroundStyle(Color.cfTertiaryLabel)
+            .multilineTextAlignment(.center)
 
             Text("Subscriptions renew automatically. Cancel any time in Settings → Apple ID → Subscriptions.")
                 .font(.cfCaption2)
@@ -381,66 +342,14 @@ public struct PaywallView: View {
         }
     }
 
-    // MARK: - Win-back section
-
-    private func winBackSection(_ winBack: WinBackDisplayInfo) -> some View {
-        VStack(spacing: .cfSpacing16) {
-            VStack(spacing: .cfSpacing8) {
-                Text("Welcome back, \(winBack.productDisplayName)")
-                    .font(.cfTitle3)
-                    .foregroundStyle(Color.cfLabel)
-                    .multilineTextAlignment(.center)
-
-                Text("We'd love to have you back. Here's a special offer:")
-                    .font(.cfSubheadline)
-                    .foregroundStyle(Color.cfSecondaryLabel)
-                    .multilineTextAlignment(.center)
-
-                Text(winBack.fullDescription)
-                    .font(.cfHeadline)
-                    .foregroundStyle(Color.cfAccent)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.cfSpacing16)
-            .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: .cfRadius16))
-
-            Button {
-                Task { await model.purchaseWinBack() }
-            } label: {
-                Group {
-                    if model.purchaseState == .purchasing {
-                        ProgressView().tint(.white)
-                    } else {
-                        Text(winBackCTATitle(winBack))
-                            .font(.cfHeadline)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(minHeight: 52)
-            }
-            .buttonStyle(.borderedProminent)
-            .tint(Color.cfAccent)
-            .disabled(model.purchaseState.isInProgress)
-            .accessibilityLabel(winBackCTATitle(winBack))
-
-            Text("Renews at \(winBack.regularDisplayPrice)/\(winBack.regularPeriodLabel) after offer ends. Cancel any time.")
-                .font(.cfCaption)
-                .foregroundStyle(Color.cfSecondaryLabel)
-                .multilineTextAlignment(.center)
-        }
-    }
-
-    private func winBackCTATitle(_ info: WinBackDisplayInfo) -> String {
-        switch model.purchaseState {
-        case .purchasing: return "Processing…"
-        case .pendingApproval: return "Awaiting Approval"
-        case .success: return "Welcome back!"
-        default:
-            switch info.paymentMode {
-            case .freeTrial: return "Claim Free Trial"
-            case .payUpFront, .payAsYouGo: return "Claim Offer – \(info.offerDisplayPrice)"
-            }
-        }
+    @ViewBuilder
+    private var footerLinks: some View {
+        Link("Terms of Service", destination: PaywallFooterLinks.terms)
+            .accessibilityLabel("Terms of Service")
+        Link("Privacy Policy", destination: PaywallFooterLinks.privacy)
+            .accessibilityLabel("Privacy Policy")
+        Link("Terms of Use (EULA)", destination: PaywallFooterLinks.appleStandardEULA)
+            .accessibilityLabel("Terms of Use (EULA)")
     }
 
     // MARK: - Success overlay
@@ -472,120 +381,5 @@ public struct PaywallView: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Purchase successful. You're now a Pro member.")
-    }
-}
-
-// MARK: - ProductOptionRow
-
-private struct ProductOptionRow: View {
-    let info: StoreProductInfo
-    let isSelected: Bool
-    let savingsPercent: Int?
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: .cfSpacing12) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isSelected ? Color.cfAccent : Color.cfTertiaryLabel)
-                    .font(.title3)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: .cfSpacing8) {
-                        Text(info.displayName)
-                            .font(.cfHeadline)
-                            .foregroundStyle(Color.cfLabel)
-                        if info.isPopular {
-                            Text("Popular")
-                                .font(.cfCaption2)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, .cfSpacing8)
-                                .padding(.vertical, 2)
-                                .background(Color.cfAccent, in: Capsule())
-                        }
-                        if let pct = savingsPercent, pct > 0 {
-                            Text("Save \(pct)%")
-                                .font(.cfCaption2)
-                                .foregroundStyle(Color.cfAccent)
-                                .padding(.horizontal, .cfSpacing8)
-                                .padding(.vertical, 2)
-                                .background(Color.cfAccent.opacity(0.12), in: Capsule())
-                        }
-                    }
-                    if let intro = info.introductoryOfferText {
-                        Text(intro)
-                            .font(.cfCaption)
-                            .foregroundStyle(Color.cfAccent)
-                    }
-                }
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(info.displayPrice)
-                        .font(.cfHeadline)
-                        .foregroundStyle(Color.cfLabel)
-                    Text("/ \(info.periodLabel)")
-                        .font(.cfCaption)
-                        .foregroundStyle(Color.cfSecondaryLabel)
-                }
-            }
-            .padding(.cfSpacing16)
-            .background(
-                RoundedRectangle(cornerRadius: .cfRadius16)
-                    .fill(Color.cfSecondaryBackground)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: .cfRadius16)
-                            .strokeBorder(
-                                isSelected ? Color.cfAccent : Color.clear,
-                                lineWidth: 2
-                            )
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(
-            "\(info.displayName), \(info.displayPrice) per \(info.periodLabel)" +
-            (info.isPopular ? ", popular" : "") +
-            (savingsPercent.map { ", save \($0) percent" } ?? "")
-        )
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-// MARK: - ProBenefit
-
-private enum ProBenefit: CaseIterable {
-    case unlimitedBooks, offlineReading, aiInsights, quizzes, notes
-
-    var iconName: String {
-        switch self {
-        case .unlimitedBooks:  return "books.vertical.fill"
-        case .offlineReading:  return "arrow.down.circle.fill"
-        case .aiInsights:      return "sparkles"
-        case .quizzes:         return "checkmark.circle.fill"
-        case .notes:           return "pencil.and.outline"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .unlimitedBooks:  return "Unlimited Books"
-        case .offlineReading:  return "Offline Reading"
-        case .aiInsights:      return "AI Deep Dive"
-        case .quizzes:         return "Spaced-Repetition Quizzes"
-        case .notes:           return "Highlights & Notes"
-        }
-    }
-
-    var subtitle: String {
-        switch self {
-        case .unlimitedBooks:  return "Access our full catalogue of titles"
-        case .offlineReading:  return "Read anywhere — no internet required"
-        case .aiInsights:      return "Ask anything about any book"
-        case .quizzes:         return "Retain what you read, long-term"
-        case .notes:           return "Capture insights and export them"
-        }
     }
 }

@@ -85,7 +85,7 @@ struct LocalNotificationSchedulerTests {
     @Test("skips all scheduling when not authorized")
     func skipsWhenUnauthorized() async {
         let (sched, spy) = makeScheduler(authorized: false)
-        let input = LocalSchedulerInput(prefs: .default, cards: [], commitments: [], readToday: false)
+        let input = LocalSchedulerInput(prefs: .fixtureDefault, cards: [], commitments: [], readToday: false)
         await sched.reschedule(input: input)
         #expect(spy.addedRequests.isEmpty)
     }
@@ -95,7 +95,7 @@ struct LocalNotificationSchedulerTests {
     @Test("schedules repeating daily reading reminder when enabled")
     func schedulesReadingReminder() async {
         let (sched, spy) = makeScheduler()
-        let prefs = NotificationPreferences(readingReminderEnabled: true, readingReminderTime: "20:00")
+        let prefs = NotificationPreferences.fixture(readingReminderEnabled: true, reminderTimeLocal: "20:00")
         let input = LocalSchedulerInput(prefs: prefs, cards: [], commitments: [], readToday: false)
 
         await sched.reschedule(input: input)
@@ -111,7 +111,7 @@ struct LocalNotificationSchedulerTests {
     @Test("cancels reading reminder when disabled in prefs")
     func cancelsReadingReminderWhenDisabled() async {
         let (sched, spy) = makeScheduler()
-        var prefs = NotificationPreferences.default
+        var prefs = NotificationPreferences.fixtureDefault
         prefs.readingReminderEnabled = false
         let input = LocalSchedulerInput(prefs: prefs, cards: [], commitments: [], readToday: false)
 
@@ -124,7 +124,7 @@ struct LocalNotificationSchedulerTests {
     @Test("reschedule replaces previous reading reminder via stable identifier")
     func readingReminderIsIdempotent() async {
         let (sched, spy) = makeScheduler()
-        let prefs = NotificationPreferences(readingReminderTime: "20:00")
+        let prefs = NotificationPreferences.fixture(reminderTimeLocal: "20:00")
         let input = LocalSchedulerInput(prefs: prefs, cards: [], commitments: [], readToday: false)
 
         await sched.reschedule(input: input)
@@ -137,9 +137,9 @@ struct LocalNotificationSchedulerTests {
     @Test("adjusts reading reminder time out of quiet hours")
     func adjustsReadingReminderForQuietHours() async {
         let (sched, spy) = makeScheduler()
-        let prefs = NotificationPreferences(
+        let prefs = NotificationPreferences.fixture(
             readingReminderEnabled: true,
-            readingReminderTime: "23:00",  // falls inside quiet window
+            reminderTimeLocal: "23:00",  // falls inside quiet window
             quietHoursEnabled: true,
             quietHoursStart: "22:00",
             quietHoursEnd: "08:00"
@@ -162,8 +162,8 @@ struct LocalNotificationSchedulerTests {
     func schedulesStreakAtRisk() async {
         // 10:00 — 20:00 target is still in the future
         let (sched, spy) = makeScheduler(now: makeDate(hour: 10))
-        let prefs = NotificationPreferences(streakReminderEnabled: true)
-        let input = LocalSchedulerInput(prefs: prefs, cards: [], commitments: [], readToday: false)
+        let prefs = NotificationPreferences.fixture(streakReminderEnabled: true)
+        let input = LocalSchedulerInput(prefs: prefs, cards: [], commitments: [], readToday: false, confirmedStreak: 4)
 
         await sched.reschedule(input: input)
 
@@ -178,7 +178,7 @@ struct LocalNotificationSchedulerTests {
     @Test("cancels streak-at-risk reminder when readToday is true")
     func cancelsStreakAtRiskWhenRead() async {
         let (sched, spy) = makeScheduler(now: makeDate(hour: 10))
-        let prefs = NotificationPreferences(streakReminderEnabled: true)
+        let prefs = NotificationPreferences.fixture(streakReminderEnabled: true)
         let input = LocalSchedulerInput(prefs: prefs, cards: [], commitments: [], readToday: true)
 
         await sched.reschedule(input: input)
@@ -191,7 +191,7 @@ struct LocalNotificationSchedulerTests {
     func skipsStreakAtRiskWhenPast() async {
         // 21:00 — the 20:00 fire time is already in the past
         let (sched, spy) = makeScheduler(now: makeDate(hour: 21))
-        let prefs = NotificationPreferences(streakReminderEnabled: true)
+        let prefs = NotificationPreferences.fixture(streakReminderEnabled: true)
         let input = LocalSchedulerInput(prefs: prefs, cards: [], commitments: [], readToday: false)
 
         await sched.reschedule(input: input)
@@ -202,18 +202,40 @@ struct LocalNotificationSchedulerTests {
     @Test("cancelAtRiskReminder removes the streak-at-risk request")
     func cancelAtRiskAPI() async {
         let (sched, spy) = makeScheduler(now: makeDate(hour: 10))
-        let input = LocalSchedulerInput(prefs: .default, cards: [], commitments: [], readToday: false)
+        let input = LocalSchedulerInput(prefs: .fixtureDefault, cards: [], commitments: [], readToday: false, confirmedStreak: 4)
         await sched.reschedule(input: input)
+        #expect(spy.hasPending(id: LocalNotificationID.streakAtRisk))
 
         await sched.cancelAtRiskReminder()
 
         #expect(!spy.hasPending(id: LocalNotificationID.streakAtRisk))
     }
 
+    @Test("a streak the server never confirmed, or a confirmed zero, is never warned about (CL-096)")
+    func streakAtRiskIsNeverScheduledWithoutAConfirmedStreak() async {
+        let prefs = NotificationPreferences.fixture(streakReminderEnabled: true)
+        for unconfirmed in [nil, 0] as [Int?] {
+            // 10:00, nothing read yet: every other condition for the reminder holds.
+            let (sched, spy) = makeScheduler(now: makeDate(hour: 10))
+            await sched.reschedule(input: LocalSchedulerInput(
+                prefs: prefs, cards: [], commitments: [], readToday: false, confirmedStreak: 4
+            ))
+            #expect(spy.hasPending(id: LocalNotificationID.streakAtRisk))
+
+            // The next reschedule cannot confirm the streak: the pending claim goes.
+            await sched.reschedule(input: LocalSchedulerInput(
+                prefs: prefs, cards: [], commitments: [], readToday: false, confirmedStreak: unconfirmed
+            ))
+            #expect(!spy.hasPending(id: LocalNotificationID.streakAtRisk), "streak \(String(describing: unconfirmed))")
+            #expect(spy.removedIdentifierBatches.flatMap { $0 }.contains(LocalNotificationID.streakAtRisk))
+            #expect(spy.addedRequests.filter { $0.identifier == LocalNotificationID.streakAtRisk }.count == 1)
+        }
+    }
+
     @Test("cancels streak-at-risk when pref disabled")
     func streakAtRiskDisabledByPref() async {
         let (sched, spy) = makeScheduler(now: makeDate(hour: 10))
-        var prefs = NotificationPreferences.default
+        var prefs = NotificationPreferences.fixtureDefault
         prefs.streakReminderEnabled = false
         let input = LocalSchedulerInput(prefs: prefs, cards: [], commitments: [], readToday: false)
 
@@ -230,7 +252,7 @@ struct LocalNotificationSchedulerTests {
         let tomorrow = makeDate(day: 16, hour: 9)
         let (sched, spy) = makeScheduler(now: now)
         let cards = [makeCard(id: "c1", dueAt: tomorrow)]
-        let prefs = NotificationPreferences(reviewReminderEnabled: true)
+        let prefs = NotificationPreferences.fixture(reviewReminderEnabled: true)
         let input = LocalSchedulerInput(prefs: prefs, cards: cards, commitments: [], readToday: false)
 
         await sched.reschedule(input: input)
@@ -253,7 +275,7 @@ struct LocalNotificationSchedulerTests {
         let (sched, spy) = makeScheduler(now: now)
         // Only a past-due card (already overdue — should still have been picked up by the user)
         let cards = [makeCard(id: "c1", dueAt: past)]
-        let input = LocalSchedulerInput(prefs: .default, cards: cards, commitments: [], readToday: false)
+        let input = LocalSchedulerInput(prefs: .fixtureDefault, cards: cards, commitments: [], readToday: false)
 
         await sched.reschedule(input: input)
 
@@ -266,7 +288,7 @@ struct LocalNotificationSchedulerTests {
         let tomorrow = makeDate(day: 16, hour: 9)
         let (sched, spy) = makeScheduler(now: now)
         let cards = [makeCard(id: "c1", dueAt: tomorrow)]
-        let input = LocalSchedulerInput(prefs: .default, cards: cards, commitments: [], readToday: false)
+        let input = LocalSchedulerInput(prefs: .fixtureDefault, cards: cards, commitments: [], readToday: false)
         await sched.reschedule(input: input)
 
         await sched.cancelReviewReminder()
@@ -278,7 +300,7 @@ struct LocalNotificationSchedulerTests {
     func reviewDueDisabledByPref() async {
         let tomorrow = makeDate(day: 16, hour: 9)
         let (sched, spy) = makeScheduler(now: makeDate(hour: 10))
-        var prefs = NotificationPreferences.default
+        var prefs = NotificationPreferences.fixtureDefault
         prefs.reviewReminderEnabled = false
         let input = LocalSchedulerInput(prefs: prefs, cards: [makeCard(dueAt: tomorrow)], commitments: [], readToday: false)
 
@@ -294,7 +316,7 @@ struct LocalNotificationSchedulerTests {
         let nextWeek  = makeDate(day: 22, hour: 9)
         let (sched, spy) = makeScheduler(now: now)
         let cards = [makeCard(id: "c2", dueAt: nextWeek), makeCard(id: "c1", dueAt: tomorrow)]
-        let input = LocalSchedulerInput(prefs: .default, cards: cards, commitments: [], readToday: false)
+        let input = LocalSchedulerInput(prefs: .fixtureDefault, cards: cards, commitments: [], readToday: false)
 
         await sched.reschedule(input: input)
 
@@ -314,7 +336,7 @@ struct LocalNotificationSchedulerTests {
         let followUp = makeDate(day: 18, hour: 9)
         let (sched, spy) = makeScheduler(now: now)
         let commitment = makeCommitment(id: "com-1", followUpDate: followUp)
-        let input = LocalSchedulerInput(prefs: .default, cards: [], commitments: [commitment], readToday: false)
+        let input = LocalSchedulerInput(prefs: .fixtureDefault, cards: [], commitments: [commitment], readToday: false)
 
         await sched.reschedule(input: input)
 
@@ -327,7 +349,7 @@ struct LocalNotificationSchedulerTests {
         let past     = makeDate(day: 14, hour: 9)
         let (sched, spy) = makeScheduler(now: now)
         let commitment = makeCommitment(id: "com-past", followUpDate: past)
-        let input = LocalSchedulerInput(prefs: .default, cards: [], commitments: [commitment], readToday: false)
+        let input = LocalSchedulerInput(prefs: .fixtureDefault, cards: [], commitments: [commitment], readToday: false)
 
         await sched.reschedule(input: input)
 
@@ -340,7 +362,7 @@ struct LocalNotificationSchedulerTests {
         let followUp = makeDate(day: 18, hour: 9)
         let (sched, spy) = makeScheduler(now: now)
         let commitment = makeCommitment(id: "com-done", followUpDate: followUp, status: .done)
-        let input = LocalSchedulerInput(prefs: .default, cards: [], commitments: [commitment], readToday: false)
+        let input = LocalSchedulerInput(prefs: .fixtureDefault, cards: [], commitments: [commitment], readToday: false)
 
         await sched.reschedule(input: input)
 
@@ -355,7 +377,7 @@ struct LocalNotificationSchedulerTests {
         let (sched, spy) = makeScheduler(now: now)
         let c1 = makeCommitment(id: "com-1", followUpDate: f1)
         let c2 = makeCommitment(id: "com-2", followUpDate: f2)
-        let input = LocalSchedulerInput(prefs: .default, cards: [], commitments: [c1, c2], readToday: false)
+        let input = LocalSchedulerInput(prefs: .fixtureDefault, cards: [], commitments: [c1, c2], readToday: false)
         await sched.reschedule(input: input)
 
         await sched.cancelCommitmentReminder(id: "com-1")
@@ -403,7 +425,7 @@ struct LocalNotificationSchedulerTests {
     @Test("adjustForQuietHours — does nothing when disabled")
     func adjustDisabled() {
         let (sched, _) = makeScheduler()
-        var prefs = NotificationPreferences.default
+        var prefs = NotificationPreferences.fixtureDefault
         prefs.quietHoursEnabled = false
         let date = makeDate(hour: 23)
         #expect(sched.adjustForQuietHours(date, prefs: prefs, cal: .current) == date)
@@ -412,7 +434,7 @@ struct LocalNotificationSchedulerTests {
     @Test("adjustForQuietHours — pushes midnight-window time to quietHoursEnd")
     func adjustMidnightWindow() {
         let (sched, _) = makeScheduler()
-        let prefs = NotificationPreferences(
+        let prefs = NotificationPreferences.fixture(
             quietHoursEnabled: true,
             quietHoursStart: "22:00",
             quietHoursEnd: "08:00"
@@ -429,7 +451,7 @@ struct LocalNotificationSchedulerTests {
     @Test("adjustForQuietHours — date outside window is unchanged")
     func adjustOutsideWindow() {
         let (sched, _) = makeScheduler()
-        let prefs = NotificationPreferences(
+        let prefs = NotificationPreferences.fixture(
             quietHoursEnabled: true,
             quietHoursStart: "22:00",
             quietHoursEnd: "08:00"
@@ -448,7 +470,7 @@ struct LocalNotificationSchedulerTests {
         let (sched, spy) = makeScheduler(now: now)
         let commitment = makeCommitment(id: "com-1", followUpDate: followUp)
         let cards = [makeCard(dueAt: tomorrow)]
-        let input = LocalSchedulerInput(prefs: .default, cards: cards, commitments: [commitment], readToday: false)
+        let input = LocalSchedulerInput(prefs: .fixtureDefault, cards: cards, commitments: [commitment], readToday: false)
         await sched.reschedule(input: input)
 
         let beforeCount = spy.pendingIdentifiers.count
@@ -475,5 +497,104 @@ struct LocalNotificationSchedulerTests {
         #expect(sched.parseHHMM("25:00") == nil)  // hour out of range
         #expect(sched.parseHHMM("not-a-time") == nil)
         #expect(sched.parseHHMM("") == nil)
+    }
+}
+
+// MARK: - Categories, quiet hours and copy (W5-NOTIFY-PUSH stage 2)
+
+@Suite("LocalNotificationScheduler — categories, quiet hours, copy")
+@MainActor
+struct LocalNotificationContentTests {
+
+    private func run(
+        _ prefs: NotificationPreferences, cards: [FsrsCard] = [], commitments: [Commitment] = []
+    ) async -> SpyNotificationCenter {
+        let spy = SpyNotificationCenter()
+        let scheduler = LocalNotificationScheduler(center: spy, clock: FixedNotificationClock(now: makeDate(hour: 10)))
+        await scheduler.reschedule(input: LocalSchedulerInput(
+            prefs: prefs, cards: cards, commitments: commitments, readToday: false, confirmedStreak: 3
+        ))
+        return spy
+    }
+
+    private func hourMinute(_ request: UNNotificationRequest?) -> (Int?, Int?) {
+        let comps = (request?.trigger as? UNCalendarNotificationTrigger)?.dateComponents
+        return (comps?.hour, comps?.minute)
+    }
+
+    /// Invariant 21: the matching server type's category, `type` and `route`
+    /// (push-payload-core.ts:167-215), so actions and taps behave the same.
+    @Test("local requests use the matching server category, type and route")
+    func localRequestsUseServerCategories() async {
+        let prefs = NotificationPreferences.fixture(
+            readingReminderEnabled: true, streakReminderEnabled: true, reviewReminderEnabled: true
+        )
+        let spy = await run(
+            prefs,
+            cards: [makeCard(dueAt: makeDate(day: 16, hour: 9))],
+            commitments: [makeCommitment(id: "com-9", followUpDate: makeDate(day: 17, hour: 9))]
+        )
+        let byId = Dictionary(uniqueKeysWithValues: spy.addedRequests.map { ($0.identifier, $0.content) })
+        // identifier: [category, type, route]
+        let expected: [String: [String?]] = [
+            LocalNotificationID.dailyReading: ["READING_REMINDER", "reading_reminder", "chapterflow://home"],
+            LocalNotificationID.streakAtRisk: ["STREAK_AT_RISK", "streak_at_risk", "chapterflow://progress/streak"],
+            LocalNotificationID.reviewDue: ["CF_REVIEW_DUE", "review_due", nil],
+            LocalNotificationID.commitment("com-9"):
+                ["COMMITMENT_FOLLOWUP", "commitment_followup", "chapterflow://commitments/com-9"],
+        ]
+        for (id, row) in expected {
+            #expect(byId[id]?.categoryIdentifier == row[0], "\(id)")
+            #expect(byId[id]?.userInfo["type"] as? String == row[1], "\(id)")
+            #expect(byId[id]?.userInfo["route"] as? String == row[2], "\(id)")
+        }
+        let registered = Set(PushCategoryTable.registered.map(\.identifier))
+        #expect(spy.addedRequests.allSatisfy { registered.contains($0.content.categoryIdentifier) })
+    }
+
+    /// W1-BE-INFRA-IAP invariant 7: absent/false flag or a malformed time is no window.
+    @Test("quiet hours move nothing unless the flag is true and both times are well-formed HH:MM")
+    func quietHoursInForceOnlyWhenEnabledAndWellFormed() async {
+        let cases: [NotificationPreferences] = [
+            .fixture(readingReminderEnabled: true, reminderTimeLocal: "23:00",
+                     quietHoursEnabled: false, quietHoursStart: "22:00", quietHoursEnd: "08:00"),
+            .fixture(readingReminderEnabled: true, reminderTimeLocal: "23:00",
+                     quietHoursEnabled: true, quietHoursStart: "22:00", quietHoursEnd: "8:00"),
+            .fixture(readingReminderEnabled: true, reminderTimeLocal: "23:00",
+                     quietHoursEnabled: true, quietHoursStart: nil, quietHoursEnd: "08:00"),
+        ]
+        for prefs in cases {
+            let spy = await run(prefs)
+            let reminder = spy.addedRequests.first { $0.identifier == LocalNotificationID.dailyReading }
+            let (hour, minute) = hourMinute(reminder)
+            #expect(hour == 23 && minute == 0, "moved with quietHoursInForce == false: \(prefs)")
+        }
+    }
+
+    @Test("a one-shot inside quiet hours moves to the end of the window, midnight-spanning included")
+    func oneShotMovesToWindowEnd() async {
+        // Streak-at-risk fires at 20:00; 19:30-21:15 moves it to 21:15.
+        let evening = await run(.fixture(
+            streakReminderEnabled: true, quietHoursEnabled: true, quietHoursStart: "19:30", quietHoursEnd: "21:15"
+        ))
+        let (hour, minute) = hourMinute(evening.addedRequests.first { $0.identifier == LocalNotificationID.streakAtRisk })
+        #expect(hour == 21 && minute == 15)
+
+        // A review due at 23:30 inside 22:00-07:00 moves to 07:00 the next day.
+        let due = makeDate(day: 15, hour: 23, minute: 30)
+        let overnight = await run(
+            .fixture(reviewReminderEnabled: true, quietHoursEnabled: true, quietHoursStart: "22:00", quietHoursEnd: "07:00"),
+            cards: [makeCard(dueAt: due)]
+        )
+        let trigger = overnight.addedRequests.first { $0.identifier == LocalNotificationID.reviewDue }?
+            .trigger as? UNCalendarNotificationTrigger
+        #expect(trigger?.dateComponents.day == 16)
+        #expect(trigger?.dateComponents.hour == 7)
+    }
+
+    @Test("the review-due body is a real plural")
+    func reviewDueBodyIsPlural() {
+        #expect(LocalNotificationScheduler.reviewDueBody(count: 1) == "1 card due for review.")
+        #expect(LocalNotificationScheduler.reviewDueBody(count: 3) == "3 cards due for review.")
     }
 }

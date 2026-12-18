@@ -92,6 +92,27 @@ struct NetworkingTests {
         ) { #expect($0 == .forbidden) }
     }
 
+    /// W1 invariant 20, end to end through the client. Fixture: be-moderation-01
+    /// `app/app/api/book/_lib/safety-core.ts:44-56`, the authority for this
+    /// refusal (the deployed backend sends no `blocked` 403 yet).
+    @Test("403 blocked → .server(blocked) carrying the server's symmetric message")
+    func forbiddenBlockedMapsToNeutralCopyThroughTheClient() async throws {
+        try await expectError(
+            status: 403,
+            code: "blocked",
+            message: "This action isn't available between these accounts.",
+            endpoint: Endpoints.getBooks()
+        ) { error in
+            #expect(error == .server(
+                code: "blocked",
+                message: "This action isn't available between these accounts.",
+                requestId: "req-123"
+            ))
+            #expect(error.code == "blocked")
+            #expect(error.errorDescription != AppError.forbidden.errorDescription)
+        }
+    }
+
     @Test("404 → .notFound")
     func maps404NotFound() async throws {
         try await expectError(
@@ -220,6 +241,39 @@ struct NetworkingTests {
         #expect(req.value(forHTTPHeaderField: "Sec-Fetch-Site") == nil,
                 "native clients must never send Sec-Fetch-Site")
         #expect(req.value(forHTTPHeaderField: "Authorization") == "Bearer bearer-token")
+    }
+
+    // MARK: WP-IDEMPOTENCY-01 — stable mutation identity on the wire
+
+    @Test("an idempotency key is emitted as the Idempotency-Key header")
+    func idempotencyKeyEmittedAsHeader() async throws {
+        StubURLProtocol.reset()
+        StubURLProtocol.responder = { _ in
+            .init(statusCode: 200, body: #"{"savedBookIds":[]}"#.data(using: .utf8)!)
+        }
+        let (client, _) = TestFactory.client(token: "bearer-token")
+
+        let endpoint = try Endpoints.toggleSaved(bookId: "book-a", saved: true)
+        let _: [String: [String]] = try await client.send(endpoint, idempotencyKey: "mutation-uuid-123")
+
+        let req = try #require(StubURLProtocol.recordedRequests.first)
+        #expect(req.value(forHTTPHeaderField: "Idempotency-Key") == "mutation-uuid-123")
+    }
+
+    @Test("a request without an idempotency key sends no Idempotency-Key header")
+    func noIdempotencyKeyMeansNoHeader() async throws {
+        StubURLProtocol.reset()
+        StubURLProtocol.responder = { _ in
+            .init(statusCode: 200, body: #"{"savedBookIds":[]}"#.data(using: .utf8)!)
+        }
+        let (client, _) = TestFactory.client(token: "bearer-token")
+
+        let _: [String: [String]] = try await client.send(
+            try Endpoints.toggleSaved(bookId: "book-a", saved: true)
+        )
+
+        let req = try #require(StubURLProtocol.recordedRequests.first)
+        #expect(req.value(forHTTPHeaderField: "Idempotency-Key") == nil)
     }
 
     // MARK: 401 refresh + retry
@@ -376,6 +430,13 @@ struct NetworkingTests {
 /// `AppError` isn't `Equatable` in CoreKit (its `.decoding` case wraps a
 /// non-`Equatable` `Error`). These tests compare the cases they actually
 /// produce, so a lightweight structural equality is defined here for assertions.
+///
+/// It compares the payload each case had before W2-AI-ASK. The additive,
+/// defaulted payloads (`.rateLimited`'s `envelope`/`scope`, `.invalidInput`'s
+/// `envelope`, `.server`'s `refusal`) are deliberately outside `==`, so every
+/// pre-existing assertion keeps exactly its old meaning; the tests that own
+/// those payloads assert them through `serverEnvelope`, `isDailyLimit`,
+/// `clientRefusal` and `forbiddenReason`.
 extension AppError: @retroactive Equatable {
     public static func == (lhs: AppError, rhs: AppError) -> Bool {
         switch (lhs, rhs) {
@@ -386,16 +447,68 @@ extension AppError: @retroactive Equatable {
              (.offline, .offline),
              (.notFound, .notFound):
             return true
-        case let (.rateLimited(a), .rateLimited(b)):
+        case let (.rateLimited(a, _, _), .rateLimited(b, _, _)):
             return a == b
-        case let (.invalidInput(a), .invalidInput(b)):
+        case let (.invalidInput(a, _), .invalidInput(b, _)):
             return a == b
-        case let (.server(ca, ma, ra), .server(cb, mb, rb)):
+        case let (.server(ca, ma, ra, _), .server(cb, mb, rb, _)):
             return ca == cb && ma == mb && ra == rb
         case let (.decoding(a), .decoding(b)):
             return (a as NSError) == (b as NSError)
         default:
             return false
+        }
+    }
+}
+
+// MARK: - 403 blocked (W1 invariant 20)
+
+/// The 403 branch of ``ErrorMapper`` alone, byte for byte on the wire envelope.
+///
+/// Fixture: be-moderation-01 `app/app/api/book/_lib/safety-core.ts:44-56`
+/// (`blockRefusalError()` → `new BookApiError(403, "blocked", BLOCK_REFUSAL_MESSAGE)`,
+/// serialised by `bookErr` as `{"error":{"code","message","requestId"}}`). The
+/// moderation branch is the authority: the deployed backend sends no `blocked`.
+@Suite("ErrorMapper — 403 blocked refusal")
+struct BlockedRefusalMappingTests {
+    private static let symmetricMessage = "This action isn't available between these accounts."
+
+    private static func map403(_ json: String) -> AppError {
+        ErrorMapper.map(status: 403, data: Data(json.utf8), retryAfter: nil)
+    }
+
+    @Test("a blocked 403 keeps its code and shows the server's neutral, symmetric copy")
+    func forbiddenBlockedMapsToNeutralCopy() {
+        let error = Self.map403(
+            #"{"error":{"code":"blocked","message":"This action isn't available between these accounts.","requestId":"req-1"}}"#
+        )
+        #expect(error == .server(code: "blocked", message: Self.symmetricMessage, requestId: "req-1"))
+        #expect(error.code == "blocked")
+        #expect(error.errorDescription == Self.symmetricMessage)
+    }
+
+    @Test("a blocked 403 with an empty message still reads as the symmetric copy")
+    func blockedWithEmptyMessageUsesTheSymmetricDefault() {
+        let error = Self.map403(#"{"error":{"code":"blocked","message":"","requestId":"req-2"}}"#)
+        #expect(error == .server(code: "blocked", message: Self.symmetricMessage, requestId: "req-2"))
+        #expect(error.errorDescription == Self.symmetricMessage)
+    }
+
+    @Test("every other 403 still maps to .forbidden, exactly as before")
+    func plainForbiddenStillMapsToForbidden() {
+        let others = [
+            #"{"error":{"code":"forbidden_origin","message":"Cross-origin request refused.","requestId":"r"}}"#,
+            #"{"error":{"code":"forbidden","message":"No.","requestId":"r"}}"#,
+            #"{"error":{"code":"BLOCKED","message":"Shouting.","requestId":"r"}}"#,
+            #"{"error":{"code":"blocked_user","message":"Near miss.","requestId":"r"}}"#,
+            #"{"error":{"message":"No code at all."}}"#,
+            "not json",
+            "",
+        ]
+        for body in others {
+            let error = Self.map403(body)
+            #expect(error == .forbidden, "403 body \(body) mapped to \(error)")
+            #expect(error.errorDescription == "You don't have access to this.")
         }
     }
 }

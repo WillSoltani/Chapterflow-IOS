@@ -204,6 +204,53 @@ struct ChapterNavPrevNextTests {
     }
 }
 
+// MARK: - ToC presentation
+
+/// WP-IPAD-02 — the contents have to be closable by the control that opened
+/// them.
+///
+/// The reader's Contents control used to write `isToCPresented = true` and
+/// nothing else. On iPhone the contents are a sheet that dismisses itself, so
+/// the missing half was invisible; at regular width they are a sidebar with no
+/// Done button and no dismiss gesture, so the reader was stuck with a 300 pt
+/// narrower reading column for the rest of the session.
+///
+/// **Scope.** These are a proof of the state `toggleTableOfContents()` writes
+/// and nothing more. That `ReaderToolbar`'s Contents control calls it is
+/// enforced by no test: reverting `tocButton` to `isToCPresented = true` leaves
+/// this whole suite green. The journey written to close that gap
+/// (`IPadContextJourneyTests`) cannot reach the reader at all — see
+/// `IPAD-JOURNEY-DETAIL-ENTRY` in docs/ios/IPAD-SUPPORT.md — so the wiring is
+/// listed there as unenforced rather than implied here.
+@MainActor
+struct ChapterNavToCPresentationTests {
+
+    @Test("toggling opens the contents from closed")
+    func toggleOpens() {
+        let model = makeModel()
+        #expect(!model.isToCPresented)
+        model.toggleTableOfContents()
+        #expect(model.isToCPresented)
+    }
+
+    @Test("toggling closes the contents again — the way out an iPad reader has")
+    func toggleCloses() {
+        let model = makeModel()
+        model.toggleTableOfContents()
+        model.toggleTableOfContents()
+        #expect(!model.isToCPresented)
+    }
+
+    @Test("the control keeps toggling, rather than becoming an off switch")
+    func toggleRepeats() {
+        let model = makeModel()
+        for expected in [true, false, true, false] {
+            model.toggleTableOfContents()
+            #expect(model.isToCPresented == expected)
+        }
+    }
+}
+
 // MARK: - ToC navigation
 
 @MainActor
@@ -271,5 +318,46 @@ struct ChapterNavLockHelperTests {
         let model = makeModel(completed: [1])
         let ch3 = makeManifest().chapters.first { $0.number == 3 }!
         #expect(!model.isCompleted(ch3))
+    }
+}
+
+// MARK: - W3-READER-LOOP: the manifest's next chapter and the post-pass refresh
+
+/// CL-034 / invariant 6: "a next chapter exists" is manifest truth, never an
+/// unlock — the server unlocks N + 1 even past the last chapter
+/// (`_lib/quiz-session.ts:317-320`). Invariant 9: after a pass, Next unlocks from
+/// a later server report, and an older report never re-locks a chapter.
+@MainActor
+struct ChapterNavServerRefreshTests {
+
+    @Test("the next chapter is the manifest's, and none on the last chapter however far the server unlocked")
+    func nextChapterInManifestIsManifestTruth() {
+        #expect(makeModel(currentChapter: 2, unlockedThrough: 2, chapterCount: 3).nextChapterInManifest == 3)
+        // Not yet unlocked, but it exists: whether it opens is the server's call.
+        #expect(makeModel(currentChapter: 1, unlockedThrough: 1, chapterCount: 3).nextChapterInManifest == 2)
+        // The last chapter, with the server reporting N + 1 unlocked.
+        #expect(makeModel(currentChapter: 3, unlockedThrough: 4, chapterCount: 3).nextChapterInManifest == nil)
+    }
+
+    @Test("adopting the server's post-pass report enables Next and the next contents row")
+    func adoptingALaterReportUnlocksNext() {
+        let model = makeModel(currentChapter: 1, unlockedThrough: 1, completed: [], chapterCount: 3)
+        #expect(!model.canGoNext)
+        model.adoptServerProgress(makeProgress(currentChapter: 2, unlockedThrough: 2, completed: [1]))
+        #expect(model.canGoNext)
+        #expect(model.items.first { $0.chapter.number == 2 }?.isLocked == false)
+        #expect(model.items.first { $0.chapter.number == 1 }?.isCompleted == true)
+        var received: Int?
+        model.onNavigateToChapter = { received = $0 }
+        model.goToNextChapter()
+        #expect(received == 2)
+    }
+
+    @Test("an older report never re-locks a chapter the server already opened")
+    func olderReportNeverRelocks() {
+        let model = makeModel(currentChapter: 2, unlockedThrough: 3, completed: [1, 2], chapterCount: 5)
+        model.adoptServerProgress(makeProgress(currentChapter: 1, unlockedThrough: 1, completed: []))
+        #expect(model.progress.unlockedThroughChapterNumber == 3)
+        #expect(model.canGoNext)
     }
 }

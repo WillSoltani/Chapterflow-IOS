@@ -51,7 +51,7 @@ xcodebuild build \
   -project ChapterFlow.xcodeproj -scheme ChapterFlow \
   -configuration Debug -destination "id=$SIM_ID" \
   -derivedDataPath "$DERIVED" \
-  CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
+  CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=YES CODE_SIGNING_ALLOWED=YES \
   -skipPackagePluginValidation -skipMacroValidation | tail -3
 
 APP="$(find "$DERIVED/Build/Products" -name 'ChapterFlow.app' -maxdepth 3 | head -1)"

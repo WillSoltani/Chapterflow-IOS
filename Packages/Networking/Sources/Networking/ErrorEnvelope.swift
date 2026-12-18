@@ -37,16 +37,62 @@ struct APIErrorEnvelope: Decodable {
 /// canonical `AppError`. This is the single source of truth for turning server
 /// error codes into typed client errors.
 enum ErrorMapper {
+    /// The one code every blocked-relationship refusal uses (`BLOCK_REFUSAL_CODE`).
+    static let blockedRefusalCode = "blocked"
+
+    /// The server's own wording (`BLOCK_REFUSAL_MESSAGE`), used when a `blocked`
+    /// refusal arrives with an empty message. Deliberately symmetric: it does not
+    /// say which side placed the block.
+    static let blockedRefusalMessage = "This action isn't available between these accounts."
+
+    /// The 429 codes that are daily caps (DAILYCAP, Invariant 27):
+    /// - `question_limit`: the Ask route. Production (`e8ed5bbd6`,
+    ///   `books/[bookId]/ask/route.ts:120, :285`) sends no `Retry-After`; the campaign
+    ///   backend (`220cc8ae`, `ask/route.ts:35-38`, V2-23) sends `Retry-After` = seconds
+    ///   to the next UTC midnight. It is daily either way (W8-IOS-SERVER-PARITY, V8-02).
+    /// - `rate_limited`: the daily helper `_lib/http.ts:428-434` and
+    ///   `me/reflections/[bookId]/[chapterNumber]/feedback/route.ts:130` (the burst
+    ///   `rate_limited` of `app/auth/refresh/route.ts:131-134` sends `Retry-After: 30`);
+    /// - `submission_limit`: `me/books/[bookId]/chapters/[chapterNumber]/scenarios/route.ts:219-224`;
+    /// - `nudge_limit`: `me/pairs/[partnerId]/nudge/route.ts:32`.
+    ///
+    /// Every code but `question_limit` keeps the header rule: with a `Retry-After`
+    /// header it is a burst. A 429 with any other code (`attempt_cooldown`,
+    /// `attempt_rate_limited`, `free_access_review_required`) or with no envelope
+    /// keeps the burst behaviour. The `Retry-After` value is passed through either way.
+    static let dailyCapCodes: Set<String> = ["question_limit", "rate_limited", "submission_limit", "nudge_limit"]
+
+    /// Maps a non-2xx response, reading `Retry-After` (value and presence) from it.
+    static func map(response: HTTPURLResponse, data: Data) -> AppError {
+        map(
+            status: response.statusCode,
+            data: data,
+            retryAfter: APIClient.retryAfter(from: response),
+            hasRetryAfterHeader: response.value(forHTTPHeaderField: "Retry-After") != nil
+        )
+    }
+
     /// - Parameters:
     ///   - status: the HTTP status code (guaranteed non-2xx by the caller).
     ///   - data: the raw response body; decoded as an `APIErrorEnvelope` when possible.
     ///   - retryAfter: the parsed `Retry-After` header value in seconds, if any.
-    static func map(status: Int, data: Data, retryAfter: TimeInterval?) -> AppError {
+    ///   - hasRetryAfterHeader: whether the response carried a `Retry-After` header
+    ///     at all (a malformed one parses to `nil` but still marks a burst). `nil`
+    ///     means "unknown" and is read as `retryAfter != nil`.
+    static func map(
+        status: Int,
+        data: Data,
+        retryAfter: TimeInterval?,
+        hasRetryAfterHeader: Bool? = nil
+    ) -> AppError {
         let envelope = try? JSONCoding.decoder.decode(APIErrorEnvelope.self, from: data)
         let code = envelope?.error.code ?? ""
         let message = envelope?.error.message ?? ""
         let requestId = envelope?.error.requestId
         let reauth = envelope?.error.details?.reauth ?? false
+        let serverEnvelope = envelope.map {
+            AppError.ServerEnvelope(code: $0.error.code, message: $0.error.message, requestId: $0.error.requestId)
+        }
 
         switch status {
         case 401:
@@ -56,18 +102,54 @@ enum ErrorMapper {
                 return .reauthRequired
             }
             return .unauthenticated
+        case 403 where code == blockedRefusalCode:
+            // A blocked-relationship refusal (be-moderation-01 `_lib/safety-core.ts:44-56`).
+            // It keeps its code, so a surface can tell it from a retryable failure,
+            // and reads as the server's symmetric copy, never as "no access".
+            return .server(
+                code: blockedRefusalCode,
+                message: message.isEmpty ? blockedRefusalMessage : message,
+                requestId: requestId
+            )
+        case 403 where AppError.ForbiddenReason(rawValue: code) != nil:
+            // Every `AppError.ForbiddenReason`: `chapter_locked`, `book_not_started`,
+            // `email_verification_required`, `account_deleted`, `book_not_unlocked`
+            // (the download GETs), `pro_required` (the audio plan route) and
+            // `book_not_accessible` (the Ask route, V8-01): told apart, never
+            // retryable (TYPED4XX, V5-19, V8-01).
+            return .server(code: code, message: message, requestId: requestId, refusal: .forbidden)
         case 403:
-            // Includes `forbidden_origin` (the web CSRF guard) and any other 403.
+            // Every 403 whose code is not a reason: `forbidden_origin` (the web CSRF
+            // guard), `forbidden`, a code this client does not know, or no envelope.
             return .forbidden
         case 404:
             return .notFound
         case 429:
-            return .rateLimited(retryAfter: retryAfter)
+            // `question_limit` is daily whatever the header says; every other daily-cap
+            // code is daily only without a `Retry-After` header (V8-02).
+            let isDailyCap = dailyCapCodes.contains(code)
+                && (code == "question_limit" || !(hasRetryAfterHeader ?? (retryAfter != nil)))
+            return .rateLimited(retryAfter: retryAfter, envelope: serverEnvelope, scope: isDailyCap ? .daily : .burst)
         case 503 where code == "verifier_unavailable":
             return .verifierUnavailable
+        case 503 where code == AppError.serviceBusyCode:
+            // `_lib/http.ts:284-297`: an AWS throttle mid-request, `Retry-After: 1`.
+            // Retryable and never a refusal (a write may have applied). The GET
+            // retry reads `Retry-After` from the response itself (THROTTLE).
+            return .server(
+                code: code,
+                message: message.isEmpty ? "ChapterFlow is busy right now. Please try again in a moment." : message,
+                requestId: requestId
+            )
         case 400 where code.hasPrefix("invalid"):
             // `invalid_*` validation errors — surface the server's message.
-            return .invalidInput(message.isEmpty ? "The request was invalid." : message)
+            return .invalidInput(message.isEmpty ? "The request was invalid." : message, envelope: serverEnvelope)
+        case 400:
+            // Every other 400 (`already_owned`, `insufficient_points`, …): refused, never retryable.
+            return .server(code: code, message: message, requestId: requestId, refusal: .badRequest)
+        case 402:
+            // Any 402 (`paywall_book_limit`, `book_limit_reached`): upgrade required.
+            return .server(code: code, message: message, requestId: requestId, refusal: .paymentRequired)
         default:
             return .server(code: code, message: message, requestId: requestId)
         }

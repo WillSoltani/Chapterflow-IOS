@@ -84,6 +84,32 @@ public final class AuthFlowModel {
     /// Wired by `AppRootView` to `AppModel.enterGuestMode()`.
     public var onBrowseAsGuest: (() -> Void)?
 
+    // MARK: - Account lifecycle confirmation
+
+    /// The plain confirmation for a lifecycle change the server confirmed just
+    /// before this surface appeared — the terminal state of the delete and
+    /// deactivate flows, which end here with the session gone.
+    ///
+    /// Taken once at construction: the account's own storage no longer exists by
+    /// now, and a confirmation that came back on a later launch would be
+    /// describing something that already finished.
+    public private(set) var lifecycleNotice: AccountLifecycleNotice?
+
+    /// Dismisses the confirmation once the user has seen it.
+    public func dismissLifecycleNotice() {
+        lifecycleNotice = nil
+    }
+
+    /// How many of the signed-out account's writes its sign-out kept on this
+    /// device because they had not synced (WIPER, D2-UNSYNCED-SIGNOUT), taken
+    /// once at construction. `nil` when the sign-out measured none: a zero is
+    /// never shown.
+    public private(set) var unsyncedRetainedWriteCount: Int?
+
+    public func dismissUnsyncedRetentionWarning() {
+        unsyncedRetainedWriteCount = nil
+    }
+
     // MARK: - Loading / feedback
 
     public var isLoading = false
@@ -105,8 +131,13 @@ public final class AuthFlowModel {
     // MARK: - Verify-email form
 
     public var verifyCode = ""
-    /// The username (email) whose verification code was just sent.
-    public var pendingUsername = ""
+    /// The username (email) waiting for a verification code. Durable through
+    /// `pendingVerificationStore`: it survives relaunch and Back, and it clears on
+    /// a confirmed code, a sign-in as that username, or an explicit dismiss.
+    public private(set) var pendingUsername = ""
+
+    /// True while Welcome must offer its one "Verify your email" entry.
+    public var hasPendingVerification: Bool { !pendingUsername.isEmpty }
 
     // MARK: - Forgot-password form
 
@@ -117,15 +148,24 @@ public final class AuthFlowModel {
 
     private let authService: AuthService
     private let sessionManager: SessionManager
+    private let pendingVerificationStore: any PendingVerificationStoring
 
     public init(
         authService: AuthService,
         sessionManager: SessionManager,
-        gateContext: String? = nil
+        gateContext: String? = nil,
+        lifecycleNoticeStore: any AccountLifecycleNoticeStoring
+            = UserDefaultsAccountLifecycleNoticeStore(),
+        pendingVerificationStore: any PendingVerificationStoring
+            = UserDefaultsPendingVerificationStore()
     ) {
         self.authService = authService
         self.sessionManager = sessionManager
         self.gateContext = gateContext
+        self.lifecycleNotice = lifecycleNoticeStore.takePending()
+        self.unsyncedRetainedWriteCount = sessionManager.takeUnsyncedRetentionWarning()?.retainedWriteCount
+        self.pendingVerificationStore = pendingVerificationStore
+        self.pendingUsername = pendingVerificationStore.load() ?? ""
     }
 
     // MARK: - Navigation helpers
@@ -144,7 +184,7 @@ public final class AuthFlowModel {
         Task { await _signUp() }
     }
 
-    private func _signUp() async {
+    func _signUp() async {
         guard !signUpEmail.isEmpty, !signUpPassword.isEmpty else { return }
         isLoading = true
         defer { isLoading = false }
@@ -155,13 +195,13 @@ public final class AuthFlowModel {
                 email: signUpEmail,
                 name: signUpName.isEmpty ? nil : signUpName
             )
-            pendingUsername = signUpEmail
             switch step {
             case .confirmationRequired:
-                navigationPath.append(.verifyEmail)
+                openVerification(for: signUpEmail)
             case .done:
                 // Auto sign-in if pool skips verification
                 try await sessionManager.signIn(username: signUpEmail, password: signUpPassword)
+                clearPendingVerification(ifSignedInAs: signUpEmail)
             }
         } catch {
             showToast(userMessage(for: error), isError: true)
@@ -174,30 +214,91 @@ public final class AuthFlowModel {
         Task { await _confirmEmail() }
     }
 
-    private func _confirmEmail() async {
-        guard verifyCode.count == 6 else { return }
+    func _confirmEmail() async {
+        guard verifyCode.count == 6, hasPendingVerification else { return }
+        isLoading = true
+        defer { isLoading = false }
+        let username = pendingUsername
+        do {
+            try await authService.confirmSignUp(username: username, code: verifyCode)
+        } catch {
+            showToast(userMessage(for: error), isError: true)
+            return
+        }
+        // Cognito has spent the code: from here the only way forward is signing
+        // in, so nothing below may leave the reader on the code screen. The
+        // record goes now; the name stays on screen while the sign-in runs.
+        pendingVerificationStore.clear()
+        defer { clearPendingVerification() }
+        guard let password = heldPassword(for: username) else {
+            routeToLogIn(verifiedEmail: username)
+            return
+        }
+        do {
+            // Auto sign-in after verification so the user lands directly in the app.
+            try await sessionManager.signIn(username: username, password: password)
+        } catch {
+            routeToLogIn(verifiedEmail: username)
+        }
+    }
+
+    public func performResendCode() {
+        Task { await _resendCode() }
+    }
+
+    func _resendCode() async {
+        guard hasPendingVerification else { return }
         isLoading = true
         defer { isLoading = false }
         do {
-            try await authService.confirmSignUp(username: pendingUsername, code: verifyCode)
-            // Auto sign-in after verification so the user lands directly in the app.
-            try await sessionManager.signIn(username: pendingUsername, password: signUpPassword)
+            try await authService.resendCode(username: pendingUsername)
+            showToast(String(localized: "Code resent to \(pendingUsername)."), isError: false)
         } catch {
             showToast(userMessage(for: error), isError: true)
         }
     }
 
-    public func performResendCode() {
-        Task {
-            isLoading = true
-            defer { isLoading = false }
-            do {
-                try await authService.resendCode(username: pendingUsername)
-                showToast("Code resent to \(pendingUsername).", isError: false)
-            } catch {
-                showToast(userMessage(for: error), isError: true)
-            }
-        }
+    /// Opens the code screen for the pending username, from Welcome's entry.
+    public func openPendingVerification() {
+        guard hasPendingVerification else { return }
+        verifyCode = ""
+        navigationPath.append(.verifyEmail)
+    }
+
+    /// Drops the pending verification on the reader's explicit request.
+    public func dismissPendingVerification() {
+        clearPendingVerification()
+    }
+
+    private func openVerification(for username: String) {
+        pendingVerificationStore.save(username: username)
+        pendingUsername = username
+        openPendingVerification()
+    }
+
+    private func clearPendingVerification() {
+        pendingVerificationStore.clear()
+        pendingUsername = ""
+        verifyCode = ""
+    }
+
+    private func clearPendingVerification(ifSignedInAs username: String) {
+        guard username.caseInsensitiveCompare(pendingUsername) == .orderedSame else { return }
+        clearPendingVerification()
+    }
+
+    /// The password typed this session for exactly this username, if any. Only
+    /// these in-memory fields ever hold it, so after a relaunch there is none.
+    private func heldPassword(for username: String) -> String? {
+        if username == signUpEmail, !signUpPassword.isEmpty { return signUpPassword }
+        if username == logInEmail, !logInPassword.isEmpty { return logInPassword }
+        return nil
+    }
+
+    private func routeToLogIn(verifiedEmail email: String) {
+        logInEmail = email
+        navigationPath = [.logIn]
+        showToast(String(localized: "Your email is verified. Log in to continue."), isError: false)
     }
 
     // MARK: - Log in
@@ -206,12 +307,43 @@ public final class AuthFlowModel {
         Task { await _logIn() }
     }
 
-    private func _logIn() async {
+    func _logIn() async {
         guard !logInEmail.isEmpty, !logInPassword.isEmpty else { return }
         isLoading = true
         defer { isLoading = false }
         do {
             try await sessionManager.signIn(username: logInEmail, password: logInPassword)
+            clearPendingVerification(ifSignedInAs: logInEmail)
+        } catch let error as AppError where error.isUserNotConfirmed {
+            openVerification(for: logInEmail)
+            showToast(userMessage(for: error), isError: false)
+        } catch {
+            showToast(userMessage(for: error), isError: true)
+        }
+    }
+
+    // MARK: - Federated sign-in (Apple, Google)
+
+    /// The external providers this build offers, Apple first. Empty, and so
+    /// drawn as nothing, until the hosted UI is configured (OD-12).
+    public var federatedProviders: [AuthProvider] { authService.federatedSignIn.providers }
+
+    public func performFederatedSignIn(_ provider: AuthProvider) {
+        Task { await _federatedSignIn(provider) }
+    }
+
+    func _federatedSignIn(_ provider: AuthProvider) async {
+        guard !isLoading else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            // A closed web sheet is not a failure: no toast, nothing changed.
+            guard try await sessionManager.signIn(with: provider) else { return }
+            if let email = sessionManager.currentIdentity?.email {
+                clearPendingVerification(ifSignedInAs: email)
+            }
+        } catch where error.isCancellation {
+            return
         } catch {
             showToast(userMessage(for: error), isError: true)
         }

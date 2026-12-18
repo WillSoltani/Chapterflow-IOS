@@ -39,6 +39,18 @@ public actor LiveQuizRepository: QuizRepository {
         self.isConnected = connectivityCheck ?? { reachability.isConnectedSync }
     }
 
+    // MARK: - Connectivity
+
+    /// The probe this repository itself reads before `loadQuiz` and
+    /// `submitAttempt` decide whether to reach the wire.
+    ///
+    /// Handing the SAME closure to ``QuizModel`` is what keeps the offline
+    /// banner and the primary action from disagreeing with the transport: there
+    /// is one shared `ReachabilityService` behind both, and no second monitor.
+    public func connectivityProbe() -> @Sendable () -> Bool {
+        isConnected
+    }
+
     // MARK: - Quiz loading
 
     public func getQuiz(bookId: String, n: Int, tone: ToneKey?) async throws -> QuizResponse {
@@ -51,7 +63,7 @@ public actor LiveQuizRepository: QuizRepository {
 
         guard isConnected() else {
             guard let cached else { throw AppError.offline }
-            return cached
+            return cached  // already flagged `isServerConfirmed: false`
         }
 
         do {
@@ -61,7 +73,9 @@ public actor LiveQuizRepository: QuizRepository {
                 tone: tone,
                 ticket: ticket
             )
-        } catch is CancellationError {
+        } catch where error.isCancellation {
+            // A cancelled fetch (`CancellationError` or URLSession's
+            // `URLError.cancelled`) is not a failure to cover with the cache.
             throw CancellationError()
         } catch {
             if let cached { return cached }
@@ -86,7 +100,8 @@ public actor LiveQuizRepository: QuizRepository {
         )
         return LoadedQuiz(
             response: response,
-            selectedAnswers: document.answers(matching: document.session)
+            selectedAnswers: document.answers(matching: document.session),
+            isServerConfirmed: false
         )
     }
 
@@ -96,9 +111,13 @@ public actor LiveQuizRepository: QuizRepository {
         tone: ToneKey?,
         ticket: UInt64
     ) async throws -> LoadedQuiz {
-        let response: QuizResponse = try await client.send(
+        // Bypasses `URLCache`: the route answers `private, max-age=10`
+        // (`quiz/route.ts:148`), and a cache-served body must never be counted
+        // as the server's confirmation (V3-07, `QuizFetchCacheBypassTests`).
+        let envelope: QuizGetEnvelope = try await client.sendBypassingCache(
             Endpoints.getQuiz(bookId: bookId, n: n, tone: tone?.rawValue)
         )
+        let response = envelope.response
         let answers: [String: String]
         if let container {
             answers = try workPermit.commit(ticket) {
@@ -113,7 +132,11 @@ public actor LiveQuizRepository: QuizRepository {
             try workPermit.validate(ticket)
             answers = [:]
         }
-        return LoadedQuiz(response: response, selectedAnswers: answers)
+        return LoadedQuiz(
+            response: response,
+            selectedAnswers: answers,
+            recordedAttempt: envelope.recordedAttempt
+        )
     }
 
     /// Stores a fresh server session while carrying forward only a matching draft.
@@ -221,9 +244,15 @@ public actor LiveQuizRepository: QuizRepository {
             }) != nil
             return .graded(result, draftCleared: draftCleared)
         } catch let error as AppError where error.code == "quiz_session_stale" {
-            let refreshed: QuizResponse = try await client.send(
+            // The submit POST suspended; this account's session may have ended
+            // while it was in flight. Re-validate before spending a second
+            // request, so nothing is ever fetched or posted for a signed-out
+            // account (the local commit below is guarded by the same ticket).
+            try workPermit.validate(ticket)
+            let envelope: QuizGetEnvelope = try await client.sendBypassingCache(
                 Endpoints.getQuiz(bookId: bookId, n: n, tone: session.tone?.rawValue)
             )
+            let refreshed = envelope.response
             let restored = try workPermit.commit(ticket) {
                 try reconcileStaleDraft(
                     submittedAttempt: attemptNumber,
@@ -233,7 +262,11 @@ public actor LiveQuizRepository: QuizRepository {
                 )
             }
             return .refreshedAfterStale(
-                LoadedQuiz(response: refreshed, selectedAnswers: restored)
+                LoadedQuiz(
+                    response: refreshed,
+                    selectedAnswers: restored,
+                    recordedAttempt: envelope.recordedAttempt
+                )
             )
         }
     }
@@ -420,29 +453,6 @@ public actor LiveQuizRepository: QuizRepository {
             return false
         }
     }
-
-    // MARK: - Check / event (online-only)
-
-    public func check(
-        bookId: String,
-        n: Int,
-        questionId: String,
-        choiceId: String
-    ) async throws -> QuizCheckResult {
-        let endpoint = try Endpoints.checkQuizAnswer(
-            bookId: bookId,
-            n: n,
-            questionId: questionId,
-            choiceId: choiceId
-        )
-        return try await client.send(endpoint)
-    }
-
-    public func postEvent(bookId: String, n: Int, event: QuizEventPayload) async throws {
-        guard isConnected() else { return }
-        let endpoint = try Endpoints.postQuizEvent(bookId: bookId, n: n, event: event)
-        let _: QuizEventAck = try await client.send(endpoint)
-    }
 }
 
 // MARK: - BookProgress placeholder
@@ -457,5 +467,33 @@ private extension BookProgress {
             preferredVariant: nil,
             progressRev: nil
         )
+    }
+}
+
+// MARK: - Quiz GET envelope
+
+/// The quiz GET body (`{quiz, progress}`, `quiz/route.ts:126-150`) decoded as
+/// ``QuizResponse`` plus the server's `quiz.result` block.
+///
+/// `result` is read only when it is present and non-null, and only through
+/// ``RecordedQuizAttempt``'s required fields. `QuizAttemptResult`'s envelope
+/// decoder is deliberately NOT reused: it derives a score and a pass from the
+/// questions when `result` is absent, and a recorded score is never computed on
+/// the device. A malformed block is unknown, so it is dropped, never guessed.
+struct QuizGetEnvelope: Decodable, Sendable {
+    let response: QuizResponse
+    let recordedAttempt: RecordedQuizAttempt?
+
+    private enum RootKeys: String, CodingKey { case quiz }
+    private enum QuizKeys: String, CodingKey { case result }
+
+    init(from decoder: any Decoder) throws {
+        response = try QuizResponse(from: decoder)
+        let quiz = try decoder.container(keyedBy: RootKeys.self)
+            .nestedContainer(keyedBy: QuizKeys.self, forKey: .quiz)
+        let isPresent = try quiz.contains(.result) && !quiz.decodeNil(forKey: .result)
+        recordedAttempt = isPresent
+            ? try? quiz.decode(RecordedQuizAttempt.self, forKey: .result)
+            : nil
     }
 }

@@ -1,6 +1,8 @@
 #if DEBUG
 import Foundation
+import CoreKit
 import Models
+import Networking
 import Persistence
 
 // MARK: - Fake (in-memory)
@@ -22,7 +24,40 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// Book state to return from `getBookState`. Override to inject specific states.
     public var bookStateResponse: Result<BookStateResponse, Error>
 
-    /// The sessionId returned by `startReadingSession` (nil simulates server failure).
+    /// Per-chapter answers, consulted before `chapterResponse`, so a test can
+    /// move a reader between chapters with distinct `chapterId`s.
+    public var chapterResponsesByNumber: [Int: Result<ChapterResponse, Error>] = [:]
+
+    /// Every chapter number requested through `getChapter`, in call order.
+    public private(set) var chapterRequests: [Int] = []
+
+    /// The answer to `fetchBookProgress` (`GET /book/me/progress`); `nil` = no row.
+    public var bookProgressResponse: Result<BookProgress?, Error> = .success(nil)
+
+    /// How many times `fetchBookProgress` was called.
+    public private(set) var bookProgressCalls = 0
+
+    /// One ordered log of the reading-session calls across all chapters
+    /// (`start:`, `heartbeat:`, `end:`, `outbox:` followed by the chapterId),
+    /// so a test can prove one chapter's writes precede another's start.
+    public private(set) var sessionEventLog: [String] = []
+
+    /// Whether a post answers "not recorded" when its task has been cancelled.
+    ///
+    /// Models the *conservative* repository: one that cannot tell a cancelled
+    /// request from a rejected one. The controller's guarantee — that teardown
+    /// never cancels a post in flight — has to hold against that repository too,
+    /// because a controller that leans on the repository's cancellation policy is
+    /// one policy change away from billing the same minutes twice.
+    public var incrementIsUnrecordedWhenCancelled = false
+
+    /// Whether a post observed its task cancelled. The controller guarantees
+    /// teardown never cancels a post in flight; this is how that is asserted
+    /// rather than assumed.
+    public private(set) var postSawCancellation = false
+
+    /// The sessionId returned by `startReadingSession` (nil simulates a server
+    /// that issues none — which is what the deployed route actually does).
     public var startSessionId: String? = "fake-session-id"
 
     /// Recorded calls to `patchBookCursor` for assertion in unit tests.
@@ -34,6 +69,34 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// Recorded calls to `postReadingHeartbeat`.
     public private(set) var heartbeatCalls: [HeartbeatCall] = []
 
+    /// When non-nil, `patchBookCursor` records the call and then throws this error.
+    /// Set to `nil` to let a later attempt succeed (retry-after-failure tests).
+    public var patchCursorError: AppError?
+
+    /// Durable writes this fake reports as queued in the outbox.
+    /// Answered by ``pendingWriteCount()``.
+    public var queuedWrites = 0
+
+    /// When `true`, `patchBookCursor` behaves like `LiveReaderRepository` offline:
+    /// the advance is durably queued instead of applied, so it does not throw and
+    /// ``queuedWrites`` grows.
+    public var patchCursorQueuesInsteadOfApplying = false
+
+    /// Awaited inside `postReadingHeartbeat` and `endReadingSession` after the
+    /// call is recorded and before it answers, so a test can hold a post
+    /// genuinely IN FLIGHT and interleave another sender (teardown, a re-load)
+    /// against it.
+    public var heartbeatBarrier: (@Sendable () async -> Void)?
+
+    /// Awaited inside `getBookManifest` before it answers, so a test can hold
+    /// the manifest genuinely in flight and change the world underneath it —
+    /// the account signing out while the reader's own book name is still on the
+    /// wire (WP-LIVEACTIVITY-01).
+    public var manifestBarrier: (@Sendable () async -> Void)?
+
+    /// How many times `getBookManifest` has answered.
+    public private(set) var manifestCalls = 0
+
     /// Recorded calls to `endReadingSession`.
     public private(set) var endSessionCalls: [SessionEventCall] = []
 
@@ -41,17 +104,66 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// for book-state task completion without a fixed sleep.
     public private(set) var getBookStateCalls: Int = 0
 
+    /// One reported window of active reading time.
     public struct HeartbeatCall: Sendable {
         public let bookId: String
         public let chapterId: String
         public let sessionId: String?
+        /// The measured increment offered to the server.
+        public let deltaMs: Int
     }
 
     public struct SessionEventCall: Sendable {
         public let bookId: String
         public let chapterId: String
         public let sessionId: String?
+        /// `nil` when the session ended with no measurable reading to report.
+        public let deltaMs: Int?
     }
+
+    /// Whether simulated posts are accepted. Set to `false` to exercise the
+    /// caller's "keep the time banked" path.
+    public var acceptsIncrements = true
+
+    /// Every attempted `enqueueUnpostedReadingSession` — the durable hand-off
+    /// of reading time the server did not take. Recorded whether or not the
+    /// simulated outbox accepts it.
+    public private(set) var outboxEnqueues: [OutboxEnqueue] = []
+
+    /// Whether the simulated outbox accepts the hand-off. `false` exercises the
+    /// caller's "keep it banked, do not report it recorded" path.
+    public var acceptsOutboxEnqueue = true
+
+    public struct OutboxEnqueue: Sendable {
+        public let bookId: String
+        public let chapterId: String
+        public let sessionId: String?
+        public let deltaMs: Int
+        public let occurredAt: Date
+    }
+
+    /// One increment offered to the server, whichever call carried it.
+    public struct ReadingTimeReport: Sendable {
+        public let bookId: String
+        public let chapterId: String
+        public let sessionId: String?
+        public let deltaMs: Int
+        public let occurredAt: Date
+    }
+
+    /// Every millisecond this fake was asked to record ON THE WIRE, in order,
+    /// whether by a heartbeat or by the final post of a session teardown.
+    ///
+    /// The double-count assertion reads this: with ONE owner driving posts a
+    /// measured interval appears exactly once, and a second owner measuring the
+    /// same wall-clock stretch shows up as a second entry.
+    public private(set) var readingTimeReports: [ReadingTimeReport] = []
+
+    /// The deltas of ``readingTimeReports``, in order.
+    public var postedDeltasMs: [Int] { readingTimeReports.map(\.deltaMs) }
+
+    /// Total milliseconds this fake has been asked to record on the wire.
+    public var totalReportedMs: Int { postedDeltasMs.reduce(0, +) }
 
     /// In-memory position storage keyed by `"\(bookId).\(chapterNumber)"`.
     private var positions: [String: Int] = [:]
@@ -75,7 +187,8 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     // MARK: - ReaderRepository
 
     public func getChapter(bookId: String, n: Int, mode: String?) async throws -> ChapterResponse {
-        switch chapterResponse {
+        chapterRequests.append(n)
+        switch chapterResponsesByNumber[n] ?? chapterResponse {
         case .success(let r): return r
         case .failure(let e): throw e
         }
@@ -83,19 +196,121 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
 
     public func patchBookCursor(bookId: String, chapterId: String) async throws {
         patchCursorCalls.append((bookId: bookId, chapterId: chapterId))
+        if patchCursorQueuesInsteadOfApplying {
+            queuedWrites += 1
+            return
+        }
+        if let patchCursorError { throw patchCursorError }
     }
+
+    public func pendingWriteCount() async -> Int { queuedWrites }
 
     public func startReadingSession(bookId: String, chapterId: String) async -> String? {
         startSessionCalls.append((bookId: bookId, chapterId: chapterId))
+        sessionEventLog.append("start:\(chapterId)")
         return startSessionId
     }
 
-    public func postReadingHeartbeat(bookId: String, chapterId: String, sessionId: String?) async {
-        heartbeatCalls.append(HeartbeatCall(bookId: bookId, chapterId: chapterId, sessionId: sessionId))
+    public func postReadingHeartbeat(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        sessionEventLog.append("heartbeat:\(chapterId)")
+        heartbeatCalls.append(HeartbeatCall(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, deltaMs: post.deltaMs
+        ))
+        recordReport(bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post)
+        if let heartbeatBarrier { await heartbeatBarrier() }
+        if Task.isCancelled {
+            postSawCancellation = true
+            if incrementIsUnrecordedWhenCancelled { return false }
+        }
+        return acceptsIncrements
     }
 
-    public func endReadingSession(bookId: String, chapterId: String, sessionId: String?) async {
-        endSessionCalls.append(SessionEventCall(bookId: bookId, chapterId: chapterId, sessionId: sessionId))
+    public func endReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost?
+    ) async -> Bool {
+        sessionEventLog.append("end:\(chapterId)")
+        endSessionCalls.append(SessionEventCall(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId, deltaMs: post?.deltaMs
+        ))
+        if let post {
+            recordReport(bookId: bookId, chapterId: chapterId, sessionId: sessionId, post: post)
+        }
+        if post != nil, let heartbeatBarrier { await heartbeatBarrier() }
+        if Task.isCancelled {
+            postSawCancellation = true
+            if incrementIsUnrecordedWhenCancelled { return false }
+        }
+        return post != nil && acceptsIncrements
+    }
+
+    public func enqueueUnpostedReadingSession(
+        bookId: String,
+        chapterId: String,
+        sessionId: String,
+        post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        sessionEventLog.append("outbox:\(chapterId)")
+        outboxEnqueues.append(OutboxEnqueue(
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            deltaMs: post.deltaMs,
+            occurredAt: post.occurredAt
+        ))
+        return acceptsOutboxEnqueue
+    }
+
+    /// Every `stageReadingSession` — an interval made durable BEFORE it was
+    /// offered live (the background order, CL-018). Recorded in call order in
+    /// `sessionEventLog` as `stage:<chapterId>`; answered by
+    /// ``acceptsOutboxEnqueue``, because it is the same simulated outbox.
+    public private(set) var stagedReadingSessions: [OutboxEnqueue] = []
+
+    /// Every `retireStagedReadingSession`, logged as `retire:<chapterId>`.
+    public private(set) var retiredReadingSessions: [OutboxEnqueue] = []
+
+    public func stageReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async -> Bool {
+        sessionEventLog.append("stage:\(chapterId)")
+        stagedReadingSessions.append(OutboxEnqueue(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId,
+            deltaMs: post.deltaMs, occurredAt: post.occurredAt
+        ))
+        return acceptsOutboxEnqueue
+    }
+
+    public func retireStagedReadingSession(
+        bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost
+    ) async {
+        sessionEventLog.append("retire:\(chapterId)")
+        retiredReadingSessions.append(OutboxEnqueue(
+            bookId: bookId, chapterId: chapterId, sessionId: sessionId,
+            deltaMs: post.deltaMs, occurredAt: post.occurredAt
+        ))
+    }
+
+    private func recordReport(
+        bookId: String,
+        chapterId: String,
+        sessionId: String?,
+        post: ReadingSessionAccrual.PendingPost
+    ) {
+        readingTimeReports.append(ReadingTimeReport(
+            bookId: bookId,
+            chapterId: chapterId,
+            sessionId: sessionId,
+            deltaMs: post.deltaMs,
+            occurredAt: post.occurredAt
+        ))
     }
 
     public func getBookState(bookId: String) async throws -> BookStateResponse {
@@ -107,10 +322,17 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     }
 
     public func getBookManifest(bookId: String) async throws -> BookManifest {
+        if let manifestBarrier { await manifestBarrier() }
+        manifestCalls += 1
         switch manifestResponse {
         case .success(let m): return m
         case .failure(let e): throw e
         }
+    }
+
+    public func fetchBookProgress(bookId: String) async throws -> BookProgress? {
+        bookProgressCalls += 1
+        return try bookProgressResponse.get()
     }
 
     public func saveScrollPosition(bookId: String, chapterNumber: Int, blockIndex: Int) {
@@ -122,6 +344,39 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     }
 
     // MARK: - Preview fixtures
+
+    /// A one-paragraph chapter `n` with its own `chapterId` and the progress the
+    /// deployed chapter GET returns beside it (`chapters/[chapterNumber]/route.ts:59-83`).
+    public static func makeChapterResponse(
+        number: Int,
+        chapterId: String,
+        title: String,
+        unlockedThrough: Int,
+        current: Int? = nil,
+        completed: [Int] = []
+    ) -> ChapterResponse {
+        let json = """
+        {
+            "chapter": {
+                "chapterId": "\(chapterId)", "number": \(number), "title": "\(title)",
+                "readingTimeMinutes": 10, "activeVariant": "medium",
+                "availableVariants": ["easy", "medium", "hard"],
+                "content": { "chapterBreakdown": { "gentle": "Body of \(title).",
+                    "direct": "Body of \(title).", "competitive": "Body of \(title)." } },
+                "contentVariants": {},
+                "examples": []
+            },
+            "progress": {
+                "currentChapterNumber": \(current ?? number),
+                "unlockedThroughChapterNumber": \(unlockedThrough),
+                "completedChapters": \(completed),
+                "bestScoreByChapter": {}
+            }
+        }
+        """
+        // swiftlint:disable:next force_try
+        return try! JSONDecoder.chapterFlow.decode(ChapterResponse.self, from: Data(json.utf8))
+    }
 
     private static func makePreviewResponse() -> ChapterResponse {
         let json = """

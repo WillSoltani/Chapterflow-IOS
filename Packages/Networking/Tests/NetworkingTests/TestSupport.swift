@@ -15,11 +15,31 @@ final class StubURLProtocol: URLProtocol {
         var statusCode: Int
         var body: Data
         var headers: [String: String]
+        /// When set, the body is delivered as these chunks, one `didLoad` per
+        /// chunk, in order (`body` is then ignored). A stream test uses it to
+        /// put byte splits on the wire.
+        var chunks: [Data]?
+        /// When `false`, the load stays open after the last chunk: it ends only
+        /// when the client cancels it (``stopLoadingCount``) or the test calls
+        /// ``finishHeldLoad()``. More bytes go out through ``pushChunk(_:)``.
+        var finishes: Bool
+        /// When `true`, nothing is sent at all (no headers): the load is held.
+        var silent: Bool
 
-        init(statusCode: Int, body: Data = Data(), headers: [String: String] = [:]) {
+        init(
+            statusCode: Int,
+            body: Data = Data(),
+            headers: [String: String] = [:],
+            chunks: [Data]? = nil,
+            finishes: Bool = true,
+            silent: Bool = false
+        ) {
             self.statusCode = statusCode
             self.body = body
             self.headers = headers
+            self.chunks = chunks
+            self.finishes = finishes
+            self.silent = silent
         }
     }
 
@@ -32,6 +52,46 @@ final class StubURLProtocol: URLProtocol {
     static func reset() {
         responder = nil
         recordedRequests = []
+        heldLoadLock.withLock {
+            heldLoad = nil
+            stopCount = 0
+        }
+    }
+
+    // A held (unfinished) load, and how many loads the client cancelled. Locked:
+    // the URL loading thread writes them while the test thread reads them.
+    private static let heldLoadLock = NSLock()
+    nonisolated(unsafe) private static var heldLoad: (load: StubURLProtocol, thread: Thread)?
+    nonisolated(unsafe) private static var stopCount = 0
+
+    /// How many loads the client stopped (`stopLoading`), i.e. URL tasks cancelled.
+    static var stopLoadingCount: Int { heldLoadLock.withLock { stopCount } }
+
+    /// Sends more bytes on the held load (a stub with `finishes: false`), on the
+    /// thread that started it, as `URLProtocol` requires.
+    static func pushChunk(_ data: Data) {
+        guard let held = heldLoadLock.withLock({ heldLoad }) else { return }
+        held.load.perform(#selector(deliverChunk(_:)), on: held.thread, with: data as NSData, waitUntilDone: true)
+    }
+
+    /// Ends the held load normally.
+    static func finishHeldLoad() {
+        guard let held = heldLoadLock.withLock({ heldLoad }) else { return }
+        held.load.perform(#selector(finishLoad), on: held.thread, with: nil, waitUntilDone: true)
+    }
+
+    @objc private func deliverChunk(_ data: NSData) {
+        guard !isStopped else { return }
+        client?.urlProtocol(self, didLoad: data as Data)
+    }
+
+    @objc private func finishLoad() {
+        guard !isStopped else { return }
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    private var isStopped: Bool {
+        Self.heldLoadLock.withLock { Self.heldLoad?.load !== self }
     }
 
     static var requestCount: Int { recordedRequests.count }
@@ -54,15 +114,28 @@ final class StubURLProtocol: URLProtocol {
                 httpVersion: "HTTP/1.1",
                 headerFields: stub.headers
             )!
+            if stub.silent || !stub.finishes {
+                Self.heldLoadLock.withLock { Self.heldLoad = (self, Thread.current) }
+            }
+            if stub.silent { return }
             client?.urlProtocol(self, didReceive: http, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: stub.body)
-            client?.urlProtocolDidFinishLoading(self)
+            for chunk in stub.chunks ?? [stub.body] {
+                client?.urlProtocol(self, didLoad: chunk)
+            }
+            if stub.finishes {
+                client?.urlProtocolDidFinishLoading(self)
+            }
         } catch {
             client?.urlProtocol(self, didFailWithError: error)
         }
     }
 
-    override func stopLoading() {}
+    override func stopLoading() {
+        Self.heldLoadLock.withLock {
+            Self.stopCount += 1
+            if Self.heldLoad?.load === self { Self.heldLoad = nil }
+        }
+    }
 }
 
 // MARK: - Fake token provider
@@ -74,24 +147,59 @@ actor FakeTokenProvider: TokenProviding {
     private(set) var refreshCount = 0
     private(set) var stepUpCount = 0
     private(set) var reportedErrors: [AppError] = []
+    /// The token each token-bound refresh was asked to replace, in order.
+    private(set) var rejectedTokens: [String] = []
+    /// Tokens the server accepted (`authenticatedRequestSucceeded(with:)`), in order.
+    private(set) var acceptedTokens: [String] = []
     private let refreshedToken: String
     private let stepUpShouldFail: Bool
+    /// When set, `validToken()` serves these first, one per call (a request that
+    /// acquired a token before an earlier refresh replaced it).
+    private var scriptedTokens: [String]
+    /// When `true`, a token-bound refresh for a token that is no longer current
+    /// returns the current token without refreshing (the provider half of STAGGER).
+    private let skipsRefreshForReplacedToken: Bool
+    /// When set, `validToken()` throws it (a non-`AppError` token-acquisition failure).
+    private let tokenError: (any Error)?
 
     init(
         token: String?,
         refreshedToken: String = "refreshed-token",
-        stepUpShouldFail: Bool = false
+        stepUpShouldFail: Bool = false,
+        scriptedTokens: [String] = [],
+        skipsRefreshForReplacedToken: Bool = false,
+        tokenError: (any Error)? = nil
     ) {
         self.token = token
         self.refreshedToken = refreshedToken
         self.stepUpShouldFail = stepUpShouldFail
+        self.scriptedTokens = scriptedTokens
+        self.skipsRefreshForReplacedToken = skipsRefreshForReplacedToken
+        self.tokenError = tokenError
     }
 
-    func validToken() async throws -> String? { token }
+    func validToken() async throws -> String? {
+        if let tokenError { throw tokenError }
+        if !scriptedTokens.isEmpty { return scriptedTokens.removeFirst() }
+        return token
+    }
 
     func refresh() async throws {
         refreshCount += 1
         token = refreshedToken
+    }
+
+    func refresh(replacing rejectedToken: String) async throws -> String {
+        rejectedTokens.append(rejectedToken)
+        if skipsRefreshForReplacedToken, let token, token != rejectedToken {
+            return token
+        }
+        try await refresh()
+        return refreshedToken
+    }
+
+    func authenticatedRequestSucceeded(with token: String) async {
+        acceptedTokens.append(token)
     }
 
     func stepUp() async throws {
@@ -105,6 +213,8 @@ actor FakeTokenProvider: TokenProviding {
     }
 
     func currentRefreshCount() -> Int { refreshCount }
+    func currentRejectedTokens() -> [String] { rejectedTokens }
+    func currentAcceptedTokens() -> [String] { acceptedTokens }
     func currentStepUpCount() -> Int { stepUpCount }
     func currentReportedErrors() -> [AppError] { reportedErrors }
 }
@@ -119,11 +229,13 @@ enum TestFactory {
         return URLSession(configuration: config)
     }
 
-    /// An APIClient with instant backoff, backed by the stubbed session.
+    /// An APIClient backed by the stubbed session and a deterministic fake
+    /// clock (no real time passes; backoff sleeps are recorded, not awaited).
     static func client(
         token: String? = "initial-token",
         maxRetries: Int = 3,
-        sleeper: @escaping @Sendable (Duration) async throws -> Void = { _ in }
+        retryBaseDelay: Duration = .zero,
+        clock: any Clock<Duration> = FakeClock()
     ) -> (APIClient, FakeTokenProvider) {
         let provider = FakeTokenProvider(token: token)
         let client = APIClient(
@@ -131,8 +243,8 @@ enum TestFactory {
             tokenProvider: provider,
             session: session(),
             maxRetries: maxRetries,
-            retryBaseDelay: .zero,
-            sleeper: sleeper
+            retryBaseDelay: retryBaseDelay,
+            clock: clock
         )
         return (client, provider)
     }
@@ -142,10 +254,8 @@ enum TestFactory {
         observer: any APIClientObserver,
         token: String? = "initial-token",
         maxRetries: Int = 0,
-        sleeper: @escaping @Sendable (Duration) async throws -> Void = { _ in },
-        observationNow: @escaping @Sendable () -> ContinuousClock.Instant = {
-            ContinuousClock().now
-        }
+        retryBaseDelay: Duration = .zero,
+        clock: any Clock<Duration> = FakeClock()
     ) -> (APIClient, FakeTokenProvider) {
         let provider = FakeTokenProvider(token: token)
         let client = APIClient(
@@ -154,9 +264,8 @@ enum TestFactory {
             session: session(),
             observer: observer,
             maxRetries: maxRetries,
-            retryBaseDelay: .zero,
-            sleeper: sleeper,
-            observationNow: observationNow
+            retryBaseDelay: retryBaseDelay,
+            clock: clock
         )
         return (client, provider)
     }
@@ -196,21 +305,138 @@ final class SpyAPIClientObserver: APIClientObserver, @unchecked Sendable {
     }
 }
 
-/// Deterministic monotonic time source for per-attempt duration assertions.
-final class SteppingObservationClock: @unchecked Sendable {
+/// A `Duration`-offset instant shared by the test clocks below.
+struct FakeInstant: InstantProtocol {
+    var offset: Duration
+    func advanced(by duration: Duration) -> FakeInstant { FakeInstant(offset: offset + duration) }
+    func duration(to other: FakeInstant) -> Duration { other.offset - offset }
+    static func < (lhs: FakeInstant, rhs: FakeInstant) -> Bool { lhs.offset < rhs.offset }
+}
+
+/// A deterministic, non-suspending `Clock` for retry/backoff/timeout tests.
+///
+/// `sleep(for:)` records the requested duration and advances logical `now`
+/// immediately — no real time passes, so a fake-clock test proving the exact
+/// backoff schedule and overall-timeout firing runs instantly and reliably.
+/// An optional `onSleep` hook (indexed by backoff number) can inject
+/// `CancellationError` to model cancellation arriving mid-backoff.
+final class FakeClock: Clock, @unchecked Sendable {
+    typealias Instant = FakeInstant
+
+    private let lock = NSLock()
+    private var _now = FakeInstant(offset: .zero)
+    private var _recorded: [Duration] = []
+    private let onSleep: (@Sendable (Int) throws -> Void)?
+
+    init(onSleep: (@Sendable (Int) throws -> Void)? = nil) {
+        self.onSleep = onSleep
+    }
+
+    var now: FakeInstant { lock.withLock { _now } }
+    var minimumResolution: Duration { .zero }
+
+    /// The durations passed to `sleep(for:)`, in order — the observed schedule.
+    var recordedSleeps: [Duration] { lock.withLock { _recorded } }
+
+    func sleep(until deadline: FakeInstant, tolerance: Duration?) async throws {
+        try Task.checkCancellation()
+        let index: Int = lock.withLock {
+            let idx = _recorded.count
+            _recorded.append(_now.duration(to: deadline))
+            _now = deadline
+            return idx
+        }
+        try onSleep?(index)
+        try Task.checkCancellation()
+    }
+}
+
+/// A clock that moves only when the test calls ``advance(by:)``. A sleeper
+/// wakes once `now` reaches its deadline, or throws when its task is cancelled.
+/// Stream tests use it to fire the no-bytes timeout and the overall ceiling
+/// deterministically, with no real time passing.
+final class ManualClock: Clock, @unchecked Sendable {
+    typealias Instant = FakeInstant
+
+    private struct Sleeper {
+        let deadline: FakeInstant
+        let continuation: CheckedContinuation<Void, any Error>
+    }
+
+    private let lock = NSLock()
+    private var _now = FakeInstant(offset: .zero)
+    private var sleepers: [UInt64: Sleeper] = [:]
+    private var cancelled: Set<UInt64> = []
+    private var nextID: UInt64 = 0
+
+    var now: FakeInstant { lock.withLock { _now } }
+    var minimumResolution: Duration { .zero }
+
+    /// How many tasks are currently suspended in `sleep`.
+    var sleeperCount: Int { lock.withLock { sleepers.count } }
+
+    func advance(by duration: Duration) {
+        let woken: [Sleeper] = lock.withLock {
+            _now = _now.advanced(by: duration)
+            let due = sleepers.filter { $0.value.deadline <= _now }
+            due.keys.forEach { sleepers[$0] = nil }
+            return Array(due.values)
+        }
+        woken.forEach { $0.continuation.resume() }
+    }
+
+    func sleep(until deadline: FakeInstant, tolerance: Duration?) async throws {
+        let id: UInt64 = lock.withLock {
+            nextID += 1
+            return nextID
+        }
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                let immediate: Result<Void, any Error>? = lock.withLock {
+                    if cancelled.remove(id) != nil { return .failure(CancellationError()) }
+                    if deadline <= _now { return .success(()) }
+                    sleepers[id] = Sleeper(deadline: deadline, continuation: continuation)
+                    return nil
+                }
+                if let immediate { continuation.resume(with: immediate) }
+            }
+        } onCancel: {
+            let sleeper: Sleeper? = lock.withLock {
+                guard let sleeper = sleepers.removeValue(forKey: id) else {
+                    cancelled.insert(id)
+                    return nil
+                }
+                return sleeper
+            }
+            sleeper?.continuation.resume(throwing: CancellationError())
+        }
+    }
+}
+
+/// Deterministic monotonic time source for per-attempt duration assertions:
+/// every `now` read advances by a fixed `step`, so an attempt measures exactly
+/// one step of elapsed time. `sleep` is a no-op (these tests don't retry).
+final class SteppingObservationClock: Clock, @unchecked Sendable {
+    typealias Instant = FakeInstant
+
     private let lock = NSLock()
     private let step: Duration
-    private var instant = ContinuousClock().now
+    private var _now = FakeInstant(offset: .zero)
 
     init(step: Duration = .milliseconds(25)) {
         self.step = step
     }
 
-    func now() -> ContinuousClock.Instant {
+    var now: FakeInstant {
         lock.withLock {
-            defer { instant = instant.advanced(by: step) }
-            return instant
+            defer { _now = _now.advanced(by: step) }
+            return _now
         }
+    }
+    var minimumResolution: Duration { .zero }
+
+    func sleep(until deadline: FakeInstant, tolerance: Duration?) async throws {
+        try Task.checkCancellation()
     }
 }
 

@@ -1,26 +1,25 @@
 import SwiftUI
 import DesignSystem
 
-/// A circular avatar showing either a remote image, an emoji, or two-letter initials.
+/// A circular avatar showing the two-letter initials of the display name, or
+/// the one neutral placeholder (`"?"`) when there is no name (OD-30). Nothing
+/// else (no chosen symbol, no remote image) is drawn in v1.
 ///
 /// When a cosmetic frame is equipped it is rendered as a decorative ring.
 public struct AvatarView: View {
 
     private let avatarUrl: String?
-    private let avatarEmoji: String?
     private let initials: String
     private let frame: CosmeticItem?
     private let size: CGFloat
 
     public init(
         avatarUrl: String?,
-        avatarEmoji: String?,
         initials: String,
         equippedFrame: CosmeticItem?,
         size: CGFloat = 80
     ) {
         self.avatarUrl = avatarUrl
-        self.avatarEmoji = avatarEmoji
         self.initials = initials
         self.frame = equippedFrame
         self.size = size
@@ -28,15 +27,9 @@ public struct AvatarView: View {
 
     public var body: some View {
         ZStack {
-            if let emoji = avatarEmoji, !emoji.isEmpty {
-                emojiAvatar(emoji)
-            } else if avatarUrl != nil {
-                // Remote image placeholder — a proper AsyncImage could be added here
-                // once the avatar-upload flow ships.
-                initialsCircle
-            } else {
-                initialsCircle
-            }
+            // A remote image is not drawn in v1; an AsyncImage could be added
+            // here once the avatar-upload flow ships.
+            initialsCircle
 
             if let frame, frame.itemType != .unknown("") {
                 frameRing(for: frame)
@@ -47,15 +40,6 @@ public struct AvatarView: View {
     }
 
     // MARK: - Sub-views
-
-    private func emojiAvatar(_ emoji: String) -> some View {
-        ZStack {
-            Circle()
-                .fill(Color.cfAccent.opacity(0.12))
-            Text(emoji)
-                .font(.system(size: size * 0.5))
-        }
-    }
 
     private var initialsCircle: some View {
         ZStack {
@@ -98,21 +82,18 @@ public struct AvatarView: View {
         HStack(spacing: .cfSpacing24) {
             AvatarView(
                 avatarUrl: nil,
-                avatarEmoji: nil,
                 initials: "AR",
                 equippedFrame: nil
             )
 
             AvatarView(
                 avatarUrl: nil,
-                avatarEmoji: "📚",
                 initials: "?",
                 equippedFrame: nil
             )
 
             AvatarView(
                 avatarUrl: nil,
-                avatarEmoji: nil,
                 initials: "CL",
                 equippedFrame: CosmeticItem(
                     itemId: "frame-gold",
@@ -126,8 +107,7 @@ public struct AvatarView: View {
         HStack(spacing: .cfSpacing24) {
             AvatarView(
                 avatarUrl: nil,
-                avatarEmoji: "✨",
-                initials: "?",
+                initials: "AL",
                 equippedFrame: CosmeticItem(
                     itemId: "frame-legend",
                     name: "Stellar",
@@ -139,7 +119,6 @@ public struct AvatarView: View {
 
             AvatarView(
                 avatarUrl: nil,
-                avatarEmoji: nil,
                 initials: "?",
                 equippedFrame: nil,
                 size: 48

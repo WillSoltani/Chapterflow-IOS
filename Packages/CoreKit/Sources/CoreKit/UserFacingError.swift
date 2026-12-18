@@ -15,6 +15,18 @@ public struct UserFacingError: Error, Sendable, Equatable {
         case serviceUnavailable
         case unexpectedResponse
         case compatibility
+        /// The server refused the request because the account's plan does not
+        /// cover it (any 402). Not retryable.
+        case upgradeRequired
+        /// The server refused content this account has not unlocked yet
+        /// (403 `chapter_locked` / `book_not_started`). Not retryable.
+        case lockedContent
+        /// A daily-cap 429. Not retryable until the server's day rolls over.
+        case dailyLimitReached
+        /// The server refused the request before acting on it with a 400 that
+        /// is not a validation error (`already_owned`, `insufficient_points`, …).
+        /// Not retryable: the same request gets the same answer (V2-12).
+        case requestNotCompleted
     }
 
     public enum Recovery: Sendable, Equatable {
@@ -30,6 +42,10 @@ public struct UserFacingError: Error, Sendable, Equatable {
         case serviceUnavailable = "CF-BD-SERVICE-001"
         case unexpectedResponse = "CF-BD-RESPONSE-001"
         case compatibility = "CF-BD-COMPAT-001"
+        case upgradeRequired = "CF-BD-UPGRADE-001"
+        case lockedContent = "CF-BD-LOCKED-001"
+        case dailyLimitReached = "CF-BD-LIMIT-001"
+        case requestNotCompleted = "CF-BD-REQUEST-001"
     }
 
     public let category: Category
@@ -45,9 +61,10 @@ public struct UserFacingError: Error, Sendable, Equatable {
     }
 
     /// Reduces a technical failure to a closed UI value and immediately discards
-    /// all unreviewed details. Cancellation remains cancellation and returns `nil`.
+    /// all unreviewed details. Cancellation (`Error.isCancellation`: a
+    /// `CancellationError` or `URLError.cancelled`) remains cancellation and returns `nil`.
     public static func mapping(_ error: any Error) -> UserFacingError? {
-        if error is CancellationError { return nil }
+        if error.isCancellation { return nil }
 
         guard let appError = error as? AppError else {
             return UserFacingError(category: .serviceUnavailable)
@@ -58,16 +75,41 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return UserFacingError(category: .authentication)
         case .forbidden:
             return UserFacingError(category: .permission)
+        case .server(_, _, let requestId, .paymentRequired?):
+            return UserFacingError(category: .upgradeRequired, recovery: .none, requestId: requestId)
+        case .server(_, _, let requestId, .forbidden?):
+            return forbiddenRefusal(appError.forbiddenReason, requestId: requestId)
+        case .rateLimited(_, _, .daily):
+            return UserFacingError(category: .dailyLimitReached, recovery: .none)
         case .offline:
             return UserFacingError(category: .connection)
         case .notFound:
             return UserFacingError(category: .contentUnavailable)
         case .decoding:
             return UserFacingError(category: .unexpectedResponse)
-        case .server(_, _, let requestId):
+        case .server(_, _, let requestId, .badRequest?):
+            // A 400 refusal that is not a validation error (V2-12, OWNER_DECISIONS §I).
+            return UserFacingError(category: .requestNotCompleted, recovery: .none, requestId: requestId)
+        case .server(_, _, let requestId, _):
             return UserFacingError(category: .serviceUnavailable, requestId: requestId)
         case .verifierUnavailable, .rateLimited, .invalidInput:
             return UserFacingError(category: .serviceUnavailable)
+        }
+    }
+
+    /// A typed 403 refusal, by its reason. Every reason is named (no `default`),
+    /// none is retryable, and the request id is kept.
+    private static func forbiddenRefusal(
+        _ reason: AppError.ForbiddenReason?,
+        requestId: String?
+    ) -> UserFacingError {
+        switch reason {
+        case .chapterLocked?, .bookNotStarted?, .bookNotUnlocked?, .bookNotAccessible?:
+            return UserFacingError(category: .lockedContent, recovery: .none, requestId: requestId)
+        case .proRequired?:
+            return UserFacingError(category: .upgradeRequired, recovery: .none, requestId: requestId)
+        case .emailVerificationRequired?, .accountDeleted?, nil:
+            return UserFacingError(category: .permission, recovery: .none, requestId: requestId)
         }
     }
 
@@ -90,6 +132,14 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return "Reading Status Unavailable"
         case .compatibility:
             return "Reading Status Unavailable"
+        case .upgradeRequired:
+            return "Upgrade Required"
+        case .lockedContent:
+            return "Not Unlocked Yet"
+        case .dailyLimitReached:
+            return "Daily Limit Reached"
+        case .requestNotCompleted:
+            return "Request Not Completed"
         }
     }
 
@@ -110,6 +160,14 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return "ChapterFlow received an unexpected reading status and won't guess."
         case .compatibility:
             return "ChapterFlow can't safely determine whether this book has been started. Try again."
+        case .upgradeRequired:
+            return "Your current plan doesn't include this. Upgrade to continue."
+        case .lockedContent:
+            return "This part of the book isn't unlocked for your account yet."
+        case .dailyLimitReached:
+            return "You've reached today's limit for this."
+        case .requestNotCompleted:
+            return "ChapterFlow couldn't complete this request."
         }
     }
 
@@ -146,6 +204,10 @@ private extension UserFacingError.Category {
         case .serviceUnavailable: return .serviceUnavailable
         case .unexpectedResponse: return .unexpectedResponse
         case .compatibility:      return .compatibility
+        case .upgradeRequired:    return .upgradeRequired
+        case .lockedContent:      return .lockedContent
+        case .dailyLimitReached:  return .dailyLimitReached
+        case .requestNotCompleted: return .requestNotCompleted
         }
     }
 }

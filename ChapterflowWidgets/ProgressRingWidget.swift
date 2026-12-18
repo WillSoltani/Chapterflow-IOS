@@ -21,17 +21,22 @@ struct ProgressProvider: TimelineProvider {
 
     func getTimeline(in context: Context, completion: @escaping @Sendable (Timeline<ProgressEntry>) -> Void) {
         let snapshot = WidgetSnapshot.load()
-        let entry = ProgressEntry(date: Date(), snapshot: snapshot)
+        let now = Date()
+        // Now, and the next device midnight: each entry is judged at its own
+        // date, so the ring turns unknown at midnight without an app publish (V4-05).
+        let entries = WidgetSnapshotOwnership.goalTimelineDates(from: now, in: .current).map {
+            ProgressEntry(date: $0, snapshot: snapshot)
+        }
         // Refresh every 15 minutes during the day
-        let next = Date().addingTimeInterval(900)
-        completion(Timeline(entries: [entry], policy: .after(next)))
+        let next = now.addingTimeInterval(900)
+        completion(Timeline(entries: entries, policy: .after(next)))
     }
 }
 
 // MARK: - Small View
 
 struct ProgressSmallView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedGoalProgress
 
     private var minutesLabel: String {
         let remaining = max(0, snapshot.dailyGoalMinutes - snapshot.goalProgressMinutes)
@@ -45,7 +50,7 @@ struct ProgressSmallView: View {
                 WidgetProgressRing(progress: snapshot.goalFraction, lineWidth: 8)
                 VStack(spacing: 2) {
                     Text("\(snapshot.goalProgressMinutes)")
-                        .font(.system(size: 20, weight: .bold, design: .rounded))
+                        .font(.widgetNumeral(.title3))
                         .foregroundStyle(.primary)
                         .minimumScaleFactor(0.7)
                         .lineLimit(1)
@@ -75,7 +80,7 @@ struct ProgressSmallView: View {
 // MARK: - Lock Screen Views
 
 struct ProgressAccessoryCircularView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedGoalProgress
 
     var body: some View {
         ZStack {
@@ -88,7 +93,7 @@ struct ProgressAccessoryCircularView: View {
 }
 
 struct ProgressAccessoryRectangularView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedGoalProgress
 
     var body: some View {
         HStack(spacing: .wS8) {
@@ -110,7 +115,7 @@ struct ProgressAccessoryRectangularView: View {
 }
 
 struct ProgressAccessoryInlineView: View {
-    let snapshot: WidgetSnapshot
+    let snapshot: ConfirmedGoalProgress
 
     var body: some View {
         Label(
@@ -142,21 +147,24 @@ struct ProgressRingEntryView: View {
     @Environment(\.widgetFamily) var family
 
     var body: some View {
-        if !entry.snapshot.isAccountDataAvailable {
-            WidgetAccountDataUnavailableView()
-        } else {
+        // Not this account's, today's minutes unmeasured, or minutes from
+        // another day: unknown is drawn as unavailable, never as an empty ring,
+        // "0 min" or an earlier day's "Goal met!".
+        if let goal = entry.snapshot.confirmedGoal(at: entry.date) {
             switch family {
             case .systemSmall:
-                ProgressSmallView(snapshot: entry.snapshot)
+                ProgressSmallView(snapshot: goal)
             case .accessoryCircular:
-                ProgressAccessoryCircularView(snapshot: entry.snapshot)
+                ProgressAccessoryCircularView(snapshot: goal)
             case .accessoryRectangular:
-                ProgressAccessoryRectangularView(snapshot: entry.snapshot)
+                ProgressAccessoryRectangularView(snapshot: goal)
             case .accessoryInline:
-                ProgressAccessoryInlineView(snapshot: entry.snapshot)
+                ProgressAccessoryInlineView(snapshot: goal)
             default:
-                ProgressSmallView(snapshot: entry.snapshot)
+                ProgressSmallView(snapshot: goal)
             }
+        } else {
+            WidgetAccountDataUnavailableView()
         }
     }
 }

@@ -1,57 +1,61 @@
 import UIKit
 import SwiftUI
-import MobileCoreServices
-import UniformTypeIdentifiers
 
-/// Root view controller for the Action Extension ("Ask ChapterFlow about this").
+/// Root view controller for the Action Extension, which saves the selected
+/// question to the reader's ChapterFlow captures.
 ///
 /// Reads the selected text from the action's `NSExtensionItem` payload and embeds
-/// `ActionView` (SwiftUI) via `UIHostingController`. Saves the text as an ask-query
-/// item in the App Group outbox and then opens the main app via a deep link.
+/// `ActionView` (SwiftUI) via `UIHostingController`.
 /// Never imports or opens the main SwiftData store (RF4).
+///
+/// The order matters: `ActionView` stages the question and only then calls
+/// back here to finish the request. This controller writes nothing, so there
+/// is no path on which the sheet closes for a question the outbox did not keep.
+/// It does not try to launch the app: Apple documents that for the Today and
+/// iMessage extension points only, so from here it would quietly do nothing.
+///
+/// What the selection means, and what the screen shows while it arrives, is
+/// decided by ``ExtensionPayloadResolver`` (SharedExtensionKit), the same
+/// decision the Share extension uses: a selection the host has not handed over
+/// by the deadline is shown as "couldn't read what was shared" with a retry,
+/// never as "no text selected", and one that arrives late still replaces it.
+/// The loading loop is ``ExtensionPayloadLoader`` (SharedExtensionKit, executed
+/// by `ExtensionPayloadLoaderTests`): it re-reads the host for every attempt,
+/// loads from that attempt's attachments and reports every reading with the
+/// attempt that asked for it (V3-10).
 final class ActionViewController: UIViewController {
 
     private var hostingController: UIHostingController<ActionView>?
 
+    /// The capture-time session (D2-EXTENSION-ATTRIBUTION).
+    private lazy var session: CaptureSession = resolveCaptureSession()
+
+    /// Loads the selection and says what the screen shows. Selected text only
+    /// (the activation rule is NSExtensionActivationSupportsText), so there is
+    /// no URL slot to fall back from. This controller hands over its live
+    /// extension context, never items it read from it: the loader reads
+    /// `inputItems` afresh for every attempt, so Try Again asks the host again.
+    private lazy var loader = ExtensionPayloadLoader(
+        accepting: [.text],
+        titles: .titleFirst,
+        host: { [weak self] in self?.extensionContext },
+        changed: { [weak self] in self?.present() }
+    )
+
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = .systemBackground
-        loadSelectedText()
+        present()
+        loader.load()
     }
 
-    // MARK: - Text extraction
-
-    private func loadSelectedText() {
-        guard let item = extensionContext?.inputItems.first as? NSExtensionItem else {
-            presentActionView(selectedText: nil, sourceTitle: nil)
-            return
-        }
-
-        let providers = item.attachments ?? []
-        let sourceTitle = item.attributedTitle?.string
-            ?? item.attributedContentText?.string
-
-        let textType = UTType.plainText.identifier
-
-        if let textProvider = providers.first(where: { $0.hasItemConformingToTypeIdentifier(textType) }) {
-            textProvider.loadItem(forTypeIdentifier: textType) { [weak self] itemValue, _ in
-                let text = itemValue as? String
-                DispatchQueue.main.async {
-                    self?.presentActionView(selectedText: text, sourceTitle: sourceTitle)
-                }
-            }
-        } else {
-            presentActionView(selectedText: nil, sourceTitle: sourceTitle)
-        }
-    }
-
-    private func presentActionView(selectedText: String?, sourceTitle: String?) {
+    private func present() {
         let actionView = ActionView(
-            selectedText: selectedText,
-            sourceTitle: sourceTitle,
-            onAsk: { [weak self] in self?.performAsk(text: selectedText ?? "", sourceTitle: sourceTitle) },
-            onCancel: { [weak self] in self?.dismissExtension() },
-            onOpenApp: { [weak self] in self?.openApp(text: nil) }
+            payload: loader.state,
+            session: session,
+            onRetry: { [weak self] in self?.loader.retry() },
+            onStaged: { [weak self] in self?.finishAfterConfirmedSave() },
+            onCancel: { [weak self] in self?.dismissExtension() }
         )
 
         if let existing = hostingController {
@@ -70,44 +74,14 @@ final class ActionViewController: UIViewController {
 
     // MARK: - Actions
 
-    private func performAsk(text: String, sourceTitle: String?) {
-        guard !text.isEmpty else {
-            dismissExtension()
-            return
-        }
-
-        // Write query to the App Group outbox so the main app can display it.
-        let item = ExtensionItem(
-            id: UUID().uuidString,
-            kind: .askQuery,
-            text: text,
-            userNote: nil,
-            sourceTitle: sourceTitle,
-            sourceURL: nil,
-            createdAt: Date()
-        )
-        writeToOutbox(item)
-
-        // Open the main app. The outbox banner will confirm the save.
-        openApp(text: text)
-    }
-
-    private func openApp(text: String?) {
-        // Encode the selected text into the deep link so the main app can pre-fill
-        // an Ask query if a book is open.
-        var urlString = "chapterflow://home"
-        if let text, !text.isEmpty,
-           let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
-            urlString = "chapterflow://ask?text=\(encoded)"
-        }
-
-        guard let url = URL(string: urlString) else {
-            dismissExtension()
-            return
-        }
-        extensionContext?.open(url) { [weak self] _ in
-            self?.dismissExtension()
-        }
+    /// Closes the extension once the question is staged.
+    ///
+    /// `ActionView` calls this only after the outbox confirmed the row by
+    /// reading it back. The copy of record is that row: the app imports it into
+    /// the reader's captures the next time it opens, which is all the screen
+    /// told the reader.
+    private func finishAfterConfirmedSave() {
+        dismissExtension()
     }
 
     private func dismissExtension() {

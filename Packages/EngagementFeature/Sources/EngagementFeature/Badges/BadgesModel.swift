@@ -7,9 +7,10 @@ import Models
 
 /// View model for the Badges & Achievements screen.
 ///
-/// Fetches `GET /book/me/badges`, groups badges by track, and routes newly-earned
-/// badges through the shared ``CelebrationPresenter`` so they animate in via the
-/// P5.12 celebration sequence rather than competing confetti.
+/// Fetches `GET /book/me/badges` (earned awards only), names each from
+/// ``BadgeCatalog`` (never by raw id), groups them by track, and routes
+/// newly-earned badges through the shared ``CelebrationPresenter``. It shows
+/// no progress or target numbers: the server sends none.
 @Observable
 @MainActor
 public final class BadgesModel {
@@ -26,6 +27,10 @@ public final class BadgesModel {
 
     public private(set) var loadState: LoadState = .loading
     public private(set) var isRefreshing = false
+    /// How fresh the loaded badges are (CL-111).
+    public private(set) var freshness: EngagementFreshness?
+    /// Set when a refresh after a successful load failed; the loaded list stays.
+    public private(set) var refreshFailure: AppError?
 
     /// The track currently selected in the filter pill row. `nil` = show all.
     public var selectedTrack: AchievementTrack?
@@ -54,7 +59,7 @@ public final class BadgesModel {
     private var seenEarnedIds: Set<String> = []
     private var initialLoadComplete = false
 
-    nonisolated(unsafe) private var loadTask: Task<Void, Never>?
+    private let loadSlot = TaskSlot()
 
     // MARK: - Init
 
@@ -62,15 +67,12 @@ public final class BadgesModel {
         self.repository = repository
         self.presenter = presenter
     }
-
-    deinit {
-        loadTask?.cancel()
-    }
-
     // MARK: - Intents
 
+    /// Called on appear and by "Try Again". No-op while loaded.
     public func load() {
-        guard case .loading = loadState else { return }
+        if case .loaded = loadState { return }
+        loadState = .loading
         beginLoad()
     }
 
@@ -83,15 +85,18 @@ public final class BadgesModel {
     // MARK: - Private
 
     private func beginLoad() {
-        loadTask?.cancel()
-        loadTask = Task { [weak self] in
+        loadSlot.start { [weak self] in
             await self?.performFetch(forceRefresh: false)
         }
     }
 
     func performFetch(forceRefresh: Bool) async {
         do {
-            let badges = try await repository.fetchBadges(forceRefresh: forceRefresh)
+            let read = try await repository.readBadges(forceRefresh: forceRefresh)
+            guard !Task.isCancelled else { return }
+            let badges = read.value
+            freshness = read.freshness
+            refreshFailure = nil
             if initialLoadComplete {
                 detectAndCelebrate(badges)
             } else {
@@ -101,12 +106,17 @@ public final class BadgesModel {
                 initialLoadComplete = true
             }
             loadState = .loaded(badges)
-        } catch let appErr as AppError {
-            if case .loaded = loadState { return }
-            loadState = .error(appErr)
+        } catch where error.isCancellation {
+            return
         } catch {
-            if case .loaded = loadState { return }
-            loadState = .error(.server(code: "unknown", message: error.localizedDescription, requestId: nil))
+            guard !Task.isCancelled else { return }
+            let appError = error as? AppError
+                ?? .server(code: "unknown", message: error.localizedDescription, requestId: nil)
+            if case .loaded = loadState {
+                refreshFailure = appError
+            } else {
+                loadState = .error(appError)
+            }
         }
     }
 
@@ -126,16 +136,14 @@ public final class BadgesModel {
 
     // MARK: - Sort helpers
 
-    /// Earned badges first (sorted by earnedAt desc), then locked by progress desc.
+    /// Earned badges first, most recent first; then any others by name.
     private func sorted(_ badges: [BadgeItem]) -> [BadgeItem] {
         badges.sorted { lhs, rhs in
             if lhs.isEarned != rhs.isEarned { return lhs.isEarned }
             if lhs.isEarned && rhs.isEarned {
                 return (lhs.earnedAt ?? "") > (rhs.earnedAt ?? "")
             }
-            let lp = lhs.progressFraction ?? 0
-            let rp = rhs.progressFraction ?? 0
-            return lp > rp
+            return lhs.name < rhs.name
         }
     }
 }

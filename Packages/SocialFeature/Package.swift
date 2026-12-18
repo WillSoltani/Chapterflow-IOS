@@ -14,6 +14,11 @@ let package = Package(
         .package(path: "../Models"),
         .package(path: "../Networking"),
         .package(path: "../DesignSystem"),
+        // Safety work is durable user work: blocks and reports are journaled into
+        // the shared PendingMutation outbox (WP-SYNC-03) so they survive a kill,
+        // and their server answers are read from MutationOutcomeLedger rather than
+        // inferred. Same arrangement EngagementFeature uses for review grades.
+        .package(path: "../Persistence"),
     ],
     targets: [
         .target(
@@ -23,6 +28,7 @@ let package = Package(
                 "Models",
                 "Networking",
                 "DesignSystem",
+                "Persistence",
             ]
         ),
         .testTarget(
@@ -31,6 +37,14 @@ let package = Package(
                 "SocialFeature",
                 "Networking",
                 "CoreKit",
+                "Persistence",
+                // The safety surfaces are asserted through the DesignSystem state
+                // values they render, so a failure that only exists in a model
+                // cannot pass as a failure the user is shown.
+                "DesignSystem",
+                // ...and through rendered pixels, so two safety facts that must
+                // not look alike are proved to not look alike (WP-SNAPSHOT-01).
+                .product(name: "DesignSystemSnapshotSupport", package: "DesignSystem"),
             ]
         ),
     ]

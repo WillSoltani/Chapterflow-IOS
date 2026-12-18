@@ -105,7 +105,7 @@ struct NotebookEntryTypeEvolutionTests {
 
     @Test("allCases excludes .unknown")
     func allCasesKnownOnly() {
-        let known: Set<String> = ["note", "reflection", "bookmark", "commitment", "highlight"]
+        let known: Set<String> = ["note", "reflection", "bookmark", "commitment", "highlight", "capture"]
         #expect(Set(NotebookEntryType.allCases.map(\.rawValue)) == known)
     }
 }
@@ -188,6 +188,13 @@ struct EntitlementPlanEvolutionTests {
         let data = json(#"{"plan":"ENTERPRISE","proStatus":null,"proSource":null,"freeBookSlots":0,"unlockedBookIds":[],"unlockedBooksCount":0,"remainingFreeStarts":0,"currentPeriodEnd":null,"cancelAtPeriodEnd":null,"licenseKey":null,"licenseExpiresAt":null}"#)
         let ent = try JSONDecoder.chapterFlow.decode(Entitlement.self, from: data)
         #expect(ent.plan == .unknown("ENTERPRISE"))
+    }
+
+    @Test("V2-02: an unrecognised plan is .unknown carrying its value, never .free; FREE and PRO unchanged")
+    func anUnrecognisedPlanDecodesToUnknown() throws {
+        let plan = try JSONDecoder.chapterFlow.decode(Entitlement.Plan.self, from: json(#""ENTERPRISE""#))
+        #expect(plan == .unknown("ENTERPRISE") && plan != .free)
+        #expect(Entitlement.Plan(rawValue: "FREE") == .free && Entitlement.Plan(rawValue: "PRO") == .pro)
     }
 }
 
@@ -403,40 +410,37 @@ struct FlowLedgerEntryTypeEvolutionTests {
 @Suite("ShopItemKind server evolution")
 struct ShopItemKindEvolutionTests {
 
-    private func item(kind kindStr: String) -> Data {
-        Data(#"{"id":"i1","kind":"\#(kindStr)","name":"Test","description":"Desc","cost":100,"isOwned":false,"isEquipped":null,"previewColor":null}"#.utf8)
+    /// The deployed item keys (`me/shop/route.ts:70-93`): `type`/`ipCost`.
+    private func item(type typeStr: String) -> Data {
+        Data(#"{"id":"i1","name":"Test","description":"Desc","type":"\#(typeStr)","ipCost":100,"tierGate":null,"meetsTierGate":true,"affordable":false}"#.utf8)
     }
 
-    @Test("unknown kind decodes to .unknown, not throws")
+    @Test("unknown type decodes to .unknown, not throws")
     func unknownKind() throws {
-        let i = try JSONDecoder.chapterFlow.decode(ShopItem.self, from: item(kind: "avatar_border"))
+        let i = try JSONDecoder.chapterFlow.decode(ShopItem.self, from: item(type: "avatar_border"))
         #expect(i.kind == .unknown("avatar_border"))
+        #expect(i.kind.systemImage == "questionmark.circle.fill")
     }
 
-    @Test("unknown kind isCosmetic returns false (safe fallback)")
-    func unknownIsCosmetic() {
-        #expect(ShopItemKind.unknown("x").isCosmetic == false)
-    }
-
-    @Test("known kinds decode correctly")
+    @Test("known types decode correctly and round-trip through the canonical keys")
     func knownKinds() throws {
-        let bonus = try JSONDecoder.chapterFlow.decode(ShopItem.self, from: item(kind: "bonus_book_unlock"))
-        #expect(bonus.kind == .bonusBookUnlock)
-        #expect(bonus.kind.isCosmetic == false)
-
-        let theme = try JSONDecoder.chapterFlow.decode(ShopItem.self, from: item(kind: "theme"))
-        #expect(theme.kind == .theme)
-        #expect(theme.kind.isCosmetic == true)
+        for (raw, kind) in [("theme", ShopItemKind.theme), ("frame", .frame), ("seasonal", .seasonal)] {
+            let decoded = try JSONDecoder.chapterFlow.decode(ShopItem.self, from: item(type: raw))
+            #expect(decoded.kind == kind)
+            let again = try JSONDecoder.chapterFlow.decode(
+                ShopItem.self, from: try JSONEncoder().encode(decoded))
+            #expect(again == decoded)
+        }
     }
 
-    @Test("allCases excludes .unknown")
+    @Test("allCases excludes .unknown and lists exactly the catalog's three types")
     func allCasesKnownOnly() {
         let hasUnknown = ShopItemKind.allCases.contains {
             if case .unknown = $0 { return true }
             return false
         }
         #expect(!hasUnknown)
-        #expect(ShopItemKind.allCases.count == 6)
+        #expect(ShopItemKind.allCases.count == 3)
     }
 }
 
@@ -451,7 +455,7 @@ struct FlowPointsResponseTests {
         let resp = try JSONDecoder.chapterFlow.decode(FlowPointsResponse.self, from: data)
         #expect(resp.balance == 1250)
         #expect(resp.ledger == nil)
-        #expect(resp.equippedCosmetics == nil)
+        #expect(resp.rewards == nil)
     }
 
     @Test("response with ledger decodes lossily")
@@ -493,7 +497,7 @@ struct FlowPointsResponseTests {
 @Suite("ShopResponse lossy decoding")
 struct ShopResponseLossyTests {
 
-    private let goodItem = #"{"id":"i1","kind":"theme","name":"Dark","description":"Dark theme","cost":500,"isOwned":false,"isEquipped":null,"previewColor":null}"#
+    private let goodItem = #"{"id":"i1","name":"Dark","description":"Dark theme","type":"theme","ipCost":500,"tierGate":null,"meetsTierGate":true,"affordable":true}"#
 
     @Test("null element in items is dropped; rest survive")
     func nullItemDropped() throws {
@@ -504,7 +508,7 @@ struct ShopResponseLossyTests {
 
     @Test("item with unknown kind survives in the list")
     func unknownKindSurvives() throws {
-        let futureItem = #"{"id":"i2","kind":"holographic_skin","name":"Holo","description":"Future","cost":999,"isOwned":false,"isEquipped":null,"previewColor":null}"#
+        let futureItem = #"{"id":"i2","name":"Holo","description":"Future","type":"holographic_skin","ipCost":999,"tierGate":null,"meetsTierGate":true,"affordable":false}"#
         let data = Data(#"{"items":[\#(goodItem),\#(futureItem)]}"#.utf8)
         let resp = try JSONDecoder.chapterFlow.decode(ShopResponse.self, from: data)
         #expect(resp.items.count == 2)

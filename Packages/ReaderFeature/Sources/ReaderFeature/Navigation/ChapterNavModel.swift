@@ -100,6 +100,30 @@ public final class ChapterNavModel {
         return exists && next <= progress.unlockedThroughChapterNumber
     }
 
+    /// The chapter after this one, when the manifest lists it; `nil` on the
+    /// last chapter. Manifest truth only, never an unlock: the server sets
+    /// `unlockedThroughChapterNumber = N + 1` even when N is the last chapter
+    /// (`_lib/quiz-session.ts:317-320`), so "unlocked" never proves the next
+    /// chapter exists. Whether it may be opened is still the server's call.
+    public var nextChapterInManifest: Int? {
+        let next = currentChapterNumber + 1
+        return manifest.chapters.contains { $0.number == next } ? next : nil
+    }
+
+    // MARK: Server progress refresh
+
+    /// Adopts a later server progress report, such as the side-effect-free
+    /// `GET /book/me/progress` read after a quiz pass, so Next and the
+    /// contents rows unlock from server data alone (never a client guess).
+    ///
+    /// A report that unlocks less than the one held is older than it: the
+    /// server only ever moves `unlockedThroughChapterNumber` forward, so it is
+    /// ignored rather than re-locking a chapter the server already opened.
+    public func adoptServerProgress(_ report: BookProgress) {
+        guard report.unlockedThroughChapterNumber >= progress.unlockedThroughChapterNumber else { return }
+        progress = report
+    }
+
     // MARK: Navigation actions
 
     public func goToPreviousChapter() {
@@ -110,6 +134,19 @@ public final class ChapterNavModel {
     public func goToNextChapter() {
         guard canGoNext else { return }
         onNavigateToChapter?(currentChapterNumber + 1)
+    }
+
+    /// Shows the table of contents, or puts it away again.
+    ///
+    /// The one place the reader's Contents control writes this flag, so the
+    /// control that opens the contents is the control that closes them. It has
+    /// to be a toggle rather than an opener because the two presentations are
+    /// not equally escapable: the compact sheet dismisses itself, while the
+    /// regular-width sidebar has no Done button and no dismiss gesture, so an
+    /// open-only control stranded an iPad reader with a permanently narrowed
+    /// reading column.
+    public func toggleTableOfContents() {
+        isToCPresented.toggle()
     }
 
     /// Navigates to an unlocked chapter and dismisses the ToC.

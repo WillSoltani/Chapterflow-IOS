@@ -127,7 +127,9 @@ jobs:
 
       - name: Run planner and repository-check unit tests
         id: unit-tests
-        run: python3 -m unittest discover -s scripts/tests -p 'test_ci_*.py' -v
+        # Every scripts/tests/test_*.py module, not only test_ci_*.py. The
+        # scripts/contracts/test_*.py modules run in contract-drift.yml.
+        run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
 
       - name: Run docs, link, secret, conflict, and diff checks
         id: repository-checks
@@ -135,6 +137,21 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before || 'origin/main' }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
         run: python3 scripts/ci/check_repository.py --base "$BASE_SHA" --head "$HEAD_SHA"
+
+      # The source-prescan checks run over the checkout, so
+      # they run here, in the one job every plan runs (docs-only included),
+      # rather than in a job the planner can skip.
+      - name: Concurrency escape-hatch ratchet
+        id: concurrency-ratchet
+        run: scripts/concurrency-ratchet.sh
+
+      - name: Design-token literal ratchet
+        id: design-lint
+        run: scripts/design-lint.sh
+
+      - name: Accessibility custom-action inventory
+        id: accessibility-custom-actions
+        run: scripts/accessibility-custom-actions.sh
 
       - name: Summarize selected scope
         id: summary
@@ -145,6 +162,9 @@ jobs:
           PLANNER_OUTCOME: ${{ steps.planner.outcome }}
           REPOSITORY_CHECKS_OUTCOME: ${{ steps.repository-checks.outcome }}
           UNIT_TESTS_OUTCOME: ${{ steps.unit-tests.outcome }}
+          CONCURRENCY_RATCHET_OUTCOME: ${{ steps.concurrency-ratchet.outcome }}
+          DESIGN_LINT_OUTCOME: ${{ steps.design-lint.outcome }}
+          CUSTOM_ACTIONS_OUTCOME: ${{ steps.accessibility-custom-actions.outcome }}
         shell: bash
         run: |
           duration="$(( $(date +%s) - ${{ steps.job-start.outputs.started }} ))"
@@ -166,12 +186,17 @@ jobs:
             failure_category=repository-checks
           elif [[ "$REPOSITORY_CHECKS_OUTCOME" == cancelled ]]; then
             failure_category=repository-checks-cancelled
+          elif [[ "$CONCURRENCY_RATCHET_OUTCOME" == failure || "$DESIGN_LINT_OUTCOME" == failure || "$CUSTOM_ACTIONS_OUTCOME" == failure ]]; then
+            failure_category=source-ratchets
+          elif [[ "$CONCURRENCY_RATCHET_OUTCOME" == cancelled || "$DESIGN_LINT_OUTCOME" == cancelled || "$CUSTOM_ACTIONS_OUTCOME" == cancelled ]]; then
+            failure_category=source-ratchets-cancelled
           elif [[ ! -f "$PLAN_PATH" ]]; then
             failure_category=planner-output-missing
           fi
-          printf 'failure_category=%s\ncheckout=%s\nplanner=%s\nplanner_tests=%s\nrepository_checks=%s\n' \
+          printf 'failure_category=%s\ncheckout=%s\nplanner=%s\nplanner_tests=%s\nrepository_checks=%s\nconcurrency_ratchet=%s\ndesign_lint=%s\ncustom_actions=%s\n' \
             "$failure_category" "$CHECKOUT_OUTCOME" "$PLANNER_OUTCOME" \
             "$UNIT_TESTS_OUTCOME" "$REPOSITORY_CHECKS_OUTCOME" \
+            "$CONCURRENCY_RATCHET_OUTCOME" "$DESIGN_LINT_OUTCOME" "$CUSTOM_ACTIONS_OUTCOME" \
             > "$RUNNER_TEMP/ci-plan-diagnostic.txt"
           if [[ ! -f "$PLAN_PATH" ]]; then
             {
@@ -248,7 +273,7 @@ jobs:
 
           expected_line = (
               "Current iOS contract semantics passed "
-              "(83 operations / 92 producers / 29 matrix rows / 92 relations)."
+              "(83 operations / 93 producers / 29 matrix rows / 93 relations)."
           )
           if os.environ.get("CONTRACT_OUTPUT") != expected_line:
               raise SystemExit("native contract verifier produced malformed proof output")
@@ -264,9 +289,9 @@ jobs:
           }
           expected_counts = {
               "operations": 83,
-              "producers": 92,
+              "producers": 93,
               "matrix_rows": 29,
-              "relations": 92,
+              "relations": 93,
           }
           if counts != expected_counts:
               raise SystemExit(
@@ -424,6 +449,11 @@ jobs:
     if: ${{ needs.plan.outputs.run_package_tests == 'true' }}
     runs-on: macos-26
     timeout-minutes: 60
+    # CL-178 / OD-28: code coverage is reported, never gated. It is on for the
+    # nightly schedule and for full/benchmark dispatches; pull requests, pushes
+    # and the merge queue run the plain lane.
+    env:
+      PACKAGE_COVERAGE: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && (inputs.mode == 'full' || inputs.mode == 'benchmark'))) && 'true' || 'false' }}
     strategy:
       fail-fast: false
       max-parallel: 2
@@ -451,6 +481,11 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ steps.setup.outputs.arch }}-${{ env.CACHE_SCHEMA }}-${{ steps.setup.outputs.toolchain-key }}-
 
+      - name: Mark package crash-watch window
+        shell: bash
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/chapterflow-package-crash-start"
+
+      # The runner builds the test targets first, then starts each package's test bound.
       - name: Run requested package shard
         id: packages
         env:
@@ -459,12 +494,71 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 scripts/ci/run_package_shard.py \
-            --packages-json "$PACKAGES_JSON" \
-            --scratch-path "$RUNNER_TEMP/spm-${SHARD}" \
-            --logs-dir "$RUNNER_TEMP/package-logs-${SHARD}" \
-            --metrics-output "$RUNNER_TEMP/package-metrics-${SHARD}.json" \
+          args=(
+            --packages-json "$PACKAGES_JSON"
+            --scratch-path "$RUNNER_TEMP/spm-${SHARD}"
+            --logs-dir "$RUNNER_TEMP/package-logs-${SHARD}"
+            --metrics-output "$RUNNER_TEMP/package-metrics-${SHARD}.json"
             --shard "$SHARD"
+            --budget-seconds 2700
+          )
+          if [[ "$PACKAGE_COVERAGE" == true ]]; then
+            args+=(--enable-code-coverage --coverage-dir "$RUNNER_TEMP/package-coverage-${SHARD}")
+          fi
+          python3 scripts/ci/run_package_shard.py "${args[@]}"
+
+      # Every package in scripts/ci/package-graph.json gets a row; a package
+      # outside this shard reads "not measured: not in this shard". A missing or
+      # empty codecov JSON fails this step, never the package step.
+      - name: Write package coverage report
+        id: coverage-report
+        if: ${{ always() && env.PACKAGE_COVERAGE == 'true' && (steps.packages.outcome == 'success' || steps.packages.outcome == 'failure') }}
+        env:
+          SHARD: ${{ matrix.shard }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/package-coverage-report-${SHARD}.md"
+          status=0
+          python3 scripts/ci/coverage_report.py \
+            --metrics "$RUNNER_TEMP/package-metrics-${SHARD}.json" \
+            --coverage-dir "$RUNNER_TEMP/package-coverage-${SHARD}" \
+            --markdown-output "$RUNNER_TEMP/package-coverage-report-${SHARD}.md" \
+            --json-output "$RUNNER_TEMP/package-coverage-report-${SHARD}.json" || status=$?
+          if [[ -s "$report" ]]; then
+            cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          # The upload below runs only after this step succeeds, so it can never
+          # upload an empty or missing report.
+          for output in "$report" "$RUNNER_TEMP/package-coverage-report-${SHARD}.json"; do
+            if [[ ! -s "$output" ]]; then
+              echo "::error::coverage report output missing or empty: $output"
+              status=1
+            fi
+          done
+          exit "$status"
+
+      - name: Upload package coverage report
+        if: ${{ always() && steps.coverage-report.outcome == 'success' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: package-coverage-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.md
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.json
+          if-no-files-found: warn
+          retention-days: 14
+
+      # OWNER_DECISIONS §O O6.1: lists the user and system diagnostic reports
+      # modified since the mark step and fails on the O6.1 signature or on an
+      # unreadable report. A missing mark or user report directory fails it too.
+      - name: Scan package crash reports for O6.1
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          test -s "$RUNNER_TEMP/chapterflow-package-crash-start" || exit 2
+          test -d "$HOME/Library/Logs/DiagnosticReports" || exit 2
+          python3 scripts/ci/crash_signature_scan.py --since "$(cat "$RUNNER_TEMP/chapterflow-package-crash-start")"
 
       - name: Measure source cache
         id: cache-size
@@ -558,6 +652,9 @@ jobs:
             ${{ runner.temp }}/package-logs-${{ matrix.shard }}
             ${{ runner.temp }}/package-metrics-${{ matrix.shard }}.json
             ${{ runner.temp }}/package-diagnostic-${{ matrix.shard }}.txt
+            ${{ runner.temp }}/package-coverage-${{ matrix.shard }}
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.md
+            ${{ runner.temp }}/package-coverage-report-${{ matrix.shard }}.json
           if-no-files-found: error
           retention-days: 5
 
@@ -566,7 +663,9 @@ jobs:
     needs: plan
     if: ${{ needs.plan.outputs.run_app_build == 'true' || needs.plan.outputs.run_ui_tests == 'true' }}
     runs-on: macos-26
-    timeout-minutes: 75
+    # GitHub run 49854341831 hit 75: 24.8 min to the UI step, UI step cut at
+    # 50.4 min with ~4 cases left, so about 79 min needed; 110 is about 1.4x.
+    timeout-minutes: 110
     outputs:
       app_build_seconds: ${{ steps.app-build.outputs.duration }}
       build_for_testing_seconds: ${{ steps.build-for-testing.outputs.duration }}
@@ -580,6 +679,10 @@ jobs:
       ui_test_seconds: ${{ steps.ui-tests.outputs.duration }}
 
     steps:
+      - name: Mark package crash-watch window
+        shell: bash
+        run: date -u +%Y-%m-%dT%H:%M:%SZ > "$RUNNER_TEMP/chapterflow-package-crash-start"
+
       - name: Checkout exact revision
         id: checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -610,6 +713,19 @@ jobs:
         env:
           COREKIT_RELEASE_SCRATCH_PATH: ${{ runner.temp }}/spm-corekit-release
         run: scripts/verify-wp-dev-01-compile-boundaries.sh
+
+      - name: Test the extension-safe shared sources
+        id: shared-extension-kit
+        if: ${{ needs.plan.outputs.run_app_build == 'true' }}
+        shell: bash
+        # `SharedExtensionKit/` is compiled into the Share and Action extension
+        # targets AND is a Swift package, so these are the writers that ship,
+        # under test. The lane runs here rather than in the package matrix
+        # because the planner selects this job for every `SharedExtensionKit/`
+        # change (APP_EXTENSION_PREFIXES) and the matrix only knows `Packages/`.
+        # Bounded by the job timeout and by SwiftPM's own exit — nothing here
+        # waits on a resource.
+        run: swift test --package-path SharedExtensionKit --parallel
 
       - name: Verify semantic local-package graph
         id: graph
@@ -720,6 +836,7 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/ChapterFlowUITests.xcresult" \
             -only-testing:ChapterFlowUITests \
             -parallel-testing-enabled NO \
+            -test-timeouts-enabled YES \
             CODE_SIGN_IDENTITY="" \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_ALLOWED=NO \
@@ -729,6 +846,17 @@ jobs:
           set -e
           echo "duration=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
           exit "$outcome"
+
+      # Like the package-tests scan: reads the diagnostic reports modified since
+      # the mark step (the job's first step) and fails on the O6.1 signature or
+      # on an unreadable report. A missing mark or user report directory fails it too.
+      - name: Scan package crash reports for O6.1
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          test -s "$RUNNER_TEMP/chapterflow-package-crash-start" || exit 2
+          test -d "$HOME/Library/Logs/DiagnosticReports" || exit 2
+          python3 scripts/ci/crash_signature_scan.py --since "$(cat "$RUNNER_TEMP/chapterflow-package-crash-start")"
 
       - name: Build unsigned simulator app
         id: app-build
@@ -919,9 +1047,306 @@ jobs:
           if-no-files-found: error
           retention-days: 5
 
+  release-build:
+    name: Release Build
+    needs: plan
+    # Whenever the plan builds the app. The planner forces run_app_build on
+    # full, scheduled, push and merge-queue plans, so those always include it.
+    if: ${{ needs.plan.outputs.run_app_build == 'true' }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    outputs:
+      release_build_seconds: ${{ steps.release-build.outputs.duration }}
+
+    steps:
+      - name: Checkout exact revision
+        id: checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      # create-placeholder-config copies the committed Secrets.example.xcconfig
+      # to the ignored Secrets.xcconfig: this job builds with example values
+      # and references no secret.
+      - name: Set up exact iOS toolchain
+        id: setup
+        uses: ./.github/actions/setup-ios-ci
+        with:
+          create-placeholder-config: "true"
+
+      - name: Restore dependency source cache
+        id: source-cache
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.mode == 'clean') }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/repositories
+          key: >-
+            ${{ runner.os }}-${{ steps.setup.outputs.arch }}-${{ env.CACHE_SCHEMA }}-${{ steps.setup.outputs.toolchain-key }}-${{ hashFiles('**/Package.swift', '**/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ steps.setup.outputs.arch }}-${{ env.CACHE_SCHEMA }}-${{ steps.setup.outputs.toolchain-key }}-
+
+      - name: Build Release for a generic iOS device without signing
+        id: release-build
+        shell: bash
+        run: |
+          set -uo pipefail
+          started="$(date +%s)"
+          set +e
+          xcodebuild build \
+            -project ChapterFlow.xcodeproj \
+            -scheme ChapterFlow \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/ReleaseDerivedData" \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            -skipPackagePluginValidation \
+            -skipMacroValidation 2>&1 | tee "$RUNNER_TEMP/xcodebuild-release.log"
+          outcome="${PIPESTATUS[0]}"
+          set -e
+          echo "duration=$(( $(date +%s) - started ))" >> "$GITHUB_OUTPUT"
+          exit "$outcome"
+
+      # The app and each extension that owns a String Catalog must ship a
+      # compiled English table. NotificationService owns no catalog by design
+      # (docs/LOCALIZATION.md section 3), so it is not listed.
+      - name: Verify English string tables in the app and extensions
+        id: string-tables
+        shell: bash
+        env:
+          APP_BUNDLE: ${{ runner.temp }}/ReleaseDerivedData/Build/Products/Release-iphoneos/ChapterFlow.app
+        run: |
+          set -euo pipefail
+          bundles=(
+            "$APP_BUNDLE"
+            "$APP_BUNDLE/PlugIns/ChapterflowWidgets.appex"
+            "$APP_BUNDLE/PlugIns/NotificationContent.appex"
+            "$APP_BUNDLE/PlugIns/ShareExtension.appex"
+            "$APP_BUNDLE/PlugIns/ActionExtension.appex"
+          )
+          missing=0
+          for bundle in "${bundles[@]}"; do
+            table="$bundle/en.lproj/Localizable.strings"
+            if [[ -s "$table" ]]; then
+              echo "present: $table"
+            else
+              echo "::error::missing or empty English string table: $table"
+              missing=$((missing + 1))
+            fi
+          done
+          if (( missing > 0 )); then
+            echo "$missing of ${#bundles[@]} bundles lack en.lproj/Localizable.strings"
+            exit 1
+          fi
+          echo "All ${#bundles[@]} bundles carry en.lproj/Localizable.strings"
+
+      # V2-20: the StoreKit configuration is for manual local testing only. The
+      # static check pins the product ids and that no scheme, test plan or app
+      # folder carries a .storekit file; bundle mode refuses an unbuilt bundle
+      # (no Info.plist or no executable) and any .storekit inside the built app.
+      - name: Check StoreKit configuration placement
+        id: storekit-static
+        shell: bash
+        run: |
+          set -euo pipefail
+          scripts/storekit-config-guard.sh
+
+      - name: Check the Release app bundle ships no StoreKit configuration
+        id: storekit-bundle
+        shell: bash
+        env:
+          APP_BUNDLE: ${{ runner.temp }}/ReleaseDerivedData/Build/Products/Release-iphoneos/ChapterFlow.app
+        run: |
+          set -euo pipefail
+          scripts/storekit-config-guard.sh "$APP_BUNDLE"
+
+      # W4-WIDGETS-INTENTS (CL-104, CL-106, CR1-release-binary-hygiene-02): the
+      # guard checks the shortcut count and provider name, plus the absence of
+      # forbidden or inert intent metadata and Focus filters, in the built
+      # Release products. A missing bundle or metadata file fails the guard.
+      - name: Check the Release App Intents metadata
+        id: app-intents-metadata
+        shell: bash
+        env:
+          PRODUCTS_DIR: ${{ runner.temp }}/ReleaseDerivedData/Build/Products/Release-iphoneos
+        run: |
+          set -euo pipefail
+          scripts/verify-app-intents-metadata.sh "$PRODUCTS_DIR"
+
+      - name: Summarize Release build
+        if: ${{ always() }}
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          RELEASE_BUILD_OUTCOME: ${{ steps.release-build.outcome }}
+          RELEASE_BUILD_SECONDS: ${{ steps.release-build.outputs.duration }}
+          SETUP_OUTCOME: ${{ steps.setup.outcome }}
+          STOREKIT_BUNDLE_OUTCOME: ${{ steps.storekit-bundle.outcome }}
+          STOREKIT_STATIC_OUTCOME: ${{ steps.storekit-static.outcome }}
+          APP_INTENTS_METADATA_OUTCOME: ${{ steps.app-intents-metadata.outcome }}
+          STRING_TABLES_OUTCOME: ${{ steps.string-tables.outcome }}
+        shell: bash
+        run: |
+          failure_category=none
+          if [[ "$CHECKOUT_OUTCOME" == failure ]]; then
+            failure_category=checkout
+          elif [[ "$CHECKOUT_OUTCOME" == cancelled ]]; then
+            failure_category=checkout-cancelled
+          elif [[ "$SETUP_OUTCOME" == failure ]]; then
+            failure_category=toolchain-or-setup
+          elif [[ "$SETUP_OUTCOME" == cancelled ]]; then
+            failure_category=toolchain-or-setup-cancelled
+          elif [[ "$RELEASE_BUILD_OUTCOME" == failure ]]; then
+            failure_category=release-build-or-source
+          elif [[ "$RELEASE_BUILD_OUTCOME" == cancelled ]]; then
+            failure_category=release-build-or-source-cancelled
+          elif [[ "$STRING_TABLES_OUTCOME" == failure ]]; then
+            failure_category=string-tables
+          elif [[ "$STRING_TABLES_OUTCOME" == cancelled ]]; then
+            failure_category=string-tables-cancelled
+          elif [[ "$STOREKIT_STATIC_OUTCOME" == failure ]]; then
+            failure_category=storekit-static
+          elif [[ "$STOREKIT_STATIC_OUTCOME" == cancelled ]]; then
+            failure_category=storekit-static-cancelled
+          elif [[ "$STOREKIT_BUNDLE_OUTCOME" == failure ]]; then
+            failure_category=storekit-bundle
+          elif [[ "$STOREKIT_BUNDLE_OUTCOME" == cancelled ]]; then
+            failure_category=storekit-bundle-cancelled
+          elif [[ "$APP_INTENTS_METADATA_OUTCOME" == failure ]]; then
+            failure_category=app-intents-metadata
+          elif [[ "$APP_INTENTS_METADATA_OUTCOME" == cancelled ]]; then
+            failure_category=app-intents-metadata-cancelled
+          fi
+          printf 'failure_category=%s\ncheckout=%s\nsetup=%s\nrelease_build=%s\nstring_tables=%s\nstorekit_static=%s\nstorekit_bundle=%s\napp_intents_metadata=%s\n' \
+            "$failure_category" "$CHECKOUT_OUTCOME" "$SETUP_OUTCOME" \
+            "$RELEASE_BUILD_OUTCOME" "$STRING_TABLES_OUTCOME" \
+            "$STOREKIT_STATIC_OUTCOME" "$STOREKIT_BUNDLE_OUTCOME" \
+            "$APP_INTENTS_METADATA_OUTCOME" \
+            > "$RUNNER_TEMP/release-diagnostic.txt"
+          {
+            echo "### Release build"
+            echo "- Configuration / destination: Release / generic/platform=iOS (signing off)"
+            echo "- Build duration: ${RELEASE_BUILD_SECONDS:-not-run}s"
+            echo "- Release build: ${RELEASE_BUILD_OUTCOME}"
+            echo "- English string tables (app + 4 extensions): ${STRING_TABLES_OUTCOME}"
+            echo "- StoreKit configuration guard (static / Release bundle): ${STOREKIT_STATIC_OUTCOME} / ${STOREKIT_BUNDLE_OUTCOME}"
+            echo "- App Intents metadata (Release products): ${APP_INTENTS_METADATA_OUTCOME}"
+            echo "- Failure category: ${failure_category}"
+            echo "- Failure artifact on failure: release-build-${{ github.run_id }}-${{ github.run_attempt }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Release build diagnostics on failure
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-build-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/xcodebuild-release.log
+            ${{ runner.temp }}/release-diagnostic.txt
+          if-no-files-found: error
+          retention-days: 5
+
+  scheduled-guards:
+    name: Scheduled Guards
+    # Guards too slow for every pull request (three of the four build the app
+    # or every package): they run on the nightly schedule and on a manual full
+    # dispatch, never on pull requests. The aggregator requires this job to
+    # succeed on exactly those runs and to be skipped on every other run.
+    if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'full') }}
+    runs-on: macos-26
+    timeout-minutes: 240
+
+    steps:
+      - name: Checkout exact revision
+        id: checkout
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Set up exact iOS toolchain
+        id: setup
+        uses: ./.github/actions/setup-ios-ci
+        with:
+          create-placeholder-config: "true"
+
+      - name: Restore dependency source cache
+        id: source-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/Library/Caches/org.swift.swiftpm/repositories
+          key: >-
+            ${{ runner.os }}-${{ steps.setup.outputs.arch }}-${{ env.CACHE_SCHEMA }}-${{ steps.setup.outputs.toolchain-key }}-${{ hashFiles('**/Package.swift', '**/Package.resolved') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ steps.setup.outputs.arch }}-${{ env.CACHE_SCHEMA }}-${{ steps.setup.outputs.toolchain-key }}-
+
+      # Each guard runs even when an earlier one failed, so one red night
+      # reports every red guard.
+      - name: Performance budget suites
+        id: perf-budget
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        run: scripts/perf-budget.sh
+
+      - name: Localization catalogs in sync and compiling
+        id: l10n-verify
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        run: scripts/l10n-verify.sh
+
+      - name: XCUITest support-layer warning ratchet
+        id: xcui-concurrency-ratchet
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        env:
+          CF_XCUI_CONC_LOG: ${{ runner.temp }}/xcui-concurrency.log
+        run: scripts/xcui-concurrency-ratchet.sh
+
+      - name: Release package warning ratchet
+        id: release-package-warnings
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        shell: bash
+        env:
+          CF_RELEASE_WARNINGS_LOG_DIR: ${{ runner.temp }}/release-package-warnings
+        run: scripts/release-package-warnings.sh
+
+      - name: Summarize scheduled guards
+        if: ${{ always() }}
+        env:
+          CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
+          L10N_OUTCOME: ${{ steps.l10n-verify.outcome }}
+          PERF_OUTCOME: ${{ steps.perf-budget.outcome }}
+          RELEASE_WARNINGS_OUTCOME: ${{ steps.release-package-warnings.outcome }}
+          SETUP_OUTCOME: ${{ steps.setup.outcome }}
+          XCUI_OUTCOME: ${{ steps.xcui-concurrency-ratchet.outcome }}
+        shell: bash
+        run: |
+          printf 'checkout=%s\nsetup=%s\nperf_budget=%s\nl10n_verify=%s\nxcui_concurrency=%s\nrelease_package_warnings=%s\n' \
+            "$CHECKOUT_OUTCOME" "$SETUP_OUTCOME" "$PERF_OUTCOME" "$L10N_OUTCOME" \
+            "$XCUI_OUTCOME" "$RELEASE_WARNINGS_OUTCOME" > "$RUNNER_TEMP/scheduled-guards-diagnostic.txt"
+          {
+            echo "### Scheduled guards"
+            echo "- Performance budgets: ${PERF_OUTCOME}"
+            echo "- Localization catalogs: ${L10N_OUTCOME}"
+            echo "- XCUITest support-layer warnings: ${XCUI_OUTCOME}"
+            echo "- Release package warnings: ${RELEASE_WARNINGS_OUTCOME}"
+            echo "- Failure artifact on failure: scheduled-guards-${{ github.run_id }}-${{ github.run_attempt }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload scheduled guard diagnostics on failure
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: scheduled-guards-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/scheduled-guards-diagnostic.txt
+            ${{ runner.temp }}/xcui-concurrency.log
+            ${{ runner.temp }}/release-package-warnings
+          if-no-files-found: error
+          retention-days: 5
+
   required:
     name: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'CI / Required' || (github.event_name == 'workflow_dispatch' && inputs.mode == 'affected' && 'CI Affected / Required' || 'CI Full / Required') }}
-    needs: [plan, contract-semantics, lint, package-tests, app-and-ui]
+    needs: [plan, contract-semantics, lint, package-tests, app-and-ui, release-build, scheduled-guards]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -953,6 +1378,8 @@ jobs:
           PACKAGE_RESULT: ${{ needs.package-tests.result }}
           PLAN_JSON: ${{ needs.plan.outputs.plan_json }}
           PLAN_RESULT: ${{ needs.plan.result }}
+          RELEASE_BUILD_RESULT: ${{ needs.release-build.result }}
+          SCHEDULED_GUARDS_RESULT: ${{ needs.scheduled-guards.result }}
         shell: bash
         run: python3 scripts/ci/required_gate.py
 
@@ -975,7 +1402,10 @@ jobs:
           PLAN_DURATION_SECONDS: ${{ needs.plan.outputs.duration_seconds }}
           PLAN_JSON: ${{ needs.plan.outputs.plan_json }}
           PLAN_RESULT: ${{ needs.plan.result }}
+          RELEASE_BUILD_RESULT: ${{ needs.release-build.result }}
+          RELEASE_BUILD_SECONDS: ${{ needs.release-build.outputs.release_build_seconds }}
           RESOLVE_SECONDS: ${{ needs.app-and-ui.outputs.resolve_seconds }}
+          SCHEDULED_GUARDS_RESULT: ${{ needs.scheduled-guards.result }}
           REQUIRED_CHECKOUT_OUTCOME: ${{ steps.checkout.outcome }}
           SETUP_SECONDS: ${{ needs.app-and-ui.outputs.setup_seconds }}
           SIMULATOR_SECONDS: ${{ needs.app-and-ui.outputs.simulator_seconds }}
@@ -1007,10 +1437,12 @@ jobs:
               summary.write("- Reasons: " +
                             ", ".join(plan.get("reason_codes", [])) + "\n")
               summary.write(
-                  "- Outcomes: plan={}; contract={}; lint={}; packages={}; app/UI={}\n".format(
+                  "- Outcomes: plan={}; contract={}; lint={}; packages={}; app/UI={}; "
+                  "release={}; scheduled guards={}\n".format(
                       shown("PLAN_RESULT", "missing"), shown("CONTRACT_RESULT", "missing"),
                       shown("LINT_RESULT", "missing"), shown("PACKAGE_RESULT", "missing"),
-                      shown("APP_RESULT", "missing")
+                      shown("APP_RESULT", "missing"), shown("RELEASE_BUILD_RESULT", "missing"),
+                      shown("SCHEDULED_GUARDS_RESULT", "missing")
                   )
               )
               summary.write(
@@ -1024,6 +1456,7 @@ jobs:
                   )
               )
               summary.write(f"- Plan duration: {shown('PLAN_DURATION_SECONDS')}s\n")
+              summary.write(f"- Release build duration: {shown('RELEASE_BUILD_SECONDS')}s\n")
               summary.write(
                   f"- Lint install / execution: {shown('LINT_INSTALL_SECONDS')}s / "
                   f"{shown('LINT_SECONDS')}s\n"

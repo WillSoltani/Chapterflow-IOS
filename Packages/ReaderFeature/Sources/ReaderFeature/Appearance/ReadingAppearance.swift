@@ -18,6 +18,10 @@ public struct ReadingAppearance: Sendable {
     /// The resolved `ColorScheme` the host should apply to its window /
     /// container. `.nil` lets the system choose (for the `system` theme).
     public let colorSchemeOverride: ColorScheme?
+    /// The face prose is set in (DESIGN_LANGUAGE_SPEC §Reader). Read by
+    /// ``ReaderBodyText`` and ``ReaderQuoteText``; every other block view sets
+    /// its own role from the ramp.
+    public let typeface: ReaderTypeface
 
     /// The default appearance — system theme, DT body size, comfortable spacing.
     public static let `default` = ReadingAppearance(
@@ -29,12 +33,18 @@ public struct ReadingAppearance: Sendable {
 
     /// Creates an appearance from persisted user preferences.
     /// Must be called on the main actor because `AppPreferences` is `@MainActor`.
+    ///
+    /// - Parameter typeface: the face prose is set in. Defaults to
+    ///   ``ReaderTypeface/default`` so the surfaces that have no typography
+    ///   owner — previews — keep rendering exactly as they did. The reader
+    ///   itself passes ``ReaderTypographySettings/typeface``.
     @MainActor
-    public init(preferences: AppPreferences) {
+    public init(preferences: AppPreferences, typeface: ReaderTypeface = .default) {
         let theme = preferences.readerTheme
         self.colors = .tokens(for: theme)
         self.fontScale = preferences.readerFontScale
         self.lineSpacing = preferences.readerLineSpacing
+        self.typeface = typeface
         switch theme {
         case .system: self.colorSchemeOverride = nil
         case .light, .sepia, .paper: self.colorSchemeOverride = .light
@@ -47,12 +57,14 @@ public struct ReadingAppearance: Sendable {
         colors: ReadingThemeTokens,
         fontScale: Double,
         lineSpacing: Double,
-        colorSchemeOverride: ColorScheme?
+        colorSchemeOverride: ColorScheme?,
+        typeface: ReaderTypeface = .default
     ) {
         self.colors = colors
         self.fontScale = fontScale
         self.lineSpacing = lineSpacing
         self.colorSchemeOverride = colorSchemeOverride
+        self.typeface = typeface
     }
 }
 
@@ -63,7 +75,8 @@ private struct ReadingAppearanceKey: EnvironmentKey {
 }
 
 public extension EnvironmentValues {
-    /// The current reading appearance; set by `ReaderContentView`.
+    /// The current reading appearance; set by the reader's columns and pages
+    /// (`ReaderScrollColumn`, `ReaderPaginatedView`) and by previews.
     var readerAppearance: ReadingAppearance {
         get { self[ReadingAppearanceKey.self] }
         set { self[ReadingAppearanceKey.self] = newValue }

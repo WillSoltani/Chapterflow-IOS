@@ -3,10 +3,13 @@ import Models
 import Networking
 import CoreKit
 
+#if DEBUG
 // MARK: - Closure-based API client for previews
 
 /// A closure-driven `APIClientProtocol` for previews.
 /// (Separate from `Networking.MockAPIClient` which is an actor with per-path stubs.)
+/// concurrency-invariant: preview/fixture-only helper; its sole stored property
+/// is an immutable `@Sendable` handler `let`, so there is no mutable shared state.
 final class PreviewAPIClient: APIClientProtocol, @unchecked Sendable {
     private let handler: @Sendable (Endpoint) async throws -> Data
 
@@ -23,6 +26,7 @@ final class PreviewAPIClient: APIClientProtocol, @unchecked Sendable {
         }
     }
 }
+#endif
 
 // MARK: - Preview fixtures
 
@@ -112,31 +116,19 @@ extension Array where Element == ProgressOverviewItem {
 }
 
 extension Array where Element == BadgeItem {
+    /// Earned awards as the deployed route sends them (ids from the backend
+    /// catalog), named through ``BadgeCatalog``; plus one id no catalog knows.
     static let preview: [BadgeItem] = [
-        // Mastery track — earned
-        BadgeItem(badgeId: "m-first-chapter", name: "First Chapter", description: "Read your very first chapter.", category: "mastery", isEarned: true, earnedAt: "2026-05-10T09:00:00Z", icon: "📖"),
-        BadgeItem(badgeId: "m-deep-thinker", name: "Deep Thinker", description: "Complete 5 books end-to-end.", category: "mastery", isEarned: true, earnedAt: "2026-06-15T14:30:00Z", icon: "🧠"),
-        // Mastery track — locked with progress
-        BadgeItem(badgeId: "m-polymath", name: "Polymath", description: "Complete 10 books across 5 categories.", category: "mastery", isEarned: false, earnedAt: nil, icon: "🎓", progress: 6, target: 10),
-        BadgeItem(badgeId: "m-scholar", name: "Scholar", description: "Answer 500 quiz questions correctly.", category: "mastery", isEarned: false, earnedAt: nil, icon: "🔬", progress: 312, target: 500),
-
-        // Consistency track — earned
-        BadgeItem(badgeId: "c-7-day", name: "Week Warrior", description: "Maintain a 7-day reading streak.", category: "consistency", isEarned: true, earnedAt: "2026-06-01T08:00:00Z", icon: "🔥"),
-        // Consistency track — locked with progress
-        BadgeItem(badgeId: "c-30-day", name: "Monthly Master", description: "Maintain a 30-day reading streak.", category: "consistency", isEarned: false, earnedAt: nil, icon: "📅", progress: 14, target: 30),
-        BadgeItem(badgeId: "c-100-day", name: "Centurion", description: "Maintain a 100-day reading streak.", category: "consistency", isEarned: false, earnedAt: nil, icon: "💯", progress: 14, target: 100),
-
-        // Exploration track — earned
-        BadgeItem(badgeId: "e-genre-hopper", name: "Genre Hopper", description: "Read books from 3 different categories.", category: "exploration", isEarned: true, earnedAt: "2026-06-20T11:00:00Z", icon: "🗺️"),
-        // Exploration track — locked
-        BadgeItem(badgeId: "e-world-reader", name: "World Reader", description: "Read books from 8 different categories.", category: "exploration", isEarned: false, earnedAt: nil, icon: "🌍", progress: 4, target: 8),
-
-        // Hidden track — earned (reveal all details)
-        BadgeItem(badgeId: "h-night-owl", name: "Night Owl", description: "Read past midnight 5 times.", category: "hidden", isEarned: true, earnedAt: "2026-06-28T00:15:00Z", icon: "🦉"),
-        // Hidden track — locked (stay mysterious)
-        BadgeItem(badgeId: "h-secret-1", name: "???", description: "Secret criteria.", category: "hidden", isEarned: false, earnedAt: nil, icon: nil),
-        BadgeItem(badgeId: "h-secret-2", name: "???", description: "Secret criteria.", category: "hidden", isEarned: false, earnedAt: nil, icon: nil),
-    ]
+        ("first-chapter", "2026-05-10T09:00:00Z"),
+        ("first-quiz-pass", "2026-05-11T09:00:00Z"),
+        ("streak-7", "2026-06-01T08:00:00Z"),
+        ("future-badge", "2026-06-28T00:15:00Z"),
+    ].map { id, earnedAt in
+        BadgeCatalog.named(BadgeItem(
+            badgeId: id, name: BadgeItem.genericName, description: "", category: "achievement",
+            isEarned: true, earnedAt: earnedAt, icon: nil
+        ))
+    }
 }
 
 // MARK: - Flow Points fixtures
@@ -153,83 +145,59 @@ extension Array where Element == FlowLedgerEntry {
 }
 
 extension Array where Element == ShopItem {
-    static let previewRewards: [ShopItem] = [
-        ShopItem(id: "shop-1", kind: .bonusBookUnlock, name: "Bonus Book Unlock", description: "Add an extra book to your library beyond your free tier.", cost: 250, isOwned: false, isEquipped: nil, previewColor: nil),
-        ShopItem(id: "shop-2", kind: .proPass7d, name: "7-Day Pro Pass", description: "Unlock all Pro features for one week.", cost: 1_500, isOwned: false, isEquipped: nil, previewColor: nil),
-        ShopItem(id: "shop-3", kind: .proPass30d, name: "30-Day Pro Pass", description: "Unlock all Pro features for a full month.", cost: 5_000, isOwned: false, isEquipped: nil, previewColor: nil),
+    /// Cosmetics in the deployed shape (`me/shop/route.ts:70-93`).
+    static let previewShopItems: [ShopItem] = [
+        ShopItem(id: "obsidian", kind: .theme, name: "Obsidian", description: "Pure black tones with subtle geometric patterns.", ipCost: 400, tierGate: nil, meetsTierGate: true, affordable: true),
+        ShopItem(id: "twilight", kind: .theme, name: "Twilight", description: "Deep purple-blue gradient panels.", ipCost: 500, tierGate: nil, meetsTierGate: true, affordable: true),
+        ShopItem(id: "frame-analyst", kind: .frame, name: "Analyst Frame", description: "A frame for analysts.", ipCost: 150, tierGate: .analyst, meetsTierGate: false, affordable: true),
+        ShopItem(id: "winter", kind: .seasonal, name: "Winter", description: "A limited seasonal look.", ipCost: 750, tierGate: nil, meetsTierGate: true, affordable: false),
     ]
-
-    static let previewCosmetics: [ShopItem] = [
-        ShopItem(id: "theme-1", kind: .theme, name: "Midnight Blue", description: "Deep navy reading theme for late-night sessions.", cost: 500, isOwned: true, isEquipped: true, previewColor: "#1A3B6E"),
-        ShopItem(id: "theme-2", kind: .theme, name: "Warm Sepia", description: "Classic sepia tones easy on the eyes.", cost: 400, isOwned: true, isEquipped: false, previewColor: "#C8A77E"),
-        ShopItem(id: "frame-1", kind: .frame, name: "Gold Frame", description: "Elegant gold border for your profile.", cost: 300, isOwned: false, isEquipped: nil, previewColor: "#FFD700"),
-        ShopItem(id: "season-1", kind: .seasonal, name: "Summer Splash", description: "Limited-time summer theme. ☀️", cost: 750, isOwned: false, isEquipped: nil, previewColor: "#FF8C00"),
-    ]
-
-    static let previewShopItems: [ShopItem] = previewRewards + previewCosmetics
 }
 
 // MARK: - TierState preview fixtures
 
 extension TierState {
+    private static let previewLadder: [TierLadderEntry] = [
+        TierLadderEntry(name: .reader, displayName: "Reader", loopsRequired: 0, avgScoreRequired: 0, categoriesRequired: 0, identityStatement: "I'm engaging with ideas", reached: true),
+        TierLadderEntry(name: .analyst, displayName: "Analyst", loopsRequired: 25, avgScoreRequired: 70, categoriesRequired: 2, identityStatement: "I understand what I read", reached: true),
+        TierLadderEntry(name: .synthesizer, displayName: "Synthesizer", loopsRequired: 100, avgScoreRequired: 75, categoriesRequired: 5, identityStatement: "I connect ideas across domains", reached: false),
+        TierLadderEntry(name: .polymath, displayName: "Polymath", loopsRequired: 300, avgScoreRequired: 80, categoriesRequired: 10, identityStatement: "I've built broad and deep knowledge", reached: false),
+        TierLadderEntry(name: .luminary, displayName: "Luminary", loopsRequired: 750, avgScoreRequired: 85, categoriesRequired: 11, identityStatement: "I illuminate understanding for myself and others", reached: false),
+    ]
+
+    /// The deployed body for an analyst (`_lib/tier-repo.ts:374-434`).
     static let previewAnalyst = TierState(
-        currentTier: .analyst,
-        nextTier: .synthesizer,
-        overallProgress: 0.62,
-        metrics: TierProgressDetail(
-            loopsCompleted: 18,
-            loopsTarget: 30,
-            averageQuizScore: 74,
-            quizScoreTarget: 80,
-            categoriesExplored: 2,
-            categoriesTarget: 3
+        currentTier: .analyst, currentTierDisplay: "Analyst",
+        loopsCompleted: 31, avgQuizScore: 78, categoriesExplored: 3,
+        nextTier: TierNextProgress(
+            name: .synthesizer, displayName: "Synthesizer",
+            loopsRequired: 100, loopsRemaining: 69, loopsPercent: 31,
+            avgScoreRequired: 75, avgScoreMet: true,
+            categoriesRequired: 5, categoriesRemaining: 2, categoriesPercent: 60
         ),
-        recentlyPromoted: false,
-        previousTier: nil
+        tiers: previewLadder
     )
 
     static let previewLuminary = TierState(
-        currentTier: .luminary,
-        nextTier: nil,
-        overallProgress: 1.0,
-        metrics: nil,
-        recentlyPromoted: false,
-        previousTier: nil
+        currentTier: .luminary, currentTierDisplay: "Luminary",
+        loopsCompleted: 812, avgQuizScore: 91, categoriesExplored: 12,
+        isTopTier: true, tiers: previewLadder
     )
 
     static let previewReader = TierState(
-        currentTier: .reader,
-        nextTier: .analyst,
-        overallProgress: 0.20,
-        metrics: TierProgressDetail(
-            loopsCompleted: 3,
-            loopsTarget: 15,
-            averageQuizScore: 65,
-            quizScoreTarget: 70,
-            categoriesExplored: 1,
-            categoriesTarget: 2
+        currentTier: .reader, currentTierDisplay: "Reader",
+        loopsCompleted: 3, avgQuizScore: 65, categoriesExplored: 1,
+        nextTier: TierNextProgress(
+            name: .analyst, displayName: "Analyst",
+            loopsRequired: 25, loopsRemaining: 22, loopsPercent: 12,
+            avgScoreRequired: 70, avgScoreMet: false,
+            categoriesRequired: 2, categoriesRemaining: 1, categoriesPercent: 50
         ),
-        recentlyPromoted: false,
-        previousTier: nil
-    )
-
-    static let previewPromoted = TierState(
-        currentTier: .analyst,
-        nextTier: .synthesizer,
-        overallProgress: 0.05,
-        metrics: TierProgressDetail(
-            loopsCompleted: 1,
-            loopsTarget: 30,
-            averageQuizScore: 80,
-            quizScoreTarget: 80,
-            categoriesExplored: 2,
-            categoriesTarget: 3
-        ),
-        recentlyPromoted: true,
-        previousTier: .reader
+        tiers: previewLadder
     )
 }
 
+#if DEBUG
 // MARK: - Preview EngagementRepository
 
 extension EngagementRepository {
@@ -263,18 +231,12 @@ extension EngagementRepository {
         makeTierPreviewRepository(tier: .previewReader)
     }
 
-    /// Repository that simulates a freshly promoted user for `TierView` previews.
-    static var previewTierPromoted: EngagementRepository {
-        makeTierPreviewRepository(tier: .previewPromoted)
-    }
-
     private static func makePreviewRepository(streak: StreakState) -> EngagementRepository {
         let dashboard = Dashboard.preview
         let progress: [ProgressOverviewItem] = .preview
         let badges: [BadgeItem] = .preview
         let ledger: [FlowLedgerEntry] = .preview
         let shopItems: [ShopItem] = .previewShopItems
-        let equipped = EquippedCosmetics(themeId: "theme-1", frameId: nil)
         let client = PreviewAPIClient { endpoint in
             switch endpoint.path {
             case "/book/me/dashboard":
@@ -287,14 +249,16 @@ extension EngagementRepository {
                 return try JSONCoding.encoder.encode(BadgesResponse(badges: badges))
             case "/book/me/flow-points":
                 return try JSONCoding.encoder.encode(
-                    FlowPointsResponse(balance: dashboard.flowPoints, ledger: ledger, equippedCosmetics: equipped)
+                    FlowPointsResponse(balance: dashboard.flowPoints, ledger: ledger)
                 )
             case "/book/me/shop":
-                return try JSONCoding.encoder.encode(ShopResponse(items: shopItems))
-            case "/book/me/flow-points/redeem":
-                // Simulate a successful redeem: return updated balance and first shop item
+                if endpoint.method == .post {
+                    return try JSONCoding.encoder.encode(
+                        ShopPurchaseResponse(itemId: "obsidian", balance: max(0, dashboard.flowPoints - 400), message: nil)
+                    )
+                }
                 return try JSONCoding.encoder.encode(
-                    RedeemFlowPointsResponse(balance: dashboard.flowPoints - 250, item: shopItems.first, equippedCosmetics: equipped)
+                    ShopResponse(items: shopItems, balance: dashboard.flowPoints, currentTier: .analyst)
                 )
             case "/book/me/tier":
                 return try JSONCoding.encoder.encode(TierResponse(tier: .previewAnalyst))
@@ -332,7 +296,7 @@ extension FlowPointsModel {
             switch endpoint.path {
             case "/book/me/flow-points":
                 return try JSONCoding.encoder.encode(
-                    FlowPointsResponse(balance: 0, ledger: [], equippedCosmetics: nil)
+                    FlowPointsResponse(balance: 0, ledger: [])
                 )
             case "/book/me/shop":
                 return try JSONCoding.encoder.encode(ShopResponse(items: []))
@@ -374,6 +338,7 @@ extension EngagementRepository {
         return EngagementRepository(apiClient: client, modelContainer: nil)
     }
 }
+#endif
 
 // MARK: - AppError preview helper
 
@@ -400,12 +365,13 @@ extension JourneyCatalogItem {
                              cover: Cover(emoji: "🎯", color: "#5E2E2E"),
                              reason: "Choose fewer, better things to focus on.", order: 2),
         ],
-        completionBadge: JourneyBadge(badgeId: "journey-productivity", name: "Productivity Master", icon: "🏆"),
+        completionBadge: JourneyBadge(badgeId: "journey-productivity", name: "Productivity Master", icon: "trophy"),
         bonusFlowPoints: 500,
         gradient: JourneyGradient(startColor: "#1A3B6E", endColor: "#2E5E2E")
     )
 }
 
+#if DEBUG
 // MARK: - Preview JourneysRepository
 
 extension JourneysRepository {
@@ -413,11 +379,11 @@ extension JourneysRepository {
         let journey = JourneyCatalogItem.preview
         let userJourney = UserJourney(
             journeyId: journey.journeyId,
-            currentBookIndex: 1,
-            completedBookIds: ["deep-work"],
-            isCompleted: false,
-            startedAt: "2026-06-01T10:00:00Z",
-            completedAt: nil
+            progress: JourneyProgress(
+                currentBookIndex: 1, completedBookIds: ["deep-work"],
+                startedAt: "2026-06-01T10:00:00.000Z", completedAt: nil
+            ),
+            books: journey.books
         )
         let client = PreviewAPIClient { endpoint in
             if endpoint.path == "/book/books/journeys" {
@@ -438,17 +404,20 @@ extension JourneysRepository {
                 return try JSONCoding.encoder.encode(JourneysListResponse(journeys: [journey]))
             }
             if endpoint.path.hasPrefix("/book/me/journeys/"), endpoint.method == .post {
-                let userJourney = UserJourney(
+                let started = UserJourney(
                     journeyId: journey.journeyId,
-                    currentBookIndex: 0,
-                    completedBookIds: [],
-                    isCompleted: false,
-                    startedAt: "2026-07-03T10:00:00Z",
-                    completedAt: nil
+                    progress: JourneyProgress(
+                        currentBookIndex: 0, completedBookIds: [],
+                        startedAt: "2026-07-03T10:00:00.000Z", completedAt: nil
+                    )
                 )
-                return try JSONCoding.encoder.encode(UserJourneyResponse(journey: userJourney))
+                return try JSONCoding.encoder.encode(UserJourneyResponse(journey: started, started: true))
             }
-            // Unenrolled: 404
+            if endpoint.path.hasPrefix("/book/me/journeys/") {
+                // Not started: the detail carries no `progress`.
+                let detail = UserJourney(journeyId: journey.journeyId, progress: nil, books: journey.books)
+                return try JSONCoding.encoder.encode(UserJourneyResponse(journey: detail))
+            }
             throw AppError.notFound
         }
         return JourneysRepository(apiClient: client, modelContainer: nil)
@@ -459,7 +428,7 @@ extension JourneysRepository {
 
 extension JourneysModel {
     @MainActor static var preview: JourneysModel {
-        JourneysModel(repository: .preview)
+        JourneysModel(repository: .preview, celebrationPresenter: CelebrationPresenter())
     }
 }
 
@@ -483,6 +452,7 @@ extension JourneyDetailModel {
         return model
     }
 }
+#endif
 
 // MARK: - Scenario fixtures
 
@@ -543,6 +513,7 @@ extension CommunityScenario {
     )
 }
 
+#if DEBUG
 // MARK: - Preview ScenarioRepository
 
 extension ScenarioRepository {
@@ -562,7 +533,7 @@ extension ScenarioRepository {
                 return try JSONCoding.encoder.encode(resp)
             }
             if endpoint.path.hasSuffix("/scenarios") && endpoint.method == .post {
-                return try JSONCoding.encoder.encode(ScenarioResponse(scenario: previewScenario))
+                return try JSONCoding.encoder.encode(ScenarioResponse(submission: previewScenario, points: 140))
             }
             throw AppError.notFound
         }
@@ -591,3 +562,4 @@ extension ScenariosModel {
         )
     }
 }
+#endif

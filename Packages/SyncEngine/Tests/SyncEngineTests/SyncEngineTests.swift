@@ -16,7 +16,7 @@ private let sharedContainer: ModelContainer = {
     let schema = Schema(PersistenceSchemaV7.models)
     let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
     // swiftlint:disable:next force_try
-    return try! ModelContainer(for: schema, configurations: config)
+    return try! ModelStoreOpener.open(for: schema, configurations: config)
 }()
 
 // MARK: - Helpers
@@ -25,7 +25,6 @@ private let sharedContainer: ModelContainer = {
 private func freshContext() throws -> ModelContext {
     let ctx = sharedContainer.mainContext
     try ctx.delete(model: PendingMutation.self)
-    try ctx.delete(model: CachedQuizState.self)
     try ctx.save()
     return ctx
 }
@@ -44,24 +43,6 @@ struct SyncPayloadTests {
         let decoded = try mutation.decodePayload(as: ProgressCursorPayload.self)
         #expect(decoded.bookId == original.bookId)
         #expect(decoded.chapterId == original.chapterId)
-    }
-
-    @Test("QuizSubmitPayload round-trips losslessly — no answer keys in bundle")
-    func quizSubmitRoundTrip() throws {
-        let original = QuizSubmitPayload(
-            bookId: "b-1",
-            chapterNumber: 3,
-            sessionId: "session-42",
-            answers: ["q-1": "c-1a", "q-2": "c-2b"]
-        )
-        let mutation = try PendingMutation.make(
-            userId: "u", kind: .quizSubmit, payload: original
-        )
-        let decoded = try mutation.decodePayload(as: QuizSubmitPayload.self)
-        #expect(decoded.sessionId == original.sessionId)
-        #expect(decoded.answers == original.answers)
-        #expect(decoded.bookId == original.bookId)
-        #expect(decoded.chapterNumber == original.chapterNumber)
     }
 
     @Test("NotebookWritePayload round-trips losslessly (create path)")
@@ -123,25 +104,6 @@ struct SyncPayloadTests {
         #expect(decoded.rating == 3)
     }
 
-    @Test("CommitmentPayload round-trips (create path)")
-    func commitmentCreateRoundTrip() throws {
-        let original = CommitmentPayload(
-            commitmentId: nil,
-            bookId: "b-1",
-            chapterId: "ch-2",
-            ifStatement: "If I feel procrastinating",
-            thenStatement: "then I will open the app",
-            followUpDays: 7
-        )
-        let mutation = try PendingMutation.make(
-            userId: "u", kind: .commitment, payload: original
-        )
-        let decoded = try mutation.decodePayload(as: CommitmentPayload.self)
-        #expect(decoded.commitmentId == nil)
-        #expect(decoded.ifStatement == "If I feel procrastinating")
-        #expect(decoded.followUpDays == 7)
-    }
-
     @Test("SavedTogglePayload round-trips")
     func savedToggleRoundTrip() throws {
         let original = SavedTogglePayload(bookId: "b-1", saved: true)
@@ -155,17 +117,52 @@ struct SyncPayloadTests {
 
     @Test("ReadingSessionPayload round-trips")
     func readingSessionRoundTrip() throws {
+        let readAt = Date(timeIntervalSince1970: 1_760_000_000)
         let original = ReadingSessionPayload(
             event: "heartbeat",
             bookId: "b-1",
             chapterId: "ch-3",
-            sessionId: "sess-123"
+            sessionId: "sess-123",
+            deltaMs: 42_000,
+            occurredAt: readAt
         )
         let mutation = try PendingMutation.make(
             userId: "u", kind: .readingSession, payload: original
         )
         let decoded = try mutation.decodePayload(as: ReadingSessionPayload.self)
         #expect(decoded.event == "heartbeat")
+        #expect(decoded.bookId == "b-1")
+        #expect(decoded.chapterId == "ch-3")
+        #expect(decoded.sessionId == "sess-123")
+        // The deployed route records the increment, so it must survive the round trip.
+        #expect(decoded.deltaMs == 42_000)
+        #expect(decoded.occurredAt == readAt)
+    }
+
+    @Test("a pre-reconciliation reading-session row decodes with no increment, and is held")
+    func legacyReadingSessionPayloadDecodesWithoutAnIncrement() throws {
+        // Rows written by a build that sent `{event, bookId, chapterId, sessionId}`
+        // carry no `deltaMs`, which the deployed route requires. The row DECODES —
+        // throwing here would make an unreadable row indistinguishable from a
+        // corrupt one — and `deltaMs` is nil, which is what dispatch quarantines
+        // as `.missingRequiredField` rather than replaying a body the server
+        // answers with `400 invalid_input`. See DeployedContractDispatchTests,
+        // "a legacy reading-session row without an increment is held, never
+        // replayed with invented time" (SYNC-03 quarantine design).
+        let legacy = """
+        {"event":"heartbeat","bookId":"b-1","chapterId":"ch-3","sessionId":"sess-123"}
+        """
+        let mutation = PendingMutation(
+            mutationId: "m-legacy",
+            userId: "u",
+            kindRaw: MutationKind.readingSession.rawValue,
+            payloadJSON: legacy
+        )
+        let decoded = try mutation.decodePayload(as: ReadingSessionPayload.self)
+        #expect(decoded.deltaMs == nil)
+        #expect(decoded.occurredAt == nil)
+        #expect(decoded.event == "heartbeat")
+        #expect(decoded.chapterId == "ch-3")
         #expect(decoded.sessionId == "sess-123")
     }
 }
@@ -177,16 +174,14 @@ struct SyncMutationSnapshotTests {
 
     @Test("snapshot captures all fields from PendingMutation")
     func snapshotCapture() throws {
-        let payload = QuizSubmitPayload(
-            bookId: "b-1", chapterNumber: 2, sessionId: "sess-42", answers: ["q1": "c1"]
-        )
-        let mutation = try PendingMutation.make(userId: "u-test", kind: .quizSubmit, payload: payload)
+        let payload = ReviewGradePayload(cardId: "card-42", rating: 3)
+        let mutation = try PendingMutation.make(userId: "u-test", kind: .reviewGrade, payload: payload)
         let snapshot = SyncMutationSnapshot(from: mutation)
 
         #expect(snapshot.mutationId == mutation.mutationId)
         #expect(snapshot.userId == "u-test")
-        #expect(snapshot.kindRaw == MutationKind.quizSubmit.rawValue)
-        #expect(snapshot.kind == .quizSubmit)
+        #expect(snapshot.kindRaw == MutationKind.reviewGrade.rawValue)
+        #expect(snapshot.kind == .reviewGrade)
         #expect(snapshot.attemptCount == 0)
     }
 
@@ -313,7 +308,7 @@ struct SyncStoreTests {
         #expect(remaining == 0)
     }
 
-    @Test("countPendingMutations excludes other users")
+    @Test("countDrainableMutations excludes other users")
     @MainActor
     func countExcludesOtherUsers() async throws {
         let ctx = try freshContext()
@@ -332,36 +327,8 @@ struct SyncStoreTests {
         try ctx.save()
 
         let syncStore = SyncStore(modelContainer: sharedContainer)
-        let count = try await syncStore.countPendingMutations(userId: "user-A")
+        let count = try await syncStore.countDrainableMutations(userId: "user-A")
         #expect(count == 1)
-    }
-
-    @Test("clearQuizPendingGrading resets status to ready")
-    @MainActor
-    func clearQuizPendingGrading() async throws {
-        let ctx = try freshContext()
-        let quizPayload = QuizClientSession(
-            sessionId: "s-1",
-            questions: [],
-            passingScorePercent: 70,
-            bookId: "b-1",
-            chapterNumber: 3,
-            tone: nil
-        )
-        ctx.insert(try CachedQuizState.from(
-            quizPayload,
-            userId: "u",
-            bookId: "b-1",
-            chapterNumber: 3,
-            status: .pendingGrading
-        ))
-        try ctx.save()
-
-        let syncStore = SyncStore(modelContainer: sharedContainer)
-        try await syncStore.clearQuizPendingGrading(bookId: "b-1", chapterNumber: 3, userId: "u")
-
-        let fetched = try ctx.fetch(FetchDescriptor<CachedQuizState>())
-        #expect(fetched.first?.status == .ready)
     }
 }
 
@@ -384,8 +351,14 @@ struct SyncEngineConflictTests {
         /// When set, the first call throws this error; subsequent calls succeed.
         var firstCallError: Error?
         private var callCount = 0
+        private let responseDelay: Duration?
+
+        init(responseDelay: Duration? = nil) {
+            self.responseDelay = responseDelay
+        }
 
         func send<T: Decodable & Sendable>(_ endpoint: Endpoint) async throws -> T {
+            if let responseDelay { try await Task.sleep(for: responseDelay) }
             calls.append(Call(method: endpoint.method.rawValue, path: endpoint.path))
             callCount += 1
             if let firstError = firstCallError, callCount == 1 {
@@ -408,7 +381,7 @@ struct SyncEngineConflictTests {
         let mutation = PendingMutation(
             mutationId: "m-already",
             userId: "u",
-            kindRaw: MutationKind.quizSubmit.rawValue,
+            kindRaw: "quizSubmit",
             payloadJSON: "not-json::legacy-quiz"
         )
         let snapshot = SyncMutationSnapshot(from: mutation)
@@ -418,24 +391,23 @@ struct SyncEngineConflictTests {
 
         let outcome = try await engine.dispatchMutation(snapshot)
 
-        #expect(outcome == .quarantined(.unsupportedPayloadVersion))
+        #expect(outcome == .quarantined(.unknownKind))
         #expect(mock.calls.isEmpty)
     }
 
     @Test("well-formed legacy quiz payload also quarantines with zero transport")
     func wellFormedLegacyQuizQuarantines() async throws {
-        let payload = QuizSubmitPayload(
-            bookId: "b-1",
-            chapterNumber: 1,
-            sessionId: "sess-dedup",
-            answers: ["q-1": "c-1a"]
+        let mutation = PendingMutation(
+            mutationId: "m-legacy-quiz",
+            userId: "u",
+            kindRaw: "quizSubmit",
+            payloadJSON: #"{"bookId":"b-1","chapterNumber":1,"sessionId":"sess-dedup","answers":{"q-1":"c-1a"}}"#
         )
-        let mutation = try PendingMutation.make(userId: "u", kind: .quizSubmit, payload: payload)
         let mock = MockClient()
         let engine = SyncEngine(apiClient: mock, container: sharedContainer)
         let outcome = try await engine.dispatchMutation(SyncMutationSnapshot(from: mutation))
 
-        #expect(outcome == .quarantined(.unsupportedPayloadVersion))
+        #expect(outcome == .quarantined(.unknownKind))
         #expect(mock.calls.isEmpty)
     }
 
@@ -446,7 +418,7 @@ struct SyncEngineConflictTests {
         // shared container concurrently under `swift test --parallel`.
         let schema = Schema(PersistenceSchemaV7.models)
         let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        let container = try ModelContainer(for: schema, configurations: configuration)
+        let container = try ModelStoreOpener.open(for: schema, configurations: configuration)
         let ctx = container.mainContext
         ctx.insert(PendingMutation(
             mutationId: "m-1",
@@ -462,13 +434,11 @@ struct SyncEngineConflictTests {
         ))
         try ctx.save()
 
-        let mock = MockClient()
-        // Use a non-retryable error (invalidInput has isRetryable == false)
-        // so the drain fails immediately without backoff delays.
+        let mock = MockClient(responseDelay: .milliseconds(800))
+        // Use a non-retryable error so this test exercises one pass without backoff.
         mock.stubbedError = AppError.invalidInput("server rejected")
         let engine = SyncEngine(apiClient: mock, container: container)
-        await engine.triggerDrain(userId: "u-retry")
-        try await Task.sleep(for: .milliseconds(300))
+        await engine.drainAndWait(userId: "u-retry")
 
         // Both mutations still in the outbox with failed status.
         let failed = try ctx.fetch(FetchDescriptor<PendingMutation>(
@@ -484,25 +454,28 @@ struct SyncEngineConflictTests {
     @Test("auth failure stops drain and leaves mutations intact")
     @MainActor
     func authFailureStopsDrain() async throws {
-        let ctx = try freshContext()
+        let (container, ctx) = try makeBudgetContext()
         for i in 0..<3 {
             ctx.insert(PendingMutation(
                 mutationId: "m-auth-\(i)",
                 userId: "u-auth",
                 kindRaw: MutationKind.progressCursor.rawValue,
-                payloadJSON: "{\"bookId\":\"b-1\",\"chapterId\":\"ch-\(i + 1)\"}"
+                payloadJSON: "{\"bookId\":\"b-\(i)\",\"chapterId\":\"ch-\(i + 1)\"}"
             ))
         }
         try ctx.save()
 
-        let mock = MockClient()
+        let mock = MockClient(responseDelay: .milliseconds(800))
         mock.stubbedError = AppError.unauthenticated
-        let engine = SyncEngine(apiClient: mock, container: sharedContainer)
-        await engine.triggerDrain(userId: "u-auth")
-        try await Task.sleep(for: .milliseconds(400))
+        let engine = SyncEngine(apiClient: mock, container: container)
+        await engine.drainAndWait(userId: "u-auth")
 
         // Drain stops after the first auth failure — not all 3 are attempted.
         #expect(mock.calls.count <= 3)
+        let rows = try ModelContext(container).fetch(FetchDescriptor<PendingMutation>())
+        #expect(rows.count == 3)
+        #expect(rows.filter { $0.status == .failed }.count == 1, "only the first stream paused")
+        #expect(rows.filter { $0.status == .pending }.count == 2, "other streams stayed untouched")
 
         let status = await MainActor.run { engine.status.phase }
         #expect(status == .error)
@@ -516,8 +489,7 @@ struct SyncEngineConflictTests {
 
         let mock = MockClient()
         let engine = SyncEngine(apiClient: mock, container: sharedContainer)
-        await engine.triggerDrain(userId: "u-empty")
-        try await Task.sleep(for: .milliseconds(100))
+        await engine.drainAndWait(userId: "u-empty")
 
         let phase = await MainActor.run { engine.status.phase }
         #expect(phase == .idle)
