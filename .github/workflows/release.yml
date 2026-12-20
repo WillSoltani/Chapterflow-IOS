@@ -402,9 +402,12 @@ jobs:
           fi
 
       # T4: upload, then confirm processing through the App Store Connect API.
-      # No verdict comes from text that altool prints: the upload's exit code
-      # alone decides the upload. The delivery UUID is logged when the upload
-      # output names exactly one; none or several only warn. Then
+      # The step first checks that PROCESSING_BUDGET_MINUTES is a positive whole
+      # number and that the processing script is in the checkout; either failing
+      # stops it before anything is uploaded. No verdict comes from text that
+      # altool prints: the upload's exit code alone decides the upload. The
+      # delivery UUID is logged when the upload output names exactly one; none
+      # or several only warn. Then
       # scripts/release/wait_for_build_processing.py makes two read-only GETs
       # (the app by its bundle identifier, read from the app the IPA check
       # unzipped; then that app's builds filtered by build number, marketing
@@ -412,15 +415,16 @@ jobs:
       # one build matches and its processingState is VALID; 1 on FAILED,
       # INVALID, more than one build or no verdict by its deadline; 2 when
       # access fails. The key id and issuer id reach it through env:, the key
-      # file through its fixed path. Its deadline is PROCESSING_BUDGET_MINUTES
-      # after the step starts: past it the script finishes at most one poll
-      # (under a minute), so upload plus wait end at least 10 minutes before
-      # timeout-minutes and the script ends by itself. Both commands run as
-      # waited children, so an INT or TERM reaches the trap at once. Every exit
-      # of this script after the upload starts, and an INT or TERM it receives,
-      # prints the recovery line once; a step that GitHub kills outright may
-      # print nothing. After any failed or cancelled run, read App Store
-      # Connect first, without exception.
+      # file through its fixed path. The step ends 0 only when that check
+      # exits 0. Its deadline is PROCESSING_BUDGET_MINUTES after the step
+      # starts: past it the script finishes at most one poll (under a minute)
+      # and ends by itself. Only the wait is bounded by the budget, not the
+      # upload: a hung upload is bounded only by timeout-minutes, and when
+      # GitHub then kills the step it may print nothing. Both commands run as
+      # waited children, so an INT or TERM reaches the trap at once. Every
+      # failing exit of this script after the upload starts, and an INT or
+      # TERM it receives, prints the recovery line once. After any failed or
+      # cancelled run, read App Store Connect first, without exception.
       - name: Upload to TestFlight
         timeout-minutes: 90
         env:
@@ -430,8 +434,56 @@ jobs:
           RELEASE_MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
           RELEASE_BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
           PROCESSING_BUDGET_MINUTES: 79
+          PROCESSING_CHECK: scripts/release/wait_for_build_processing.py
         run: |
           set -euo pipefail
+          case "${PROCESSING_BUDGET_MINUTES:-}" in
+            "" | *[!0-9]* | 0*)
+              echo "::error::PROCESSING_BUDGET_MINUTES must be a positive whole number of minutes; nothing was uploaded."
+              exit 1
+              ;;
+          esac
+          if [ ! -f "${PROCESSING_CHECK:-}" ]; then
+            echo "::error::${PROCESSING_CHECK:-The processing check} is not a file in the checkout; nothing was uploaded."
+            exit 1
+          fi
+          DELIVERY_UUID=""
+          CHILD=""
+          RECOVERY_SHOWN=""
+          UPLOAD_STARTED=""
+          PROCESSING_CONFIRMED=""
+          # The three functions below run from traps; shellcheck counts a trap
+          # handler as called only when the script can run off its end.
+          # shellcheck disable=SC2329
+          recovery() {
+            if [ -z "$RECOVERY_SHOWN" ]; then
+              RECOVERY_SHOWN=1
+              echo "::error::Delivery ${DELIVERY_UUID:-not known}: the build may already be in App Store Connect. Read App Store Connect (TestFlight, iOS builds) before any new dispatch or re-run."
+            fi
+          }
+          # shellcheck disable=SC2329
+          on_signal() {
+            recovery
+            if [ -n "$CHILD" ] && kill -TERM "$CHILD" 2>/dev/null; then
+              echo "Stopped the running command."
+            fi
+            exit "$1"
+          }
+          # Ends 0 only after the processing check returned 0. bash 3.2 ends a
+          # script that `set -u` stops with the status before it, which can be 0.
+          # shellcheck disable=SC2329
+          on_exit() {
+            status="$1"
+            if [ "$status" -eq 0 ] && [ -z "$PROCESSING_CONFIRMED" ]; then
+              echo "::error::The step stopped before App Store Connect confirmed processing."
+              status=1
+            fi
+            if [ "$status" -ne 0 ] && [ -n "$UPLOAD_STARTED" ]; then
+              recovery
+            fi
+            exit "$status"
+          }
+          trap 'on_exit "$?"' EXIT
           DEADLINE_EPOCH="$(( $(date +%s) + PROCESSING_BUDGET_MINUTES * 60 ))"
           UPLOAD_LOG="$RUNNER_TEMP/altool-upload.log"
           APP_INFO_PLIST="$RUNNER_TEMP/ipa/Payload/ChapterFlow.app/Info.plist"
@@ -441,26 +493,10 @@ jobs:
             exit 1
           fi
           echo "Bundle identifier: $BUNDLE_ID"
-          DELIVERY_UUID=""
-          CHILD=""
-          RECOVERY_SHOWN=""
-          recovery() {
-            if [ -z "$RECOVERY_SHOWN" ]; then
-              RECOVERY_SHOWN=1
-              echo "::error::Delivery ${DELIVERY_UUID:-not known}: the build may already be in App Store Connect. Read App Store Connect (TestFlight, iOS builds) before any new dispatch or re-run."
-            fi
-          }
-          on_signal() {
-            recovery
-            if [ -n "$CHILD" ] && kill -TERM "$CHILD" 2>/dev/null; then
-              echo "Stopped the running command."
-            fi
-            exit "$1"
-          }
-          trap 'status=$?; if [ "$status" -ne 0 ]; then recovery; fi' EXIT
           trap 'on_signal 130' INT
           trap 'on_signal 143' TERM
           echo "Uploading: $IPA_PATH"
+          UPLOAD_STARTED=1
           xcrun altool --upload-app -f "$IPA_PATH" \
             --api-key "$ASC_KEY_ID" \
             --api-issuer "$ASC_ISSUER_ID" > "$UPLOAD_LOG" 2>&1 &
@@ -497,7 +533,9 @@ jobs:
           CHILD=""
           case "$check_status" in
             0)
+              PROCESSING_CONFIRMED=1
               echo "App Store Connect processed $BUNDLE_ID $RELEASE_MARKETING_VERSION ($RELEASE_BUILD_NUMBER)."
+              exit 0
               ;;
             2)
               echo "::error::The App Store Connect API refused access or the key file could not be used (exit 2)."
@@ -508,11 +546,16 @@ jobs:
               exit 1
               ;;
           esac
+          # Not reached while every branch above exits; a branch that stops
+          # exiting must not end the step green.
+          # shellcheck disable=SC2317
+          exit 1
 
       # Clean up regardless of step outcomes (if: always()): the temporary
-      # keychain, then the App Store Connect key file and the certificate file
-      # by exact path (absent files are fine). A failed delete warns instead of
-      # turning a finished upload red.
+      # keychain (a failed keychain delete is silent), then the App Store
+      # Connect key file and the certificate file by exact path (absent files
+      # are fine). Only a failed file delete warns, instead of turning a
+      # finished upload red.
       - name: Delete temporary keychain
         if: always()
         env:

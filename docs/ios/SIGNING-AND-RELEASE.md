@@ -270,10 +270,12 @@ steps on synthetic inputs with stubs, without Xcode, signing, secrets or a call 
    plist) exits 2. Both fail the job. It prints key names and the team ID, never a value.
 10. **Validate IPA with App Store Connect** runs `xcrun altool --validate-app` on the IPA. A non-zero exit or an
     `ERROR ITMS-` line fails the job before anything is uploaded.
-11. **Upload to TestFlight** reads the bundle identifier from the `Info.plist` of the app step 8 unzipped, then runs
-    `xcrun altool --upload-app` with `--api-key` / `--api-issuer`. No verdict comes from text that altool prints:
-    its exit code alone decides the upload. The delivery UUID is logged when the upload output names exactly one;
-    when it names none or several, a warning says so and the step goes on. Then
+11. **Upload to TestFlight** first checks that `PROCESSING_BUDGET_MINUTES` is a positive whole number and that
+    `scripts/release/wait_for_build_processing.py` is a file in the checkout; either failing ends the step with an
+    error before anything is uploaded. It reads the bundle identifier from the `Info.plist` of the app step 8
+    unzipped, then runs `xcrun altool --upload-app` with `--api-key` / `--api-issuer`. No verdict comes from text
+    that altool prints: its exit code alone decides the upload. The delivery UUID is logged when the upload output
+    names exactly one; when it names none or several, a warning says so and the step goes on. Then
     `scripts/release/wait_for_build_processing.py` confirms processing through the App Store Connect API with two
     read-only calls: `GET /v1/apps` filtered by the bundle identifier (exactly one app must have it), then
     `GET /v1/builds` filtered by that app, the build number, the marketing version and the processing states
@@ -285,22 +287,26 @@ steps on synthetic inputs with stubs, without Xcode, signing, secrets or a call 
     errors and network errors are retried the same way. With no verdict by its deadline it exits 1. HTTP 401 or 403,
     or a key file it cannot read or sign with, exits 2 at once, without a retry. It prints the states it saw, the
     poll count, the HTTP status codes, the build's App Store Connect ID and the rate-limit headroom, never the token,
-    the key, the key ID or the issuer ID. Any non-zero exit fails the step. The deadline is
-    `PROCESSING_BUDGET_MINUTES` (79) after the step starts; past it the script finishes at most one poll, under a
-    minute, so upload and wait end at least 10 minutes before the step's 90-minute timeout and the script ends by
-    itself. Once the upload has started, every exit of the step's own script with a failure, and an INT or TERM
-    signal it receives, prints one error saying the build may already be in App Store Connect and that App Store
-    Connect must be read before any new dispatch or re-run. A step that GitHub kills outright may print nothing.
-    After any failed or cancelled run, read App Store Connect first, without exception
+    the key, the key ID or the issuer ID. Any non-zero exit fails the step, and the step ends 0 only when the
+    script exits 0. The deadline is `PROCESSING_BUDGET_MINUTES` (79) after the step starts; past it the script
+    finishes at most one poll, under a minute, and ends by itself. When the upload ends within the budget, the wait
+    ends at least 10 minutes before the step's 90-minute timeout. Only the wait is bounded by this budget, not the
+    upload: a hung upload is bounded only by the step's `timeout-minutes`, and when GitHub then kills the step it
+    may print nothing. Once the upload has started, every failing exit of the step's own script, and an INT or
+    TERM signal it receives, prints one error saying the build may already be in App Store Connect and that App
+    Store Connect must be read before any new dispatch or re-run. A step that GitHub kills outright may print
+    nothing. After any failed or cancelled run, read App Store Connect first, without exception
     ([Build number](#build-number)).
 
     For a read-only rehearsal with a local key, `--probe` (with `--bundle-id`, `--version` and `--build`) makes one
     app lookup and one builds listing, prints the app's bundle identifier and how many builds match (and their
-    states), and exits 0; it exits 2 when access fails and 1 on any other failure.
+    states), and exits 0; it exits 2 when access fails and 1 on any other failure. Like the check itself, it reads
+    the key ID and issuer ID from the environment variables `ASC_KEY_ID` and `ASC_ISSUER_ID` and signs with the key
+    file `$HOME/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8`, or with the file `--key-file` names.
 
     **Delete temporary keychain** runs last with `if: always()`, whatever happened before it: it deletes the
-    temporary keychain, the App Store Connect key file and the certificate file by exact path, and a failed delete
-    only warns.
+    temporary keychain (a failed keychain delete is silent), then the App Store Connect key file and the
+    certificate file by exact path; only a failed file delete warns.
 
 Release runs share one concurrency group (`release-testflight`) with `cancel-in-progress: false`: a second run
 waits for the first and never cancels it. GitHub keeps at most one running and one pending run in a group: when

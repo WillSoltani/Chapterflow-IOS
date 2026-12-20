@@ -11,7 +11,7 @@ prints: the verdict comes from the App Store Connect API's JSON. The script make
 It authenticates with an ES256 token (at most 20 minutes long, renewed before it expires) that the system
 `openssl` signs with the App Store Connect key file. The key id and the issuer id come from the environment
 (ASC_KEY_ID, ASC_ISSUER_ID), never from the command line; the key file is
-~/.appstoreconnect/private_keys/AuthKey_<key id>.p8 unless --key-file names another one.
+$HOME/.appstoreconnect/private_keys/AuthKey_<key id>.p8 unless --key-file names another one.
 
 Exit codes:
   0  exactly one build matches and its processingState is VALID (--probe: both lookups answered)
@@ -33,6 +33,7 @@ import argparse
 import base64
 import http.client
 import json
+import math
 import os
 import re
 import subprocess
@@ -60,9 +61,10 @@ EXIT_VALID = 0
 EXIT_FAILED = 1
 EXIT_ACCESS = 2
 
-KEY_ID = re.compile(r"^[A-Za-z0-9]{1,64}$")
-BUNDLE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.-]*$")
-VERSION = re.compile(r"^[0-9]+(\.[0-9]+){0,2}$")
+# Used with fullmatch and anchored with \Z: `$` would also accept a trailing newline.
+KEY_ID = re.compile(r"\A[A-Za-z0-9]{1,64}\Z")
+BUNDLE_ID = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9.-]*\Z")
+VERSION = re.compile(r"\A[0-9]+(\.[0-9]+){0,2}\Z")
 RATE_REMAINING = re.compile(r"user-hour-rem:\s*([0-9]+)")
 
 # (method, url, headers, timeout) -> (HTTP status, response headers, body)
@@ -411,13 +413,15 @@ def parse(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     parser.add_argument("--key-file", help="the .p8 key file; default ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8")
     parser.add_argument("--probe", action="store_true", help="one app lookup and one builds listing, then exit")
     args = parser.parse_args(argv)
-    if not BUNDLE_ID.match(args.bundle_id):
+    if not BUNDLE_ID.fullmatch(args.bundle_id):
         parser.error("--bundle-id is not a bundle identifier")
     for name in ("version", "build"):
-        if not VERSION.match(getattr(args, name)):
+        if not VERSION.fullmatch(getattr(args, name)):
             parser.error(f"--{name} is not a version number")
     if not args.probe and args.deadline_epoch is None:
         parser.error("--deadline-epoch is required unless --probe")
+    if args.deadline_epoch is not None and not math.isfinite(args.deadline_epoch):
+        parser.error("--deadline-epoch is not a finite number")
     return args
 
 
@@ -437,7 +441,7 @@ def main(
     args = parse(argv)
     env = os.environ if env is None else env
     key_id, issuer_id = env.get("ASC_KEY_ID", ""), env.get("ASC_ISSUER_ID", "")
-    if not KEY_ID.match(key_id) or not issuer_id.strip():
+    if not KEY_ID.fullmatch(key_id) or not issuer_id.strip():
         out("ASC_KEY_ID and ASC_ISSUER_ID must be set in the environment (a key id is letters and digits).")
         return EXIT_ACCESS
     if args.key_file:
