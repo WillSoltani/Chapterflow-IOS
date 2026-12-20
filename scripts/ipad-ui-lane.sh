@@ -58,6 +58,10 @@
 #   CF_IPAD_SETTINGS_TIMEOUT bound for -showBuildSettings + PlistBuddy (default 300)
 #   CF_IPAD_LOG              where to write the xcodebuild log (default: a temp
 #                            dir removed on exit)
+#   CF_IPAD_RESULT_DIR       when set, each `xcodebuild test` pass writes its own
+#                            result bundle in this directory (one name per
+#                            pass); when unset or empty, no result bundle is
+#                            requested
 #
 set -euo pipefail
 
@@ -82,6 +86,7 @@ LANE_DEADLINE=$(( $(date +%s) + LANE_TIMEOUT ))
 
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cf-ipad-lane.XXXXXX")"
 LOG="${CF_IPAD_LOG:-${WORK_DIR}/xcodebuild.log}"
+RESULT_DIR="${CF_IPAD_RESULT_DIR:-}"
 cleanup() { rm -rf "${WORK_DIR}"; }
 trap cleanup EXIT
 
@@ -625,13 +630,26 @@ PY
 
 # Appends to ${LOG}: a default run has several passes and every check below
 # reads all of them.
+#
+# The first argument names the pass. With CF_IPAD_RESULT_DIR set, the pass
+# writes its result bundle as `<pass>.xcresult` in that directory: one path per
+# pass, because `xcodebuild` refuses a result bundle path that already exists,
+# so a path shared by two passes would fail the second one. Unset, no result
+# bundle is requested.
 run_ipad_tests() {
   set -o pipefail
+  local pass="$1"
+  shift
+  local bundle=()
+  if [ -n "${RESULT_DIR}" ]; then
+    bundle=(-resultBundlePath "${RESULT_DIR}/ipad-${pass}.xcresult")
+  fi
   xcodebuild test \
     -project ChapterFlow.xcodeproj \
     -scheme ChapterFlow \
     -destination "platform=iOS Simulator,id=${UDID}" \
     "$@" \
+    ${bundle[@]+"${bundle[@]}"} \
     -parallel-testing-enabled NO \
     -test-timeouts-enabled YES \
     CODE_SIGN_IDENTITY="" \
@@ -655,13 +673,14 @@ reboot_for_key_journey() {
 }
 
 : > "${LOG}"
+if [ -n "${RESULT_DIR}" ]; then mkdir -p "${RESULT_DIR}"; fi
 LANE_STATUS=0
 if [ "${DEFAULT_RUN}" -eq 1 ]; then
   CLASS="ChapterFlowUITests/IPadContextJourneyTests"
   MAIN_PASS=("${TESTS[@]}")
   for NAME in "${KEY_PRESSING_TESTS[@]}"; do MAIN_PASS+=("-skip-testing:${CLASS}/${NAME}"); done
   echo "Main pass: every journey except the ${#KEY_PRESSING_TESTS[@]} key-pressing ones"
-  run_bounded "${LANE_TIMEOUT}" "xcodebuild test (main pass)" run_ipad_tests "${MAIN_PASS[@]}" \
+  run_bounded "${LANE_TIMEOUT}" "xcodebuild test (main pass)" run_ipad_tests main-pass "${MAIN_PASS[@]}" \
     || LANE_STATUS=$?
   for NAME in "${KEY_PRESSING_TESTS[@]}"; do
     [ "${LANE_STATUS}" -eq 124 ] && break
@@ -673,11 +692,11 @@ if [ "${DEFAULT_RUN}" -eq 1 ]; then
       break
     fi
     run_bounded "${LANE_TIMEOUT}" "xcodebuild test (${NAME})" \
-      run_ipad_tests "-only-testing:${CLASS}/${NAME}" || PASS_STATUS=$?
+      run_ipad_tests "${NAME}" "-only-testing:${CLASS}/${NAME}" || PASS_STATUS=$?
     if [ "${PASS_STATUS}" -ne 0 ] && [ "${LANE_STATUS}" -ne 124 ]; then LANE_STATUS="${PASS_STATUS}"; fi
   done
 else
-  run_bounded "${LANE_TIMEOUT}" "xcodebuild test" run_ipad_tests "${TESTS[@]}" || LANE_STATUS=$?
+  run_bounded "${LANE_TIMEOUT}" "xcodebuild test" run_ipad_tests tests "${TESTS[@]}" || LANE_STATUS=$?
 fi
 if [ "${LANE_STATUS}" -eq 124 ]; then
   echo "iPad UI lane exceeded its ${LANE_TIMEOUT}s bound." >&2

@@ -85,13 +85,20 @@ struct JourneyRobot {
     ///
     /// The only synchronisation primitive this file uses. It cannot hang: the
     /// waiter returns `.timedOut` and the assertion fails.
+    ///
+    /// On a timeout the whole element hierarchy is kept as an attachment on the
+    /// running test (the failure message carries only its first 6000
+    /// characters), and `onTimeout`, when given, is evaluated **after** the wait
+    /// has failed — so the facts it reports describe the screen at the moment
+    /// of the timeout, not the moment the wait began.
     @discardableResult
     func waitUntil(
         _ description: String,
         timeout: TimeInterval = 20,
         file: StaticString = #filePath,
         line: UInt = #line,
-        _ condition: @escaping () -> Bool
+        _ condition: @escaping () -> Bool,
+        onTimeout timeoutFacts: (() -> String)? = nil
     ) -> Bool {
         guard checkBudget(description, file: file, line: line) else { return false }
         if condition() { return true }
@@ -103,14 +110,27 @@ struct JourneyRobot {
         if result != .completed {
             // A journey that fails must say what was actually on screen, or the
             // next reader has to reproduce it to learn anything.
+            let facts = timeoutFacts.map { "\($0())\n" } ?? ""
+            let hierarchy = app.debugDescription
+            keepHierarchy(hierarchy, named: "hierarchy at timeout: \(description)")
             XCTFail(
                 "Timed out after \(Int(timeout))s waiting for: \(description)\n"
-                    + "On screen was:\n\(String(app.debugDescription.prefix(6000)))",
+                    + facts
+                    + "On screen was:\n\(String(hierarchy.prefix(6000)))",
                 file: file,
                 line: line
             )
         }
         return result == .completed
+    }
+
+    /// Adds the uncut element hierarchy to the running test as an attachment
+    /// the result bundle keeps even when the test is not otherwise recorded.
+    private func keepHierarchy(_ hierarchy: String, named name: String) {
+        let attachment = XCTAttachment(string: hierarchy)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        XCTContext.runActivity(named: name) { $0.add(attachment) }
     }
 
     /// Fails the journey when its wall-clock budget is spent.
