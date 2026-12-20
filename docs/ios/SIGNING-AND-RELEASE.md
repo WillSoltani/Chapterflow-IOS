@@ -194,7 +194,8 @@ After the workflow uploads the build:
 
 1. Log into [App Store Connect](https://appstoreconnect.apple.com).
 2. Navigate to your app → **TestFlight**.
-3. The build appears under **iOS Builds** (may take 5–30 min to process).
+3. The build appears under **iOS Builds**. The workflow's **Upload to TestFlight** step has already waited for
+   App Store Connect to report it processed.
 4. Add testers and submit for Beta App Review if required.
 
 > **Not yet run:** no TestFlight upload has been made by this workflow. The first live run belongs to
@@ -217,7 +218,11 @@ inputs, without Xcode, signing or secrets. In step order:
 3. **Import distribution certificate** runs `security set-key-partition-list -S apple-tool:,apple:,codesign:`
    directly after `security import`, so `codesign` can use the key without a prompt, and keeps the login keychain
    in the user search list beside the temporary one.
-4. **Archive (Release)** passes the version and build number as overrides.
+4. **Archive (Release)** passes the version and build number as overrides. It runs under the Xcode that
+   **Select Xcode 26.6** selected: exactly `/Applications/Xcode_26.6.app`, and the job fails if that install is
+   absent. **Check the archive was built by a release Xcode** then reads `DTXcodeBuild` from the archived app's
+   `Info.plist` and fails when it is unreadable or not a release build number (a beta ends in a lowercase letter,
+   as in `17A5285i`).
 5. **Verify archive and ExportOptions.plist** runs `scripts/release/verify_release_archive.py` on the archived
    `ChapterFlow.app` with `--config-check`, `--export-options` and `--dsyms`, before the dSYM upload, Export and
    Upload. It fails when a built
@@ -232,15 +237,35 @@ inputs, without Xcode, signing or secrets. In step order:
    `SmithyCodegenCLI.dSYM`, which an unsigned Release archive of this app holds) neither satisfy nor fail the check, and the symbols of embedded frameworks are
    not checked. One framework is allowlisted in
    `scripts/release/verifier-allowlist.json`: the Sentry stub (`MinimumOSVersion 100.0`, loaded by nothing because
-   Sentry is linked statically). W8-TESTFLIGHT runs App Store validate on the first signed archive and removes the
-   stub if Apple rejects it.
+   Sentry is linked statically). Step 10 runs App Store validation on the exported IPA, stub included, before
+   the upload.
 6. **Upload dSYMs to Sentry** installs `@sentry/cli@2.58.6` (pinned, from npm) and uploads the archive's `dSYMs/`
    with `sentry-cli debug-files upload`. A missing `SENTRY_*` secret, no `dSYMs/` directory, zero `.dSYM` bundles
    or a non-zero `sentry-cli` exit fails the job. Because step 5 and this step both run before Export, no build is
    exported or uploaded unless the app and every extension had a dSYM matching its binary's UUIDs and
    `sentry-cli debug-files upload` of that directory exited 0. The lane does not query Sentry afterwards to confirm
    the files were processed.
-7. **Export IPA** and **Upload to TestFlight**.
+7. **Export IPA** exports with `Config/ExportOptions.plist`: `method` `app-store-connect` and
+   `manageAppVersionAndBuildNumber` `false`, so the export does not change the version or build number.
+8. **Verify the exported IPA** fails unless the export directory holds exactly one `.ipa`. It unzips that IPA under
+   `$RUNNER_TEMP` and runs `scripts/release/verify_release_archive.py` again on `Payload/ChapterFlow.app` with
+   `--config-check`, so the app and every extension in the IPA carry exactly this run's version and build number.
+9. **Verify signed entitlements** runs `scripts/release/verify_signed_ipa.py` on that app. For the app and every
+   `PlugIns/*.appex` it fails when the bundle is unsigned or ad-hoc signed, is signed by a team other than
+   `APPLE_TEAM_ID`, sets `get-task-allow` to anything but `false`, has an `aps-environment` other than
+   `production` (or none while its entitlements file declares one), or has app groups, associated domains or
+   keychain access groups that differ from its entitlements file (found through `project.pbxproj`, with
+   `$(AppIdentifierPrefix)` expanded to the team). It prints key names and the team ID, never a value.
+10. **Validate IPA with App Store Connect** runs `xcrun altool --validate-app` on the IPA. A non-zero exit or an
+    `ERROR ITMS-` line fails the job before anything is uploaded.
+11. **Upload to TestFlight** runs `xcrun altool --upload-app` with `--api-key` / `--api-issuer`, logs the delivery
+    UUID, then runs `xcrun altool --build-status --delivery-id <UUID> --wait`. The job fails on a non-zero exit,
+    on no or more than one delivery UUID, and unless the status output says processing completed; a failed,
+    invalid or still-processing status, or output it cannot read, also fails it. The step's 90-minute timeout
+    bounds the wait.
+
+Release runs share one concurrency group (`release-testflight`) with `cancel-in-progress: false`: a second run
+waits for the first and never cancels it.
 
 ### Export compliance (OD-23)
 

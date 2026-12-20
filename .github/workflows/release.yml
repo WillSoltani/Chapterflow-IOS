@@ -18,6 +18,12 @@ on:
         required: true
         type: string
 
+# T5: one fixed group serializes every release run; a queued run waits and
+# never cancels a run that may be uploading.
+concurrency:
+  group: release-testflight
+  cancel-in-progress: false
+
 jobs:
   # Gate job: the `secrets` context is NOT available in a job-level `if:`
   # (only github/needs/vars/inputs are), so referencing it there causes a
@@ -109,10 +115,19 @@ jobs:
           echo "build_number=$RUN_NUMBER" >> "$GITHUB_OUTPUT"
           echo "Release $marketing_version ($RUN_NUMBER)"
 
-      - name: Select Xcode 26
+      # T1: exactly one named, non-beta install (the macos-26 image's default,
+      # 26.6 build 17F113). Its absence fails the job; nothing falls back to
+      # another install.
+      - name: Select Xcode 26.6
+        env:
+          RELEASE_XCODE: /Applications/Xcode_26.6.app
         run: |
-          latest26="$(find /Applications -maxdepth 1 -name 'Xcode_26*.app' 2>/dev/null | sort -V | tail -1)"
-          if [ -n "$latest26" ]; then sudo xcode-select -s "$latest26/Contents/Developer"; fi
+          set -euo pipefail
+          if [ ! -d "$RELEASE_XCODE/Contents/Developer" ]; then
+            echo "::error::$RELEASE_XCODE is not installed on this runner. The release Xcode is pinned; update it on purpose."
+            exit 1
+          fi
+          sudo xcode-select -s "$RELEASE_XCODE/Contents/Developer"
           xcodebuild -version
 
       - name: Cache SPM repositories
@@ -217,6 +232,23 @@ jobs:
             -skipPackagePluginValidation \
             -skipMacroValidation
 
+      # T1: the archived app records the Xcode build that made it. A beta build
+      # (a trailing lowercase letter, as in 17A5285i) or an unreadable value
+      # fails the job.
+      - name: Check the archive was built by a release Xcode
+        run: |
+          set -euo pipefail
+          INFO_PLIST="$RUNNER_TEMP/ChapterFlow.xcarchive/Products/Applications/ChapterFlow.app/Info.plist"
+          if ! DT_XCODE_BUILD="$(plutil -extract DTXcodeBuild raw -o - "$INFO_PLIST")"; then
+            echo "::error::The archived app has no readable DTXcodeBuild."
+            exit 1
+          fi
+          echo "DTXcodeBuild: $DT_XCODE_BUILD"
+          if [[ ! "$DT_XCODE_BUILD" =~ ^[0-9]+[A-Z][0-9]+$ ]]; then
+            echo "::error::DTXcodeBuild $DT_XCODE_BUILD is not a release Xcode build."
+            exit 1
+          fi
+
       # CL-008, CL-064, CL-146, CR1-06: read the BUILT app back before anything
       # leaves the runner. Fails on placeholder or template config, a Team ID
       # placeholder in the prepared ExportOptions.plist, any bundle whose
@@ -266,8 +298,9 @@ jobs:
           "$SENTRY_CLI" --version
           "$SENTRY_CLI" debug-files upload "$DSYMS"
 
-      # Export the archive to an IPA with App Store distribution method.
-      # ExportOptions.plist sets method=app-store and signingStyle=automatic.
+      # Export the archive to an IPA. ExportOptions.plist sets
+      # method=app-store-connect, signingStyle=automatic and
+      # manageAppVersionAndBuildNumber=false (the export keeps the verified pair).
       - name: Export IPA
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -284,19 +317,132 @@ jobs:
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             -allowProvisioningUpdates
 
-      # Upload the IPA to TestFlight via the App Store Connect API.
-      - name: Upload to TestFlight
+      # T2: the export must hold exactly one .ipa. The archive verifier runs
+      # again on the app unzipped from it, so the app and every extension in
+      # the IPA carry exactly this run's version and build number. The
+      # verifier path comes through env: so the archive step stays the one
+      # step that names it in its command.
+      - name: Verify the exported IPA
+        id: ipa
+        env:
+          RELEASE_MARKETING_VERSION: ${{ steps.version.outputs.marketing_version }}
+          RELEASE_BUILD_NUMBER: ${{ steps.version.outputs.build_number }}
+          ARCHIVE_VERIFIER: scripts/release/verify_release_archive.py
+        run: |
+          set -euo pipefail
+          EXPORT_DIR="$RUNNER_TEMP/export"
+          if [ ! -d "$EXPORT_DIR" ]; then
+            echo "::error::Export produced no directory."
+            exit 1
+          fi
+          count="$(find "$EXPORT_DIR" -type f -name '*.ipa' | wc -l | tr -d ' ')"
+          if [ "$count" -ne 1 ]; then
+            echo "::error::Export produced $count .ipa files; exactly one is required."
+            exit 1
+          fi
+          IPA_PATH="$(find "$EXPORT_DIR" -type f -name '*.ipa')"
+          echo "Exported: $IPA_PATH"
+          rm -rf "$RUNNER_TEMP/ipa"
+          mkdir -p "$RUNNER_TEMP/ipa"
+          unzip -q "$IPA_PATH" -d "$RUNNER_TEMP/ipa"
+          python3 "$ARCHIVE_VERIFIER" \
+            --app "$RUNNER_TEMP/ipa/Payload/ChapterFlow.app" \
+            --expect-version "$RELEASE_MARKETING_VERSION" \
+            --expect-build "$RELEASE_BUILD_NUMBER" \
+            --config-check
+          echo "path=$IPA_PATH" >> "$GITHUB_OUTPUT"
+
+      # T3: the signed app and every extension are signed by APPLE_TEAM_ID, carry
+      # no get-task-allow, use the production push environment, and keep the
+      # app group, associated domains and keychain groups of their entitlements
+      # files. It prints key names and the team id, never a value.
+      - name: Verify signed entitlements
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          python3 scripts/release/verify_signed_ipa.py \
+            --app "$RUNNER_TEMP/ipa/Payload/ChapterFlow.app" \
+            --team "$APPLE_TEAM_ID" \
+            --repo-root "$GITHUB_WORKSPACE"
+
+      # T6: App Store validation of the exported IPA before anything is
+      # uploaded. A non-zero exit or an ITMS error stops the job.
+      - name: Validate IPA with App Store Connect
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          IPA_PATH: ${{ steps.ipa.outputs.path }}
         run: |
-          IPA_PATH=$(find "$RUNNER_TEMP/export" -name '*.ipa' | head -1)
+          set -euo pipefail
+          VALIDATE_LOG="$RUNNER_TEMP/altool-validate.log"
+          if ! xcrun altool --validate-app "$IPA_PATH" \
+            --api-key "$ASC_KEY_ID" \
+            --api-issuer "$ASC_ISSUER_ID" > "$VALIDATE_LOG" 2>&1; then
+            cat "$VALIDATE_LOG"
+            echo "::error::xcrun altool --validate-app exited non-zero."
+            exit 1
+          fi
+          cat "$VALIDATE_LOG"
+          if grep -q -E 'ERROR ITMS-[0-9]+' "$VALIDATE_LOG"; then
+            echo "::error::App Store validation reported an ITMS error."
+            exit 1
+          fi
+
+      # T4: upload, log the delivery UUID, then wait for App Store Connect to
+      # finish processing that delivery. The job fails on a non-zero altool
+      # exit, a missing or ambiguous delivery UUID, or a status that does not
+      # say processing completed (fail closed on anything else), and the step
+      # timeout bounds the wait.
+      - name: Upload to TestFlight
+        timeout-minutes: 90
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          IPA_PATH: ${{ steps.ipa.outputs.path }}
+        run: |
+          set -euo pipefail
+          UPLOAD_LOG="$RUNNER_TEMP/altool-upload.log"
+          STATUS_LOG="$RUNNER_TEMP/altool-build-status.log"
+          UUID_PATTERN='[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
+          COMPLETED='(processing|processed|state|status)[^[:alpha:]]{0,40}(complete|completed|valid|processed)([^[:alpha:]]|$)'
+          NOT_COMPLETED='(^|[^[:alpha:]])(failed|failure|invalid|rejected)([^[:alpha:]]|$)|(state|status)[^[:alpha:]]{0,40}(processing|in[ _-]?progress|pending|waiting)([^[:alpha:]]|$)'
           echo "Uploading: $IPA_PATH"
-          xcrun altool --upload-app \
-            --type ios \
-            --file "$IPA_PATH" \
-            --apiKey "$ASC_KEY_ID" \
-            --apiIssuer "$ASC_ISSUER_ID"
+          if ! xcrun altool --upload-app -f "$IPA_PATH" \
+            --api-key "$ASC_KEY_ID" \
+            --api-issuer "$ASC_ISSUER_ID" > "$UPLOAD_LOG" 2>&1; then
+            cat "$UPLOAD_LOG"
+            echo "::error::xcrun altool --upload-app exited non-zero."
+            exit 1
+          fi
+          cat "$UPLOAD_LOG"
+          if ! uuids="$(grep -i 'delivery' "$UPLOAD_LOG" | grep -o -E "$UUID_PATTERN" | tr 'A-F' 'a-f' | sort -u)"; then
+            echo "::error::The upload output names no delivery UUID."
+            exit 1
+          fi
+          if [ "$(printf '%s\n' "$uuids" | wc -l | tr -d ' ')" -ne 1 ]; then
+            echo "::error::The upload output names more than one delivery UUID."
+            exit 1
+          fi
+          DELIVERY_UUID="$uuids"
+          echo "Delivery UUID: $DELIVERY_UUID"
+          if ! xcrun altool --build-status --delivery-id "$DELIVERY_UUID" \
+            --api-key "$ASC_KEY_ID" \
+            --api-issuer "$ASC_ISSUER_ID" \
+            --wait > "$STATUS_LOG" 2>&1; then
+            cat "$STATUS_LOG"
+            echo "::error::xcrun altool --build-status exited non-zero for delivery $DELIVERY_UUID."
+            exit 1
+          fi
+          cat "$STATUS_LOG"
+          if grep -i -q -E "$NOT_COMPLETED" "$STATUS_LOG"; then
+            echo "::error::App Store Connect did not process delivery $DELIVERY_UUID."
+            exit 1
+          fi
+          if ! grep -i -q -E "$COMPLETED" "$STATUS_LOG"; then
+            echo "::error::The build status of delivery $DELIVERY_UUID does not say processing completed."
+            exit 1
+          fi
+          echo "App Store Connect processed delivery $DELIVERY_UUID."
 
       # Clean up the temporary keychain regardless of step outcomes.
       - name: Delete temporary keychain
