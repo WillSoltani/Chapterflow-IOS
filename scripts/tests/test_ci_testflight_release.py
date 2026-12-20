@@ -6,9 +6,11 @@ T2  ExportOptions.plist does not manage the version or build; export yields exac
     archive verifier re-runs on the app inside it.
 T3  scripts/release/verify_signed_ipa.py reads the signed entitlements of the exported app and every
     extension before upload.
-T4  the upload uses the documented altool flags, logs the delivery UUID, and the job fails unless
-    the last processing state App Store Connect reports for the delivery is a completed one. Every
-    exit after the upload says the build may already be in App Store Connect.
+T4  the upload uses the documented altool flags and its exit code alone decides it; the delivery UUID is
+    logged when the output names exactly one (else a warning). scripts/release/wait_for_build_processing.py
+    then decides processing from the App Store Connect API's JSON (two read-only GETs) before a deadline
+    that sits inside the step timeout. Every exit of the step's own script after the upload, and an INT or
+    TERM it receives, says the build may already be in App Store Connect.
 T5  release runs are serialized and never cancelled.
 T6  `xcrun altool --validate-app` runs on the exported IPA before the upload.
 Plus the lane's hardening: a read-only token, no persisted checkout credentials, actions pinned by
@@ -17,24 +19,33 @@ commit SHA, and a cleanup that deletes the key and certificate files.
 The workflow is read with PyYAML when it imports, else with the text parser of
 test_ci_release_lane.py. Step order is asserted by index within the `testflight` job. Behaviour tests
 run a step's own `run:` text the way GitHub runs a `run:` with no `shell:` key (`bash -e`), with
-recording stubs on PATH; nothing talks to Apple. The altool fixtures are built from altool's own
-format strings.
+recording stubs on PATH; nothing talks to Apple. The App Store Connect API is a fake HTTP layer serving
+canned JSON; tokens are signed with a throwaway key the tests create with the system openssl.
 """
 from __future__ import annotations
 
+import base64
 import importlib.util
+import io
+import json
 import os
 import plistlib
 import re
 import shlex
 import shutil
+import signal
+import socket
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+import urllib.error
+import urllib.parse
 import zipfile
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
-from typing import Callable, Dict, List, Optional
+from typing import Callable, Dict, List, Optional, Tuple
 
 try:
     import yaml
@@ -45,6 +56,8 @@ ROOT = Path(__file__).resolve().parents[2]
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
 EXPORT_OPTIONS = ROOT / "Config/ExportOptions.plist"
 SIGNED_VERIFIER = ROOT / "scripts/release/verify_signed_ipa.py"
+WAIT_SCRIPT_PATH = "scripts/release/wait_for_build_processing.py"
+WAIT_SCRIPT = ROOT / WAIT_SCRIPT_PATH
 SIGNING_DOC = ROOT / "docs/ios/SIGNING-AND-RELEASE.md"
 PBXPROJ = ROOT / "ChapterFlow.xcodeproj/project.pbxproj"
 JOB = "testflight"
@@ -57,9 +70,13 @@ UUID = "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d"
 CHECKOUT_PIN = "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0"
 CACHE_PIN = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 RECOVERY = ("may already be in App Store Connect", "before any new dispatch or re-run")
+BUDGET_VAR = "PROCESSING_BUDGET_MINUTES"
+# Recognisable stand-ins for the secrets: no output line may carry them.
+KEY_ID_VALUE = "ZQ7KEYID42"
+ISSUER_VALUE = "5c1d0042-issuer-ffee-7d1f0042beef"
 
-# altool's own output formats, as `strings -a` reads them from Xcode 26.6's ContentDelivery framework
-# (altool 26.40.1). `%@` is filled in by the fixtures; the frames and the right-aligned keys are Apple's.
+# altool's own upload output format, as `strings -a` reads it from Xcode 26.6's ContentDelivery framework
+# (altool 26.40.1). `%@` is filled in by the fixtures. Only the upload's exit code decides; the UUID is logged.
 APPLE_UPLOAD = (
     "==========================================",
     "UPLOAD SUCCEEDED with %@",
@@ -67,32 +84,6 @@ APPLE_UPLOAD = (
     "Transferred %@ bytes in %@",
     "==========================================",
 )
-APPLE_BANNER = (
-    "==================================",
-    "DeliveryID '%@' Processing State: %@",
-    "==================================",
-)
-APPLE_DETAIL = (
-    "    isOnAppStoreConnect: %@",
-    "                version: %@",
-    "           uploadedDate: %@",
-    "         expirationDate: %@",
-    "                expired: %@",
-    "        processingState: %@",
-    "      buildAudienceType: %@",
-    "usesNonExemptEncryption: %@",
-    "         appStoreStatus: %@",
-    "         deviceFamilies: [%@]",
-    "        betaReviewState: %@",
-    "          submittedDate: %@",
-    "     internalBuildState: %@",
-    "     externalBuildState: %@",
-    "          appStoreState: %@",
-    "            releaseType: %@",
-    "            createdDate: %@",
-)
-APPLE_WAITING = "Waiting for package to begin processing\u2026"
-APPLE_PROCESSING = "Uploaded package is processing."
 
 
 def apple(fmt: str, *values: str) -> str:
@@ -104,34 +95,6 @@ def apple(fmt: str, *values: str) -> str:
 def upload_output(delivery: str = UUID) -> str:
     frame, succeeded, uuid, transferred, _ = APPLE_UPLOAD
     return "\n".join((frame, apple(succeeded, "no errors"), apple(uuid, delivery), apple(transferred, "48213", "3.1s"), frame)) + "\n"
-
-
-def banner(state: str, delivery: str = UUID) -> str:
-    return "\n".join((APPLE_BANNER[0], apple(APPLE_BANNER[1], delivery, state), APPLE_BANNER[2])) + "\n"
-
-
-def detail(**states: str) -> str:
-    values = {
-        "isOnAppStoreConnect": "true",
-        "version": "4242",
-        "uploadedDate": "2027-01-15T10:00:00Z",
-        "expirationDate": "2027-04-15T10:00:00Z",
-        "expired": "false",
-        "buildAudienceType": "APP_STORE_ELIGIBLE",
-        "usesNonExemptEncryption": "false",
-        "appStoreStatus": "NOT_SUBMITTED",
-        "deviceFamilies": "IPHONE, IPAD",
-        "submittedDate": "",
-        "processingState": "VALID",
-        "betaReviewState": "APPROVED",
-        "internalBuildState": "IN_BETA_TESTING",
-        "externalBuildState": "READY_FOR_BETA_SUBMISSION",
-        "appStoreState": "PREPARE_FOR_SUBMISSION",
-        "releaseType": "",
-        "createdDate": "2027-01-15T10:00:00Z",
-    }
-    values.update(states)
-    return "\n".join(apple(fmt, values[fmt.split(":", 1)[0].strip()]) for fmt in APPLE_DETAIL) + "\n"
 
 
 class Step:
@@ -468,126 +431,232 @@ class TestFlightReleaseWorkflowTests(WorkflowCase):
         self.assertEqual(called[called.index("--repo-root") + 1], str(workspace))
 
     # -- T4 -------------------------------------------------------------
+    def upload_harness(self):
+        """Run the upload step with stubs for xcrun (the upload), plutil (the bundle id) and python3 (the check).
+
+        Returns (attempt, start) where attempt(...) runs the step to its end and start(...) launches it for a
+        signal test. The python3 stub records its arguments and whether the key id and issuer id reached it
+        through the environment; its mode file holds an exit code or `hang`.
+        """
+        upload = self.upload()
+        key = self.env_var_with_value(upload, "${{ secrets.ASC_KEY_ID }}")
+        issuer = self.env_var_with_value(upload, "${{ secrets.ASC_ISSUER_ID }}")
+        # The processing check reads the key id and issuer id from these exact names.
+        self.assertEqual((key, issuer), ("ASC_KEY_ID", "ASC_ISSUER_ID"))
+        ipa_var = self.env_var_with_value(upload, f"${{{{ steps.{self.ipa_check().keys.get('id')}.outputs.path }}}}")
+        version = self.env_var_with_value(upload, "${{ steps.version.outputs.marketing_version }}")
+        build = self.env_var_with_value(upload, "${{ steps.version.outputs.build_number }}")
+        literals = {name: value for name, value in upload.env.items() if not EXPRESSION.search(value)}
+
+        stubs = self.tmp / "stubs"
+        self.calls = self.tmp / "upload-calls.log"
+        self.state = self.tmp / "upload-state"
+        self.state.mkdir(exist_ok=True)
+        calls, state = self.calls, self.state
+        write_stub(stubs, "xcrun", f'echo "xcrun $*" >> "{calls}"\ncat "{state}/upload.out"\nexit "$(cat "{state}/upload.exit")"\n')
+        write_stub(stubs, "plutil", f'echo "plutil $*" >> "{calls}"\ncat "{state}/plutil.out"\nexit "$(cat "{state}/plutil.exit")"\n')
+        write_stub(
+            stubs,
+            "python3",
+            f'echo "python3 $*" >> "{calls}"\n'
+            f'echo "${{ASC_KEY_ID:+key-env}} ${{ASC_ISSUER_ID:+issuer-env}}" >> "{state}/python.env"\n'
+            f'mode="$(cat "{state}/python.mode")"\n'
+            'if [ "$mode" = hang ]; then\n'
+            f'  touch "{state}/started"\n'
+            "  exec /bin/sleep 30\n"
+            "fi\n"
+            'exit "$mode"\n',
+        )
+
+        def prepare(upload_out: str, upload_code: int, python_mode: str, plutil_out: str, plutil_code: int):
+            for name, value in (
+                ("upload.out", upload_out),
+                ("upload.exit", str(upload_code)),
+                ("plutil.out", plutil_out),
+                ("plutil.exit", str(plutil_code)),
+                ("python.mode", python_mode),
+                ("python.env", ""),
+            ):
+                (state / name).write_text(value)
+            (state / "started").unlink() if (state / "started").exists() else None
+            calls.write_text("")
+            runner = Path(tempfile.mkdtemp(dir=self.tmp))
+            self.ipa_path = runner / "export" / "ChapterFlow.ipa"
+            return dict(
+                literals,
+                RUNNER_TEMP=str(runner),
+                **{key: KEY_ID_VALUE, issuer: ISSUER_VALUE, ipa_var: str(self.ipa_path), version: "9.8.7", build: "4242"},
+            ), runner
+
+        def attempt(upload_out: str = upload_output(), upload_code: int = 0, python_mode: str = "0", plutil_out: str = "com.chapterflow.ios\n", plutil_code: int = 0):
+            env, runner = prepare(upload_out, upload_code, python_mode, plutil_out, plutil_code)
+            result = self.run_step(upload, env, stubs)
+            return result, calls.read_text().splitlines(), runner
+
+        def start(python_mode: str = "hang"):
+            env, _ = prepare(upload_output(), 0, python_mode, "com.chapterflow.ios\n", 0)
+            script = self.tmp / f"step-{upload.index}-signal.sh"
+            script.write_text(upload.run)
+            return subprocess.Popen(
+                ["bash", "-e", str(script)],
+                # A shell starts with the signal dispositions it inherits; a test runner started in the
+                # background may ignore SIGINT, which a bash trap could then never catch.
+                preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),
+                # Its own process group, so the test can stop a stub the step left behind.
+                start_new_session=True,
+                stdin=subprocess.DEVNULL,
+                env=dict(env, PATH=f"{stubs}{os.pathsep}/usr/bin:/bin:/usr/sbin:/sbin", HOME=str(self.tmp)),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                cwd=str(self.tmp),
+            )
+
+        return attempt, start
+
+    def recovery_lines(self, result) -> List[str]:
+        return [line for line in (result.stdout + result.stderr).splitlines() if all(phrase in line for phrase in RECOVERY)]
+
     def test_upload_fails_unless_processing_is_confirmed(self) -> None:
         upload = self.upload()
         self.assert_fail_closed(upload)
         for old in ("--apiKey", "--apiIssuer"):
             self.assertNotIn(old, self.source, f"{old} is not in altool 26.40.1's --help")
-        for flag in ("--api-key", "--api-issuer", "--build-status", "--delivery-id", "--wait"):
+        self.assertIn('xcrun altool --upload-app -f "$IPA_PATH"', upload.run)
+        for flag in ("--api-key", "--api-issuer"):
             self.assertIn(flag, upload.run)
         timeout = upload.keys.get("timeout-minutes", "")
         self.assertRegex(timeout, r"^[1-9][0-9]*$", "the processing wait runs under a step timeout")
         self.assertLessEqual(int(timeout), 120)
-        key = self.env_var_with_value(upload, "${{ secrets.ASC_KEY_ID }}")
-        issuer = self.env_var_with_value(upload, "${{ secrets.ASC_ISSUER_ID }}")
-        ipa_var = self.env_var_with_value(upload, f"${{{{ steps.{self.ipa_check().keys.get('id')}.outputs.path }}}}")
+        attempt, _ = self.upload_harness()
 
-        stubs = self.tmp / "stubs"
-        calls = self.tmp / "xcrun-calls.log"
-        state = self.tmp / "xcrun-state"
-        state.mkdir()
-        write_stub(
-            stubs,
-            "xcrun",
-            f'echo "xcrun $*" >> "{calls}"\n'
-            'case " $* " in\n'
-            f'  *" --upload-app "*) cat "{state}/upload.out"; exit "$(cat "{state}/upload.exit")" ;;\n'
-            f'  *" --build-status "*) cat "{state}/status.out"; exit "$(cat "{state}/status.exit")" ;;\n'
-            "esac\n"
-            "exit 64\n",
-        )
-
-        def attempt(upload_out: str, status_out: str, upload_code: int = 0, status_code: int = 0):
-            for name, value in (
-                ("upload.out", upload_out),
-                ("upload.exit", str(upload_code)),
-                ("status.out", status_out),
-                ("status.exit", str(status_code)),
-            ):
-                (state / name).write_text(value)
-            calls.write_text("")
-            runner = Path(tempfile.mkdtemp(dir=self.tmp))
-            self.ipa_path = runner / "ChapterFlow.ipa"
-            env = {"RUNNER_TEMP": str(runner), key: "SYNTHKEY01", issuer: "synthetic-issuer-q7z", ipa_var: str(self.ipa_path)}
-            result = self.run_step(upload, env, stubs)
-            return result, calls.read_text().splitlines()
-
-        good_upload = upload_output()
-        processed = banner("VALID")
-        result, log = attempt(good_upload, processed)
+        result, log, runner = attempt()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(UUID, result.stdout, "the delivery UUID is logged")
-        self.assertEqual(len(log), 2, log)
-        upload_args = shlex.split(log[0])
+        self.assertEqual([line.split()[0] for line in log], ["plutil", "xcrun", "python3"], log)
+        plutil_args = shlex.split(log[0])
+        self.assertEqual(plutil_args[plutil_args.index("-extract") + 1], "CFBundleIdentifier")
+        self.assertEqual(plutil_args[-1], f"{runner}/ipa/Payload/ChapterFlow.app/Info.plist", "the app the IPA re-verify unzipped")
+        upload_args = shlex.split(log[1])
         self.assertEqual(upload_args[:3], ["xcrun", "altool", "--upload-app"])
         self.assertEqual(upload_args[upload_args.index("-f") + 1], str(self.ipa_path))
-        self.assertEqual(upload_args[upload_args.index("--api-key") + 1], "SYNTHKEY01")
-        self.assertEqual(upload_args[upload_args.index("--api-issuer") + 1], "synthetic-issuer-q7z")
-        status_args = shlex.split(log[1])
-        self.assertEqual(status_args[:3], ["xcrun", "altool", "--build-status"])
-        self.assertEqual(status_args[status_args.index("--delivery-id") + 1], UUID)
-        self.assertIn("--wait", status_args)
-        self.assertEqual(status_args[status_args.index("--api-key") + 1], "SYNTHKEY01")
+        self.assertEqual(upload_args[upload_args.index("--api-key") + 1], KEY_ID_VALUE)
+        self.assertEqual(upload_args[upload_args.index("--api-issuer") + 1], ISSUER_VALUE)
+        check_args = shlex.split(log[2])
+        self.assertEqual(check_args[:2], ["python3", WAIT_SCRIPT_PATH])
+        self.assertEqual(check_args[check_args.index("--bundle-id") + 1], "com.chapterflow.ios")
+        self.assertEqual(check_args[check_args.index("--version") + 1], "9.8.7")
+        self.assertEqual(check_args[check_args.index("--build") + 1], "4242")
+        self.assertNotIn("--probe", check_args)
+        for secret in (KEY_ID_VALUE, ISSUER_VALUE):
+            self.assertNotIn(secret, log[2], "the key id and issuer id reach the check through env:, never argv")
+        self.assertEqual((self.state / "python.env").read_text().split(), ["key-env", "issuer-env"])
         self.assertNotIn("::error::", result.stdout + result.stderr)
+        self.assertNotIn("::warning::", result.stdout + result.stderr)
+        self.assertEqual(self.recovery_lines(result), [], "no recovery line on success")
 
-        result, log = attempt(upload_output(UUID.upper()), processed)
+        result, log, _ = attempt(upload_output(UUID.upper()))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(shlex.split(log[1])[shlex.split(log[1]).index("--delivery-id") + 1], UUID)
+        self.assertIn(f"Delivery UUID: {UUID}", result.stdout)
 
-        # Only the delivery's processing state decides, and only its last report: the banner
-        # "DeliveryID '<id>' Processing State: <STATE>" or the detail line "processingState: <STATE>".
-        passes = {
-            "completed alone": banner("VALID"),
-            "processing, then completed": banner("PROCESSING") + banner("PROCESSING") + banner("VALID"),
-            "poll messages, then completed": f"{APPLE_WAITING}\n{APPLE_PROCESSING}\n{APPLE_PROCESSING}\n" + banner("VALID"),
-            "detail block: other states never decide": banner("PROCESSING")
-            + detail(processingState="VALID", internalBuildState="PROCESSING", betaReviewState="WAITING_FOR_REVIEW"),
-        }
-        for label, status_out in passes.items():
-            with self.subTest(passes=label):
-                result, log = attempt(good_upload, status_out)
+        # The delivery UUID is best effort: none or several only warn, and the API check still decides.
+        for label, upload_out in {
+            "no delivery UUID": upload_output().replace(f"Delivery UUID: {UUID}\n", ""),
+            "a UUID on no delivery line": f"Request {UUID} accepted.\n",
+            "two delivery UUIDs": upload_output() + "Delivery UUID: 99999999-5f60-4a7b-8c9d-0e1f2a3b4c5d\n",
+            "empty output": "",
+        }.items():
+            with self.subTest(best_effort=label):
+                result, log, _ = attempt(upload_out)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(len(log), 2, log)
+                self.assertTrue(any(line.startswith("::warning::") for line in result.stdout.splitlines()), result.stdout)
                 self.assertNotIn("::error::", result.stdout + result.stderr)
+                self.assertEqual([line.split()[0] for line in log], ["plutil", "xcrun", "python3"], log)
 
         failures = {
-            "upload exits non-zero": (good_upload, processed, 1, 0, 1),
-            "no delivery UUID": (upload_output().replace(f"Delivery UUID: {UUID}\n", ""), processed, 0, 0, 1),
-            "a UUID on no delivery line": (f"Request {UUID} accepted.\n", processed, 0, 0, 1),
-            "two delivery UUIDs": (good_upload + "Delivery UUID: 99999999-5f60-4a7b-8c9d-0e1f2a3b4c5d\n", processed, 0, 0, 1),
-            "build-status exits non-zero": (good_upload, processed, 0, 1, 2),
-            "last state processing": (good_upload, banner("VALID") + banner("PROCESSING"), 0, 0, 2),
-            "still processing after polls": (good_upload, f"{APPLE_WAITING}\n" + banner("PROCESSING"), 0, 0, 2),
-            "failed": (good_upload, banner("PROCESSING") + banner("FAILED"), 0, 0, 2),
-            "invalid": (good_upload, detail(processingState="INVALID", internalBuildState="VALID"), 0, 0, 2),
-            "completed early, failed last": (good_upload, banner("VALID") + banner("FAILED"), 0, 0, 2),
-            "completed banner, detail still processing": (
-                good_upload,
-                banner("VALID") + detail(processingState="PROCESSING", internalBuildState="VALID", betaReviewState="APPROVED"),
-                0,
-                0,
-                2,
-            ),
-            "not on the allowlist": (good_upload, banner("VALID_BINARY"), 0, 0, 2),
-            "last state empty": (good_upload, banner("VALID") + detail(processingState=""), 0, 0, 2),
-            "no state line": (good_upload, f"{APPLE_WAITING}\n{APPLE_PROCESSING}\n", 0, 0, 2),
-            "other fields only": (good_upload, "     internalBuildState: VALID\n          appStoreState: READY_FOR_SALE\n", 0, 0, 2),
-            "empty status": (good_upload, "", 0, 0, 2),
+            # label: (upload exit, check exit, calls expected, recovery line expected)
+            "upload exits non-zero": (1, "0", ["plutil", "xcrun"], True),
+            "processing check exits 1": (0, "1", ["plutil", "xcrun", "python3"], True),
+            "processing check exits 2": (0, "2", ["plutil", "xcrun", "python3"], True),
         }
-        for label, (upload_out, status_out, upload_code, status_code, expected_calls) in failures.items():
+        for label, (upload_code, mode, expected, recovery) in failures.items():
             with self.subTest(fails=label):
-                result, log = attempt(upload_out, status_out, upload_code, status_code)
+                result, log, _ = attempt(upload_code=upload_code, python_mode=mode)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(len(log), expected_calls, log)
+                self.assertEqual([line.split()[0] for line in log], expected, log)
                 errors = [line for line in result.stdout.splitlines() if line.startswith("::error::")]
                 self.assertTrue(errors, result.stdout + result.stderr)
-                if upload_code == 0:
-                    # The upload was accepted: the build may be in App Store Connect already.
-                    self.assertTrue(
-                        any(all(phrase in line for phrase in RECOVERY) for line in errors),
-                        f"no recovery line after an accepted upload: {errors}",
-                    )
-        self.assertNotIn("synthetic-issuer-q7z", result.stdout + result.stderr)
+                self.assertEqual(len(self.recovery_lines(result)), 1, f"exactly one recovery line: {result.stdout}")
+        # The bundle identifier is read before anything is uploaded.
+        for plutil_out, plutil_code in (("", 1), ("", 0)):
+            with self.subTest(bundle_id_unreadable=(plutil_out, plutil_code)):
+                result, log, _ = attempt(plutil_out=plutil_out, plutil_code=plutil_code)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual([line.split()[0] for line in log], ["plutil"], log)
+        self.assertNotIn(ISSUER_VALUE, result.stdout + result.stderr)
+
+    def test_upload_step_decides_on_exit_codes_and_the_api_only(self) -> None:
+        upload = self.upload()
+        # No verdict comes from altool's text: no build-status call, no state matching.
+        self.assertNotIn("--build-status", self.source)
+        for text in ("Processing State", "processingState", "STATE_LINE", "--wait", "--delivery-id"):
+            self.assertNotIn(text, upload.run, f"the upload step still reads {text!r} from altool")
+        self.assertEqual(len(re.findall(r"(?m)^\s*xcrun altool ", upload.run)), 1, "altool runs once: the upload")
+        commands = [line for line in re.sub(r"\\\n\s*", " ", upload.run).splitlines() if WAIT_SCRIPT_PATH in line]
+        self.assertEqual(len(commands), 1, "the step runs the processing check exactly once")
+        self.assertRegex(commands[0].strip(), rf"^python3 {re.escape(WAIT_SCRIPT_PATH)} .*&$", "the check runs as a waited child")
+        self.assertNotIn("||", commands[0], "nothing masks the processing check")
+        self.assertLess(upload.run.index("xcrun altool --upload-app"), upload.run.index(WAIT_SCRIPT_PATH))
+        self.assertTrue(WAIT_SCRIPT.is_file(), f"{WAIT_SCRIPT_PATH} does not exist")
+
+    def test_processing_deadline_ends_inside_the_step_timeout(self) -> None:
+        upload = self.upload()
+        timeout = int(upload.keys["timeout-minutes"])
+        self.assertIn(BUDGET_VAR, upload.env, "the deadline budget is a literal of the step's env:")
+        self.assertRegex(upload.env[BUDGET_VAR], r"^[1-9][0-9]*$")
+        budget = int(upload.env[BUDGET_VAR])
+        module = load_wait_script()
+        # After the deadline the script finishes at most one poll: a token signature and two requests.
+        overrun = module.OPENSSL_TIMEOUT_SECONDS + 2 * module.REQUEST_TIMEOUT_SECONDS
+        self.assertGreaterEqual((timeout - budget) * 60 - overrun, 10 * 60, "upload plus wait end at least 10 minutes before the step timeout")
+        attempt, _ = self.upload_harness()
+        before = int(time.time())
+        result, log, _ = attempt()
+        after = int(time.time()) + 1
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        args = shlex.split(log[-1])
+        deadline = int(args[args.index("--deadline-epoch") + 1])
+        self.assertGreaterEqual(deadline, before + budget * 60, "the deadline is counted from the step's start")
+        self.assertLessEqual(deadline, after + budget * 60)
+        self.assertLessEqual(deadline + overrun, before + (timeout - 10) * 60 + 1)
+
+    def test_a_signal_prints_the_recovery_line_once(self) -> None:
+        _, start = self.upload_harness()
+        for signum, name in ((signal.SIGTERM, "TERM"), (signal.SIGINT, "INT")):
+            with self.subTest(signal=name):
+                process = start()
+                try:
+                    deadline = time.monotonic() + 20
+                    while not (self.state / "started").exists():
+                        self.assertIsNone(process.poll(), "the step ended before the processing check started")
+                        self.assertLess(time.monotonic(), deadline, "the processing check never started")
+                        time.sleep(0.05)
+                    process.send_signal(signum)
+                    try:
+                        stdout, stderr = process.communicate(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        stdout, stderr = "", ""
+                        self.fail(f"{name}: the step did not end within 10 s of the signal")
+                finally:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.communicate()
+                self.assertNotEqual(process.returncode, 0, stdout + stderr)
+                lines = [line for line in (stdout + stderr).splitlines() if all(phrase in line for phrase in RECOVERY)]
+                self.assertEqual(len(lines), 1, f"{name}: exactly one recovery line: {stdout + stderr}")
+                self.assertTrue(lines[0].startswith("::error::"), lines[0])
 
     # -- T5 -------------------------------------------------------------
     def test_release_runs_are_serialized_without_cancellation(self) -> None:
@@ -716,7 +785,460 @@ class TestFlightReleaseWorkflowTests(WorkflowCase):
         upload = doc.split("11. **Upload to TestFlight**", 1)[1].split("Release runs share one concurrency group", 1)[0]
         for phrase in RECOVERY:
             self.assertIn(phrase, upload)
-        self.assertIn("Read App Store Connect first", doc.split("### Build number", 1)[1].split("### Post-upload steps", 1)[0])
+        build_number = doc.split("### Build number", 1)[1].split("### Post-upload steps", 1)[0]
+        self.assertIn("Read App Store Connect first", build_number)
+        self.assertIn("After any failed or cancelled run", build_number)
+        # The upload text describes the API check, not altool's text.
+        self.assertNotIn("--build-status", doc)
+        for gone in ("banner", "detail line", "Processing State"):
+            self.assertNotIn(gone, upload)
+        for fact in (WAIT_SCRIPT_PATH, "GET /v1/apps", "GET /v1/builds", "`VALID`", "`FAILED`", "`INVALID`", "exits 2", "may print nothing"):
+            self.assertIn(fact, upload)
+        self.assertIn("**Delete temporary keychain**", upload)
+        self.assertIn("`if: always()`", upload)
+
+
+# -- The App Store Connect processing check ---------------------------------------------------------
+
+APP_ID = "6740000001"
+BUNDLE = "com.chapterflow.ios"
+MARKETING = "9.8.7"
+BUILD = "4242"
+ALL_STATES = ["FAILED", "INVALID", "PROCESSING", "VALID"]
+START = 1_900_000_000.0
+
+
+def load_wait_script():
+    spec = importlib.util.spec_from_file_location("wait_for_build_processing", WAIT_SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def openssl_binaries() -> List[str]:
+    """Every distinct openssl to prove the token with: the one on PATH, and macOS's LibreSSL when it differs."""
+    found: List[str] = []
+    for candidate in (shutil.which("openssl"), "/usr/bin/openssl"):
+        if candidate and os.access(candidate, os.X_OK) and os.path.realpath(candidate) not in {os.path.realpath(f) for f in found}:
+            found.append(candidate)
+    return found
+
+
+def make_key(openssl: str, directory: Path, name: str) -> Tuple[Path, Path]:
+    """A throwaway P-256 key as Apple ships it (PKCS#8 PEM) and its public key."""
+    directory.mkdir(parents=True, exist_ok=True)
+    pem, p8, pub = directory / f"{name}.pem", directory / f"{name}.p8", directory / f"{name}.pub.pem"
+    for args in (
+        ["ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", str(pem)],
+        ["pkcs8", "-topk8", "-nocrypt", "-in", str(pem), "-out", str(p8)],
+        ["pkey", "-in", str(p8), "-pubout", "-out", str(pub)],
+    ):
+        result = subprocess.run([openssl, *args], capture_output=True, text=True, timeout=60, check=False)
+        assert result.returncode == 0, (openssl, args, result.stderr)
+    return p8, pub
+
+
+def b64url_decode(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def decode_token(token: str) -> Tuple[dict, dict, bytes]:
+    header, claims, signature = token.split(".")
+    return json.loads(b64url_decode(header)), json.loads(b64url_decode(claims)), b64url_decode(signature)
+
+
+def der_integer(value: bytes) -> bytes:
+    value = value.lstrip(b"\x00") or b"\x00"
+    if value[0] & 0x80:
+        value = b"\x00" + value
+    return bytes([0x02, len(value)]) + value
+
+
+def raw_to_der(raw: bytes) -> bytes:
+    """64-byte r||s back to DER, the form `openssl dgst -verify` reads."""
+    assert len(raw) == 64, len(raw)
+    body = der_integer(raw[:32]) + der_integer(raw[32:])
+    return bytes([0x30, len(body)]) + body
+
+
+def app_doc(*bundle_ids: str) -> dict:
+    return {"data": [{"type": "apps", "id": APP_ID if index == 0 else f"67400000{index + 10}", "attributes": {"bundleId": bundle}} for index, bundle in enumerate(bundle_ids)]}
+
+
+def builds_doc(*states: Optional[str], version: str = BUILD) -> dict:
+    data = []
+    for index, state in enumerate(states):
+        attributes = {"version": version, "uploadedDate": "2027-01-15T10:00:00Z"}
+        if state is not None:
+            attributes["processingState"] = state
+        data.append({"type": "builds", "id": f"b0f1-{index}", "attributes": attributes})
+    return {"data": data, "links": {"self": "https://api.appstoreconnect.apple.com/v1/builds"}}
+
+
+class FakeTime:
+    def __init__(self, test: unittest.TestCase) -> None:
+        self.test, self.now, self.sleeps = test, START, []
+
+    def clock(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.test.assertGreaterEqual(seconds, 30, "polls are 30 to 60 seconds apart")
+        self.test.assertLessEqual(seconds, 60, "polls are 30 to 60 seconds apart")
+        self.sleeps.append(seconds)
+        self.now += seconds
+
+
+class FakeApi:
+    """The App Store Connect API as canned answers. Every request is checked: GET, one of the two allowed paths,
+    the expected filters, and a fresh ES256 bearer token. An answer is (kind, (status, document)) or
+    (kind, exception); the last answer repeats when repeat_last is set."""
+
+    def __init__(self, test: unittest.TestCase, clock: FakeTime, answers: List[tuple], repeat_last: bool = False) -> None:
+        self.test, self.time, self.answers, self.repeat_last = test, clock, list(answers), repeat_last
+        self.calls: List[str] = []
+        self.tokens: List[str] = []
+
+    def __call__(self, method: str, url: str, headers: Dict[str, str], timeout: float):
+        test = self.test
+        test.assertEqual(method, "GET", "the processing check only reads")
+        parts = urllib.parse.urlsplit(url)
+        test.assertEqual((parts.scheme, parts.netloc), ("https", "api.appstoreconnect.apple.com"))
+        test.assertNotIn("[", parts.query, "filter brackets are percent-encoded")
+        query = urllib.parse.parse_qs(parts.query, strict_parsing=True)
+        if parts.path == "/v1/apps":
+            kind = "apps"
+            test.assertEqual(query.get("filter[bundleId]"), [BUNDLE])
+        elif parts.path == "/v1/builds":
+            kind = "builds"
+            test.assertEqual(query.get("filter[app]"), [APP_ID])
+            test.assertEqual(query.get("filter[version]"), [BUILD], "filter[version] is the build number")
+            test.assertEqual(query.get("filter[preReleaseVersion.version]"), [MARKETING], "the marketing version")
+            test.assertEqual(sorted(query.get("filter[processingState]", [""])[0].split(",")), ALL_STATES)
+        else:
+            test.fail(f"a request to a path the check may not call: {parts.path}")
+        test.assertLess(timeout, 30, "the request timeout sits well below the poll interval")
+        authorization = headers.get("Authorization", "")
+        test.assertTrue(authorization.startswith("Bearer "), "every request carries a bearer token")
+        token = authorization[len("Bearer "):]
+        header, claims, _ = decode_token(token)
+        test.assertEqual(header, {"alg": "ES256", "kid": KEY_ID_VALUE, "typ": "JWT"})
+        test.assertLessEqual(claims["exp"] - claims["iat"], 1200)
+        test.assertGreater(claims["exp"], self.time.now, "an expired token is never sent")
+        if token not in self.tokens:
+            self.tokens.append(token)
+        self.calls.append(kind)
+        test.assertTrue(self.answers, f"an unexpected request: {kind}")
+        if len(self.answers) == 1 and self.repeat_last:
+            expected, answer = self.answers[0]
+        else:
+            expected, answer = self.answers.pop(0)
+        test.assertEqual(kind, expected, f"request {len(self.calls)}")
+        self.time.now += 1
+        if isinstance(answer, BaseException):
+            raise answer
+        status, document = answer
+        body = b"not json" if document is None else json.dumps(document).encode("utf-8")
+        return status, {"X-Rate-Limit": "user-hour-lim:3500;user-hour-rem:3499;"}, body
+
+
+class BuildProcessingCheckTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.openssl = openssl_binaries()
+        directory = Path(tempfile.mkdtemp(prefix="cf-asc-key-"))
+        cls.addClassCleanup(shutil.rmtree, directory, True)
+        cls.home = directory / "home"
+        key_dir = cls.home / ".appstoreconnect" / "private_keys"
+        if cls.openssl:
+            p8, _ = make_key(cls.openssl[0], directory / "keys", "throwaway")
+            key_dir.mkdir(parents=True)
+            shutil.copyfile(p8, key_dir / f"AuthKey_{KEY_ID_VALUE}.p8")
+            cls.key_text = p8.read_text()
+        cls.scratch = directory
+
+    def setUp(self) -> None:
+        # openssl is on macOS and on ubuntu-latest: its absence fails, never skips.
+        self.assertTrue(self.openssl, "no openssl binary: the token cannot be proven")
+        self.assertTrue(WAIT_SCRIPT.is_file(), f"{WAIT_SCRIPT_PATH} does not exist")
+        self.module = load_wait_script()
+
+    def assert_no_secrets(self, text: str, tokens: List[str]) -> None:
+        for secret in [KEY_ID_VALUE, ISSUER_VALUE, "Bearer", "PRIVATE KEY"] + [line for line in self.key_text.splitlines() if "-----" not in line]:
+            self.assertNotIn(secret, text, "a secret reached the output")
+        for token in tokens:
+            for segment in token.split("."):
+                self.assertNotIn(segment, text, "a token reached the output")
+
+    def wait(self, answers: List[tuple], deadline_after: float = 600, repeat_last: bool = False, probe: bool = False, env: Optional[Dict[str, str]] = None, key_file: Optional[Path] = None):
+        clock = FakeTime(self)
+        api = FakeApi(self, clock, answers, repeat_last)
+        lines: List[str] = []
+        argv = ["--bundle-id", BUNDLE, "--version", MARKETING, "--build", BUILD]
+        argv += ["--probe"] if probe else ["--deadline-epoch", str(START + deadline_after)]
+        if key_file is not None:
+            argv += ["--key-file", str(key_file)]
+        if env is None:
+            env = {"ASC_KEY_ID": KEY_ID_VALUE, "ASC_ISSUER_ID": ISSUER_VALUE, "HOME": str(self.home)}
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = self.module.main(argv, env=env, fetch=api, clock=clock.clock, sleep=clock.sleep, out=lines.append, openssl=self.openssl[0])
+        text = "\n".join(lines) + stdout.getvalue() + stderr.getvalue()
+        self.assert_no_secrets(text, api.tokens)
+        return code, text, api, clock
+
+    # -- The verdict ------------------------------------------------------
+    def test_one_valid_build_passes(self) -> None:
+        code, text, api, clock = self.wait([("apps", (200, app_doc(BUNDLE))), ("builds", (200, builds_doc("VALID")))])
+        self.assertEqual(code, 0, text)
+        self.assertEqual(api.calls, ["apps", "builds"])
+        self.assertEqual(clock.sleeps, [])
+        for fact in ("VALID", "b0f1-0", "HTTP 200", "3499", APP_ID, "1 poll"):
+            self.assertIn(fact, text)
+
+    def test_failed_or_invalid_fails_at_once(self) -> None:
+        for state in ("FAILED", "INVALID"):
+            with self.subTest(state=state):
+                code, text, api, clock = self.wait([("apps", (200, app_doc(BUNDLE))), ("builds", (200, builds_doc(state)))])
+                self.assertEqual(code, 1, text)
+                self.assertEqual(api.calls, ["apps", "builds"])
+                self.assertEqual(clock.sleeps, [], "no retry after a final state")
+                self.assertIn(state, text)
+
+    def test_not_yet_processed_is_polled_until_valid(self) -> None:
+        cases = {
+            "PROCESSING": builds_doc("PROCESSING"),
+            "no build yet": builds_doc(),
+            "an unknown state": builds_doc("PROCESSING_LATER"),
+            "no state": builds_doc(None),
+            "another build number only": builds_doc("VALID", version="4241"),
+        }
+        for label, first in cases.items():
+            with self.subTest(first=label):
+                code, text, api, clock = self.wait(
+                    [("apps", (200, app_doc(BUNDLE))), ("builds", (200, first)), ("builds", (200, first)), ("builds", (200, builds_doc("VALID")))]
+                )
+                self.assertEqual(code, 0, text)
+                self.assertEqual(api.calls, ["apps", "builds", "builds", "builds"], "the app is looked up once")
+                self.assertEqual(len(clock.sleeps), 2)
+                self.assertIn("3 poll", text)
+
+    def test_processing_until_the_deadline_fails(self) -> None:
+        code, text, api, clock = self.wait([("apps", (200, app_doc(BUNDLE))), ("builds", (200, builds_doc("PROCESSING")))], deadline_after=600, repeat_last=True)
+        self.assertEqual(code, 1, text)
+        self.assertGreaterEqual(len(clock.sleeps), 10)
+        self.assertLessEqual(clock.now, START + 600 + 2, "the script ends by its own deadline (plus the poll in flight)")
+        self.assertGreater(clock.now, START + 600 - 2 * 60, "the script polls until close to its deadline")
+        self.assertIn("deadline", text)
+        self.assertIn("PROCESSING", text)
+
+    def test_more_than_one_matching_build_fails(self) -> None:
+        for states in (("VALID", "VALID"), ("PROCESSING", "VALID")):
+            with self.subTest(states=states):
+                code, text, api, clock = self.wait([("apps", (200, app_doc(BUNDLE))), ("builds", (200, builds_doc(*states)))])
+                self.assertEqual(code, 1, text)
+                self.assertEqual(clock.sleeps, [])
+
+    def test_the_app_must_be_exactly_one(self) -> None:
+        for label, document in {
+            "no app": app_doc(),
+            "two apps": app_doc(BUNDLE, BUNDLE),
+            "another bundle identifier only": app_doc(BUNDLE + ".widgets"),
+        }.items():
+            with self.subTest(apps=label):
+                code, text, api, clock = self.wait([("apps", (200, document))])
+                self.assertEqual(code, 1, text)
+                self.assertEqual(api.calls, ["apps"])
+                self.assertEqual(clock.sleeps, [])
+
+    def test_access_refused_exits_2_without_retry(self) -> None:
+        for label, answers in {
+            "401 on apps": [("apps", (401, {"errors": [{"status": "401"}]}))],
+            "403 on apps": [("apps", (403, {"errors": [{"status": "403"}]}))],
+            "401 on builds": [("apps", (200, app_doc(BUNDLE))), ("builds", (401, None))],
+            "403 on builds": [("apps", (200, app_doc(BUNDLE))), ("builds", (403, None))],
+        }.items():
+            with self.subTest(refused=label):
+                code, text, api, clock = self.wait(answers)
+                self.assertEqual(code, 2, text)
+                self.assertEqual(len(api.calls), len(answers), "no retry after 401 or 403")
+                self.assertEqual(clock.sleeps, [])
+
+    def test_an_unusable_key_file_exits_2_before_any_request(self) -> None:
+        garbage = self.scratch / "garbage.p8"
+        garbage.write_text("-----BEGIN PRIVATE KEY-----\nbm90IGEga2V5\n-----END PRIVATE KEY-----\n")
+        empty = self.scratch / "empty.p8"
+        empty.write_text("")
+        for label, key_file in {"missing": self.scratch / "absent.p8", "not a key": garbage, "empty": empty}.items():
+            with self.subTest(key=label):
+                code, text, api, clock = self.wait([("apps", (200, app_doc(BUNDLE)))], key_file=key_file)
+                self.assertEqual(code, 2, text)
+                self.assertEqual(api.calls, [], "no request without a signed token")
+                self.assertNotIn(str(key_file), text, "the key file's path names the key id")
+        code, text, api, _ = self.wait([("apps", (200, app_doc(BUNDLE)))], env={"ASC_ISSUER_ID": ISSUER_VALUE, "HOME": str(self.home)})
+        self.assertEqual((code, api.calls), (2, []), text)
+        code, text, api, _ = self.wait([("apps", (200, app_doc(BUNDLE)))], env={"ASC_KEY_ID": KEY_ID_VALUE, "HOME": str(self.home)})
+        self.assertEqual((code, api.calls), (2, []), text)
+
+    def test_transient_failures_are_retried(self) -> None:
+        transient = {
+            "429": (429, {"errors": [{"code": "RATE_LIMIT_EXCEEDED"}]}),
+            "500": (500, None),
+            "503": (503, None),
+            "400": (400, None),
+            "a body that is not JSON": (200, None),
+            "URLError": urllib.error.URLError("connection refused"),
+            "a timeout": socket.timeout("timed out"),
+            "a reset": ConnectionResetError("reset"),
+        }
+        for label, answer in transient.items():
+            for stage in ("apps", "builds"):
+                with self.subTest(transient=label, stage=stage):
+                    if stage == "apps":
+                        answers = [("apps", answer), ("apps", (200, app_doc(BUNDLE))), ("builds", (200, builds_doc("VALID")))]
+                    else:
+                        answers = [("apps", (200, app_doc(BUNDLE))), ("builds", answer), ("builds", (200, builds_doc("VALID")))]
+                    code, text, api, clock = self.wait(answers)
+                    self.assertEqual(code, 0, text)
+                    self.assertEqual(len(clock.sleeps), 1, "one retry after one transient failure")
+
+    def test_errors_until_the_deadline_fail(self) -> None:
+        for label, answer in {"500": (500, None), "429": (429, None), "URLError": urllib.error.URLError("down")}.items():
+            with self.subTest(error=label):
+                code, text, api, clock = self.wait([("apps", answer)], deadline_after=300, repeat_last=True)
+                self.assertEqual(code, 1, text)
+                self.assertGreaterEqual(len(api.calls), 5)
+                self.assertLessEqual(clock.now, START + 300 + 2)
+
+    def test_the_token_is_renewed_before_it_expires(self) -> None:
+        code, text, api, clock = self.wait([("apps", (200, app_doc(BUNDLE))), ("builds", (200, builds_doc("PROCESSING")))], deadline_after=3600, repeat_last=True)
+        self.assertEqual(code, 1, text)
+        self.assertGreaterEqual(len(api.tokens), 3, "a one-hour wait needs several tokens")
+
+    # -- Probe ------------------------------------------------------------
+    def test_probe_reports_the_app_and_matching_builds(self) -> None:
+        code, text, api, clock = self.wait([("apps", (200, app_doc(BUNDLE))), ("builds", (200, builds_doc("PROCESSING")))], probe=True)
+        self.assertEqual(code, 0, text)
+        self.assertEqual(api.calls, ["apps", "builds"])
+        self.assertIn(f"bundle identifier {BUNDLE}", text)
+        self.assertIn(f"Builds matching {MARKETING} ({BUILD}): 1 (PROCESSING)", text)
+        code, text, _, _ = self.wait([("apps", (200, app_doc(BUNDLE))), ("builds", (200, builds_doc()))], probe=True)
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"Builds matching {MARKETING} ({BUILD}): 0", text)
+        for status in (401, 403):
+            with self.subTest(status=status):
+                code, text, api, _ = self.wait([("apps", (status, None))], probe=True)
+                self.assertEqual((code, api.calls), (2, ["apps"]), text)
+        for label, answers in {
+            "500": [("apps", (500, None))],
+            "URLError": [("apps", urllib.error.URLError("down"))],
+            "no app": [("apps", (200, app_doc()))],
+        }.items():
+            with self.subTest(probe_fails=label):
+                code, text, api, clock = self.wait(answers, probe=True)
+                self.assertEqual((code, len(api.calls), clock.sleeps), (1, 1, []), text)
+
+    # -- The token --------------------------------------------------------
+    def test_token_is_es256_and_verifies_with_openssl(self) -> None:
+        for binary in self.openssl:
+            with self.subTest(openssl=binary):
+                directory = Path(tempfile.mkdtemp(dir=self.scratch))
+                p8, pub = make_key(binary, directory, f"AuthKey_{KEY_ID_VALUE}")
+                token, expires = self.module.make_token(KEY_ID_VALUE, ISSUER_VALUE, p8, START, openssl=binary)
+                header, claims, signature = decode_token(token)
+                self.assertEqual(header, {"alg": "ES256", "kid": KEY_ID_VALUE, "typ": "JWT"})
+                self.assertEqual(claims["iss"], ISSUER_VALUE)
+                self.assertEqual(claims["aud"], "appstoreconnect-v1")
+                self.assertEqual(claims["iat"], int(START))
+                self.assertEqual(claims["exp"], expires)
+                self.assertGreater(claims["exp"] - claims["iat"], 120)
+                self.assertLessEqual(claims["exp"] - claims["iat"], 1200, "Apple refuses a token over 20 minutes")
+                self.assertEqual(len(signature), 64, "JWS ES256 carries r||s, 64 bytes")
+                signing_input = token.rsplit(".", 1)[0].encode("ascii")
+                der = directory / "signature.der"
+                for verifier in self.openssl:
+                    der.write_bytes(raw_to_der(signature))
+                    result = subprocess.run(
+                        [verifier, "dgst", "-sha256", "-verify", str(pub), "-signature", str(der)],
+                        input=signing_input, capture_output=True, timeout=60, check=False,
+                    )
+                    self.assertEqual(result.returncode, 0, (verifier, result.stdout, result.stderr))
+                    self.assertIn(b"Verified OK", result.stdout)
+                    tampered = bytearray(signature)
+                    tampered[40] ^= 0x01
+                    der.write_bytes(raw_to_der(bytes(tampered)))
+                    result = subprocess.run(
+                        [verifier, "dgst", "-sha256", "-verify", str(pub), "-signature", str(der)],
+                        input=signing_input, capture_output=True, timeout=60, check=False,
+                    )
+                    self.assertNotEqual(result.returncode, 0, "the verification itself can fail")
+
+    def test_der_signature_converts_to_64_bytes(self) -> None:
+        samples = [
+            bytes(range(1, 33)) + bytes(range(33, 65)),
+            b"\x00" + b"\x11" * 31 + b"\x80" + b"\x22" * 31,  # short r, high-bit s
+            b"\x00\x00" + b"\x7f" * 30 + b"\x00" * 31 + b"\x05",  # r two bytes short, s one byte long
+            b"\xff" * 64,
+        ]
+        for raw in samples:
+            with self.subTest(raw=raw.hex()[:16]):
+                self.assertEqual(self.module.der_to_raw(raw_to_der(raw)), raw)
+        bad = {
+            "not a sequence": b"\x31" + raw_to_der(samples[0])[1:],
+            "trailing bytes": raw_to_der(samples[0]) + b"\x00",
+            "r too long": bytes([0x30, 0x26, 0x02, 0x21, 0x01]) + b"\x01" * 32 + bytes([0x02, 0x01, 0x01]),
+            "truncated": raw_to_der(samples[0])[:-3],
+            "empty": b"",
+        }
+        for label, der in bad.items():
+            with self.subTest(bad=label):
+                with self.assertRaises(ValueError):
+                    self.module.der_to_raw(der)
+
+    # -- What the script may call -----------------------------------------
+    def test_source_reads_only_two_endpoints(self) -> None:
+        source = WAIT_SCRIPT.read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"\b(POST|PUT|PATCH|DELETE)\b", source), "the check never writes")
+        self.assertNotRegex(source, r"\bdata\s*=", "no request body")
+        self.assertEqual(sorted(set(re.findall(r"[\"'](/v1/[A-Za-z0-9_/.-]*)", source))), ["/v1/apps", "/v1/builds"])
+        self.assertEqual(sorted(set(re.findall(r"https?://[A-Za-z0-9.-]+", source))), ["https://api.appstoreconnect.apple.com"])
+        self.assertIn('method="GET"', source)
+        self.assertNotRegex(source, r"(?m)^\s*(import|from)\s+(requests|jwt|cryptography|ecdsa)\b", "standard library only")
+        self.assertEqual(self.module.PROCESSING_STATES, ("PROCESSING", "FAILED", "INVALID", "VALID"))
+        self.assertGreaterEqual(self.module.POLL_INTERVAL_SECONDS, 30)
+        self.assertLessEqual(self.module.POLL_INTERVAL_SECONDS, 60)
+        self.assertLessEqual(self.module.TOKEN_LIFETIME_SECONDS, 1200)
+        self.assertLess(self.module.REQUEST_TIMEOUT_SECONDS, self.module.POLL_INTERVAL_SECONDS)
+
+    def test_cli_exits_before_any_request_without_a_usable_key(self) -> None:
+        home = Path(tempfile.mkdtemp(dir=self.scratch))
+        garbage_dir = home / ".appstoreconnect" / "private_keys"
+        base = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": str(home),
+            "PYTHONDONTWRITEBYTECODE": "1",
+            # Anything that did reach for the network would meet a closed local port.
+            "https_proxy": "http://127.0.0.1:9",
+            "HTTPS_PROXY": "http://127.0.0.1:9",
+        }
+        secrets = {"ASC_KEY_ID": KEY_ID_VALUE, "ASC_ISSUER_ID": ISSUER_VALUE}
+        args = ["--bundle-id", BUNDLE, "--version", MARKETING, "--build", BUILD, "--deadline-epoch", str(time.time() + 600)]
+
+        def cli(extra_env: Dict[str, str], argv: List[str]):
+            result = subprocess.run(
+                [sys.executable, str(WAIT_SCRIPT), *argv], env=dict(base, **extra_env), capture_output=True, text=True, timeout=60, check=False
+            )
+            self.assert_no_secrets(result.stdout + result.stderr, [])
+            return result
+
+        self.assertEqual(cli(secrets, args).returncode, 2, "no key file")
+        self.assertEqual(cli(secrets, args + ["--probe"]).returncode, 2, "probe without a key file")
+        garbage_dir.mkdir(parents=True)
+        (garbage_dir / f"AuthKey_{KEY_ID_VALUE}.p8").write_text("not a key\n")
+        self.assertEqual(cli(secrets, args).returncode, 2, "a key file openssl cannot sign with")
+        self.assertEqual(cli({"ASC_ISSUER_ID": ISSUER_VALUE}, args).returncode, 2, "no key id")
+        self.assertEqual(cli(secrets, ["--bundle-id", BUNDLE, "--version", MARKETING, "--build", BUILD]).returncode, 1, "no deadline")
+        self.assertEqual(cli(secrets, ["--bundle-id", BUNDLE, "--version", "x.y", "--build", BUILD, "--probe"]).returncode, 1)
 
 
 class ExportOptionsTests(unittest.TestCase):

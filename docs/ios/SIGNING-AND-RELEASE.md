@@ -87,7 +87,7 @@ GitHub. CI — Required enforcement on GitHub requires RP-01, the owner-authoriz
 |---|---|---|
 | `ASC_KEY_ID` | Check signing secrets (the `guard` job); Install App Store Connect API key; Archive (Release); Export IPA; Validate IPA with App Store Connect; Upload to TestFlight; Delete temporary keychain | App Store Connect → Users and Access → Integrations → App Store Connect API → key ID (8-character string). Its absence skips the whole release with a warning. |
 | `ASC_ISSUER_ID` | Archive (Release); Export IPA; Validate IPA with App Store Connect; Upload to TestFlight | Same page, "Issuer ID" (UUID string) |
-| `ASC_API_KEY_P8` | Install App Store Connect API key | The **full contents** of the downloaded `.p8` file, including its BEGIN and END header and footer lines |
+| `ASC_API_KEY_P8` | Install App Store Connect API key, which writes it to the key file that Archive (Release), Export IPA, Validate IPA with App Store Connect and Upload to TestFlight use (Upload to TestFlight also signs its App Store Connect API token with it); Delete temporary keychain deletes that file | The **full contents** of the downloaded `.p8` file, including its BEGIN and END header and footer lines |
 | `APPLE_TEAM_ID` | Prepare ExportOptions.plist; Archive (Release); Verify signed entitlements | Developer portal → Membership → Team ID (10-character alphanumeric string). The repository holds no Team ID: `Config/ExportOptions.plist` keeps `TEAM_ID_PLACEHOLDER`, and the archive verifier fails the job if the prepared plist's `teamID` is missing, a placeholder or not 10 characters. |
 | `DISTRIBUTION_CERT_P12_BASE64` | Import distribution certificate | See [Exporting the distribution certificate](#exporting-the-distribution-certificate-p12) |
 | `DISTRIBUTION_CERT_PASSWORD` | Import distribution certificate | The password you chose when exporting the `.p12` |
@@ -187,11 +187,11 @@ build-setting overrides, so the app and all five extensions carry them; `project
 local builds. A **re-run** of the same workflow run ("Re-run jobs") reuses that run's number, so re-running a run
 that already uploaded produces a duplicate build number, which App Store Connect rejects.
 
-After a failed run, do not re-run it or start a new one straight away. Read App Store Connect first (your app →
-**TestFlight** → iOS builds): a run that failed once its upload had started may already have put its build there,
-and a new run would upload a second build. If the run's build is there and processes, do not upload again. Start a
-new run (push a new tag or dispatch again), never a re-run, only when the build is not there or App Store Connect
-marks it invalid.
+After any failed or cancelled run, without exception, do not re-run it or start a new one straight away.
+Read App Store Connect first (your app → **TestFlight** → iOS builds): a run that failed or was cancelled once its
+upload had started may already have put its build there, and a new run would upload a second build. If the run's
+build is there and processes, do not upload again. Start a new run (push a new tag or dispatch again), never a
+re-run, only when the build is not there or App Store Connect marks it invalid.
 
 ### Post-upload steps
 
@@ -199,8 +199,8 @@ After the workflow uploads the build:
 
 1. Log into [App Store Connect](https://appstoreconnect.apple.com).
 2. Navigate to your app → **TestFlight**.
-3. The build appears under **iOS Builds**. The workflow's **Upload to TestFlight** step has already waited for
-   App Store Connect to report it processed.
+3. The build appears under **iOS Builds**. The workflow's **Upload to TestFlight** step has already read from the
+   App Store Connect API that it processed (`VALID`).
 4. Add testers and submit for Beta App Review if required.
 
 > **Not yet run:** no TestFlight upload has been made by this workflow. The first live run belongs to
@@ -270,16 +270,37 @@ steps on synthetic inputs with stubs, without Xcode, signing, secrets or a call 
    plist) exits 2. Both fail the job. It prints key names and the team ID, never a value.
 10. **Validate IPA with App Store Connect** runs `xcrun altool --validate-app` on the IPA. A non-zero exit or an
     `ERROR ITMS-` line fails the job before anything is uploaded.
-11. **Upload to TestFlight** runs `xcrun altool --upload-app` with `--api-key` / `--api-issuer`, logs the delivery
-    UUID, then runs `xcrun altool --build-status --delivery-id <UUID> --wait`. Only the delivery's processing
-    state decides, read from the last line that reports it: altool's banner
-    `DeliveryID '<id>' Processing State: <STATE>` or its detail line `processingState: <STATE>`. Earlier polls and
-    other fields (`internalBuildState`, `externalBuildState`, `betaReviewState`, `appStoreState`) never decide. The
-    step passes only when altool exits 0 and that last state is `VALID`. A non-zero exit, no or more than one
-    delivery UUID, or a last state that is missing, unknown, `PROCESSING`, `FAILED` or `INVALID` fails it. The
-    step's 90-minute timeout bounds the wait. Once the upload has started, every failure prints an error saying
-    the build may already be in App Store Connect and that App Store Connect must be read before any new dispatch
-    or re-run. Do that first ([Build number](#build-number)).
+11. **Upload to TestFlight** reads the bundle identifier from the `Info.plist` of the app step 8 unzipped, then runs
+    `xcrun altool --upload-app` with `--api-key` / `--api-issuer`. No verdict comes from text that altool prints:
+    its exit code alone decides the upload. The delivery UUID is logged when the upload output names exactly one;
+    when it names none or several, a warning says so and the step goes on. Then
+    `scripts/release/wait_for_build_processing.py` confirms processing through the App Store Connect API with two
+    read-only calls: `GET /v1/apps` filtered by the bundle identifier (exactly one app must have it), then
+    `GET /v1/builds` filtered by that app, the build number, the marketing version and the processing states
+    `PROCESSING`, `FAILED`, `INVALID` and `VALID`. It signs an ES256 token of at most 15 minutes with the system
+    `openssl` and the installed key file, renews it before it expires, and reads the key ID and issuer ID from the
+    step's environment, never from its command line. It exits 0 only when exactly one build matches and its
+    `processingState` is `VALID`. `FAILED` or `INVALID` exits 1 at once, and so does more than one matching build.
+    No build yet, `PROCESSING` or a state it does not know is polled again every 45 seconds; HTTP 429, other HTTP
+    errors and network errors are retried the same way. With no verdict by its deadline it exits 1. HTTP 401 or 403,
+    or a key file it cannot read or sign with, exits 2 at once, without a retry. It prints the states it saw, the
+    poll count, the HTTP status codes, the build's App Store Connect ID and the rate-limit headroom, never the token,
+    the key, the key ID or the issuer ID. Any non-zero exit fails the step. The deadline is
+    `PROCESSING_BUDGET_MINUTES` (79) after the step starts; past it the script finishes at most one poll, under a
+    minute, so upload and wait end at least 10 minutes before the step's 90-minute timeout and the script ends by
+    itself. Once the upload has started, every exit of the step's own script with a failure, and an INT or TERM
+    signal it receives, prints one error saying the build may already be in App Store Connect and that App Store
+    Connect must be read before any new dispatch or re-run. A step that GitHub kills outright may print nothing.
+    After any failed or cancelled run, read App Store Connect first, without exception
+    ([Build number](#build-number)).
+
+    For a read-only rehearsal with a local key, `--probe` (with `--bundle-id`, `--version` and `--build`) makes one
+    app lookup and one builds listing, prints the app's bundle identifier and how many builds match (and their
+    states), and exits 0; it exits 2 when access fails and 1 on any other failure.
+
+    **Delete temporary keychain** runs last with `if: always()`, whatever happened before it: it deletes the
+    temporary keychain, the App Store Connect key file and the certificate file by exact path, and a failed delete
+    only warns.
 
 Release runs share one concurrency group (`release-testflight`) with `cancel-in-progress: false`: a second run
 waits for the first and never cancels it. GitHub keeps at most one running and one pending run in a group: when
