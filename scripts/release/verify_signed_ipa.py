@@ -18,7 +18,10 @@ Rules (one violation per line on stdout as `<rule>: <bundle-relative path>: <key
   `production`, or omit it while the entitlements file declares it.
 - `entitlement-mismatch`: com.apple.security.application-groups,
   com.apple.developer.associated-domains or keychain-access-groups differ from the file's values,
-  with $(AppIdentifierPrefix) expanded to `<TEAM>.`.
+  with $(AppIdentifierPrefix) expanded to `<TEAM>.`. One exception: when the file declares no
+  keychain-access-groups, the signed value may be absent or exactly [`<TEAM>.<CFBundleIdentifier>`],
+  the default group Xcode signs in, which grants nothing the bundle's application identifier does
+  not already grant. Anything else is a violation.
 - `unmapped-bundle`: no entitlements file is mapped to the bundle's CFBundleIdentifier.
 
 Exit 0: clean. Exit 1: violations. Exit 2: usage error, or input that cannot be read (unknown is
@@ -39,10 +42,11 @@ Violation = Tuple[str, str, str]
 PROJECT = "ChapterFlow.xcodeproj/project.pbxproj"
 TEAM_PATTERN = re.compile(r"[A-Z0-9]{10}")
 APP_IDENTIFIER_PREFIX = "$(AppIdentifierPrefix)"
+KEYCHAIN_GROUPS = "keychain-access-groups"
 COMPARED_KEYS = (
     "com.apple.security.application-groups",
     "com.apple.developer.associated-domains",
-    "keychain-access-groups",
+    KEYCHAIN_GROUPS,
 )
 BUILD_SETTINGS = re.compile(r"buildSettings = \{(.*?)\n\s*\};", re.DOTALL)
 SETTING = r"(?m)^\s*{key} = (.+?);\s*$"
@@ -86,11 +90,19 @@ def _normalized(value):
     return value
 
 
+def _default_keychain_groups(signed: dict, team: str, identifier: Optional[str]) -> bool:
+    """For a bundle whose file declares no keychain group: absent, or exactly Xcode's default."""
+    if KEYCHAIN_GROUPS not in signed:
+        return True
+    return bool(identifier) and signed[KEYCHAIN_GROUPS] == [f"{team}.{identifier}"]
+
+
 def check_bundle(rel: str, signature: dict, signed: Optional[dict], expected: Optional[dict], team: str) -> List[Violation]:
     """Pure comparison for one bundle.
 
-    signature: {"signed": bool, "team": TeamIdentifier or None}; signed: the signed entitlements;
-    expected: the entitlements file's contents, or None when no file is mapped.
+    signature: {"signed": bool, "team": TeamIdentifier or None, "identifier": CFBundleIdentifier or
+    absent}; signed: the signed entitlements; expected: the entitlements file's contents, or None
+    when no file is mapped.
     """
     if not signature.get("signed"):
         return [("unsigned", rel, "CodeSignature")]
@@ -107,6 +119,10 @@ def check_bundle(rel: str, signature: dict, signed: Optional[dict], expected: Op
         if signed.get("aps-environment") != "production":
             found.append(("aps-environment", rel, "aps-environment"))
     for key in COMPARED_KEYS:
+        if key == KEYCHAIN_GROUPS and key not in expected:
+            if not _default_keychain_groups(signed, team, signature.get("identifier")):
+                found.append(("entitlement-mismatch", rel, key))
+            continue
         want = _normalized(_expand(expected.get(key), team))
         if _normalized(signed.get(key)) != want:
             found.append(("entitlement-mismatch", rel, key))
@@ -184,7 +200,7 @@ def run(args: argparse.Namespace) -> int:
             raise Unreadable(f"{rel}/Info.plist has no CFBundleIdentifier")
         file = mapping.get(identifier)
         expected = load_plist(root / file, file) if file else None
-        signature = read_signature(bundle)
+        signature = dict(read_signature(bundle), identifier=identifier)
         signed = read_signed_entitlements(bundle, rel) if signature["signed"] else None
         violations += check_bundle(rel, signature, signed, expected, team)
 

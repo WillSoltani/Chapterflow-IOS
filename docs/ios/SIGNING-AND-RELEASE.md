@@ -85,10 +85,10 @@ GitHub. CI — Required enforcement on GitHub requires RP-01, the owner-authoriz
 
 | Secret | Read by (step) | Where it comes from, and the rule the lane applies |
 |---|---|---|
-| `ASC_KEY_ID` | Check signing secrets (the `guard` job); Install App Store Connect API key; Archive; Export IPA; Upload to TestFlight | App Store Connect → Users and Access → Integrations → App Store Connect API → key ID (8-character string). Its absence skips the whole release with a warning. |
-| `ASC_ISSUER_ID` | Archive; Export IPA; Upload to TestFlight | Same page, "Issuer ID" (UUID string) |
+| `ASC_KEY_ID` | Check signing secrets (the `guard` job); Install App Store Connect API key; Archive (Release); Export IPA; Validate IPA with App Store Connect; Upload to TestFlight; Delete temporary keychain | App Store Connect → Users and Access → Integrations → App Store Connect API → key ID (8-character string). Its absence skips the whole release with a warning. |
+| `ASC_ISSUER_ID` | Archive (Release); Export IPA; Validate IPA with App Store Connect; Upload to TestFlight | Same page, "Issuer ID" (UUID string) |
 | `ASC_API_KEY_P8` | Install App Store Connect API key | The **full contents** of the downloaded `.p8` file, including its BEGIN and END header and footer lines |
-| `APPLE_TEAM_ID` | Prepare ExportOptions.plist; Archive | Developer portal → Membership → Team ID (10-character alphanumeric string). The repository holds no Team ID: `Config/ExportOptions.plist` keeps `TEAM_ID_PLACEHOLDER`, and the archive verifier fails the job if the prepared plist's `teamID` is missing, a placeholder or not 10 characters. |
+| `APPLE_TEAM_ID` | Prepare ExportOptions.plist; Archive (Release); Verify signed entitlements | Developer portal → Membership → Team ID (10-character alphanumeric string). The repository holds no Team ID: `Config/ExportOptions.plist` keeps `TEAM_ID_PLACEHOLDER`, and the archive verifier fails the job if the prepared plist's `teamID` is missing, a placeholder or not 10 characters. |
 | `DISTRIBUTION_CERT_P12_BASE64` | Import distribution certificate | See [Exporting the distribution certificate](#exporting-the-distribution-certificate-p12) |
 | `DISTRIBUTION_CERT_PASSWORD` | Import distribution certificate | The password you chose when exporting the `.p12` |
 | `CF_API_BASE_URL` | Write Secrets.xcconfig (`API_BASE_URL`) | Exactly `https://app.chapterflow.ca/app/api`. The app joins every endpoint path (`/book/...`) onto this base by string, and the deployed API routes are served under `/app/api/book/...`; on the bare origin, `/book/...` is the web app's pages. The writer refuses host `app.chapterflow.ca` with any path other than `/app/api`, and any non-https URL or one with a query, fragment or credentials. |
@@ -185,8 +185,13 @@ The build number (`CURRENT_PROJECT_VERSION`, shown as `CFBundleVersion`) is `git
 GitHub keeps for this workflow and increases with each new run. Both values are passed to `xcodebuild archive` as
 build-setting overrides, so the app and all five extensions carry them; `project.pbxproj` keeps `1.0` / `1` for
 local builds. A **re-run** of the same workflow run ("Re-run jobs") reuses that run's number, so re-running a run
-that already uploaded produces a duplicate build number, which App Store Connect rejects. Start a new run (push a
-new tag or dispatch again) instead.
+that already uploaded produces a duplicate build number, which App Store Connect rejects.
+
+After a failed run, do not re-run it or start a new one straight away. Read App Store Connect first (your app →
+**TestFlight** → iOS builds): a run that failed once its upload had started may already have put its build there,
+and a new run would upload a second build. If the run's build is there and processes, do not upload again. Start a
+new run (push a new tag or dispatch again), never a re-run, only when the build is not there or App Store Connect
+marks it invalid.
 
 ### Post-upload steps
 
@@ -207,9 +212,10 @@ After the workflow uploads the build:
 ## What the release lane checks
 
 These checks live only in `release.yml`, so they run **at release time** (a `v*` tag push or a manual dispatch,
-with `ASC_KEY_ID` set), **not on every pull request**. On a pull request only the Python tests in
-`scripts/tests/test_ci_release_lane.py` run: they read the workflow text and run the two scripts on synthetic
-inputs, without Xcode, signing or secrets. In step order:
+with `ASC_KEY_ID` set), **not on every pull request**. On a pull request, and only while `pr-v2.yml` is enabled on GitHub,
+the step "Run planner and repository-check unit tests" runs every `scripts/tests/test_*.py` module, among them
+`test_ci_release_lane.py` and `test_ci_testflight_release.py`: they read the workflow text and run its scripts and
+steps on synthetic inputs with stubs, without Xcode, signing, secrets or a call to Apple. In step order:
 
 1. **Derive version and build number** fails on a tag or `version` input that is not `X.Y.Z`
    ([above](#triggering-a-testflight-upload)).
@@ -245,8 +251,10 @@ inputs, without Xcode, signing or secrets. In step order:
    exported or uploaded unless the app and every extension had a dSYM matching its binary's UUIDs and
    `sentry-cli debug-files upload` of that directory exited 0. The lane does not query Sentry afterwards to confirm
    the files were processed.
-7. **Export IPA** exports with `Config/ExportOptions.plist`: `method` `app-store-connect` and
-   `manageAppVersionAndBuildNumber` `false`, so the export does not change the version or build number.
+7. **Export IPA** exports with the prepared copy `$RUNNER_TEMP/ExportOptions.plist`, which **Prepare
+   ExportOptions.plist** made from `Config/ExportOptions.plist` with the Team ID filled in: `method`
+   `app-store-connect` and `manageAppVersionAndBuildNumber` `false`, so the export does not change the version or
+   build number.
 8. **Verify the exported IPA** fails unless the export directory holds exactly one `.ipa`. It unzips that IPA under
    `$RUNNER_TEMP` and runs `scripts/release/verify_release_archive.py` again on `Payload/ChapterFlow.app` with
    `--config-check`, so the app and every extension in the IPA carry exactly this run's version and build number.
@@ -255,17 +263,27 @@ inputs, without Xcode, signing or secrets. In step order:
    `APPLE_TEAM_ID`, sets `get-task-allow` to anything but `false`, has an `aps-environment` other than
    `production` (or none while its entitlements file declares one), or has app groups, associated domains or
    keychain access groups that differ from its entitlements file (found through `project.pbxproj`, with
-   `$(AppIdentifierPrefix)` expanded to the team). It prints key names and the team ID, never a value.
+   `$(AppIdentifierPrefix)` expanded to the team). One exception: a bundle whose entitlements file declares no
+   keychain access group may carry none, or exactly Xcode's default `<TEAM>.<its bundle identifier>`. A bundle
+   whose bundle identifier maps to no entitlements file fails as `unmapped-bundle`. Violations exit 1; input it
+   cannot read (an `Info.plist`, the project file, or signed entitlements `codesign` cannot read or that are not a
+   plist) exits 2. Both fail the job. It prints key names and the team ID, never a value.
 10. **Validate IPA with App Store Connect** runs `xcrun altool --validate-app` on the IPA. A non-zero exit or an
     `ERROR ITMS-` line fails the job before anything is uploaded.
 11. **Upload to TestFlight** runs `xcrun altool --upload-app` with `--api-key` / `--api-issuer`, logs the delivery
-    UUID, then runs `xcrun altool --build-status --delivery-id <UUID> --wait`. The job fails on a non-zero exit,
-    on no or more than one delivery UUID, and unless the status output says processing completed; a failed,
-    invalid or still-processing status, or output it cannot read, also fails it. The step's 90-minute timeout
-    bounds the wait.
+    UUID, then runs `xcrun altool --build-status --delivery-id <UUID> --wait`. Only the delivery's processing
+    state decides, read from the last line that reports it: altool's banner
+    `DeliveryID '<id>' Processing State: <STATE>` or its detail line `processingState: <STATE>`. Earlier polls and
+    other fields (`internalBuildState`, `externalBuildState`, `betaReviewState`, `appStoreState`) never decide. The
+    step passes only when altool exits 0 and that last state is `VALID`. A non-zero exit, no or more than one
+    delivery UUID, or a last state that is missing, unknown, `PROCESSING`, `FAILED` or `INVALID` fails it. The
+    step's 90-minute timeout bounds the wait. Once the upload has started, every failure prints an error saying
+    the build may already be in App Store Connect and that App Store Connect must be read before any new dispatch
+    or re-run. Do that first ([Build number](#build-number)).
 
 Release runs share one concurrency group (`release-testflight`) with `cancel-in-progress: false`: a second run
-waits for the first and never cancels it.
+waits for the first and never cancels it. GitHub keeps at most one running and one pending run in a group: when
+another run is queued while one is pending, the newer run replaces the older pending one, which GitHub cancels.
 
 ### Export compliance (OD-23)
 

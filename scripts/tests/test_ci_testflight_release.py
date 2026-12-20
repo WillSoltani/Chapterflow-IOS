@@ -7,13 +7,18 @@ T2  ExportOptions.plist does not manage the version or build; export yields exac
 T3  scripts/release/verify_signed_ipa.py reads the signed entitlements of the exported app and every
     extension before upload.
 T4  the upload uses the documented altool flags, logs the delivery UUID, and the job fails unless
-    App Store Connect reports the build processed.
+    the last processing state App Store Connect reports for the delivery is a completed one. Every
+    exit after the upload says the build may already be in App Store Connect.
 T5  release runs are serialized and never cancelled.
 T6  `xcrun altool --validate-app` runs on the exported IPA before the upload.
+Plus the lane's hardening: a read-only token, no persisted checkout credentials, actions pinned by
+commit SHA, and a cleanup that deletes the key and certificate files.
 
 The workflow is read with PyYAML when it imports, else with the text parser of
 test_ci_release_lane.py. Step order is asserted by index within the `testflight` job. Behaviour tests
-run a step's own `run:` text under bash with recording stubs on PATH; nothing talks to Apple.
+run a step's own `run:` text the way GitHub runs a `run:` with no `shell:` key (`bash -e`), with
+recording stubs on PATH; nothing talks to Apple. The altool fixtures are built from altool's own
+format strings.
 """
 from __future__ import annotations
 
@@ -40,6 +45,7 @@ ROOT = Path(__file__).resolve().parents[2]
 RELEASE_WORKFLOW = ROOT / ".github/workflows/release.yml"
 EXPORT_OPTIONS = ROOT / "Config/ExportOptions.plist"
 SIGNED_VERIFIER = ROOT / "scripts/release/verify_signed_ipa.py"
+SIGNING_DOC = ROOT / "docs/ios/SIGNING-AND-RELEASE.md"
 PBXPROJ = ROOT / "ChapterFlow.xcodeproj/project.pbxproj"
 JOB = "testflight"
 RELEASE_XCODE = "/Applications/Xcode_26.6.app"
@@ -48,11 +54,92 @@ EXPRESSION = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 MASKS = ("|| true", "|| :", "|| exit 0", "set +e")
 TEAM = "ABCDE12345"
 UUID = "1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c5d"
+CHECKOUT_PIN = "actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0"
+CACHE_PIN = "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
+RECOVERY = ("may already be in App Store Connect", "before any new dispatch or re-run")
+
+# altool's own output formats, as `strings -a` reads them from Xcode 26.6's ContentDelivery framework
+# (altool 26.40.1). `%@` is filled in by the fixtures; the frames and the right-aligned keys are Apple's.
+APPLE_UPLOAD = (
+    "==========================================",
+    "UPLOAD SUCCEEDED with %@",
+    "Delivery UUID: %@",
+    "Transferred %@ bytes in %@",
+    "==========================================",
+)
+APPLE_BANNER = (
+    "==================================",
+    "DeliveryID '%@' Processing State: %@",
+    "==================================",
+)
+APPLE_DETAIL = (
+    "    isOnAppStoreConnect: %@",
+    "                version: %@",
+    "           uploadedDate: %@",
+    "         expirationDate: %@",
+    "                expired: %@",
+    "        processingState: %@",
+    "      buildAudienceType: %@",
+    "usesNonExemptEncryption: %@",
+    "         appStoreStatus: %@",
+    "         deviceFamilies: [%@]",
+    "        betaReviewState: %@",
+    "          submittedDate: %@",
+    "     internalBuildState: %@",
+    "     externalBuildState: %@",
+    "          appStoreState: %@",
+    "            releaseType: %@",
+    "            createdDate: %@",
+)
+APPLE_WAITING = "Waiting for package to begin processing\u2026"
+APPLE_PROCESSING = "Uploaded package is processing."
+
+
+def apple(fmt: str, *values: str) -> str:
+    parts = fmt.split("%@")
+    assert len(parts) == len(values) + 1, (fmt, values)
+    return "".join(part + value for part, value in zip(parts, values)) + parts[-1]
+
+
+def upload_output(delivery: str = UUID) -> str:
+    frame, succeeded, uuid, transferred, _ = APPLE_UPLOAD
+    return "\n".join((frame, apple(succeeded, "no errors"), apple(uuid, delivery), apple(transferred, "48213", "3.1s"), frame)) + "\n"
+
+
+def banner(state: str, delivery: str = UUID) -> str:
+    return "\n".join((APPLE_BANNER[0], apple(APPLE_BANNER[1], delivery, state), APPLE_BANNER[2])) + "\n"
+
+
+def detail(**states: str) -> str:
+    values = {
+        "isOnAppStoreConnect": "true",
+        "version": "4242",
+        "uploadedDate": "2027-01-15T10:00:00Z",
+        "expirationDate": "2027-04-15T10:00:00Z",
+        "expired": "false",
+        "buildAudienceType": "APP_STORE_ELIGIBLE",
+        "usesNonExemptEncryption": "false",
+        "appStoreStatus": "NOT_SUBMITTED",
+        "deviceFamilies": "IPHONE, IPAD",
+        "submittedDate": "",
+        "processingState": "VALID",
+        "betaReviewState": "APPROVED",
+        "internalBuildState": "IN_BETA_TESTING",
+        "externalBuildState": "READY_FOR_BETA_SUBMISSION",
+        "appStoreState": "PREPARE_FOR_SUBMISSION",
+        "releaseType": "",
+        "createdDate": "2027-01-15T10:00:00Z",
+    }
+    values.update(states)
+    return "\n".join(apple(fmt, values[fmt.split(":", 1)[0].strip()]) for fmt in APPLE_DETAIL) + "\n"
 
 
 class Step:
-    def __init__(self, index: int, name: str, run: str, env: Dict[str, str], keys: Dict[str, str]) -> None:
+    def __init__(
+        self, index: int, name: str, run: str, env: Dict[str, str], keys: Dict[str, str], with_: Optional[Dict[str, str]] = None
+    ) -> None:
         self.index, self.name, self.run, self.env, self.keys = index, name, run, env, keys
+        self.with_ = with_ or {}
 
     def __repr__(self) -> str:
         return f"<step {self.index} {self.name!r}>"
@@ -65,7 +152,7 @@ def _scalar(value) -> str:
 
 
 def load_workflow():
-    """(source, top-level keys as {name: {key: str}}, steps of the testflight job)."""
+    """(source, top-level keys as {name: {key: str}}, {job: its own keys}, steps of the testflight job)."""
     source = RELEASE_WORKFLOW.read_text(encoding="utf-8")
     if yaml is not None:
         document = yaml.safe_load(source)
@@ -74,12 +161,16 @@ def load_workflow():
             for name, block in document.items()
             if isinstance(name, str)
         }
+        jobs = {
+            name: {key: _scalar(value) for key, value in job.items() if key != "steps"} for name, job in document["jobs"].items()
+        }
         steps = []
         for index, raw in enumerate(document["jobs"][JOB]["steps"]):
             keys = {key: _scalar(value) for key, value in raw.items() if key not in ("env", "with")}
             env = {key: _scalar(value) for key, value in (raw.get("env") or {}).items()}
-            steps.append(Step(index, _scalar(raw.get("name")), _scalar(raw.get("run")), env, keys))
-        return source, top, steps
+            with_ = {key: _scalar(value) for key, value in (raw.get("with") or {}).items()}
+            steps.append(Step(index, _scalar(raw.get("name")), _scalar(raw.get("run")), env, keys, with_))
+        return source, top, jobs, steps
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from test_ci_release_lane import ReleaseWorkflow  # noqa: E402
 
@@ -88,8 +179,18 @@ def load_workflow():
     for match in re.finditer(r"(?m)^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)\n((?:  .*\n|\s*\n)*)", source):
         block = {m.group(1): m.group(2).strip().strip("'\"") for m in re.finditer(r"(?m)^  ([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$", match.group(3))}
         top[match.group(1)] = block or {"": match.group(2).strip()}
-    steps = [Step(s.index, s.name, s.run, dict(s.env), dict(s.keys)) for s in workflow.steps.get(JOB, [])]
-    return source, top, steps
+    jobs = {
+        name: {m.group(1): m.group(2).strip() for m in re.finditer(r"(?m)^    ([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$", chunk)}
+        for name, chunk in workflow.jobs.items()
+    }
+    for keys in jobs.values():
+        keys.pop("steps", None)
+    steps = []
+    for s in workflow.steps.get(JOB, []):
+        block = re.search(r"(?m)^        with:[ \t]*\n((?:          .*\n?)*)", s.text)
+        with_ = dict(re.findall(r"(?m)^          ([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*?)\s*$", block.group(1))) if block else {}
+        steps.append(Step(s.index, s.name, s.run, dict(s.env), dict(s.keys), with_))
+    return source, top, jobs, steps
 
 
 def write_stub(directory: Path, name: str, body: str) -> Path:
@@ -102,7 +203,7 @@ def write_stub(directory: Path, name: str, body: str) -> Path:
 
 class WorkflowCase(unittest.TestCase):
     def setUp(self) -> None:
-        self.source, self.top, self.steps = load_workflow()
+        self.source, self.top, self.jobs, self.steps = load_workflow()
         self.assertTrue(self.steps, "release.yml has no testflight steps (unknown is not empty)")
 
     @property
@@ -157,8 +258,9 @@ class WorkflowCase(unittest.TestCase):
         if stubs is not None:
             path = f"{stubs}{os.pathsep}{path}"
         return subprocess.run(
-            # GitHub's default shell for run: on macOS and Linux.
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
+            # What GitHub runs for a `run:` with no `shell:` key on macOS and Linux: `bash -e {0}`.
+            # No pipefail here: a step that needs it sets it itself.
+            ["bash", "-e", str(script)],
             env=dict(env, PATH=path, HOME=str(self.tmp)),
             capture_output=True,
             text=True,
@@ -251,6 +353,9 @@ class TestFlightReleaseWorkflowTests(WorkflowCase):
         verifier_var = self.env_var_with_value(ipa, ARCHIVE_VERIFIER)
 
         calls = self.tmp / "verifier-calls.log"
+        unzips = self.tmp / "unzip-calls.log"
+        stubs = self.tmp / "stubs"
+        write_stub(stubs, "unzip", f'echo "unzip $*" >> "{unzips}"\nexec /usr/bin/unzip "$@"\n')
         verdict = self.tmp / "verifier-exit"
         stub = self.tmp / "verifier-stub.py"
         stub.write_text(
@@ -270,6 +375,7 @@ class TestFlightReleaseWorkflowTests(WorkflowCase):
             output = runner / "github_output"
             output.write_text("")
             calls.write_text("")
+            unzips.write_text("")
             verdict.write_text(str(code))
             env = {
                 "RUNNER_TEMP": str(runner),
@@ -278,7 +384,7 @@ class TestFlightReleaseWorkflowTests(WorkflowCase):
                 build: "4242",
                 verifier_var: str(stub),
             }
-            result = self.run_step(ipa, env)
+            result = self.run_step(ipa, env, stubs)
             return result, runner, output.read_text(), calls.read_text()
 
         for count in (0, 2):
@@ -287,9 +393,13 @@ class TestFlightReleaseWorkflowTests(WorkflowCase):
                 self.assertNotEqual(result.returncode, 0, f"{count} .ipa files must fail the job")
                 self.assertEqual(log, "", "the verifier must not run on an ambiguous export")
                 self.assertNotIn("path=", output)
+                # The count check itself stops the step: nothing is unzipped, and it says why.
+                self.assertEqual(unzips.read_text(), "", f"{count} .ipa files: the step unzipped before counting")
+                self.assertIn("::error::", result.stdout + result.stderr)
 
         result, runner, output, log = export_dir(1)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(unzips.read_text().splitlines()), 1, "exactly one IPA is unzipped")
         lines = log.splitlines()
         self.assertEqual(len(lines), 1, log)
         args = shlex.split(lines[0])
@@ -327,6 +437,35 @@ class TestFlightReleaseWorkflowTests(WorkflowCase):
             ipa_app[ipa_app.index("--app") + 1],
             "the signed check reads the same unzipped app the IPA re-verify read",
         )
+
+        # Behaviour: the step's exit is the verifier's exit. A stub stands in for the verifier at the
+        # path the step names, relative to the checkout the step runs in.
+        workspace = self.tmp / "workspace"
+        stub = workspace / "scripts/release/verify_signed_ipa.py"
+        stub.parent.mkdir(parents=True)
+        calls, verdict = self.tmp / "signed-calls.log", self.tmp / "signed-exit"
+        stub.write_text(
+            "import sys\n"
+            f"open({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n"
+            f"sys.exit(int(open({str(verdict)!r}).read()))\n"
+        )
+        runner = self.tmp / "runner"
+        env = {"RUNNER_TEMP": str(runner), "GITHUB_WORKSPACE": str(workspace), team_var: TEAM}
+        for code in (1, 2):
+            with self.subTest(verifier_exit=code):
+                calls.write_text("")
+                verdict.write_text(str(code))
+                result = self.run_step(signed, env, cwd=workspace)
+                self.assertNotEqual(result.returncode, 0, f"a verifier exit {code} must fail the step")
+                self.assertEqual(len(calls.read_text().splitlines()), 1)
+        calls.write_text("")
+        verdict.write_text("0")
+        result = self.run_step(signed, env, cwd=workspace)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        called = shlex.split(calls.read_text().splitlines()[0])
+        self.assertEqual(called[called.index("--team") + 1], TEAM)
+        self.assertEqual(called[called.index("--app") + 1], f"{runner}/ipa/Payload/ChapterFlow.app")
+        self.assertEqual(called[called.index("--repo-root") + 1], str(workspace))
 
     # -- T4 -------------------------------------------------------------
     def test_upload_fails_unless_processing_is_confirmed(self) -> None:
@@ -373,9 +512,9 @@ class TestFlightReleaseWorkflowTests(WorkflowCase):
             result = self.run_step(upload, env, stubs)
             return result, calls.read_text().splitlines()
 
-        good_upload = f"No errors uploading 'ChapterFlow.ipa'.\nDelivery UUID: {UUID}\n"
-        good_status = "Build status: PROCESSED\nProcessing completed.\n"
-        result, log = attempt(good_upload, good_status)
+        good_upload = upload_output()
+        processed = banner("VALID")
+        result, log = attempt(good_upload, processed)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(UUID, result.stdout, "the delivery UUID is logged")
         self.assertEqual(len(log), 2, log)
@@ -389,32 +528,65 @@ class TestFlightReleaseWorkflowTests(WorkflowCase):
         self.assertEqual(status_args[status_args.index("--delivery-id") + 1], UUID)
         self.assertIn("--wait", status_args)
         self.assertEqual(status_args[status_args.index("--api-key") + 1], "SYNTHKEY01")
+        self.assertNotIn("::error::", result.stdout + result.stderr)
 
-        json_upload = '{\n  "delivery-uuid" : "%s",\n  "success" : true\n}\n' % UUID.upper()
-        json_status = '{\n  "processingState" : "VALID"\n}\n'
-        result, log = attempt(json_upload, json_status)
+        result, log = attempt(upload_output(UUID.upper()), processed)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(shlex.split(log[1])[shlex.split(log[1]).index("--delivery-id") + 1].lower(), UUID)
+        self.assertEqual(shlex.split(log[1])[shlex.split(log[1]).index("--delivery-id") + 1], UUID)
+
+        # Only the delivery's processing state decides, and only its last report: the banner
+        # "DeliveryID '<id>' Processing State: <STATE>" or the detail line "processingState: <STATE>".
+        passes = {
+            "completed alone": banner("VALID"),
+            "processing, then completed": banner("PROCESSING") + banner("PROCESSING") + banner("VALID"),
+            "poll messages, then completed": f"{APPLE_WAITING}\n{APPLE_PROCESSING}\n{APPLE_PROCESSING}\n" + banner("VALID"),
+            "detail block: other states never decide": banner("PROCESSING")
+            + detail(processingState="VALID", internalBuildState="PROCESSING", betaReviewState="WAITING_FOR_REVIEW"),
+        }
+        for label, status_out in passes.items():
+            with self.subTest(passes=label):
+                result, log = attempt(good_upload, status_out)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(len(log), 2, log)
+                self.assertNotIn("::error::", result.stdout + result.stderr)
 
         failures = {
-            "upload exits non-zero": (good_upload, good_status, 1, 0, 1),
-            "no delivery UUID": ("No errors uploading 'ChapterFlow.ipa'.\n", good_status, 0, 0, 1),
-            "a UUID on no delivery line": (f"Request {UUID} accepted.\n", good_status, 0, 0, 1),
-            "two delivery UUIDs": (good_upload + "Delivery UUID: 99999999-5f60-4a7b-8c9d-0e1f2a3b4c5d\n", good_status, 0, 0, 1),
-            "build-status exits non-zero": (good_upload, good_status, 0, 1, 2),
-            "still processing": (good_upload, "Build status: PROCESSING\n", 0, 0, 2),
-            "processing failed": (good_upload, "Processing failed.\nBuild status: FAILED\n", 0, 0, 2),
-            "invalid build": (good_upload, '{"processingState" : "INVALID"}\n', 0, 0, 2),
-            "completed and invalid": (good_upload, "Processing completed.\nprocessingState: INVALID_BINARY\n", 0, 0, 2),
-            "unparseable status": (good_upload, "OK\n", 0, 0, 2),
+            "upload exits non-zero": (good_upload, processed, 1, 0, 1),
+            "no delivery UUID": (upload_output().replace(f"Delivery UUID: {UUID}\n", ""), processed, 0, 0, 1),
+            "a UUID on no delivery line": (f"Request {UUID} accepted.\n", processed, 0, 0, 1),
+            "two delivery UUIDs": (good_upload + "Delivery UUID: 99999999-5f60-4a7b-8c9d-0e1f2a3b4c5d\n", processed, 0, 0, 1),
+            "build-status exits non-zero": (good_upload, processed, 0, 1, 2),
+            "last state processing": (good_upload, banner("VALID") + banner("PROCESSING"), 0, 0, 2),
+            "still processing after polls": (good_upload, f"{APPLE_WAITING}\n" + banner("PROCESSING"), 0, 0, 2),
+            "failed": (good_upload, banner("PROCESSING") + banner("FAILED"), 0, 0, 2),
+            "invalid": (good_upload, detail(processingState="INVALID", internalBuildState="VALID"), 0, 0, 2),
+            "completed early, failed last": (good_upload, banner("VALID") + banner("FAILED"), 0, 0, 2),
+            "completed banner, detail still processing": (
+                good_upload,
+                banner("VALID") + detail(processingState="PROCESSING", internalBuildState="VALID", betaReviewState="APPROVED"),
+                0,
+                0,
+                2,
+            ),
+            "not on the allowlist": (good_upload, banner("VALID_BINARY"), 0, 0, 2),
+            "last state empty": (good_upload, banner("VALID") + detail(processingState=""), 0, 0, 2),
+            "no state line": (good_upload, f"{APPLE_WAITING}\n{APPLE_PROCESSING}\n", 0, 0, 2),
+            "other fields only": (good_upload, "     internalBuildState: VALID\n          appStoreState: READY_FOR_SALE\n", 0, 0, 2),
             "empty status": (good_upload, "", 0, 0, 2),
         }
         for label, (upload_out, status_out, upload_code, status_code, expected_calls) in failures.items():
-            with self.subTest(case=label):
+            with self.subTest(fails=label):
                 result, log = attempt(upload_out, status_out, upload_code, status_code)
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(len(log), expected_calls, log)
-                self.assertIn("::error::", result.stdout + result.stderr)
+                errors = [line for line in result.stdout.splitlines() if line.startswith("::error::")]
+                self.assertTrue(errors, result.stdout + result.stderr)
+                if upload_code == 0:
+                    # The upload was accepted: the build may be in App Store Connect already.
+                    self.assertTrue(
+                        any(all(phrase in line for phrase in RECOVERY) for line in errors),
+                        f"no recovery line after an accepted upload: {errors}",
+                    )
         self.assertNotIn("synthetic-issuer-q7z", result.stdout + result.stderr)
 
     # -- T5 -------------------------------------------------------------
@@ -463,6 +635,88 @@ class TestFlightReleaseWorkflowTests(WorkflowCase):
         self.assertNotEqual(result.returncode, 0, "a failed validation stops the job")
         result, _ = attempt("ERROR ITMS-90208: Invalid Bundle.\n", 0)
         self.assertNotEqual(result.returncode, 0, "an ITMS error stops the job even on exit 0")
+
+    # -- How GitHub runs the steps -----------------------------------------
+    def test_steps_run_under_githubs_default_shell(self) -> None:
+        # The harness runs every step as `bash -e`, which is what GitHub runs for a `run:` with no
+        # `shell:` key. That only holds while the workflow sets no shell anywhere.
+        self.assertNotRegex(self.source, r"(?m)^\s*shell:", "a shell: key changes how GitHub runs the step")
+        self.assertNotRegex(self.source, r"(?m)^\s*defaults:", "defaults.run.shell changes how GitHub runs every step")
+        # Each step that pipes into a decision sets pipefail itself; GitHub's `bash -e` does not.
+        for step in (self.upload(), self.ipa_check(), self.signed_check()):
+            with self.subTest(step=step.name):
+                self.assertEqual(step.run.splitlines()[0].strip(), "set -euo pipefail")
+
+    def test_no_job_or_step_may_continue_on_error(self) -> None:
+        self.assertNotIn("continue-on-error", self.jobs[JOB], "a job-level continue-on-error turns every failure green")
+        self.assertNotRegex(self.source, r"(?m)^\s*continue-on-error:", "no job or step of the release lane may continue on error")
+
+    # -- Hardening of the lane -------------------------------------------
+    def test_workflow_token_is_read_only(self) -> None:
+        self.assertEqual(self.top.get("permissions"), {"contents": "read"}, "workflow-level permissions: contents: read")
+        for name, keys in self.jobs.items():
+            with self.subTest(job=name):
+                self.assertNotIn("permissions", keys, "no job widens the token")
+        self.assertNotRegex(self.source, r"(?m)^\s+[a-z-]+: write\s*$")
+        self.assertNotIn("write-all", self.source)
+
+    def test_checkout_is_pinned_and_keeps_no_credentials(self) -> None:
+        checkout = self.only(lambda s: s.keys.get("uses", "").startswith("actions/checkout@"), "checkout")
+        self.assertEqual(checkout.index, 0, "the checkout is the job's first step")
+        self.assertEqual(checkout.keys["uses"].split()[0], CHECKOUT_PIN)
+        self.assertEqual(checkout.with_.get("persist-credentials"), "false", "the token is not left in .git/config")
+        for step in self.steps:
+            with self.subTest(step=step.name):
+                self.assertNotRegex(step.run, r"(?m)(^\s*|[;&|(]\s*)git\s", "no later step uses git credentials")
+
+    def test_actions_are_pinned_by_commit_sha(self) -> None:
+        uses = re.findall(r"(?m)^\s*(?:-\s+)?uses:\s*(\S+)(.*)$", self.source)
+        self.assertEqual(sorted(ref for ref, _ in uses), sorted([CACHE_PIN, CHECKOUT_PIN]))
+        for ref, comment in uses:
+            with self.subTest(ref=ref):
+                self.assertRegex(ref, r"@[0-9a-f]{40}$")
+                self.assertRegex(comment, r"^\s+# v[0-9]+\.[0-9]+\.[0-9]+\s*$", "the version stays readable beside the SHA")
+        cache = self.only(lambda s: s.keys.get("uses", "").startswith("actions/cache@"), "cache")
+        self.assertEqual(cache.keys["uses"].split()[0], CACHE_PIN)
+
+    def test_cleanup_deletes_keychain_key_and_certificate(self) -> None:
+        cleanup = self.only(lambda s: "security delete-keychain" in s.run, "cleanup")
+        self.assertEqual(cleanup.index, len(self.steps) - 1, "the cleanup is the last step")
+        self.assertEqual(cleanup.keys.get("if"), "always()")
+        key_var = self.env_var_with_value(cleanup, "${{ secrets.ASC_KEY_ID }}")
+        stubs = self.tmp / "stubs"
+        calls = self.tmp / "security-calls.log"
+        write_stub(stubs, "security", f'echo "security $*" >> "{calls}"\n')
+        runner = self.tmp / "runner"
+        key_dir = self.tmp / ".appstoreconnect/private_keys"
+        key_file, other_key = key_dir / "AuthKey_SYNTHKEY01.p8", key_dir / "AuthKey_OTHERKEY9.p8"
+        certificate = runner / "certificate.p12"
+        for present in (True, False):
+            with self.subTest(files_present=present):
+                runner.mkdir(exist_ok=True)
+                key_dir.mkdir(parents=True, exist_ok=True)
+                other_key.write_text("other")
+                if present:
+                    key_file.write_text("key")
+                    certificate.write_text("certificate")
+                calls.write_text("")
+                result = self.run_step(cleanup, {"RUNNER_TEMP": str(runner), key_var: "SYNTHKEY01"}, stubs)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse(key_file.exists(), "the App Store Connect key file is deleted")
+                self.assertFalse(certificate.exists(), "the certificate file is deleted")
+                self.assertTrue(other_key.exists(), "only the exact key path is deleted")
+                self.assertIn(f"security delete-keychain {runner}/app-signing.keychain-db", calls.read_text())
+        for path in ('"$HOME/.appstoreconnect/private_keys/AuthKey_${' + key_var + '}.p8"', '"$RUNNER_TEMP/certificate.p12"'):
+            self.assertIn(path, cleanup.run, "deleted by exact path, never by a glob")
+
+    # -- The operator's text ----------------------------------------------
+    def test_doc_sends_the_operator_to_app_store_connect_first(self) -> None:
+        doc = " ".join(SIGNING_DOC.read_text(encoding="utf-8").split())
+        self.assertNotIn("Start a new run (push a new tag or dispatch again) instead.", doc)
+        upload = doc.split("11. **Upload to TestFlight**", 1)[1].split("Release runs share one concurrency group", 1)[0]
+        for phrase in RECOVERY:
+            self.assertIn(phrase, upload)
+        self.assertIn("Read App Store Connect first", doc.split("### Build number", 1)[1].split("### Post-upload steps", 1)[0])
 
 
 class ExportOptionsTests(unittest.TestCase):
@@ -573,6 +827,68 @@ class SignedIpaVerifierTests(unittest.TestCase):
             [("unmapped-bundle", "PlugIns/Unknown.appex", "CFBundleIdentifier")],
         )
 
+    def test_keychain_default_group_when_the_file_is_silent(self) -> None:
+        key = "keychain-access-groups"
+        extension = "com.chapterflow.ios.shareextension"
+        rel = "PlugIns/ShareExtension.appex"
+        bundle = {"signed": True, "team": TEAM, "identifier": extension}
+
+        def check(groups):
+            signed = {"get-task-allow": False, "com.apple.security.application-groups": ["group.com.chapterflow"]}
+            if groups is not None:
+                signed[key] = groups
+            return self.verifier.check_bundle(rel, bundle, signed, EXTENSION_FILE, TEAM)
+
+        self.assertEqual(check(None), [], "absent: the file declares no keychain group")
+        self.assertEqual(check([f"{TEAM}.{extension}"]), [], "Xcode's default group: <TEAM>.<CFBundleIdentifier>")
+        violation = ("entitlement-mismatch", rel, key)
+        rejected = {
+            "another team's prefix": ["ZZZZZ99999." + extension],
+            "another bundle's id": [f"{TEAM}.com.chapterflow.ios"],
+            "a wildcard": [f"{TEAM}.*"],
+            "the default plus one more": [f"{TEAM}.{extension}", f"{TEAM}.com.chapterflow.shared"],
+            "empty": [],
+            "a string, not a list": f"{TEAM}.{extension}",
+            "unexpanded prefix": ["$(AppIdentifierPrefix)" + extension],
+        }
+        for label, groups in rejected.items():
+            with self.subTest(rejected=label):
+                self.assertEqual(check(groups), [violation])
+        # Without a known bundle identifier no default exists: only absence passes.
+        unknown = self.verifier.check_bundle(
+            rel, self.SIGNED, {"get-task-allow": False, "com.apple.security.application-groups": ["group.com.chapterflow"], key: [f"{TEAM}.{extension}"]}, EXTENSION_FILE, TEAM
+        )
+        self.assertEqual(unknown, [violation])
+        # A file that declares the key keeps the exact rule, default or not.
+        app = {"signed": True, "team": TEAM, "identifier": "com.chapterflow.ios"}
+        self.assertEqual(self.verifier.check_bundle("ChapterFlow.app", app, signed_app(), APP_FILE, TEAM), [])
+        self.assertEqual(
+            self.verifier.check_bundle("ChapterFlow.app", app, signed_app(keychain_access_groups=None), APP_FILE, TEAM),
+            [("entitlement-mismatch", "ChapterFlow.app", key)],
+        )
+
+    def test_rejects_an_extra_group_or_domain(self) -> None:
+        app = {"signed": True, "team": TEAM, "identifier": "com.chapterflow.ios"}
+        extras = {
+            "com.apple.security.application-groups": ["group.com.chapterflow", "group.com.other"],
+            "com.apple.developer.associated-domains": APP_FILE["com.apple.developer.associated-domains"] + ["applinks:evil.example"],
+            "keychain-access-groups": [f"{TEAM}.com.chapterflow.ios", f"{TEAM}.com.chapterflow.ios"[:-3] + "shared"],
+        }
+        for key, value in extras.items():
+            with self.subTest(extra=key):
+                signed = signed_app()
+                signed[key] = value
+                self.assertEqual(
+                    self.verifier.check_bundle("ChapterFlow.app", app, signed, APP_FILE, TEAM),
+                    [("entitlement-mismatch", "ChapterFlow.app", key)],
+                )
+        extension = {"signed": True, "team": TEAM, "identifier": "com.chapterflow.ios.widgets"}
+        signed = {"get-task-allow": False, "com.apple.security.application-groups": ["group.com.chapterflow", "group.com.other"]}
+        self.assertEqual(
+            self.verifier.check_bundle("PlugIns/ChapterflowWidgets.appex", extension, signed, EXTENSION_FILE, TEAM),
+            [("entitlement-mismatch", "PlugIns/ChapterflowWidgets.appex", "com.apple.security.application-groups")],
+        )
+
     def test_entitlement_map_matches_pbxproj(self) -> None:
         mapping = self.verifier.entitlement_map(PBXPROJ.read_text(encoding="utf-8"))
         self.assertEqual(
@@ -594,7 +910,12 @@ class SignedIpaVerifierTests(unittest.TestCase):
                 "buildSettings = {\n\t\t\t\tCODE_SIGN_ENTITLEMENTS = B.entitlements;\n\t\t\t\tPRODUCT_BUNDLE_IDENTIFIER = x.y;\n\t\t\t};\n"
             )
 
-    def test_cli_reads_codesign_and_never_prints_values(self) -> None:
+    def cli_fixture(self, extension_keychain: bool = False):
+        """A fake exported app with three bundles, and a runner whose stub codesign reads a mode file.
+
+        Modes: signed; unsigned (codesign fails); adhoc (`Signature=adhoc`); entitlements-fail (reading
+        the signed entitlements fails); entitlements-garbage (they are not a plist).
+        """
         tmp = Path(tempfile.mkdtemp(prefix="cf-signed-ipa-"))
         self.addCleanup(shutil.rmtree, tmp, True)
         app = tmp / "Payload/ChapterFlow.app"
@@ -609,16 +930,25 @@ class SignedIpaVerifierTests(unittest.TestCase):
         entitlements = tmp / "entitlements"
         entitlements.mkdir()
         (entitlements / "ChapterFlow.app.plist").write_bytes(plistlib.dumps(signed_app()))
-        for name in ("ShareExtension.appex", "ChapterflowWidgets.appex"):
-            (entitlements / f"{name}.plist").write_bytes(plistlib.dumps({"com.apple.security.application-groups": ["group.com.chapterflow"]}))
+        for name, identifier in (("ShareExtension.appex", "com.chapterflow.ios.shareextension"), ("ChapterflowWidgets.appex", "com.chapterflow.ios.widgets")):
+            extension = {"com.apple.security.application-groups": ["group.com.chapterflow"]}
+            if extension_keychain:
+                extension["keychain-access-groups"] = [f"{TEAM}.{identifier}"]
+            (entitlements / f"{name}.plist").write_bytes(plistlib.dumps(extension))
         mode = tmp / "mode"
         stubs = tmp / "stubs"
         write_stub(
             stubs,
             "codesign",
             'bundle="${@: -1}"\n'
-            f'if [ "$(cat "{mode}")" = unsigned ]; then echo "$bundle: code object is not signed at all" >&2; exit 1; fi\n'
-            f'case " $* " in *" --entitlements "*) cat "{entitlements}/$(basename "$bundle").plist"; exit 0 ;; esac\n'
+            f'state="$(cat "{mode}")"\n'
+            'if [ "$state" = unsigned ]; then echo "$bundle: code object is not signed at all" >&2; exit 1; fi\n'
+            'case " $* " in *" --entitlements "*)\n'
+            '  if [ "$state" = entitlements-fail ]; then echo "$bundle: cannot read entitlement data" >&2; exit 1; fi\n'
+            '  if [ "$state" = entitlements-garbage ]; then echo "<plist><dict><key>truncated"; exit 0; fi\n'
+            f'  cat "{entitlements}/$(basename "$bundle").plist"; exit 0 ;;\n'
+            "esac\n"
+            f'if [ "$state" = adhoc ]; then printf "Executable=%s\\nSignature=adhoc\\nTeamIdentifier=not set\\n" "$bundle" >&2; exit 0; fi\n'
             f'printf "Executable=%s\\nSignature size=9000\\nTeamIdentifier={TEAM}\\n" "$bundle" >&2\n',
         )
 
@@ -629,6 +959,10 @@ class SignedIpaVerifierTests(unittest.TestCase):
                 [sys.executable, str(SIGNED_VERIFIER), *args], env=env, capture_output=True, text=True, timeout=60, check=False
             )
 
+        return tmp, app, run
+
+    def test_cli_reads_codesign_and_never_prints_values(self) -> None:
+        tmp, app, run = self.cli_fixture()
         clean = run("--app", str(app), "--team", TEAM, "--repo-root", str(ROOT))
         self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
         for value in ("group.com.chapterflow", "applinks:", "production"):
@@ -646,6 +980,31 @@ class SignedIpaVerifierTests(unittest.TestCase):
         self.assertEqual(run("--app", str(app), "--team", "not-a-team", "--repo-root", str(ROOT)).returncode, 2)
         self.assertEqual(run("--app", str(tmp / "absent.app"), "--team", TEAM, "--repo-root", str(ROOT)).returncode, 2)
         self.assertEqual(run("--app", str(app), "--team", TEAM, "--repo-root", str(tmp)).returncode, 2, "no project file")
+
+    def test_cli_treats_ad_hoc_as_unsigned_and_unreadable_as_exit_2(self) -> None:
+        _, app, run = self.cli_fixture()
+        args = ("--app", str(app), "--team", TEAM, "--repo-root", str(ROOT))
+        adhoc = run(*args, state="adhoc")
+        self.assertEqual(adhoc.returncode, 1, adhoc.stdout + adhoc.stderr)
+        self.assertEqual(
+            sorted(adhoc.stdout.splitlines()),
+            [
+                "unsigned: ChapterFlow.app: CodeSignature",
+                "unsigned: PlugIns/ChapterflowWidgets.appex: CodeSignature",
+                "unsigned: PlugIns/ShareExtension.appex: CodeSignature",
+            ],
+            "an ad-hoc signature is no distribution signature",
+        )
+        for state in ("entitlements-fail", "entitlements-garbage"):
+            with self.subTest(state=state):
+                unreadable = run(*args, state=state)
+                self.assertEqual(unreadable.returncode, 2, unreadable.stdout + unreadable.stderr)
+                self.assertEqual(unreadable.stdout, "", "unknown is never reported as a verdict")
+
+    def test_cli_accepts_xcodes_default_keychain_group_on_a_silent_extension(self) -> None:
+        _, app, run = self.cli_fixture(extension_keychain=True)
+        result = run("--app", str(app), "--team", TEAM, "--repo-root", str(ROOT))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
