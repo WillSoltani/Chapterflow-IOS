@@ -704,8 +704,8 @@ having been surfaced late. **None of them is fixed here.**
 
 ### AX-02-F3 — the reader's Ask and Reflect affordances are never drawn
 
-**No longer reproduced at `e651f463`.** The chapter end captured there for the
-matrix's Free account draws **Ask the book** and **Reflect** beside the quiz
+**No longer reproduced.** The chapter end captured for the matrix's Free account
+when AX-02-F4 was fixed draws **Ask the book** and **Reflect** beside the quiz
 action. The record below is kept whole.
 
 - **Surface:** Reader — chapter end.
@@ -747,8 +747,7 @@ settings, one run of `AccessibilityReadingMatrixTests`: `CERTIFIED`, 0 routed de
 server-graded quiz captured at both type sizes. The account, catalog and review
 matrix classes ran beside it; the reduced settings and the remaining matrix classes
 did not. XCTest cannot send VoiceOver's three-finger swipe, so that gesture is on
-the device checklist. The record below is
-kept whole.
+the device checklist. The record below is kept whole.
 
 - **Surface:** Reader — paginated mode.
 - **Owner:** `Packages/ReaderFeature` — `ReaderPaginatedView` / `ReaderModel`.
