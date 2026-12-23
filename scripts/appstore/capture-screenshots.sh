@@ -4,7 +4,7 @@
 # --set iphone-6.9 and --set ipad-13 write the listing sets under docs/appstore/screenshots.
 # --set subscription-review writes docs/appstore/subscription-review/paywall.png, the purchase
 # screen that App Review gets with each subscription. It is never part of a listing set. Its plans
-# come from Apple's sandbox, and their prices must be those of the local StoreKit configuration.
+# come from Apple's sandbox, and their names and prices must be those of the local StoreKit configuration.
 set -euo pipefail
 set -m
 

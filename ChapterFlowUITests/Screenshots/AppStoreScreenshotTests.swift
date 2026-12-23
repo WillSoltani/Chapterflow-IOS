@@ -59,12 +59,13 @@ final class AppStoreScreenshotTests: JourneyTestCase {
 /// and a capture set of its own and is not in the listing plan.
 ///
 /// The plans come from Apple's sandbox, so the simulator needs a network
-/// connection. The test takes no picture unless each price is the one in the
-/// local StoreKit configuration.
+/// connection. The test takes no picture unless both plans show the display name
+/// and the price they have in the local StoreKit configuration.
 final class AppReviewScreenshotTests: JourneyTestCase {
     private struct StoreKitConfiguration: Decodable {
         struct Group: Decodable { let subscriptions: [Plan] }
-        struct Plan: Decodable { let displayPrice: String, recurringSubscriptionPeriod: String }
+        struct Plan: Decodable { let displayPrice: String, recurringSubscriptionPeriod: String, localizations: [Localization] }
+        struct Localization: Decodable { let displayName: String }
         let subscriptionGroups: [Group]
     }
 
@@ -80,8 +81,8 @@ final class AppReviewScreenshotTests: JourneyTestCase {
     }
 
     func testPurchaseScreen() throws {
-        let prices = try configuredPrices()
-        XCTAssertEqual(prices.count, 2)
+        let plans = try configuredPlans()
+        XCTAssertEqual(plans.count, 2)
         robot.waitForShell()
         robot.tap(robot.primaryTabControl("Settings"), "the Settings tab")
         let upgrade = app.buttons["settings-upgrade-to-pro"]
@@ -97,7 +98,7 @@ final class AppReviewScreenshotTests: JourneyTestCase {
             app.staticTexts["Ask up to 20 questions a day instead of 5"],
             subscribe,
             app.buttons["Restore previous purchases"],
-        ] + prices.map(button(containing:))
+        ] + plans.map(button(containing:))
         robot.waitUntil("the benefits, both plans and the purchase button", timeout: 40) {
             shown.allSatisfy { $0.exists && $0.isHittable }
         }
@@ -105,12 +106,17 @@ final class AppReviewScreenshotTests: JourneyTestCase {
         try ScreenshotRobot(app: app, journey: robot).capture("paywall", anchoredBy: subscribe)
     }
 
-    /// "$7.99 per month" and "$44.99 per year", as the plans read them out.
-    private func configuredPrices() throws -> [String] {
+    /// Both plans as they read themselves out: the display name, then the price
+    /// ("ChapterFlow Pro Annual, $44.99 per year"). A plan that the store gives
+    /// another name does not match.
+    private func configuredPlans() throws -> [String] {
         let path = try XCTUnwrap(ProcessInfo.processInfo.environment[TestEnv.storeKitConfiguration])
         let data = try Data(contentsOf: URL(fileURLWithPath: path))
         let plans = try JSONDecoder().decode(StoreKitConfiguration.self, from: data).subscriptionGroups.flatMap(\.subscriptions)
-        return plans.map { "$\($0.displayPrice) per \($0.recurringSubscriptionPeriod == "P1Y" ? "year" : "month")" }
+        return try plans.map { plan in
+            let name = try XCTUnwrap(plan.localizations.first?.displayName)
+            return "\(name), $\(plan.displayPrice) per \(plan.recurringSubscriptionPeriod == "P1Y" ? "year" : "month")"
+        }
     }
 
     private func button(containing label: String) -> XCUIElement {
