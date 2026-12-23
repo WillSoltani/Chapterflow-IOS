@@ -315,11 +315,12 @@ another run is queued while one is pending, the newer run replaces the older pen
 ### Export compliance (OD-23)
 
 `Config/Info.plist` declares `ITSAppUsesNonExemptEncryption` as `false`, so uploads do not wait on the "Missing
-Compliance" question. The determination is **exempt**: the app uses only standard HTTPS/TLS and the platform's
-own cryptography for authentication and transport, and no proprietary or non-standard encryption. **Owner
-confirmation of OD-23 is pending.** If the owner's determination changes, change this key and the App Store
-Connect answers together. The verifier (step 5) fails a build whose Info.plist lacks the key or carries anything
-but `false`.
+Compliance" question. The determination is **exempt**: all encryption of data (HTTPS, Keychain, file protection)
+is Apple's. The linked sign-in library, Amplify Auth, also contains the published SRP sign-in method: its big-number
+arithmetic is a third-party library and runs at email-and-password sign-in, with hashing by CryptoKit. The AWS
+SDK's request-signing code is linked too. There is no proprietary encryption. **Owner confirmation of OD-23 is
+pending.** If the owner's determination changes, change this key and the App Store Connect answers together. The
+verifier (step 5) fails a build whose Info.plist lacks the key or carries anything but `false`.
 
 ---
 
