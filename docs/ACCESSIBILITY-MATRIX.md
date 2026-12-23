@@ -592,7 +592,7 @@ This table describes the earlier audit. Wave 7 coverage and results appear below
 | Reader — scroll mode | Book Detail → primary action | populated, chapter loaded |
 | Reader — paginated mode | reader's own reading-mode toggle | populated, first page measured |
 | Reader — chapter end | paging to ≥ 85 % read | chapter-end CTA offered |
-| Quiz — unanswered / answered | chapter-end CTA → answer both questions | populated, fully answered (default type size only — AX-02-F4) |
+| Quiz — unanswered / answered | chapter-end CTA → answer both questions | populated, fully answered (default type size only at the revision this table binds to; both sizes at `a135cb75` — AX-02-F4) |
 | Quiz — server-graded result | submit | **NOT CERTIFIED at the revision this table binds to — see AX-02-F6, which is closed at `c936214`; closing a finding is not running the lane, so this row is re-measured by the next matrix run** |
 | Review — hub / question face / revealed face | Reviews tab with a due deck | populated, pre-reveal, post-reveal |
 | **Audio controls** | Reader → Listen (Pro account) → in-reader transport → Now Playing → sleep timer, speed | playing (Pro account and narration plan served hermetically by `CF_STUB_AUDIO=1`): reader transport, Now Playing, sleep-timer sheet, speed picker. **Not certified at the revision this table binds to** (it was skipped there, AX-02-F2); measured `CERTIFIED`, 0 routed defects, on the wave-1 integration wiring tree, a `-dirty` run that binds no revision — see AX-02-F2 and the re-run under "Result at the certified revision" |
@@ -704,6 +704,10 @@ having been surfaced late. **None of them is fixed here.**
 
 ### AX-02-F3 — the reader's Ask and Reflect affordances are never drawn
 
+**No longer reproduced at `a135cb75`.** The chapter end captured there for the
+matrix's Free account draws **Ask the book** and **Reflect** beside the quiz
+action. The record below is kept whole.
+
 - **Surface:** Reader — chapter end.
 - **Owner:** `Packages/AppFeature` (`ReadingFlowView`), with
   `Packages/ReaderFeature` (`ReaderModel.onAsk`, `onReflect`).
@@ -720,6 +724,30 @@ having been surfaced late. **None of them is fixed here.**
   ships to the matrix's Free account — one action, not four.
 
 ### AX-02-F4 — paginated reading does not advance at AX5
+
+**FIXED at `a135cb75`.** The pager was never at fault: it turns at every size
+measured (L, XXXL, AX1, AX3 and AX5) when the swipe lands on the page. The
+reader's controls float over the page and take the touches that land on them, and
+the matrix swiped at the centre of the reading column, which they cover. They cover
+it at the default size too, and the frame in the Wave 7 exclusions below is the
+column at the default size, so that run stopped there as well. Two things changed:
+
+- **The matrix** swipes on the part of the page the controls leave uncovered, and
+  fails the run when paging does not reach the chapter end.
+- **The reader** no longer lets its floating chrome grow over the whole page. At
+  AX5 the controls left at most 41 pt of the reading column uncovered and the chapter-end
+  panel left none. Both now stop growing at AX1
+  (`ReaderFloatingChrome.largestTextSize`), and
+  `ReaderCraftJourneyTests.testTheControlsLeaveThePageInReachAtTheLargestTextSize`
+  holds at least a quarter of the column clear of each.
+
+Measured at `a135cb75`, built from a clean tree, iPhone 17 Pro / iOS 26.5, device-default
+settings, `AccessibilityReadingMatrixTests` alone, three runs: `CERTIFIED`, 0 routed defects,
+`notCertified: 0`, with the chapter end and the unanswered, answered and
+server-graded quiz captured at both type sizes. The reduced settings and the other
+matrix classes were not part of that run. XCTest cannot send VoiceOver's
+three-finger swipe, so that gesture is on the device checklist. The record below is
+kept whole.
 
 - **Surface:** Reader — paginated mode.
 - **Owner:** `Packages/ReaderFeature` — `ReaderPaginatedView` / `ReaderModel`.
@@ -1201,6 +1229,10 @@ The emitted Wave 7 evidence recorded these exclusions.
 - **Quiz — unanswered** — reached only through the chapter-end CTA — the chapter end was not reached by paging: 6 forward turns (ceiling 50, stopped after 6 with no change), each swiped on the reading column at (0, 141, 402×733) and given 8 s to commit. The reader reports page 1 of 5 and "4 percent read". ChapterEndCTA is gated on readPercent ≥ 0.85 (ReaderModel.quizCTAThreshold), so the chapter-end surface and every surface behind it were not reachable on this pass. This is the bounded observation, not a diagnosis — see AX-02-F4
 - **Reader — chapter end** — the chapter end was not reached by paging: 6 forward turns (ceiling 50, stopped after 6 with no change), each swiped on the reading column at (0, 141, 402×733) and given 8 s to commit. The reader reports page 1 of 5 and "4 percent read". ChapterEndCTA is gated on readPercent ≥ 0.85 (ReaderModel.quizCTAThreshold), so the chapter-end surface and every surface behind it were not reachable on this pass. This is the bounded observation, not a diagnosis — see AX-02-F4
 
+The four reader and quiz exclusions above no longer occur from `a135cb75`
+(AX-02-F4). The scenario steps are still not certified: no matrix class opens the
+sheet that leads to them.
+
 The table below records the audit paths declared in source.
 
 <!-- BEGIN SURFACES: every certify and recordNotCertified call in the matrix source -->
@@ -1259,8 +1291,9 @@ The table below records the audit paths declared in source.
 - Measure Reauth, degraded local auth and the provider buttons with the
   corresponding signed-device state. Measure the scenario consent and
   Conduct steps after reaching the chapter-end scenario entry.
-- At AX5, page to the reader's chapter end and check the chapter-end control
-  and the unanswered, answered and server-graded quiz states it opens.
+- At AX5 in the reader's Pages mode, turn pages with VoiceOver's three-finger
+  swipe to the chapter end and check the chapter-end control and the unanswered,
+  answered and server-graded quiz states it opens.
 - On Notification Settings at standard and AX5 sizes, measure the
   **Announcement pushes** switch against the 44×44 pt minimum and check its
   focus order with VoiceOver. With Switch Control, traverse the full form from
