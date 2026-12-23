@@ -146,9 +146,8 @@ final class AccessibilityFirstRunMatrixTests: AccessibilityMatrixTestCase {
         }
         recordNotCertified(
             "Engagement — scenario consent and Code of Conduct steps",
-            reason: "reached only from a chapter's end (Reflect → Apply this chapter → submit a scenario); this "
-                + "matrix reaches the chapter end only by paging, which does not reach it at AX5 (AX-02-F4), so "
-                + "the steps cannot be captured at both type sizes here. W9 checklist"
+            reason: "reached only from a chapter's end (Reflect → Apply this chapter → submit a scenario); no "
+                + "matrix class opens that sheet, so the steps are not captured at either type size. W9 checklist"
         )
         certifyAcrossTypeSizes()
     }

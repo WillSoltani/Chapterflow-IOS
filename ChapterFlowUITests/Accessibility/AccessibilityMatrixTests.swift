@@ -117,11 +117,10 @@ final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
                 certify("Reader — paginated mode")
 
                 // Read to the chapter end by turning pages, then certify the
-                // surface the reader is offered there — when the reader gets
-                // there. `ChapterEndCTA` is gated on the read percentage the
-                // model measured (`showQuizCTA = readPercent >= 0.85`), so
-                // whether it is reachable is the product's answer, not the
-                // test's, and the answer is recorded either way.
+                // surface the reader is offered there. `ChapterEndCTA` is gated
+                // on the read percentage the model measured
+                // (`showQuizCTA = readPercent >= 0.85`), so a pager that does
+                // not carry the reader there fails the run.
                 guard pageToChapterEnd() else { return }
                 certify("Reader — chapter end")
 
@@ -206,8 +205,8 @@ final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
     /// move across three consecutive page turns — which is what "this is as far
     /// as paging goes" looks like from outside. A reader that stops advancing
     /// fails here with the position it stalled at, rather than the lane hanging.
-    /// Returns whether the reader reached the chapter end, and records why when
-    /// it did not.
+    /// Returns whether the reader reached the chapter end, and fails with what
+    /// was measured when it did not.
     ///
     /// Two signals, deliberately: the **page** the reader reports on screen
     /// (`ReaderPaginatedView`'s "Page n of m", the pager's own measurement) and
@@ -226,7 +225,7 @@ final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
 
         while turns < ceiling, stalled < Self.pageStallTolerance, !quizCTA.exists {
             guard robot.checkBudget("paging towards the chapter end") else { return false }
-            swipeTarget = turnPageInReadingColumn()
+            swipeTarget = robot.turnPageForward()
             turns += 1
             // Each turn is given time to be committed before it is judged.
             // Without this the loop read the reader mid-transition and counted a
@@ -256,52 +255,22 @@ final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
             return true
         }
 
-        let reason = "the chapter end was not reached by paging: \(turns) forward turns "
-            + "(ceiling \(ceiling), stopped after \(stalled) with no change), each swiped on "
-            + "\(swipeTarget) and given \(Int(Self.pageSettle)) s to commit. The reader "
-            + "reports \(describe(lastPagination)) and \"\(lastPosition)\". ChapterEndCTA is "
-            + "gated on readPercent ≥ 0.85 (ReaderModel.quizCTAThreshold), so the chapter-end "
-            + "surface and every surface behind it were not reachable on this pass. This is "
-            + "the bounded observation, not a diagnosis — see AX-02-F4"
-        recordNotCertified("Reader — chapter end", reason: reason)
-        for surface in ["Quiz — unanswered", "Quiz — answered", "Quiz — server-graded result"] {
-            recordNotCertified(surface, reason: "reached only through the chapter-end CTA — \(reason)")
-        }
+        XCTFail(
+            "the chapter end was not reached by paging: \(turns) forward turns "
+                + "(ceiling \(ceiling), stopped after \(stalled) with no change), each swiped on "
+                + "\(swipeTarget) and given \(Int(Self.pageSettle)) s to commit. The reader "
+                + "reports \(describe(lastPagination)) and \"\(lastPosition)\". ChapterEndCTA is "
+                + "gated on readPercent ≥ 0.85 (ReaderModel.quizCTAThreshold)."
+        )
         return false
     }
 
     /// Consecutive turns with no movement before paging is declared to have
-    /// stopped. Six, not ``JourneyRobot/stallTolerance``'s three, because this
-    /// loop's record is the evidence behind a routed **product** defect: the
-    /// difference between "did not advance in three tries" and "did not advance
-    /// in six, each given ``pageSettle`` seconds" is the difference between a
-    /// guess and a measurement.
-    private static let pageStallTolerance = 6
+    /// stopped, each given ``pageSettle`` seconds.
+    private static let pageStallTolerance = 3
 
     /// Seconds each page turn is given to be committed before it is judged.
     private static let pageSettle: TimeInterval = 8
-
-    /// Turns one page by swiping **the reading column**, and says what it swiped.
-    ///
-    /// `JourneyRobot.turnPageForward` swipes the application element, whose
-    /// centre is not necessarily inside the pager once AX5 metrics have moved
-    /// the layout — so a page that did not turn could always have been a swipe
-    /// that did not land. Swiping the column removes that reading, and the
-    /// returned description puts what was actually swiped into the record.
-    private func turnPageInReadingColumn() -> String {
-        guard robot.checkBudget("turning a page forward in the reading column") else {
-            return "no swipe: the journey budget was spent"
-        }
-        let column = robot.readingColumn
-        guard column.exists, column.isHittable else {
-            robot.turnPageForward()
-            return "the application element — the reading column was "
-                + (column.exists ? "not hittable" : "absent")
-        }
-        let frame = column.frame
-        column.swipeLeft()
-        return "the reading column at \(AccessibilityRules.rect(frame))"
-    }
 
     /// What the reader's pager reports: the page on screen **and how many pages
     /// it has laid the chapter out into**.
@@ -340,12 +309,33 @@ final class AccessibilityReadingMatrixTests: AccessibilityMatrixTestCase {
     /// ``certifyGradedResultIfTheQuizOffersSubmission()``.
     private func answerBothQuestions() {
         for choice in ["You become approximately 37× better", "The aggregation of marginal gains"] {
+            scrollQuizToReach(app.buttons[choice])
             robot.tap(app.buttons[choice], "the correct choice \"\(choice)\"")
             robot.waitUntil("the choice to announce itself as selected") {
                 self.app.buttons["\(choice), selected"].exists
             }
         }
     }
+
+    /// Scrolls the quiz until the middle of `choice`, which is where a tap lands,
+    /// is above the submit area: at AX5 the second question starts below the
+    /// fold, and a choice whose top edge shows already counts as hittable.
+    /// Bounded, and the steps that follow fail when the scrolls did not reach it.
+    private func scrollQuizToReach(_ choice: XCUIElement) {
+        var scrolls = 0
+        let submitArea = app.staticTexts
+            .matching(NSPredicate(format: "label ENDSWITH %@", "answered"))
+            .firstMatch
+        while choice.exists, submitArea.exists,
+              choice.frame.midY >= submitArea.frame.minY,
+              scrolls < Self.quizScrollCeiling {
+            guard robot.checkBudget("scrolling the quiz to its next choice") else { return }
+            app.swipeUp(velocity: .slow)
+            scrolls += 1
+        }
+    }
+
+    private static let quizScrollCeiling = 8
 
     /// Submits and certifies the graded surface **when the quiz reaches a
     /// submittable state**, and records what it reached instead when it does not.

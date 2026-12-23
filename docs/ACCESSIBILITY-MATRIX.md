@@ -1226,10 +1226,10 @@ The table below records the audit paths declared in source.
 | `Notifications — inbox with Load More` | `AccessibilityNotificationsMatrixTests` | certified |
 | `Notifications — not-yet-synced notice with Retry` | `AccessibilityNotificationsMatrixTests` | certified |
 | `Notifications — settings with Announcement pushes` | `AccessibilityNotificationsMatrixTests` | not certified |
-| `Quiz — answered` | `AccessibilityReadingMatrixTests` | certified or recorded not certified |
+| `Quiz — answered` | `AccessibilityReadingMatrixTests` | certified |
 | `Quiz — server-graded result` | `AccessibilityReadingMatrixTests` | certified or recorded not certified |
-| `Quiz — unanswered` | `AccessibilityReadingMatrixTests` | certified or recorded not certified |
-| `Reader — chapter end` | `AccessibilityReadingMatrixTests` | certified or recorded not certified |
+| `Quiz — unanswered` | `AccessibilityReadingMatrixTests` | certified |
+| `Reader — chapter end` | `AccessibilityReadingMatrixTests` | certified |
 | `Reader — paginated mode` | `AccessibilityReadingMatrixTests` | certified |
 | `Reader — scroll mode` | `AccessibilityReadingMatrixTests` | certified |
 | `Review — hub` | `AccessibilityReviewMatrixTests` | certified |
