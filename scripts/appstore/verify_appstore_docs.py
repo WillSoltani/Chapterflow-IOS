@@ -533,6 +533,10 @@ def demo_rules(repo, data):
 
 
 def age_rules(repo, data):
+    basis = data["age_rating_basis"]
+    require(basis["statement"].strip() and "\n" not in basis["statement"], "age_rating_basis", "age-basis",
+            "say which titles the content answers cover")
+    citation(repo, basis["source"], "age_rating_basis")
     age = data["age_rating"]
     require(set(age) == set(AGE_ITEMS), "age_rating", "age-item", "expected all questionnaire items")
     for item, (allowed, _) in AGE_ITEMS.items():
@@ -826,7 +830,8 @@ def render_docs(data):
                                             for key, value in demo["scenario"].items()})),
         section("Sandbox purchases", items({key: f"`{value}`" for key, value in demo["sandbox_purchases"].items()})),
     ]
-    age = [f"With these answers, Apple’s global age-rating table gives {age_result(data['age_rating'])}."]
+    age = [f"With these answers, Apple’s global age-rating table gives {age_result(data['age_rating'])}.",
+           f"{data['age_rating_basis']['statement']}\n\nSource: `{data['age_rating_basis']['source']}`"]
     for title, rules in AGE_SECTIONS.items():
         rows = []
         for item in rules:

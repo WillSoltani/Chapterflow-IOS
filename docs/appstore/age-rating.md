@@ -4,6 +4,10 @@ DRAFT — PENDING OWNER APPROVAL
 
 With these answers, Apple’s global age-rating table gives 13+.
 
+The content answers were checked against two lists: a July 2026 snapshot of 110 titles, cited below, and the library’s 140 prepared guides, whose text was searched for each subject. Dopamine Nation is only in the second list. It weighs most on two answers: alcohol, tobacco or drugs, and sexual content. Both stay Infrequent without it. Frequent for either one would give 18+.
+
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
+
 ## In-App Controls
 
 ### Parental controls
@@ -80,7 +84,7 @@ Source: `Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift`
 
 Infrequent
 
-Two catalog titles by Mark Manson contain a masked swear word. Strong language is rare in the guides.
+Two titles by Mark Manson contain a masked swear word, one of their guides spells it out in a chapter title, and Games People Play covers a game with an insult in its name. Strong language is rare in the guides.
 
 Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
@@ -96,7 +100,7 @@ Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
 Infrequent
 
-Guides on habits, such as Atomic Habits, The Power of Habit and The Tipping Point, use smoking, drinking or addiction as examples. They treat it as behavior to understand or change.
+Dopamine Nation is about addiction and refers to opioids, heroin, cannabis and alcohol throughout. The Molecule of More has a chapter on drugs, and guides such as Atomic Habits, The Tipping Point and The Willpower Instinct use smoking, drinking or addiction as examples. They treat it as behavior to understand or change. Infrequent is proposed because only a few guides in the whole catalog return to the subject.
 
 Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
@@ -114,7 +118,7 @@ Source: `Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/InvitePairView
 
 Infrequent
 
-Some psychology and habit guides mention therapy, medication or addiction treatment, and Ask the Book can answer questions about them. They explain ideas from the books and are not written as care instructions.
+Dopamine Nation discusses addiction treatment and medication through patient stories, and some other psychology and habit guides mention therapy or medication. Ask the Book can answer questions about them. They explain ideas from the books and are not written as care instructions.
 
 Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
@@ -140,7 +144,7 @@ Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
 Infrequent
 
-A few psychology guides, such as Predictably Irrational, describe research on attraction and sexual choices in plain, non-explicit words. None shows nudity.
+Dopamine Nation discusses pornography and compulsive sexual behavior as a clinical subject, and its first chapter is titled Our Masturbation Machines. Think and Grow Rich has a chapter called The Mystery of Sex Transmutation, and Predictably Irrational describes a study of sexual choices. Infrequent is proposed because these are short passages in a few guides of the whole catalog. None describes a sexual act in detail or shows nudity.
 
 Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
@@ -148,7 +152,7 @@ Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
 None
 
-The catalog has no explicit sexual description or nudity.
+The guides are text. None has an explicit, detailed description of sexual activity, including Dopamine Nation, and none shows nudity.
 
 Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 

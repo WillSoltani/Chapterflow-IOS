@@ -240,6 +240,10 @@
       "switch_value": "1"
     }
   },
+  "age_rating_basis": {
+    "statement": "The content answers were checked against two lists: a July 2026 snapshot of 110 titles, cited below, and the library’s 140 prepared guides, whose text was searched for each subject. Dopamine Nation is only in the second list. It weighs most on two answers: alcohol, tobacco or drugs, and sexual content. Both stay Infrequent without it. Frequent for either one would give 18+.",
+    "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
+  },
   "age_rating": {
     "Parental controls": {
       "answer": "No",
@@ -285,7 +289,7 @@
     },
     "Profanity or crude humor": {
       "answer": "Infrequent",
-      "reason": "Two catalog titles by Mark Manson contain a masked swear word. Strong language is rare in the guides.",
+      "reason": "Two titles by Mark Manson contain a masked swear word, one of their guides spells it out in a chapter title, and Games People Play covers a game with an insult in its name. Strong language is rare in the guides.",
       "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Horror or fear themes": {
@@ -295,7 +299,7 @@
     },
     "Alcohol, tobacco, or drug use or references": {
       "answer": "Infrequent",
-      "reason": "Guides on habits, such as Atomic Habits, The Power of Habit and The Tipping Point, use smoking, drinking or addiction as examples. They treat it as behavior to understand or change.",
+      "reason": "Dopamine Nation is about addiction and refers to opioids, heroin, cannabis and alcohol throughout. The Molecule of More has a chapter on drugs, and guides such as Atomic Habits, The Tipping Point and The Willpower Instinct use smoking, drinking or addiction as examples. They treat it as behavior to understand or change. Infrequent is proposed because only a few guides in the whole catalog return to the subject.",
       "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Dating and relationships": {
@@ -305,7 +309,7 @@
     },
     "Medical or treatment information": {
       "answer": "Infrequent",
-      "reason": "Some psychology and habit guides mention therapy, medication or addiction treatment, and Ask the Book can answer questions about them. They explain ideas from the books and are not written as care instructions.",
+      "reason": "Dopamine Nation discusses addiction treatment and medication through patient stories, and some other psychology and habit guides mention therapy or medication. Ask the Book can answer questions about them. They explain ideas from the books and are not written as care instructions.",
       "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Health or wellness topics": {
@@ -320,12 +324,12 @@
     },
     "Sexual content or nudity": {
       "answer": "Infrequent",
-      "reason": "A few psychology guides, such as Predictably Irrational, describe research on attraction and sexual choices in plain, non-explicit words. None shows nudity.",
+      "reason": "Dopamine Nation discusses pornography and compulsive sexual behavior as a clinical subject, and its first chapter is titled Our Masturbation Machines. Think and Grow Rich has a chapter called The Mystery of Sex Transmutation, and Predictably Irrational describes a study of sexual choices. Infrequent is proposed because these are short passages in a few guides of the whole catalog. None describes a sexual act in detail or shows nudity.",
       "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Graphic sexual content and nudity": {
       "answer": "None",
-      "reason": "The catalog has no explicit sexual description or nudity.",
+      "reason": "The guides are text. None has an explicit, detailed description of sexual activity, including Dopamine Nation, and none shows nudity.",
       "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Cartoon or fantasy violence": {
@@ -433,7 +437,7 @@
           "Analytics",
           "AppFunctionality"
         ],
-        "reason": "Reading progress and quiz results that keep the account in sync. Usage analytics are added only while Share Usage Analytics is on.",
+        "reason": "Reading progress and quiz results that keep the account in sync. The server also records events such as quiz attempts to understand how the app is used. App usage events and reading-session analytics are added only while Share Usage Analytics is on.",
         "source": "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+PrivacySafetySection.swift"
       },
       "CoarseLocation": {

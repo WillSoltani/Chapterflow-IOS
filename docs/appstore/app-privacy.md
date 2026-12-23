@@ -33,7 +33,7 @@ DRAFT — PENDING OWNER APPROVAL
 - Device ID — An identifier the server gives the device to prevent abuse, and the push token when notifications are allowed. Source: `Packages/Networking/Sources/Networking/APIURLSessionConfiguration.swift`
 - Purchase History — App Store transactions and subscription status, used to unlock Pro. Source: `Packages/PaywallFeature/Sources/PaywallFeature/AppleVerifyReply.swift`
 - Other User Content — Notes, highlights, reflections, scenarios, reports and Ask the Book questions. Source: `Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift`
-- Product Interaction — Reading progress and quiz results that keep the account in sync. Usage analytics are added only while Share Usage Analytics is on. Source: `Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+PrivacySafetySection.swift`
+- Product Interaction — Reading progress and quiz results that keep the account in sync. The server also records events such as quiz attempts to understand how the app is used. App usage events and reading-session analytics are added only while Share Usage Analytics is on. Source: `Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+PrivacySafetySection.swift`
 - Coarse Location — An approximate place the server derives from the IP address and stores only while Share Usage Analytics is on. Source: `docs/ios/SECURITY-PRIVACY-AUDIT.md`
 - Crash Data — Crash reports sent to Sentry without an account identifier. Source: `Packages/CoreKit/Sources/CoreKit/Crash/SentryCrashReporter.swift`
 - Performance Data — Performance measurements declared by the Sentry library. Source: `Packages/CoreKit/Sources/CoreKit/Crash/SentryCrashReporter.swift`

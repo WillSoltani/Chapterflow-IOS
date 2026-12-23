@@ -70,6 +70,7 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
             path for paths in (self.data["copy_sources"].values(), self.data["keyword_sources"].values(),
                                (self.data["demo_accounts"]["source"], self.data["demo_accounts"]["scenario"]["source"],
                                 self.data["review"]["content"]["source"]),
+                               (self.data["age_rating_basis"]["source"],),
                                (row["source"] for row in self.data["app_privacy"]["data_types"].values()),
                                (row["source"] for row in self.data["age_rating"].values() if "source" in row),
                                (path for flow in self.data["review"]["flows"].values() for path in flow["sources"]))
@@ -275,11 +276,16 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
     def test_review_notes_paste_block_over_4000_fails(self):
         self.fixture()
         flow = self.data["review"]["flows"]["audio"]
-        # Apple counts bytes: 1,400 arrows are 4,200 bytes.
-        for text in ("a" * 4001, "→" * 1400):
-            flow["instructions"] = text
-            self.sync_review()
-            self.check("review-length")
+        flow["instructions"] = "a" * 4001
+        self.sync_review()
+        self.check("review-length")
+        # Apple counts bytes: an arrow is one character and three bytes.
+        flow["instructions"] = "→" * 300
+        self.sync_review()
+        paste = self.data["review"]["paste_block"]
+        self.assertLess(len(paste), 4000)
+        self.assertGreater(len(paste.encode("utf-8")), 4000)
+        self.check("review-length")
 
     def test_demo_account_spec_missing_free_or_pro_fails(self):
         self.fixture()
@@ -346,6 +352,30 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         for row, (allowed, _) in zip(self.data["age_rating"].values(), self.v.AGE_ITEMS.values()):
             row["answer"] = "No" if "No" in allowed else "None"
         self.assertEqual(self.v.age_result(self.data["age_rating"]), "4+")
+
+    # The snapshot in this repository is older than the library, so the page
+    # says what it covers and names the later title that weighs most.
+    def test_age_rating_states_which_titles_the_answers_cover(self):
+        data = json.loads((ROOT / PACKAGE).read_text(encoding="utf-8"))
+        basis = data["age_rating_basis"]
+        books = json.loads((ROOT / basis["source"]).read_text(encoding="utf-8"))["books"]
+        title = "Dopamine Nation"
+        self.assertIn(f"{len(books)} titles", basis["statement"])
+        self.assertNotIn(title, [book["title"] for book in books])
+        self.assertIn(title, basis["statement"])
+        for item in ("Alcohol, tobacco, or drug use or references", "Sexual content or nudity"):
+            self.assertIn(title, data["age_rating"][item]["reason"])
+        self.assertIn(basis["statement"], (ROOT / PACKAGE.parent / "age-rating.md").read_text(encoding="utf-8"))
+
+    def test_age_rating_basis_needs_a_statement_and_a_source(self):
+        self.fixture()
+        for field, value, rule in (("statement", " ", "age-basis"), ("source", "Sources/Missing.json", "citation")):
+            with self.subTest(field=field):
+                original = self.data["age_rating_basis"][field]
+                self.data["age_rating_basis"][field] = value
+                self.sync()
+                self.check(rule)
+                self.data["age_rating_basis"][field] = original
 
     def test_age_rating_citation_missing_fails(self):
         self.fixture()
@@ -701,6 +731,19 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         del self.data["checklist"]["app_record"]["subscription_group_display_name"]
         self.sync()
         self.check("app-record")
+
+    def test_product_interaction_names_the_events_recorded_without_the_analytics_setting(self):
+        label = json.loads((ROOT / PACKAGE).read_text(encoding="utf-8"))["app_privacy"]
+        self.assertIn("The server also records events such as quiz attempts",
+                      label["data_types"]["ProductInteraction"]["reason"])
+
+    # App Store Connect takes the copyright on the version page.
+    def test_readme_places_the_copyright_on_the_version_page(self):
+        readme = (ROOT / PACKAGE.parent / "README.md").read_text(encoding="utf-8")
+        for page, present in (("in App Information", False), ("on the iOS version page", True)):
+            fields = re.search(rf"Enter the ([^.;|]*) {page}", readme)
+            self.assertIsNotNone(fields)
+            self.assertEqual("copyright" in fields[1], present, page)
 
     # The label always answers Device ID. The app manifest may or may not
     # declare the type, and must agree with the label when it does.
