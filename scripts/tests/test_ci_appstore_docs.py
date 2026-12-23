@@ -359,17 +359,18 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         data = json.loads((ROOT / PACKAGE).read_text(encoding="utf-8"))
         basis = data["age_rating_basis"]
         books = json.loads((ROOT / basis["source"]).read_text(encoding="utf-8"))["books"]
-        title = "Dopamine Nation"
         self.assertIn(f"{len(books)} titles", basis["statement"])
-        self.assertNotIn(title, [book["title"] for book in books])
-        self.assertIn(title, basis["statement"])
+        reasons = " ".join(row["reason"] for row in data["age_rating"].values())
+        for title in ("Dopamine Nation", "The Year of Less", "The Molecule of More", "The Willpower Instinct",
+                      "Think and Grow Rich"):
+            with self.subTest(title=title):
+                self.assertNotIn(title, [book["title"] for book in books])
+                self.assertIn(title, basis["statement"].split("are only in the second list")[0])
+                self.assertIn(title, reasons)
         for item in ("Alcohol, tobacco, or drug use or references", "Sexual content or nudity"):
-            self.assertIn(title, data["age_rating"][item]["reason"])
+            self.assertIn("Dopamine Nation", data["age_rating"][item]["reason"])
         drugs = data["age_rating"]["Alcohol, tobacco, or drug use or references"]
-        other = "The Year of Less"
-        self.assertNotIn(other, [book["title"] for book in books])
-        self.assertIn(other, basis["statement"])
-        self.assertIn(other, drugs["reason"])
+        self.assertIn("The Year of Less", drugs["reason"])
         self.assertEqual(drugs["answer"], "Infrequent")
         self.assertIn(basis["statement"], (ROOT / PACKAGE.parent / "age-rating.md").read_text(encoding="utf-8"))
 
@@ -833,6 +834,7 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         readme = (ROOT / PACKAGE.parent / "README.md").read_text(encoding="utf-8")
         self.assertNotIn("the app manifest may leave it out", readme)
         self.assertIn("prints a `NOTE` in draft mode and fails with `--for-upload`", readme)
+        self.assertIn("If they no longer match the table, that is an error in both modes.", readme)
         self.assertIn("The table is compared with the app and library manifests taken together", readme)
         self.assertIn("A data type that a library manifest declares and only the app manifest leaves out "
                       "is reported in the same way as a missing purpose", readme)
@@ -869,6 +871,26 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         label = json.loads((ROOT / PACKAGE).read_text(encoding="utf-8"))["app_privacy"]
         self.assertIn("The server also records events such as quiz attempts",
                       label["data_types"]["ProductInteraction"]["reason"])
+
+    # The steps name what the reviewer sees and hears: the book page's Ask button
+    # is a sparkle, and not every chapter has narration.
+    def test_review_steps_name_the_ask_button_and_a_chapter_with_narration(self):
+        data = json.loads((ROOT / PACKAGE).read_text(encoding="utf-8"))
+        flows = data["review"]["flows"]
+        self.assertIn("the sparkle button at the top of the book page", flows["ask"]["navigation"])
+        page = (ROOT / "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift").read_text()
+        self.assertIn('Label("Ask", systemImage: "sparkles")', page)
+        self.assertIn("open <OWNER: book and chapter with narration> → Listen", flows["audio"]["navigation"])
+        self.assertIn("confirm the narration plays", data["demo_accounts"]["verification"])
+
+    # The purchase screen shows the names the store has, so they come first.
+    def test_paywall_image_is_taken_after_the_display_names_are_entered(self):
+        task = json.loads((ROOT / PACKAGE).read_text(encoding="utf-8"))["checklist"]["tasks"]["review_screenshots"]
+        readme = (ROOT / PACKAGE.parent / "README.md").read_text(encoding="utf-8")
+        for text, steps in ((task["instructions"], ("enter the display names", "take the picture", "upload")),
+                            (readme, ("enter each display name", "take the paywall image", "upload it"))):
+            places = [text.index(step) for step in steps]
+            self.assertEqual(places, sorted(places))
 
     # App Store Connect takes the copyright on the version page.
     def test_readme_places_the_copyright_on_the_version_page(self):

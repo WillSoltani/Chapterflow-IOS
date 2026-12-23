@@ -18,7 +18,7 @@ Owner · After the W8 backend deploy (OD-26)
 
 ## W9 verification
 
-In W9, sign in to each account on the TestFlight build and confirm onboarding is complete and Atomic Habits is in progress. On Free and Pro, confirm a reflection is visible and the other account appears in Reading Partners. On Free, confirm Atomic Habits, chapter 1, shows the approved scenario with its Report button and that a sandbox purchase from the paywall unlocks Pro. On Pro, confirm the server-confirmed admin grant. Use the owner-managed App Review fields for access details.
+In W9, sign in to each account on the TestFlight build and confirm onboarding is complete and Atomic Habits is in progress. On Free and Pro, confirm a reflection is visible and the other account appears in Reading Partners. On Free, confirm Atomic Habits, chapter 1, shows the approved scenario with its Report button and that a sandbox purchase from the paywall unlocks Pro. On Pro, confirm the server-confirmed admin grant, then open the book and chapter the review notes name for background audio, tap Listen and confirm the narration plays. Use the owner-managed App Review fields for access details.
 
 Source: `Packages/PaywallFeature/Sources/PaywallFeature/ProSourceKind.swift`
 

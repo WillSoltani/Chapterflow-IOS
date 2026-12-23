@@ -142,7 +142,7 @@ Before W8 TestFlight, reconcile the six shipping identifiers and capabilities, t
 
 TODO (owner)
 
-In W9, upload docs/appstore/subscription-review/paywall.png as the App Review screenshot of both subscriptions, and add both listing screenshot sets. Coordinate the listing images with W7-SCREENSHOTS-EULA.
+In W9, first enter the display names of both subscriptions. Then take the picture of the purchase screen, which shows those names. Then upload docs/appstore/subscription-review/paywall.png as the App Review screenshot of both, and add both listing screenshot sets. Coordinate the listing images with W7-SCREENSHOTS-EULA.
 
 ### Review Contact
 

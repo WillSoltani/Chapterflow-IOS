@@ -4,7 +4,7 @@ DRAFT — PENDING OWNER APPROVAL
 
 With these answers, Apple’s global age-rating table gives 13+.
 
-The content answers were checked against two lists: a July 2026 snapshot of 110 titles, cited below, and the library’s 140 prepared guides, whose text was searched for each subject. Dopamine Nation and The Year of Less are only in the second list. Dopamine Nation weighs most on two answers: alcohol, tobacco or drugs, and sexual content. Both stay Infrequent without it. Frequent for either one would give 18+.
+The content answers were checked against two lists: a July 2026 snapshot of 110 titles, cited below, and the library’s 140 prepared guides, whose text was searched for each subject. Dopamine Nation, The Year of Less, The Molecule of More, The Willpower Instinct and Think and Grow Rich are only in the second list. Dopamine Nation weighs most on two answers: alcohol, tobacco or drugs, and sexual content. Both stay Infrequent without it. Frequent for either one would give 18+.
 
 Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 

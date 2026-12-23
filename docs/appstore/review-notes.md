@@ -37,11 +37,11 @@ Profile → Reading Partners → open the existing pair.
 The Free and Pro accounts are paired with each other, and an account has one partner at a time. To test an invitation, finish the profile and Report steps first. Then choose End Partnership on the Free account, choose Invite a Partner, and use the code with Enter Invite Code on the account for testing deletion. Agree to the Code of Conduct if asked.
 
 Ask the Book
-Pro account → open a book → Ask. The Free account can ask about the book it has started.
+Pro account → open a book → tap the sparkle button at the top of the book page. The Free account can ask about the book it has started.
 On first use, the app names Anthropic, which processes the request, and lists what is sent. Choose Agree to send the question or Not now to send nothing. The same consent is required before feedback on a reflection or a submitted scenario. Answers are AI-generated.
 
 Background audio
-Pro account → open a chapter with narration → Listen.
+Pro account → open <OWNER: book and chapter with narration> → Listen.
 Start playback and background the app or lock the device to check continued playback.
 
 Notifications
