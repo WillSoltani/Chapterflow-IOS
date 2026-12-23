@@ -1,5 +1,6 @@
 import SwiftUI
 import DesignSystem
+import Models
 
 /// Renders an emoji+color gradient cover as the Now Playing artwork.
 ///
@@ -33,6 +34,14 @@ public struct AudioArtworkView: View {
         .frame(width: size, height: size)
         .shadow(color: color.opacity(0.4), radius: size * 0.08, y: size * 0.06)
         .accessibilityLabel("Cover art")
+    }
+}
+
+extension AudioNarrationPlan {
+    /// The colour of the book's artwork: the one its cover has on every other
+    /// screen. The route sends no cover, so this is the book's own colour.
+    var artworkColor: Color {
+        CFCoverPalette.color(serverHex: coverColor, bookId: bookId) ?? .cfAccent
     }
 }
 

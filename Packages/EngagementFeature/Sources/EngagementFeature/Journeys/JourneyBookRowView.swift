@@ -52,7 +52,7 @@ struct JourneyBookRowView: View {
         let emoji = book.cover?.emoji ?? "📖"
         ZStack {
             RoundedRectangle(cornerRadius: .cfRadius8)
-                .fill(Color.cfFill)
+                .fill(CFCoverPalette.color(serverHex: book.cover?.color, bookId: book.bookId) ?? Color.cfFill)
                 .frame(width: 44, height: 60)
             Text(emoji)
                 .font(.system(size: 24))

@@ -3,6 +3,7 @@ import Testing
 import Foundation
 @testable import EngagementFeature
 import CoreKit
+import DesignSystem
 import Models
 import Networking
 import Persistence
@@ -638,6 +639,18 @@ struct ContinueReadingCardTests {
         #expect(published.continueChapterNumber == 4)
         // 3 of the catalog's 10 chapters: the row carries no total.
         #expect(published.continueProgress == 0.3)
+    }
+
+    /// The widget cannot reach the app's cover palette, so a book the server
+    /// sent no colour for is published with the colour its cover has in the app.
+    @Test("a book without a server colour is published with its own cover colour")
+    func publishesTheBooksOwnColour() async throws {
+        let published = try await publish(
+            progress: Self.twoBooks,
+            catalog: #"{"books":[{"id":"book-a","title":"Deep Work","icon":"📘"}]}"#
+        )
+        #expect(published.continueBookCoverEmoji == "📘")
+        #expect(published.continueBookCoverColor == CFCoverPalette.tint(forBook: "book-a").hex)
     }
 
     @Test("the committed card is the one the widget's reader draws")

@@ -117,7 +117,7 @@ public struct JourneyBookEntry: Codable, Sendable, Identifiable {
         self.bookId = bookId
         self.title = title
         self.author = author
-        self.cover = cover
+        self.cover = cover?.identified(as: bookId)
         self.reason = reason
         self.order = order
         self.completed = completed
@@ -131,7 +131,7 @@ public struct JourneyBookEntry: Codable, Sendable, Identifiable {
         order = try c.decode(Int.self, forKey: .order)
         title = c.decodeFirst(String.self, keys: [.title]).flatMap { $0.isEmpty ? nil : $0 }
         author = c.decodeFirst(String.self, keys: [.author]).flatMap { $0.isEmpty ? nil : $0 }
-        cover = c.decodeFirst(Cover.self, keys: [.cover])
+        cover = c.decodeFirst(Cover.self, keys: [.cover])?.identified(as: bookId)
         reason = c.decodeFirst(String.self, keys: [.reason]).flatMap { $0.isEmpty ? nil : $0 }
         completed = c.decodeFirst(Bool.self, keys: [.completed])
     }

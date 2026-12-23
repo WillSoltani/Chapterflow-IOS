@@ -56,7 +56,7 @@ public struct BookManifest: Codable, Sendable {
         self.author = author
         self.categories = categories
         self.tags = tags
-        self.cover = cover
+        self.cover = cover?.identified(as: bookId)
         self.coverImageURL = coverImageURL
         self.variantFamily = variantFamily
         self.status = status
@@ -99,9 +99,9 @@ public struct BookManifest: Codable, Sendable {
         categories = c.decodeFirst([String].self, keys: [.categories]) ?? []
         tags = c.decodeFirst([String].self, keys: [.tags]) ?? []
         if let coverObject = c.decodeFirst(Cover.self, keys: [.cover]) {
-            cover = coverObject
+            cover = coverObject.identified(as: bookId)
         } else if let icon = c.decodeFirst(String.self, keys: [.icon]) {
-            cover = Cover(emoji: icon, color: nil)
+            cover = Cover(emoji: icon, color: nil, bookId: bookId)
         } else {
             cover = nil
         }

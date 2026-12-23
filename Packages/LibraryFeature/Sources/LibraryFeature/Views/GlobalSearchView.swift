@@ -453,16 +453,16 @@ public struct GlobalSearchView: View {
     /// pinned to a role, so it survives Light, Dark, and any brand cover colour
     /// instead of going background-on-background.
     private func miniCover(_ book: SearchIndexBook) -> some View {
-        let hex = book.cover?.color
+        let tile = CoverTilePalette.tile(forCoverHex: book.cover?.color, bookId: book.bookId)
         return ZStack {
             RoundedRectangle(cornerRadius: CFCornerRadius.cover, style: .continuous)
-                .fill(CoverTilePalette.fill(forCoverHex: hex))
+                .fill(tile.fill)
             if let emoji = book.cover?.emoji {
                 Text(emoji)
                     .cfTextStyle(.title)
             } else {
                 Image(systemName: "book.closed.fill")
-                    .foregroundStyle(CoverTilePalette.glyphTreatment(forCoverHex: hex).glyphColor)
+                    .foregroundStyle(tile.glyph.glyphColor)
             }
         }
         .frame(width: .cfIconLarge, height: .cfIconLarge)

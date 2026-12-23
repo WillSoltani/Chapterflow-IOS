@@ -1,3 +1,4 @@
+import DesignSystem
 import Foundation
 import Models
 
@@ -64,7 +65,7 @@ extension ReaderModel {
         subject.book = ReadingActivityBookIdentity(
             title: manifest.title,
             emoji: manifest.cover?.emoji ?? "",
-            color: manifest.cover?.color ?? ""
+            color: CFCoverPalette.hex(serverHex: manifest.cover?.color, bookId: manifest.bookId) ?? ""
         )
         session.activitySubject = subject
         session.refreshActivityClaim()
