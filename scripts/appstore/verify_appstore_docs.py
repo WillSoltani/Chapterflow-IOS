@@ -178,11 +178,15 @@ PRIVACY_PURPOSES = {
     "ProductPersonalization": "Product Personalization",
 }
 # Purposes the label always answers, whether or not the app manifest declares
-# them: announcement emails and pushes, and the recommended reading depth.
+# them. Announcements go out by email and push, and their recipients can be
+# chosen by plan, by country and by activity. Activity also decides the
+# recommended reading depth.
 LABEL_PURPOSES = {
-    "EmailAddress": "DeveloperAdvertising",
-    "DeviceID": "DeveloperAdvertising",
-    "ProductInteraction": "ProductPersonalization",
+    "EmailAddress": ["DeveloperAdvertising"],
+    "DeviceID": ["DeveloperAdvertising"],
+    "PurchaseHistory": ["DeveloperAdvertising"],
+    "CoarseLocation": ["DeveloperAdvertising"],
+    "ProductInteraction": ["DeveloperAdvertising", "ProductPersonalization"],
 }
 # The label answers Device ID with these values whether or not the app manifest
 # declares the type; a manifest that declares it must agree, apart from the
@@ -569,30 +573,48 @@ def age_result(age):
                key=RATINGS.index, default="4+")
 
 
+def purpose_titles(purposes):
+    return ", ".join(PRIVACY_PURPOSES.get(purpose, purpose) for purpose in purposes)
+
+
+def manifest_difference(planned, declared):
+    """How the app manifest's purposes differ from the ones the package asks for, or None."""
+    parts = []
+    for name in sorted({*planned, *declared}):
+        wanted, found = set(planned.get(name, [])), set(declared.get(name, []))
+        for verb, purposes in (("lacks", wanted - found), ("also lists", found - wanted)):
+            if purposes:
+                parts.append(f"{PRIVACY_TYPES[name][1]} {verb} {purpose_titles(sorted(purposes))}")
+    return f"{APP_MANIFEST}: privacy-manifest-differs: {'; '.join(parts)}" if parts else None
+
+
 def privacy_rules(repo, data):
-    """The label answers equal what the app and its libraries declare."""
+    """The label answers equal what the app and its libraries declare.
+
+    Returns how the app manifest still differs from the package, or None.
+    """
     privacy = data["app_privacy"]
     require(privacy["collects_data"] == "Yes" and privacy["tracking"] == "No", "app_privacy", "privacy-answers",
             "expected data collection without tracking")
     manifest = read_plist(repo, APP_MANIFEST)
     require(manifest["NSPrivacyTracking"] is False and manifest["NSPrivacyTrackingDomains"] == [], APP_MANIFEST,
             "privacy-tracking", "the label answers no tracking")
-    declared = [(row[DATA_TYPE], row[DATA_TYPE + "Linked"], row[DATA_TYPE + "Tracking"], row[DATA_TYPE + "Purposes"])
-                for row in manifest["NSPrivacyCollectedDataTypes"]]
+    own = [(row[DATA_TYPE], row[DATA_TYPE + "Linked"], row[DATA_TYPE + "Tracking"], row[DATA_TYPE + "Purposes"])
+           for row in manifest["NSPrivacyCollectedDataTypes"]]
     # The record also restates the app's own manifest, which is read above.
-    declared += [(row["type"], row["linked"], row["tracking"], row["purposes"])
+    libraries = [(row["type"], row["linked"], row["tracking"], row["purposes"])
                  for library in read_json(repo, SDK_MANIFESTS)["manifests"] if library["path"] != Path(APP_MANIFEST).name
                  for row in library["collected"]]
     expected = {}
-    for name, linked, tracking, purposes in declared:
+    for name, linked, tracking, purposes in own + libraries:
         row = expected.setdefault(name.removeprefix(DATA_TYPE), {"linked": False, "tracking": False, "purposes": []})
         row["linked"] |= linked
         row["tracking"] |= tracking
         row["purposes"] = sorted({*row["purposes"], *(purpose.removeprefix(PURPOSE) for purpose in purposes)})
     expected.setdefault("DeviceID", DEVICE_ID)
-    for name, purpose in LABEL_PURPOSES.items():
+    for name, purposes in LABEL_PURPOSES.items():
         if name in expected:
-            expected[name] = {**expected[name], "purposes": sorted({*expected[name]["purposes"], purpose})}
+            expected[name] = {**expected[name], "purposes": sorted({*expected[name]["purposes"], *purposes})}
     require(expected["DeviceID"] == DEVICE_ID, APP_MANIFEST, "privacy-device-id",
             "Device ID must be linked, for App Functionality and announcements, without tracking")
     rows = privacy["data_types"]
@@ -604,6 +626,19 @@ def privacy_rules(repo, data):
         require(row["reason"].strip() and "\n" not in row["reason"], f"app_privacy.{name}", "privacy-evidence",
                 "each data type requires a one-line reason")
         citation(repo, row["source"], f"app_privacy.{name}")
+    # What the app manifest has to list, so that it and the library manifests
+    # add up to the label.
+    planned = privacy["manifest_purposes"]
+    totals = {name: set(purposes) for name, purposes in planned.items()}
+    for name, _, _, purposes in libraries:
+        totals.setdefault(name.removeprefix(DATA_TYPE), set()).update(
+            purpose.removeprefix(PURPOSE) for purpose in purposes)
+    require(totals == {name: set(row["purposes"]) for name, row in rows.items()},
+            "app_privacy.manifest_purposes", "privacy-manifest-purposes",
+            "the purposes for the app manifest and those of the libraries must add up to the label")
+    return manifest_difference(planned, {
+        name.removeprefix(DATA_TYPE): [purpose.removeprefix(PURPOSE) for purpose in purposes]
+        for name, _, _, purposes in own})
 
 
 def paywall_image_rules(repo):
@@ -862,8 +897,8 @@ def render_docs(data):
     details = []
     for name, row in label["data_types"].items():
         category, title = PRIVACY_TYPES.get(name, ("", name))
-        purposes = ", ".join(PRIVACY_PURPOSES.get(purpose, purpose) for purpose in row["purposes"])
-        table.append(f"| {title} | {category} | Yes | {'Yes' if row['linked'] else 'No'} | {purposes} | "
+        table.append(f"| {title} | {category} | Yes | {'Yes' if row['linked'] else 'No'} | "
+                     f"{purpose_titles(row['purposes'])} | "
                      f"{'Yes' if row['tracking'] else 'No'} |")
         details.append(f"- {title} — {row['reason']} Source: `{row['source']}`")
     privacy = [
@@ -874,6 +909,10 @@ def render_docs(data):
         })),
         section("Data types", "\n".join(table)),
         section("What each data type covers", "\n".join(details)),
+        section("Purposes for the app’s privacy manifest",
+                f"`{APP_MANIFEST}` must list these purposes, so that it and this label agree.\n\n" + items({
+                    PRIVACY_TYPES.get(name, ("", name))[1]: purpose_titles(purposes)
+                    for name, purposes in label["manifest_purposes"].items()})),
     ]
 
     setup = data["checklist"]
@@ -917,6 +956,17 @@ def render_docs(data):
     }
 
 
+def upload_rules(repo, difference):
+    """Report the app manifest and the paywall image together: each may still be open."""
+    problems = [difference] if difference else []
+    try:
+        paywall_image_rules(repo)
+    except VerificationError as error:
+        problems.append(str(error))
+    if problems:
+        raise VerificationError("\nERROR: ".join(problems))
+
+
 def verify(repo, backend, upload):
     files = {name: read(repo, f"docs/appstore/{name}") for name in DOCS}
     relative = "docs/appstore/appstore-package.json"
@@ -933,14 +983,16 @@ def verify(repo, backend, upload):
     reflection_rules(repo, data)
     demo_rules(repo, data)
     age_rules(repo, data)
-    privacy_rules(repo, data)
+    difference = privacy_rules(repo, data)
     checklist_rules(repo, data, project, workflow, upload, host)
     for name, expected in render_docs(data).items():
         require(files[name] == expected, f"docs/appstore/{name}", "document-parity",
                 "Markdown fields must mirror the JSON package exactly")
     backend_rules(backend, data, host, paths, upload)
     if upload:
-        paywall_image_rules(repo)
+        upload_rules(repo, difference)
+    elif difference:
+        print(f"NOTE: {difference}")
     label = "upload checks" if upload else "draft checks"
     print(f"PASS: App Store {label}; {len(files)} Markdown drafts and one JSON package")
 

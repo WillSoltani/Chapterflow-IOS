@@ -241,7 +241,7 @@
     }
   },
   "age_rating_basis": {
-    "statement": "The content answers were checked against two lists: a July 2026 snapshot of 110 titles, cited below, and the library’s 140 prepared guides, whose text was searched for each subject. Dopamine Nation is only in the second list. It weighs most on two answers: alcohol, tobacco or drugs, and sexual content. Both stay Infrequent without it. Frequent for either one would give 18+.",
+    "statement": "The content answers were checked against two lists: a July 2026 snapshot of 110 titles, cited below, and the library’s 140 prepared guides, whose text was searched for each subject. Dopamine Nation and The Year of Less are only in the second list. Dopamine Nation weighs most on two answers: alcohol, tobacco or drugs, and sexual content. Both stay Infrequent without it. Frequent for either one would give 18+.",
     "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
   },
   "age_rating": {
@@ -299,7 +299,7 @@
     },
     "Alcohol, tobacco, or drug use or references": {
       "answer": "Infrequent",
-      "reason": "Dopamine Nation is about addiction and refers to opioids, heroin, cannabis and alcohol throughout. The Molecule of More has a chapter on drugs, and guides such as Atomic Habits, The Tipping Point and The Willpower Instinct use smoking, drinking or addiction as examples. They treat it as behavior to understand or change. Infrequent is proposed because only a few guides in the whole catalog return to the subject.",
+      "reason": "Dopamine Nation is about addiction and refers to opioids, heroin, cannabis and alcohol throughout. The Year of Less, a memoir, returns to drinking, blackouts and sobriety in many of its chapters. The Molecule of More has a chapter on drugs, and guides such as Atomic Habits, The Tipping Point and The Willpower Instinct use smoking, drinking or addiction as examples. They treat it as behavior to understand or change. Infrequent is proposed because only a few guides in the whole catalog return to the subject.",
       "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Dating and relationships": {
@@ -418,9 +418,10 @@
         "linked": true,
         "tracking": false,
         "purposes": [
-          "AppFunctionality"
+          "AppFunctionality",
+          "DeveloperAdvertising"
         ],
-        "reason": "App Store transactions and subscription status, used to unlock Pro.",
+        "reason": "App Store transactions and subscription status, used to unlock Pro. The plan and how it was obtained can also decide who receives an announcement.",
         "source": "Packages/PaywallFeature/Sources/PaywallFeature/AppleVerifyReply.swift"
       },
       "OtherUserContent": {
@@ -438,18 +439,20 @@
         "purposes": [
           "Analytics",
           "AppFunctionality",
+          "DeveloperAdvertising",
           "ProductPersonalization"
         ],
-        "reason": "Reading progress and quiz results that keep the account in sync. The server also records events such as quiz attempts to understand how the app is used. App usage events and reading-session analytics are added only while Share Usage Analytics is on. Quiz results and reading time also decide which reading depth the app recommends.",
+        "reason": "Reading progress and quiz results that keep the account in sync. The server also records events such as quiz attempts to understand how the app is used. App usage events and reading-session analytics are added only while Share Usage Analytics is on. Quiz results and reading time also decide which reading depth the app recommends. Books completed, points, badges, onboarding, and the sign-up and last-active dates can also decide who receives an announcement.",
         "source": "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+PrivacySafetySection.swift"
       },
       "CoarseLocation": {
         "linked": true,
         "tracking": false,
         "purposes": [
-          "Analytics"
+          "Analytics",
+          "DeveloperAdvertising"
         ],
-        "reason": "An approximate place the server derives from the IP address and stores only while Share Usage Analytics is on.",
+        "reason": "An approximate place the server derives from the IP address and stores only while Share Usage Analytics is on. The country can also decide who receives an announcement.",
         "source": "docs/ios/SECURITY-PRIVACY-AUDIT.md"
       },
       "CrashData": {
@@ -488,6 +491,48 @@
         "reason": "Declared by the Amplify sign-in library in its own privacy manifest.",
         "source": "docs/ios/SDK-PRIVACY-MANIFESTS.json"
       }
+    },
+    "manifest_purposes": {
+      "EmailAddress": [
+        "AppFunctionality",
+        "DeveloperAdvertising"
+      ],
+      "Name": [
+        "AppFunctionality"
+      ],
+      "UserID": [
+        "AppFunctionality"
+      ],
+      "DeviceID": [
+        "AppFunctionality",
+        "DeveloperAdvertising"
+      ],
+      "PurchaseHistory": [
+        "AppFunctionality",
+        "DeveloperAdvertising"
+      ],
+      "OtherUserContent": [
+        "AppFunctionality"
+      ],
+      "ProductInteraction": [
+        "Analytics",
+        "AppFunctionality",
+        "DeveloperAdvertising",
+        "ProductPersonalization"
+      ],
+      "CoarseLocation": [
+        "Analytics",
+        "DeveloperAdvertising"
+      ],
+      "CrashData": [
+        "AppFunctionality"
+      ],
+      "PerformanceData": [
+        "AppFunctionality"
+      ],
+      "OtherDiagnosticData": [
+        "AppFunctionality"
+      ]
     }
   },
   "checklist": {

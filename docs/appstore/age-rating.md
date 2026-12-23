@@ -4,7 +4,7 @@ DRAFT — PENDING OWNER APPROVAL
 
 With these answers, Apple’s global age-rating table gives 13+.
 
-The content answers were checked against two lists: a July 2026 snapshot of 110 titles, cited below, and the library’s 140 prepared guides, whose text was searched for each subject. Dopamine Nation is only in the second list. It weighs most on two answers: alcohol, tobacco or drugs, and sexual content. Both stay Infrequent without it. Frequent for either one would give 18+.
+The content answers were checked against two lists: a July 2026 snapshot of 110 titles, cited below, and the library’s 140 prepared guides, whose text was searched for each subject. Dopamine Nation and The Year of Less are only in the second list. Dopamine Nation weighs most on two answers: alcohol, tobacco or drugs, and sexual content. Both stay Infrequent without it. Frequent for either one would give 18+.
 
 Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
@@ -100,7 +100,7 @@ Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
 Infrequent
 
-Dopamine Nation is about addiction and refers to opioids, heroin, cannabis and alcohol throughout. The Molecule of More has a chapter on drugs, and guides such as Atomic Habits, The Tipping Point and The Willpower Instinct use smoking, drinking or addiction as examples. They treat it as behavior to understand or change. Infrequent is proposed because only a few guides in the whole catalog return to the subject.
+Dopamine Nation is about addiction and refers to opioids, heroin, cannabis and alcohol throughout. The Year of Less, a memoir, returns to drinking, blackouts and sobriety in many of its chapters. The Molecule of More has a chapter on drugs, and guides such as Atomic Habits, The Tipping Point and The Willpower Instinct use smoking, drinking or addiction as examples. They treat it as behavior to understand or change. Infrequent is proposed because only a few guides in the whole catalog return to the subject.
 
 Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 

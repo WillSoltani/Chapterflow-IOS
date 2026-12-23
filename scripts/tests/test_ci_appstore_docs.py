@@ -87,7 +87,7 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         self.write(self.v.PAYWALL_LINKS, f'string: "{EULA_URL}"\n' + "\n" * 100)
         self.manifest = {"NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": [
             self.collected(name) for name in self.data["app_privacy"]["data_types"]
-            if name not in ("DeviceID", "OtherDataTypes")
+            if name != "OtherDataTypes"
         ]}
         self.plist(self.v.APP_MANIFEST, self.manifest)
         self.write_json(self.v.SDK_MANIFESTS, {"manifests": [
@@ -354,7 +354,7 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         self.assertEqual(self.v.age_result(self.data["age_rating"]), "4+")
 
     # The snapshot in this repository is older than the library, so the page
-    # says what it covers and names the later title that weighs most.
+    # says what it covers and names the later titles that weigh most.
     def test_age_rating_states_which_titles_the_answers_cover(self):
         data = json.loads((ROOT / PACKAGE).read_text(encoding="utf-8"))
         basis = data["age_rating_basis"]
@@ -365,6 +365,12 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         self.assertIn(title, basis["statement"])
         for item in ("Alcohol, tobacco, or drug use or references", "Sexual content or nudity"):
             self.assertIn(title, data["age_rating"][item]["reason"])
+        drugs = data["age_rating"]["Alcohol, tobacco, or drug use or references"]
+        other = "The Year of Less"
+        self.assertNotIn(other, [book["title"] for book in books])
+        self.assertIn(other, basis["statement"])
+        self.assertIn(other, drugs["reason"])
+        self.assertEqual(drugs["answer"], "Infrequent")
         self.assertIn(basis["statement"], (ROOT / PACKAGE.parent / "age-rating.md").read_text(encoding="utf-8"))
 
     def test_age_rating_basis_needs_a_statement_and_a_source(self):
@@ -735,18 +741,20 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
     # Apple's names for what the app does: a recommended reading depth, and
     # announcement pushes and emails. A manifest may leave these purposes out.
     def test_label_adds_the_personalization_and_marketing_purposes(self):
-        extra = {"EmailAddress": "DeveloperAdvertising", "DeviceID": "DeveloperAdvertising",
-                 "ProductInteraction": "ProductPersonalization"}
+        marketing, personalization = "DeveloperAdvertising", "ProductPersonalization"
+        extra = {"EmailAddress": [marketing], "DeviceID": [marketing], "PurchaseHistory": [marketing],
+                 "CoarseLocation": [marketing], "ProductInteraction": [marketing, personalization]}
         self.fixture()
+        self.assertEqual({name: sorted(purposes) for name, purposes in self.v.LABEL_PURPOSES.items()}, extra)
         rows = self.data["app_privacy"]["data_types"]
         page = (self.root / PACKAGE.parent / "app-privacy.md").read_text(encoding="utf-8")
-        self.assertIn("| Analytics, App Functionality, Product Personalization |", page)
-        self.assertEqual(page.count("| App Functionality, Developer’s Advertising or Marketing |"), 2)
-        self.manifest["NSPrivacyCollectedDataTypes"].append(self.collected("DeviceID"))
-        self.plist(self.v.APP_MANIFEST, self.manifest)
+        self.assertIn(
+            "| Analytics, App Functionality, Developer’s Advertising or Marketing, Product Personalization |", page)
+        self.assertIn("| Analytics, Developer’s Advertising or Marketing |", page)
+        self.assertEqual(page.count("| App Functionality, Developer’s Advertising or Marketing |"), 3)
         declared = {row["NSPrivacyCollectedDataType"]: row for row in self.manifest["NSPrivacyCollectedDataTypes"]}
-        for name, purpose in extra.items():
-            with self.subTest(name=name):
+        for name, purpose in ((name, purpose) for name, purposes in extra.items() for purpose in purposes):
+            with self.subTest(name=name, purpose=purpose):
                 self.assertIn(purpose, rows[name]["purposes"])
                 rows[name]["purposes"].remove(purpose)
                 self.sync()
@@ -757,6 +765,55 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
                 rows[name]["purposes"] = sorted([*rows[name]["purposes"], purpose])
                 self.sync()
                 self.check()
+
+    # Announcement recipients can be chosen by plan, country and activity.
+    def test_marketing_types_say_how_announcements_use_them(self):
+        rows = json.loads((ROOT / PACKAGE).read_text(encoding="utf-8"))["app_privacy"]["data_types"]
+        marketing = {name for name, row in rows.items() if "DeveloperAdvertising" in row["purposes"]}
+        self.assertEqual(marketing, {"EmailAddress", "DeviceID", "PurchaseHistory", "ProductInteraction",
+                                     "CoarseLocation"})
+        for name in marketing:
+            self.assertIn("announcement", rows[name]["reason"], name)
+
+    def test_manifest_purposes_must_add_up_to_the_label(self):
+        self.fixture()
+        original = copy.deepcopy(self.data["app_privacy"]["manifest_purposes"])
+        for name, purposes in (("CoarseLocation", ["Analytics"]), ("Name", ["Analytics", "AppFunctionality"]),
+                               ("DeviceID", None)):
+            with self.subTest(name=name):
+                changed = {**copy.deepcopy(original), name: purposes}
+                self.data["app_privacy"]["manifest_purposes"] = {
+                    key: value for key, value in changed.items() if value is not None}
+                self.sync()
+                self.check("privacy-manifest-purposes")
+
+    # The drafts may be ahead of the app manifest; the upload may not.
+    def test_manifest_purpose_difference_is_a_note_and_fails_for_upload(self):
+        self.fixture()
+        self.assertNotIn("privacy-manifest-differs", self.check(backend=True, upload=True))
+        rows = self.manifest["NSPrivacyCollectedDataTypes"]
+        prefix = "NSPrivacyCollectedDataType"
+        row = next(row for row in rows if row[prefix] == prefix + "PurchaseHistory")
+        row[prefix + "Purposes"].remove(prefix + "PurposeDeveloperAdvertising")
+        self.plist(self.v.APP_MANIFEST, self.manifest)
+        detail = "privacy-manifest-differs: Purchase History lacks Developer’s Advertising or Marketing"
+        self.check(finding="NOTE: ChapterFlow/PrivacyInfo.xcprivacy: " + detail)
+        self.check("privacy-manifest-differs", backend=True, upload=True,
+                   finding="ERROR: ChapterFlow/PrivacyInfo.xcprivacy: " + detail)
+        rows[:] = [row for row in rows if row[prefix] != prefix + "DeviceID"]
+        self.plist(self.v.APP_MANIFEST, self.manifest)
+        self.check(finding="Device ID lacks App Functionality, Developer’s Advertising or Marketing")
+
+    def test_upload_reports_the_manifest_and_the_paywall_image_together(self):
+        self.fixture()
+        self.manifest["NSPrivacyCollectedDataTypes"].pop(0)
+        self.manifest["NSPrivacyCollectedDataTypes"].insert(0, {
+            **self.collected("EmailAddress"),
+            "NSPrivacyCollectedDataTypePurposes": ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]})
+        self.plist(self.v.APP_MANIFEST, self.manifest)
+        (self.root / self.v.PAYWALL_IMAGE).unlink()
+        output = self.check("privacy-manifest-differs", backend=True, upload=True, finding="paywall.png")
+        self.assertEqual(output.count("ERROR: "), 2)
 
     def test_product_interaction_names_the_events_recorded_without_the_analytics_setting(self):
         label = json.loads((ROOT / PACKAGE).read_text(encoding="utf-8"))["app_privacy"]
@@ -777,9 +834,10 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         self.fixture()
         self.check()
         types = self.manifest["NSPrivacyCollectedDataTypes"]
-        types.append(self.collected("DeviceID"))
+        types[:] = [row for row in types if row["NSPrivacyCollectedDataType"] != "NSPrivacyCollectedDataTypeDeviceID"]
         self.plist(self.v.APP_MANIFEST, self.manifest)
         self.check()
+        types.append(self.collected("DeviceID"))
         types[-1]["NSPrivacyCollectedDataTypeLinked"] = False
         self.plist(self.v.APP_MANIFEST, self.manifest)
         self.check("privacy-device-id")
