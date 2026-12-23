@@ -15,8 +15,14 @@ final class AppStoreScreenshotTests: JourneyTestCase {
     private static let chapterTitle = "Book III — Make Haste While Judgment Is Clear"
     private static let dueCards = 6
     private static let openingWords = "The cursor blinks under Statement of Facts"
+    /// The padding inside an answer's row, and above the Submit button.
+    private static let padding: CGFloat = 16
     private static let firstQuestion = "A designer says she needs to make haste"
-    private static let chosenAnswer = "Name the clear decision"
+    /// The start of one answer to each of the five questions, in their order.
+    private static let chosenAnswers = [
+        "Name the clear decision", "Delete the evasive shots", "Book the assessment",
+        "Judge by the flesh", "Close the tabs and draft",
+    ]
 
     override var journeyLaunchEnvironment: [String: String] { ["CF_STUB_LISTING": "1"] }
 
@@ -47,7 +53,12 @@ final class AppStoreScreenshotTests: JourneyTestCase {
         // The same number the review image shows.
         let due = element(app.descendants(matching: .any), containing: "\(Self.dueCards) reviews due")
         robot.waitUntil("Home's number of due reviews", timeout: 40) { due.exists }
-        try screenshot.capture("01-home", anchoredBy: robot.bookCard(titled: Self.bookTitle))
+        // The book's card in Continue Reading. Its row in Discover names the
+        // author and can lie under the tab bar.
+        let card = app.buttons
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "\(Self.bookTitle), chapter "))
+            .firstMatch
+        try screenshot.capture("01-home", anchoredBy: card)
     }
 
     func testBookDetail() throws {
@@ -68,15 +79,70 @@ final class AppStoreScreenshotTests: JourneyTestCase {
         // On iPad the page stays in sight around the quiz.
         putControlsAway()
         robot.tap(takeQuiz, "the quiz at the end of the chapter")
-        let answer = element(app.buttons, containing: Self.chosenAnswer)
-        robot.waitUntil("the first question", timeout: 40) {
-            self.element(self.app.staticTexts, containing: Self.firstQuestion).exists && answer.isHittable
+        let question = element(app.staticTexts, containing: Self.firstQuestion)
+        robot.waitUntil("the first question", timeout: 40) { question.exists && question.isHittable }
+        let top = question.frame.minY
+        for (index, answer) in Self.chosenAnswers.enumerated() {
+            choose(answer, answeredBefore: index)
         }
-        robot.tap(answer, "one answer")
-        robot.waitUntil("the chosen answer, not yet submitted") {
-            answer.label.hasSuffix(", selected") && self.app.buttons["Submit — 1 of 5 answered"].exists
+
+        // Back to the first question, with every answer chosen and nothing submitted.
+        for _ in 0..<8 where question.frame.minY < top - 1 { scrollQuiz(by: top - question.frame.minY + Self.padding) }
+        let answer = element(app.buttons, containing: Self.chosenAnswers[0])
+        robot.waitUntil("the first question, its chosen answer and an active Submit button") {
+            abs(question.frame.minY - top) <= 1 && answer.label.hasSuffix(", selected")
+                && self.app.buttons["Submit Quiz"].isEnabled
         }
+        moveCutTextAboveTheSubmitArea()
         try screenshot.capture("04-quiz", anchoredBy: answer)
+    }
+
+    /// The submit area's edge can fall on a line of the next question. Its row moves
+    /// up until the edge falls between two rows.
+    private func moveCutTextAboveTheSubmitArea() {
+        let page = quizPage
+        let edge = app.buttons["Submit Quiz"].frame.minY - Self.padding
+        func cutText() -> CGRect? {
+            let rows = page.buttons.allElementsBoundByIndex.map { $0.frame.insetBy(dx: 0, dy: Self.padding) }
+            return (rows + page.staticTexts.allElementsBoundByIndex.map(\.frame)).first { $0.minY < edge && $0.maxY > edge }
+        }
+        for _ in 0..<3 {
+            guard let cut = cutText() else { return }
+            scrollQuiz(by: edge - cut.maxY - 2 * Self.padding)
+        }
+        XCTAssertNil(cutText(), "a line of text is cut at the submit area's edge")
+    }
+
+    /// Scrolls until the whole answer is above the submit area, then chooses it.
+    private func choose(_ text: String, answeredBefore count: Int) {
+        let answer = element(app.buttons, containing: text)
+        let submit = app.buttons["Submit — \(count) of \(Self.chosenAnswers.count) answered"]
+        let submitArea = app.staticTexts["\(count) of \(Self.chosenAnswers.count) questions answered"]
+        robot.waitUntil("\(count) answers to be recorded") { submit.exists && submitArea.exists }
+        for _ in 0..<8 where answer.frame.maxY >= submitArea.frame.minY - Self.padding {
+            scrollQuiz(by: submitArea.frame.minY - answer.frame.maxY - 3 * Self.padding)
+        }
+        robot.tap(answer, "the answer \"\(text)\"")
+        robot.waitUntil("the answer \"\(text)\" to be chosen") { answer.label.hasSuffix(", selected") }
+    }
+
+    private var quizPage: XCUIElement {
+        app.scrollViews.containing(NSPredicate(format: "label CONTAINS %@", Self.firstQuestion)).firstMatch
+    }
+
+    /// Drags slowly beside the cards and holds, so the page stops where the drag ends:
+    /// a quick drag throws it on by several questions. One drag covers at most half
+    /// of the page.
+    private func scrollQuiz(by distance: CGFloat) {
+        let page = quizPage
+        let drag = max(-page.frame.height / 2, min(page.frame.height / 2, distance))
+        let middle = page.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        middle.withOffset(CGVector(dx: Self.padding / 2, dy: -drag / 2)).press(
+            forDuration: 0.1,
+            thenDragTo: middle.withOffset(CGVector(dx: Self.padding / 2, dy: drag / 2)),
+            withVelocity: .slow,
+            thenHoldForDuration: 0.5
+        )
     }
 
     func testReview() throws {
