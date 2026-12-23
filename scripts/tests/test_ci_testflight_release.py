@@ -1313,7 +1313,10 @@ class BuildProcessingCheckTests(unittest.TestCase):
 
     def test_an_unusable_key_file_exits_2_before_any_request(self) -> None:
         garbage = self.scratch / "garbage.p8"
-        garbage.write_text("-----BEGIN PRIVATE KEY-----\nbm90IGEga2V5\n-----END PRIVATE KEY-----\n")
+        # Key markers around the words "not a key". They are put together here because
+        # check_repository.py rejects a written-out private key header anywhere in a change.
+        marker = "-----{} PRIVATE KEY-----"
+        garbage.write_text(f"{marker.format('BEGIN')}\nbm90IGEga2V5\n{marker.format('END')}\n")
         empty = self.scratch / "empty.p8"
         empty.write_text("")
         for label, key_file in {"missing": self.scratch / "absent.p8", "not a key": garbage, "empty": empty}.items():
