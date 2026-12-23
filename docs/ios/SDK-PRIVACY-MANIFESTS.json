@@ -140,7 +140,8 @@
           "linked": true,
           "tracking": false,
           "purposes": [
-            "NSPrivacyCollectedDataTypePurposeAnalytics"
+            "NSPrivacyCollectedDataTypePurposeAnalytics",
+            "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising"
           ]
         },
         {
@@ -156,7 +157,8 @@
           "linked": true,
           "tracking": false,
           "purposes": [
-            "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising"
           ]
         },
         {
@@ -164,7 +166,8 @@
           "linked": true,
           "tracking": false,
           "purposes": [
-            "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising"
           ]
         },
         {
@@ -205,7 +208,9 @@
           "tracking": false,
           "purposes": [
             "NSPrivacyCollectedDataTypePurposeAnalytics",
-            "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising",
+            "NSPrivacyCollectedDataTypePurposeProductPersonalization"
           ]
         },
         {
@@ -213,7 +218,8 @@
           "linked": true,
           "tracking": false,
           "purposes": [
-            "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising"
           ]
         },
         {

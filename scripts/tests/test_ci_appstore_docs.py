@@ -800,9 +800,39 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         self.check(finding="NOTE: ChapterFlow/PrivacyInfo.xcprivacy: " + detail)
         self.check("privacy-manifest-differs", backend=True, upload=True,
                    finding="ERROR: ChapterFlow/PrivacyInfo.xcprivacy: " + detail)
-        rows[:] = [row for row in rows if row[prefix] != prefix + "DeviceID"]
+        row[prefix + "Purposes"].append(prefix + "PurposeDeveloperAdvertising")
         self.plist(self.v.APP_MANIFEST, self.manifest)
-        self.check(finding="Device ID lacks App Functionality, Developer’s Advertising or Marketing")
+        self.assertNotIn("NOTE: ", self.check())
+
+    # The other direction: the manifest claims a use the package does not ask
+    # for. A library declares it as well here, so that the label is still right.
+    def test_purpose_only_the_manifest_lists_is_a_note_and_fails_for_upload(self):
+        self.fixture()
+        prefix = "NSPrivacyCollectedDataType"
+        name = next(row for row in self.manifest["NSPrivacyCollectedDataTypes"] if row[prefix] == prefix + "Name")
+        record = json.loads((self.root / self.v.SDK_MANIFESTS).read_text(encoding="utf-8"))
+        record["manifests"][0]["collected"].append({
+            "type": prefix + "Name", "linked": False, "tracking": False, "purposes": [prefix + "PurposeAnalytics"]})
+        self.write_json(self.v.SDK_MANIFESTS, record)
+        self.data["app_privacy"]["data_types"]["Name"]["purposes"] = ["Analytics", "AppFunctionality"]
+        self.sync()
+        self.assertNotIn("NOTE: ", self.check())
+        name[prefix + "Purposes"].append(prefix + "PurposeAnalytics")
+        self.plist(self.v.APP_MANIFEST, self.manifest)
+        detail = "privacy-manifest-differs: Name also lists Analytics"
+        self.check(finding="NOTE: ChapterFlow/PrivacyInfo.xcprivacy: " + detail)
+        self.check("privacy-manifest-differs", backend=True, upload=True,
+                   finding="ERROR: ChapterFlow/PrivacyInfo.xcprivacy: " + detail)
+
+    def test_repository_manifest_lists_exactly_the_purposes_of_the_package(self):
+        result = self.run_verifier(ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("privacy-manifest-differs", result.stdout)
+
+    def test_readme_says_how_a_manifest_difference_is_reported(self):
+        readme = (ROOT / PACKAGE.parent / "README.md").read_text(encoding="utf-8")
+        self.assertNotIn("the app manifest may leave it out", readme)
+        self.assertIn("prints a `NOTE` in draft mode and fails with `--for-upload`", readme)
 
     def test_upload_reports_the_manifest_and_the_paywall_image_together(self):
         self.fixture()
@@ -828,15 +858,16 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
             self.assertIsNotNone(fields)
             self.assertEqual("copyright" in fields[1], present, page)
 
-    # The label always answers Device ID. The app manifest may or may not
-    # declare the type, and must agree with the label when it does.
-    def test_privacy_label_matches_the_manifest_with_and_without_device_id(self):
+    # A data type the app manifest leaves out is an error in the draft mode
+    # too, for Device ID as for every other type.
+    def test_app_manifest_must_declare_device_id_as_the_label_answers_it(self):
         self.fixture()
         self.check()
         types = self.manifest["NSPrivacyCollectedDataTypes"]
         types[:] = [row for row in types if row["NSPrivacyCollectedDataType"] != "NSPrivacyCollectedDataTypeDeviceID"]
         self.plist(self.v.APP_MANIFEST, self.manifest)
-        self.check()
+        self.check("privacy-device-id")
+        self.check("privacy-device-id", backend=True, upload=True)
         types.append(self.collected("DeviceID"))
         types[-1]["NSPrivacyCollectedDataTypeLinked"] = False
         self.plist(self.v.APP_MANIFEST, self.manifest)

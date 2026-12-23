@@ -188,9 +188,8 @@ LABEL_PURPOSES = {
     "CoarseLocation": ["DeveloperAdvertising"],
     "ProductInteraction": ["DeveloperAdvertising", "ProductPersonalization"],
 }
-# The label answers Device ID with these values whether or not the app manifest
-# declares the type; a manifest that declares it must agree, apart from the
-# purpose in LABEL_PURPOSES.
+# What the label answers for Device ID. The app manifest must declare the type;
+# only the purpose in LABEL_PURPOSES may still be missing there.
 DEVICE_ID = {"linked": True, "tracking": False, "purposes": ["AppFunctionality", "DeveloperAdvertising"]}
 LISTING_FIELDS = {
     "locale": "Locale",
@@ -611,12 +610,11 @@ def privacy_rules(repo, data):
         row["linked"] |= linked
         row["tracking"] |= tracking
         row["purposes"] = sorted({*row["purposes"], *(purpose.removeprefix(PURPOSE) for purpose in purposes)})
-    expected.setdefault("DeviceID", DEVICE_ID)
     for name, purposes in LABEL_PURPOSES.items():
         if name in expected:
             expected[name] = {**expected[name], "purposes": sorted({*expected[name]["purposes"], *purposes})}
-    require(expected["DeviceID"] == DEVICE_ID, APP_MANIFEST, "privacy-device-id",
-            "Device ID must be linked, for App Functionality and announcements, without tracking")
+    require(expected.get("DeviceID") == DEVICE_ID, APP_MANIFEST, "privacy-device-id",
+            "Device ID must be declared as linked, for App Functionality and announcements, without tracking")
     rows = privacy["data_types"]
     require(set(rows) == set(expected) and set(rows) <= set(PRIVACY_TYPES), "app_privacy.data_types", "privacy-types",
             "the label must list exactly the data types the app and its libraries declare")

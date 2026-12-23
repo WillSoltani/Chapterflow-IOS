@@ -27,8 +27,18 @@
 	    • Crash / performance / other diagnostic data → Sentry, NOT linked to
 	      the account (no user ID is attached; sendDefaultPii is off; email and
 	      Bearer tokens are scrubbed before send).
-	  Everything is used only for App Functionality / Analytics and is NOT used
-	  for tracking. Sentry and Amplify ship their own privacy manifests, which
+	  What it is used for:
+	    • App Functionality: every type except coarse location.
+	    • Analytics: product interaction and coarse location.
+	    • Developer's Advertising or Marketing: ChapterFlow's own announcements.
+	      They are sent to the email address and to the push token (Device ID),
+	      and their recipients can be chosen by plan (purchase history), by
+	      activity (product interaction) and by country (coarse location).
+	    • Product Personalization: quiz results and reading time (product
+	      interaction) decide which reading depth the app recommends.
+	  None of it is used for tracking, and none is shared for third-party
+	  advertising. The purposes match the App Privacy answers in docs/appstore.
+	  Sentry and Amplify ship their own privacy manifests, which
 	  Apple aggregates with this one; docs/ios/SDK-PRIVACY-MANIFESTS.json
 	  records every manifest the built app ships.
 
@@ -56,6 +66,7 @@
 			<key>NSPrivacyCollectedDataTypePurposes</key>
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+				<string>NSPrivacyCollectedDataTypePurposeDeveloperAdvertising</string>
 			</array>
 		</dict>
 		<dict>
@@ -92,6 +103,7 @@
 			<key>NSPrivacyCollectedDataTypePurposes</key>
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+				<string>NSPrivacyCollectedDataTypePurposeDeveloperAdvertising</string>
 			</array>
 		</dict>
 		<dict>
@@ -104,6 +116,7 @@
 			<key>NSPrivacyCollectedDataTypePurposes</key>
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+				<string>NSPrivacyCollectedDataTypePurposeDeveloperAdvertising</string>
 			</array>
 		</dict>
 		<dict>
@@ -129,6 +142,8 @@
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
 				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+				<string>NSPrivacyCollectedDataTypePurposeDeveloperAdvertising</string>
+				<string>NSPrivacyCollectedDataTypePurposeProductPersonalization</string>
 			</array>
 		</dict>
 		<dict>
@@ -177,6 +192,7 @@
 			<key>NSPrivacyCollectedDataTypePurposes</key>
 			<array>
 				<string>NSPrivacyCollectedDataTypePurposeAnalytics</string>
+				<string>NSPrivacyCollectedDataTypePurposeDeveloperAdvertising</string>
 			</array>
 		</dict>
 	</array>
