@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -103,6 +104,13 @@ class VerifyScreenshotsTests(unittest.TestCase):
         self.assertEqual(result.returncode, exit_code, output)
         if message:
             self.assertIn(message, output)
+
+    def test_repository_plan_is_the_images_the_capture_tests_take(self):
+        repo = Path(__file__).resolve().parents[2]
+        plan = json.loads((repo / "docs/appstore/screenshots/plan.json").read_text())["slugs"]
+        self.assertEqual(plan, ["01-home", "02-book-detail", "03-reader", "04-quiz", "05-review"])
+        tests = (repo / "ChapterFlowUITests/Screenshots/AppStoreScreenshotTests.swift").read_text()
+        self.assertEqual(sorted(re.findall(r'capture\("([0-9]{2}-[a-z-]+)"', tests)), plan)
 
     def test_wrong_dimensions_fails(self):
         self.write_set(changed=(png(1320, 2867), {}))

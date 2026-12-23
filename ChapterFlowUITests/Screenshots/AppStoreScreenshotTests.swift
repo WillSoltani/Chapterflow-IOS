@@ -6,10 +6,19 @@ private let captureLaunchArguments = [
     "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryL",
 ]
 
+/// The App Store listing images, in the order of `docs/appstore/screenshots/plan.json`.
+///
+/// Every test runs against the same library and reader (`CFStubListingRoutes`):
+/// three works in the public domain, Meditations open at its third chapter.
 final class AppStoreScreenshotTests: JourneyTestCase {
-    override var journeyLaunchEnvironment: [String: String] {
-        name.contains("testReview") ? ["CF_STUB_REVIEWS_DUE": "1"] : ["CF_STUB_BOOK_NOT_STARTED": "1"]
-    }
+    private static let bookTitle = "Meditations"
+    private static let chapterTitle = "Book III — Make Haste While Judgment Is Clear"
+    private static let dueCards = 6
+    private static let openingWords = "The cursor blinks under Statement of Facts"
+    private static let firstQuestion = "A designer says she needs to make haste"
+    private static let chosenAnswer = "Name the clear decision"
+
+    override var journeyLaunchEnvironment: [String: String] { ["CF_STUB_LISTING": "1"] }
 
     override var extraLaunchArguments: [String] { captureLaunchArguments }
 
@@ -21,9 +30,24 @@ final class AppStoreScreenshotTests: JourneyTestCase {
         try await super.setUp()
     }
 
+    /// The app keeps the library it was served. One more launch with the reset
+    /// every journey asks for, and without the listing library, leaves nothing
+    /// of it for the next test on this simulator.
+    override func tearDown() async throws {
+        if let app {
+            app.terminate()
+            app.launchEnvironment["CF_STUB_LISTING"] = nil
+            app.launch()
+        }
+        try await super.tearDown()
+    }
+
     func testHome() throws {
         robot.waitForShell()
-        try screenshot.capture("01-home", anchoredBy: robot.bookCard(titled: JourneyRobot.bookTitle))
+        // The same number the review image shows.
+        let due = element(app.descendants(matching: .any), containing: "\(Self.dueCards) reviews due")
+        robot.waitUntil("Home's number of due reviews", timeout: 40) { due.exists }
+        try screenshot.capture("01-home", anchoredBy: robot.bookCard(titled: Self.bookTitle))
     }
 
     func testBookDetail() throws {
@@ -31,10 +55,34 @@ final class AppStoreScreenshotTests: JourneyTestCase {
         try screenshot.capture("02-book-detail", anchoredBy: robot.detailPrimaryAction)
     }
 
+    func testReader() throws {
+        openReader()
+        putControlsAway()
+        try screenshot.capture("03-reader", anchoredBy: element(app.staticTexts, containing: Self.openingWords))
+    }
+
+    func testQuiz() throws {
+        openReader()
+        let takeQuiz = app.buttons["Take the quiz for this chapter"]
+        robot.readForward(until: "the quiz at the end of the chapter") { takeQuiz.exists && takeQuiz.isHittable }
+        // On iPad the page stays in sight around the quiz.
+        putControlsAway()
+        robot.tap(takeQuiz, "the quiz at the end of the chapter")
+        let answer = element(app.buttons, containing: Self.chosenAnswer)
+        robot.waitUntil("the first question", timeout: 40) {
+            self.element(self.app.staticTexts, containing: Self.firstQuestion).exists && answer.isHittable
+        }
+        robot.tap(answer, "one answer")
+        robot.waitUntil("the chosen answer, not yet submitted") {
+            answer.label.hasSuffix(", selected") && self.app.buttons["Submit — 1 of 5 answered"].exists
+        }
+        try screenshot.capture("04-quiz", anchoredBy: answer)
+    }
+
     func testReview() throws {
         robot.waitForShell()
         robot.tap(robot.primaryTabControl("Reviews"), "the Reviews tab")
-        let start = app.buttons["Start a review session with 2 cards"]
+        let start = app.buttons["Start a review session with \(Self.dueCards) cards"]
         try screenshot.capture("05-review", anchoredBy: start)
     }
 
@@ -45,12 +93,31 @@ final class AppStoreScreenshotTests: JourneyTestCase {
     private func openBookDetail() {
         robot.waitForShell()
         robot.tap(robot.primaryTabControl("Library"), "the Library tab")
-        let book = robot.bookCard(titled: JourneyRobot.bookTitle)
+        let book = robot.bookCard(titled: Self.bookTitle)
         robot.waitUntil("the book to appear in the Library") { book.exists && book.isHittable }
-        robot.tap(book, "the Atomic Habits book card")
+        robot.tap(book, "the \(Self.bookTitle) book card")
         robot.waitUntil("the book detail to load") {
-            self.app.navigationBars[JourneyRobot.bookTitle].exists && self.robot.detailPrimaryAction.exists
+            self.app.navigationBars[Self.bookTitle].exists && self.robot.detailPrimaryAction.exists
         }
+    }
+
+    private func openReader() {
+        openBookDetail()
+        robot.tap(robot.detailPrimaryAction, "the detail primary action")
+        robot.waitUntil("the reader to load its chapter", timeout: 40) {
+            self.app.staticTexts[Self.chapterTitle].exists && self.robot.positionScrubber.exists
+        }
+    }
+
+    /// A tap beside the text hides the reader's controls. Focus mode would leave
+    /// its own hint over the last lines.
+    private func putControlsAway() {
+        robot.tapPageLeadingEdge()
+        robot.waitUntil("the reader's controls to leave the page") { !self.robot.isChromeVisible }
+    }
+
+    private func element(_ query: XCUIElementQuery, containing label: String) -> XCUIElement {
+        query.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
     }
 }
 
