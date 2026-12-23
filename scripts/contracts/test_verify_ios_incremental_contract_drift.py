@@ -4779,27 +4779,27 @@ class IOSReviewedEndpointConsumerSiteCanaries(unittest.TestCase):
             "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
             "EngagementRepository.swift",
             "readStreak",
-        ): ("read", 239, "readStreak"),
+        ): ("read", 240, "readStreak"),
         (
             "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
             "EngagementRepository.swift",
             "readBadges",
-        ): ("read", 269, "readStreak"),
+        ): ("read", 270, "readStreak"),
         (
             "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
             "EngagementRepository.swift",
             "readFlowPoints",
-        ): ("read", 278, "readStreak"),
+        ): ("read", 279, "readStreak"),
         (
             "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
             "EngagementRepository.swift",
             "readShop",
-        ): ("read", 287, "readStreak"),
+        ): ("read", 288, "readStreak"),
         (
             "Packages/EngagementFeature/Sources/EngagementFeature/Repository/"
             "EngagementRepository.swift",
             "readTier",
-        ): ("read", 298, "readStreak"),
+        ): ("read", 299, "readStreak"),
         (
             "Packages/SocialFeature/Sources/SocialFeature/Repository/"
             "ReflectionFeedbackRepository.swift",
