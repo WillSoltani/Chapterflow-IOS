@@ -3,9 +3,11 @@
 # scripts/storekit-config-guard.sh — StoreKit product ids and configuration placement.
 #
 # WHERE THE STOREKIT CONFIGURATION IS USED
-#   Config/StoreKit/ChapterFlow.storekit is for MANUAL LOCAL StoreKit testing only.
-#   It is wired to no scheme, no test plan and no lane: no CI job and no XCUI journey
-#   runs a purchase against it, so nothing here is purchase-flow coverage. To use it,
+#   Config/StoreKit/ChapterFlow.storekit is for LOCAL use only: for manual StoreKit testing,
+#   and as the prices that `scripts/appstore/capture-screenshots.sh --set
+#   subscription-review` requires on the App Review image, which is taken by hand.
+#   It is wired to no scheme, no test plan and no CI job, and nothing runs a purchase
+#   against it, so nothing here is purchase-flow coverage. To test with it by hand,
 #   pick it locally in Xcode (Edit Scheme > Run > Options > StoreKit Configuration)
 #   and do not commit that scheme change. It lives outside the synchronized
 #   ChapterFlow/ folder and has no target membership, so no built product copies it.

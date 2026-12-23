@@ -3,7 +3,9 @@
 from functools import lru_cache
 import hashlib
 import json
+import os
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import sys
@@ -174,3 +176,86 @@ class VerifyScreenshotsTests(unittest.TestCase):
 
     def test_zero_screenshots_where_required_fails(self):
         self.verify(exit_code=1, message="iphone-6.9")
+
+
+# Stands in for xcrun, xcodebuild and swift; it finds its files beside bin/.
+FAKE_TOOL = r"""#!/usr/bin/env python3
+import json, os, pathlib, shutil, sys
+root = pathlib.Path(__file__).resolve().parent.parent
+tool, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
+if tool == "xcodebuild":
+    pathlib.Path(args[args.index("-resultBundlePath") + 1]).mkdir()
+    (root / "xcodebuild.json").write_text(json.dumps(
+        {"args": args, "storekit": os.environ["TEST_RUNNER_CF_STOREKIT_CONFIGURATION"]}))
+elif tool == "swift":
+    for row in pathlib.Path(args[-1]).read_text().splitlines():
+        shutil.copyfile(*row.split("\t"))
+elif args[:2] == ["simctl", "list"]:
+    print(json.dumps({"devices": {"com.apple.CoreSimulator.SimRuntime.iOS-26-5": [
+        {"name": "iPhone 17 Pro Max", "isAvailable": True, "state": "Shutdown", "udid": "U"}]}}))
+elif args[:2] == ["simctl", "get_app_container"]:
+    sys.exit(2)
+elif args[1:3] == ["get", "test-results"]:
+    print(json.dumps({"totalTestCount": 1, "passedTests": 1, "failedTests": 0, "skippedTests": 0}))
+elif args[1:2] == ["export"]:
+    out = pathlib.Path(args[-1])
+    out.mkdir()
+    shutil.copyfile(root / "screen.png", out / "a.png")
+    (out / "b.json").write_text('["ChapterFlow Pro"]')
+    (out / "manifest.json").write_text(json.dumps([{"attachments": [
+        {"suggestedHumanReadableName": name, "exportedFileName": file, "isAssociatedWithFailure": False}
+        for name, file in (("paywall_0_X.png", "a.png"), ("paywall-labels_0_X.json", "b.json"))
+    ]}]))
+"""
+
+
+class CaptureReviewImageTests(unittest.TestCase):
+    """The purchase screen for App Review, taken with stand-ins for Xcode's tools."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name).resolve()
+        self.repo = self.temp / "repo"
+        shutil.copytree(VERIFIER.parent, self.repo / "scripts/appstore", ignore=shutil.ignore_patterns("__pycache__"))
+        plan = self.repo / "docs/appstore/screenshots/plan.json"
+        plan.parent.mkdir(parents=True)
+        plan.write_text(json.dumps({"slugs": list(SLUGS)}))
+        for args in (["init", "-q"], ["add", "."], ["commit", "-qm", "Fixture"]):
+            subprocess.run(["git", "-C", self.repo, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false",
+                            "-c", "user.name=Fixture", "-c", "user.email=screenshots@example.invalid", *args], check=True)
+        (self.temp / "bin").mkdir()
+        for tool in ("xcrun", "xcodebuild", "swift"):
+            path = self.temp / "bin" / tool
+            path.write_text(FAKE_TOOL)
+            path.chmod(0o755)
+
+    def capture(self, size, device="iPhone 17 Pro Max"):
+        (self.temp / "screen.png").write_bytes(png(*size))
+        return subprocess.run(
+            ["bash", self.repo / "scripts/appstore/capture-screenshots.sh", "--set", "subscription-review",
+             "--device", device, "--scratch", self.temp, "-derivedDataPath", self.temp / "derived"],
+            env={**os.environ, "PATH": f"{self.temp / 'bin'}{os.pathsep}{os.environ['PATH']}"},
+            capture_output=True, text=True, timeout=110,
+        )
+
+    def written(self):
+        return subprocess.check_output(
+            ["git", "-C", self.repo, "status", "--porcelain", "--untracked-files=all"], text=True
+        ).split()[1::2]
+
+    def test_review_image_is_written_outside_the_listing_sets(self):
+        result = self.capture(SETS["iphone-6.9"])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.written(), ["docs/appstore/subscription-review/paywall.png"])
+        run = json.loads((self.temp / "xcodebuild.json").read_text())
+        self.assertEqual([a for a in run["args"] if a.startswith("-only-testing")],
+                         ["-only-testing:ChapterFlowUITests/AppReviewScreenshotTests"])
+        self.assertEqual(run["storekit"], str(self.repo / "Config/StoreKit/ChapterFlow.storekit"))
+
+    def test_review_image_of_another_size_or_device_is_not_written(self):
+        result = self.capture(SETS["ipad-13"])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("paywall.png has wrong dimensions", result.stderr)
+        self.assertNotEqual(self.capture(SETS["iphone-6.9"], device="iPad Pro 13-inch (M5)").returncode, 0)
+        self.assertEqual(self.written(), [])

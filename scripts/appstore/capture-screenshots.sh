@@ -1,5 +1,10 @@
 #!/bin/bash
 # Run under the exclusive simulator lock. The scratch directory keeps evidence for every attempt.
+#
+# --set iphone-6.9 and --set ipad-13 write the listing sets under docs/appstore/screenshots.
+# --set subscription-review writes docs/appstore/subscription-review/paywall.png, the purchase
+# screen that App Review gets with each subscription. It is never part of a listing set. Its plans
+# come from Apple's sandbox, and their prices must be those of the local StoreKit configuration.
 set -euo pipefail
 set -m
 
@@ -18,8 +23,9 @@ while [ "$#" -gt 0 ]; do
     shift 2
 done
 case "$set_name:$device" in
-    'iphone-6.9:iPhone 17 Pro Max'|'ipad-13:iPad Pro 13-inch (M5)') ;;
-    *) fail "choose --device and its corresponding --set (iphone-6.9 or ipad-13)" ;;
+    'iphone-6.9:iPhone 17 Pro Max'|'ipad-13:iPad Pro 13-inch (M5)') suite=AppStoreScreenshotTests ;;
+    'subscription-review:iPhone 17 Pro Max') suite=AppReviewScreenshotTests ;;
+    *) fail "choose --device and its corresponding --set (iphone-6.9, ipad-13 or subscription-review)" ;;
 esac
 [ -d "$scratch" ] && [ -n "$derived" ] || fail "provide an existing --scratch and -derivedDataPath"
 
@@ -59,14 +65,16 @@ bounded() {
 clean_inputs() {
     git status --porcelain --untracked-files=all -- . \
         ':(exclude)docs/appstore/screenshots/iphone-6.9/**' \
-        ':(exclude)docs/appstore/screenshots/ipad-13/**' > "$run/git-status"
+        ':(exclude)docs/appstore/screenshots/ipad-13/**' \
+        ':(exclude)docs/appstore/subscription-review/paywall.png' > "$run/git-status"
     [ ! -s "$run/git-status" ] || fail "capture inputs have uncommitted changes (see $run/git-status)"
 }
 bounded 30 "capture input cleanliness" clean_inputs
 bounded 30 "source revision" git rev-parse --verify HEAD > "$run/revision"
 read -r revision < "$run/revision"
 
-bounded 30 "capture plan" python3 - "$repo" "$set_name" > "$run/plan-count" <<'PY'
+bounded 30 "capture plan" python3 - "$repo" "$set_name" "$run/slugs.json" > "$run/plan-count" <<'PY'
+import json
 from pathlib import Path
 import sys
 
@@ -75,11 +83,15 @@ sys.path.insert(0, str(repo / "scripts/appstore"))
 from verify_screenshots import SCREENSHOT_ROOT, load_plan, required_sets
 
 set_name = sys.argv[2]
-if set_name not in required_sets(repo):
-    sys.exit(f"{set_name} is outside the app's targeted device family")
-slugs = load_plan(repo / SCREENSHOT_ROOT)
-if not 3 <= len(slugs) <= 10:
-    sys.exit("Capture requires a plan with 3–10 slugs")
+if set_name == "subscription-review":
+    slugs = ["paywall"]
+else:
+    if set_name not in required_sets(repo):
+        sys.exit(f"{set_name} is outside the app's targeted device family")
+    slugs = load_plan(repo / SCREENSHOT_ROOT)
+    if not 3 <= len(slugs) <= 10:
+        sys.exit("Capture requires a plan with 3–10 slugs")
+Path(sys.argv[3]).write_text(json.dumps(slugs))
 print(len(slugs))
 PY
 read -r expected < "$run/plan-count"
@@ -135,11 +147,12 @@ bounded 120 "override status bar" xcrun simctl status_bar "$udid" override \
 result="$run/capture.xcresult"
 test_exit=0
 bounded 3600 "App Store capture tests" env -u CF_REAL_API -u TEST_RUNNER_CF_REAL_API \
-    TEST_RUNNER_CF_APPSTORE_SCREENSHOTS=1 xcodebuild test \
+    TEST_RUNNER_CF_APPSTORE_SCREENSHOTS=1 \
+    TEST_RUNNER_CF_STOREKIT_CONFIGURATION="$repo/Config/StoreKit/ChapterFlow.storekit" xcodebuild test \
     -project ChapterFlow.xcodeproj -scheme ChapterFlow -configuration Debug \
     -destination "platform=iOS Simulator,id=$udid" -derivedDataPath "$derived" \
     -resultBundlePath "$result" -parallel-testing-enabled NO -test-timeouts-enabled YES \
-    -only-testing:ChapterFlowUITests/AppStoreScreenshotTests \
+    -only-testing:"ChapterFlowUITests/$suite" \
     -packageCachePath "$scratch/package-cache" -skipPackageUpdates -onlyUsePackageVersionsFromResolvedFile \
     -skipPackagePluginValidation -skipMacroValidation \
     CODE_SIGN_IDENTITY='' CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO \
@@ -170,10 +183,10 @@ import sys
 
 repo, run = map(Path, sys.argv[1:])
 sys.path.insert(0, str(repo / "scripts/appstore"))
-from verify_screenshots import SCREENSHOT_ROOT, load_plan, check_labels
+from verify_screenshots import check_labels
 
 export = run / "export"
-slugs = load_plan(repo / SCREENSHOT_ROOT)
+slugs = json.loads((run / "slugs.json").read_text())
 needed = set(slugs) | {f"{slug}-labels" for slug in slugs}
 matches = {}
 for test in json.loads((export / "manifest.json").read_text()):
@@ -243,6 +256,30 @@ bounded 240 "flatten PNGs" swift -module-cache-path "$run/module-cache" "$run/fl
 bounded 30 "verify capture input cleanliness" clean_inputs
 bounded 30 "verify capture HEAD" git rev-parse --verify HEAD > "$run/end-revision"
 cmp -s "$run/revision" "$run/end-revision" || fail "HEAD moved during capture"
+
+if [ "$set_name" = subscription-review ]; then
+    bounded 30 "check and publish the App Review image" python3 - "$repo" "$run" "$revision" <<'PY'
+import hashlib
+from pathlib import Path
+import shutil
+import sys
+
+repo, run = map(Path, sys.argv[1:3])
+sys.path.insert(0, str(repo / "scripts/appstore"))
+from verify_appstore_docs import PAYWALL_IMAGE, PAYWALL_IMAGE_SIZE
+from verify_screenshots import check_png
+
+image = run / "set/paywall.png"
+sha256 = hashlib.sha256(image.read_bytes()).hexdigest()
+check_png(image, PAYWALL_IMAGE_SIZE, sha256)
+destination = repo / PAYWALL_IMAGE
+destination.parent.mkdir(exist_ok=True)
+shutil.copyfile(image, destination)
+print(f"Captured {PAYWALL_IMAGE} at {sys.argv[3]} (sha256 {sha256})")
+PY
+    exit 0
+fi
+
 bounded 60 "write, verify and publish capture manifest" python3 - "$repo" "$run" "$revision" "$device" "$udid" "$set_name" <<'PY'
 import hashlib
 import json
