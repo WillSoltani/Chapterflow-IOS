@@ -1,5 +1,5 @@
 {
-  "sourceCommit": "d953b180c94fdfaca3cf538d4bac9f3e9c365ce7",
+  "sourceCommit": "f0a2affebf93d8d3f9a4afba3cbe633bf8921f37",
   "device": "iPad Pro 13-inch (M5)",
   "deviceId": "B535D1E1-E904-4621-922F-712735E0681C",
   "width": 2064,
@@ -9,7 +9,7 @@
     {
       "slug": "01-home",
       "filename": "01-home.png",
-      "sha256": "7b13c010fea185dcb0328f85548fb6a3caa7b57c1eb374d27fb4c7f28d7ffe8f",
+      "sha256": "1080f8c4f31a1b8e5aaed0da0e842caca3ff33019def16c78909d2d3ef217f68",
       "labels": [
         "0",
         "0 reviews due",
@@ -47,7 +47,7 @@
     {
       "slug": "02-book-detail",
       "filename": "02-book-detail.png",
-      "sha256": "d9491261613b6058a1f3d5700231c541b900180d70063747c8474274706604bf",
+      "sha256": "398a32f2a0392c528741be9a4e3efddf49e7c720fb00305b4c2c7bae3811c512",
       "labels": [
         "0 of 2",
         "1",
@@ -84,7 +84,7 @@
     {
       "slug": "05-review",
       "filename": "05-review.png",
-      "sha256": "4fa0e39fc6aab2f0d5b1333a131b81b719c4c39c66d39459accce45e276ad6d5",
+      "sha256": "e6538166d0b15fdcde7ea9e7679250ff74d43858ca9b3240817cddaed4b85116",
       "labels": [
         "2",
         "2 cards due today",
