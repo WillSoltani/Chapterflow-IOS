@@ -60,6 +60,13 @@ struct PaywallContextTests {
         }
     }
 
+    /// The text after a purchase promises what Pro really adds.
+    @Test("the purchase confirmation names the subscription and the books, not everything")
+    func purchaseConfirmation() {
+        #expect(PaywallPurchasedCopy.message == "Your subscription is active. Start any book you like.")
+        #expect(!PaywallPurchasedCopy.message.lowercased().contains("unlimited"))
+    }
+
     @Test("lockedFeature subtitle mentions Pro members")
     func lockedFeatureSubtitle() {
         let ctx = PaywallContext.lockedFeature(featureName: "X")

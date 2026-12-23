@@ -344,7 +344,7 @@ public struct PaywallView: View {
                     .font(.cfLargeTitle)
                     .foregroundStyle(Color.cfLabel)
 
-                Text("Your subscription is active. Start any book you like.")
+                Text(PaywallPurchasedCopy.message)
                     .font(.cfSubheadline)
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .multilineTextAlignment(.center)

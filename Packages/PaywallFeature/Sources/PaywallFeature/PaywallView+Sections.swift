@@ -428,6 +428,11 @@ enum PaywallFooterLinks {
     )!
 }
 
+/// The text of the overlay shown when a purchase is confirmed.
+enum PaywallPurchasedCopy {
+    static let message = String(localized: "Your subscription is active. Start any book you like.")
+}
+
 /// Copy of the already-Pro section for a non-Apple source. It names the source and
 /// never sends the user to the web to manage, cancel, renew or pay (OD-11).
 enum PaywallAlreadyProCopy {

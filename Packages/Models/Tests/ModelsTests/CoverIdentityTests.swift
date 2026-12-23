@@ -30,6 +30,12 @@ struct CoverIdentityTests {
             bookId: "deep-work", title: nil, author: nil, cover: Cover(emoji: "🎯", color: nil), reason: nil, order: 1
         )
         #expect(journey.cover == item.cover)
+
+        let decodedJourney = try decoder.decode(
+            JourneyBookEntry.self,
+            from: Data(#"{"bookId":"deep-work","order":1,"cover":{"emoji":"🎯"}}"#.utf8)
+        )
+        #expect(decodedJourney.cover == item.cover)
     }
 
     @Test("the identity is never written, and a cached item gets it back")

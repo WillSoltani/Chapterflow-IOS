@@ -1,6 +1,6 @@
 import SwiftUI
 import Testing
-import DesignSystem
+@testable import DesignSystem
 import Models
 @testable import LibraryFeature
 
@@ -41,6 +41,42 @@ struct GeneratedCoverColorTests {
         let tile = CoverTilePalette.tile(forCoverHex: nil, bookId: id)
         #expect(tile.fill == tint.color)
         #expect(tile.glyph == .onDarkFill)
+    }
+
+    /// ``BookCoverView/fill(for:)`` only decides; this looks at what is painted.
+    @Test("a cover without a server colour is painted in the book's own colour", arguments: ["deep-work", "grit", "mindset"])
+    func paintedColour(bookId: String) throws {
+        let painted = try Self.pixel(ofCover: Self.item(bookId).cover)
+        let tint = CFCoverPalette.tint(forBook: bookId).light.map { $0 * 255 }
+        for (channel, expected) in zip(painted, tint) {
+            #expect(abs(channel - expected) < 14, "painted \(painted), the book's colour is \(tint)")
+        }
+        let neutral = try Self.pixel(ofCover: nil)
+        #expect(zip(painted, neutral).contains { abs($0 - $1) > 40 }, "\(painted) is the neutral grey \(neutral)")
+    }
+
+    /// Red, green and blue (0…255) of a pixel at the cover's leading edge, near
+    /// the top of the gradient and clear of the emoji, drawn on white.
+    private static func pixel(ofCover cover: Cover?) throws -> [Double] {
+        let renderer = ImageRenderer(
+            content: BookCoverView(cover: cover, size: 100).environment(\.colorScheme, .light)
+        )
+        renderer.scale = 1
+        let image = try #require(renderer.cgImage)
+        let sRGB = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        var rgba = [UInt8](repeating: 0, count: 4)
+        try rgba.withUnsafeMutableBytes { bytes in
+            let context = try #require(CGContext(
+                data: bytes.baseAddress, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: sRGB,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            context.setFillColor(gray: 1, alpha: 1)
+            context.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            // The image is drawn with its origin at the bottom: 12 pt down, 4 pt in.
+            context.draw(image, in: CGRect(x: -4, y: 13 - image.height, width: image.width, height: image.height))
+        }
+        return rgba.prefix(3).map(Double.init)
     }
 
     @Test("the server's colour is used as sent; a cover of no known book stays neutral")
