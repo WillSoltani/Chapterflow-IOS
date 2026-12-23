@@ -28,7 +28,7 @@ struct RestoreOutcomeTests {
         return model
     }
 
-    @Test("zero entitling transactions → nothing-to-restore message for this Apple ID")
+    @Test("zero entitling transactions → nothing-to-restore message for this Apple Account")
     func nothingToRestore() async {
         let model = await restore(.nothingToRestore)
         #expect(model.restoreOutcome == .nothingToRestore)
@@ -36,7 +36,7 @@ struct RestoreOutcomeTests {
         let notice = model.notices.first
         #expect(model.notices.count == 1)
         #expect(notice?.kind == .restoreNothingFound)
-        #expect(notice?.message == "No previous purchase was found for this Apple ID.")
+        #expect(notice?.message == "No previous purchase was found for this Apple Account.")
     }
 
     @Test("a transient verify failure → found-but-not-confirmed with a retry (not nothing)")

@@ -26,6 +26,21 @@ struct PaywallEULALinkTests {
         }
     }
 
+    /// The accent and the primary label are the two tokens that reach 4.5:1 on
+    /// the grouped page in light and dark; `SpecTokenConformanceTests`
+    /// (DesignSystem) measures the accent there. The tertiary and secondary
+    /// labels do not reach it in light mode.
+    @Test
+    func renewalSentenceAndLinksUseReadableColours() throws {
+        let footer = try footerSource()
+        let links = try #require(footer.range(of: "{ footerLinks }\n            }\n"))
+        let sentence = try #require(footer.range(of: "Settings → Apple Account → Subscriptions."))
+        #expect(footer[links.upperBound..<sentence.lowerBound].contains(".foregroundStyle(Color.cfAccent)"))
+        #expect(footer[sentence.upperBound...].contains(".foregroundStyle(Color.cfLabel)"))
+        #expect(!footer.contains("cfTertiaryLabel") && !footer.contains("cfSecondaryLabel"))
+        #expect(try source("PaywallView.swift").contains(".background(Color.cfGroupedBackground"))
+    }
+
     private func footerSource() throws -> String {
         let view = try source("PaywallView.swift")
         let start = try #require(view.range(of: "// MARK: - Footer"))

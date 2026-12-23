@@ -306,12 +306,14 @@ public struct PaywallView: View {
                 VStack(spacing: .cfSpacing8) { footerLinks }
             }
             .font(.cf(.caption))
-            .foregroundStyle(Color.cfTertiaryLabel)
+            .foregroundStyle(Color.cfAccent)
             .multilineTextAlignment(.center)
 
-            Text("Subscriptions renew automatically. Cancel any time in Settings → Apple ID → Subscriptions.")
+            // Terms of the purchase, so the primary label: the secondary one
+            // stays under 4.5:1 on this page in light mode.
+            Text("Subscriptions renew automatically. Cancel any time in Settings → Apple Account → Subscriptions.")
                 .font(.cfCaption2)
-                .foregroundStyle(Color.cfTertiaryLabel)
+                .foregroundStyle(Color.cfLabel)
                 .multilineTextAlignment(.center)
         }
     }

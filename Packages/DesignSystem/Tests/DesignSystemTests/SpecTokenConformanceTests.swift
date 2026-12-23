@@ -120,6 +120,24 @@ struct SpecTokenConformanceTests {
         #expect(Color.cfAccentLightRGB != Color.cfAccentDarkRGB)
     }
 
+    /// Small text and links in the accent sit on grouped pages too, such as the
+    /// purchase screen's footer.
+    @Test("accent clears WCAG 4.5:1 on a grouped page in both schemes, sheets included")
+    func accentContrastOnGroupedPages() {
+        func luminance(_ rgb: [Double]) -> Double {
+            let linear = rgb.map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        }
+        func contrast(_ accent: Color.CFAccentRGB, on page: [Double]) -> Double {
+            let pair = [luminance([accent.red, accent.green, accent.blue]), luminance(page.map { $0 / 255 })]
+            return (pair.max()! + 0.05) / (pair.min()! + 0.05)
+        }
+        // systemGroupedBackground: #F2F2F7 in Light; black in Dark, #1C1C1E in a sheet.
+        #expect(contrast(Color.cfAccentLightRGB, on: [242, 242, 247]) >= 4.5)
+        #expect(contrast(Color.cfAccentDarkRGB, on: [0, 0, 0]) >= 4.5)
+        #expect(contrast(Color.cfAccentDarkRGB, on: [28, 28, 30]) >= 4.5)
+    }
+
     // MARK: Motion (spec §Motion)
 
     @Test("motion tokens exist and Reduce Motion collapses to easeOut 0.2")

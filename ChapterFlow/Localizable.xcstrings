@@ -7675,12 +7675,12 @@
         }
       }
     },
-    "No previous purchase was found for this Apple ID." : {
+    "No previous purchase was found for this Apple Account." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No previous purchase was found for this Apple ID."
+            "value" : "No previous purchase was found for this Apple Account."
           }
         }
       }
@@ -12169,12 +12169,12 @@
         }
       }
     },
-    "Subscriptions renew automatically. Cancel any time in Settings → Apple ID → Subscriptions." : {
+    "Subscriptions renew automatically. Cancel any time in Settings → Apple Account → Subscriptions." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Subscriptions renew automatically. Cancel any time in Settings → Apple ID → Subscriptions."
+            "value" : "Subscriptions renew automatically. Cancel any time in Settings → Apple Account → Subscriptions."
           }
         }
       }
