@@ -833,6 +833,26 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         readme = (ROOT / PACKAGE.parent / "README.md").read_text(encoding="utf-8")
         self.assertNotIn("the app manifest may leave it out", readme)
         self.assertIn("prints a `NOTE` in draft mode and fails with `--for-upload`", readme)
+        self.assertIn("The table is compared with the app and library manifests taken together", readme)
+        self.assertIn("A data type that a library manifest declares and only the app manifest leaves out "
+                      "is reported in the same way as a missing purpose", readme)
+
+    def test_type_only_the_app_manifest_lacks_is_a_note_and_fails_for_upload(self):
+        self.fixture()
+        prefix = "NSPrivacyCollectedDataType"
+        record = json.loads((self.root / self.v.SDK_MANIFESTS).read_text(encoding="utf-8"))
+        record["manifests"][0]["collected"].append({
+            "type": prefix + "CrashData", "linked": False, "tracking": False,
+            "purposes": [prefix + "PurposeAppFunctionality"]})
+        self.write_json(self.v.SDK_MANIFESTS, record)
+        self.assertNotIn("NOTE: ", self.check())
+        types = self.manifest["NSPrivacyCollectedDataTypes"]
+        types[:] = [row for row in types if row[prefix] != prefix + "CrashData"]
+        self.plist(self.v.APP_MANIFEST, self.manifest)
+        detail = "privacy-manifest-differs: Crash Data lacks App Functionality"
+        self.check(finding="NOTE: ChapterFlow/PrivacyInfo.xcprivacy: " + detail)
+        self.check("privacy-manifest-differs", backend=True, upload=True,
+                   finding="ERROR: ChapterFlow/PrivacyInfo.xcprivacy: " + detail)
 
     def test_upload_reports_the_manifest_and_the_paywall_image_together(self):
         self.fixture()
@@ -858,8 +878,9 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
             self.assertIsNotNone(fields)
             self.assertEqual("copyright" in fields[1], present, page)
 
-    # A data type the app manifest leaves out is an error in the draft mode
-    # too, for Device ID as for every other type.
+    # A data type that neither the app manifest nor a library manifest declares
+    # is an error in the draft mode too; Device ID is one, because no library
+    # declares it.
     def test_app_manifest_must_declare_device_id_as_the_label_answers_it(self):
         self.fixture()
         self.check()
