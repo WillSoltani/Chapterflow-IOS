@@ -217,6 +217,10 @@ final class CentralLoopJourneyTests: JourneyTestCase {
             agree.exists && self.element(containing: "Anthropic").exists
         }
         XCTAssertFalse(answerText.exists, "No answer may arrive before the reader agrees")
+        // One agreement covers every AI feature, so the sheet names each of them.
+        for covered in ["Ask about a book", "Ask for feedback on a reflection", "Submit a scenario"] {
+            XCTAssertTrue(element(containing: covered).exists, "The disclosure does not mention: \(covered)")
+        }
         robot.tap(agree, "Agree on the AI-processing disclosure")
 
         // The answer, streamed over the deployed framing and completed by `done`.

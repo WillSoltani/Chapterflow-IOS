@@ -275,14 +275,24 @@ struct ReflectionFeedbackSection: View {
         }
     }
 
+    /// The control, which also says what tapping it sends. The sentence is drawn
+    /// inside the control, whose own label replaces everything it draws, so
+    /// VoiceOver reads the sentence once: as the hint.
     private var requestButton: some View {
         Button {
             model.request(target)
         } label: {
-            Label(ReflectionFeedbackCopy.request, systemImage: "sparkles")
+            VStack(alignment: .leading, spacing: .cfSpacing4) {
+                Label(ReflectionFeedbackCopy.request, systemImage: "sparkles")
+                    .font(.cf(.subhead))
+                Text(ReflectionFeedbackCopy.requestHint)
+                    .font(.cf(.caption))
+                    .foregroundStyle(Color.cfSecondaryLabel)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .buttonStyle(.borderless)
-        .font(.cf(.subhead))
         .frame(minHeight: .cfIconLarge)
         .accessibilityLabel(ReflectionFeedbackCopy.requestAccessibility)
         .accessibilityHint(ReflectionFeedbackCopy.requestHint)

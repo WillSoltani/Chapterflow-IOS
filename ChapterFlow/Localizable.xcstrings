@@ -1462,7 +1462,7 @@
       }
     },
     "Agree" : {
-      "comment" : "AI-processing disclosure button: the reader consents to sending their question to the AI processor.",
+      "comment" : "AI-processing disclosure button: the reader consents to the sending described above it.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1675,13 +1675,13 @@
         }
       }
     },
-    "Answers are AI-generated and can be wrong. Check anything important against the book." : {
-      "comment" : "AI-processing disclosure: warns that AI answers can be wrong.",
+    "Answers and feedback are AI-generated and can be wrong. Check anything important against the book." : {
+      "comment" : "AI-processing disclosure: warns that AI answers and reflection feedback can be wrong.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Answers are AI-generated and can be wrong. Check anything important against the book."
+            "value" : "Answers and feedback are AI-generated and can be wrong. Check anything important against the book."
           }
         }
       }
@@ -1880,6 +1880,17 @@
         }
       }
     },
+    "Ask about a book: your question, your recent questions and answers about it, and the book and chapter" : {
+      "comment" : "AI-processing disclosure list item, completing 'only when you:'. The action, then what it sends to the AI processor.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask about a book: your question, your recent questions and answers about it, and the book and chapter"
+          }
+        }
+      }
+    },
     "Ask about this" : {
       "localizations" : {
         "en" : {
@@ -1910,6 +1921,17 @@
         }
       }
     },
+    "Ask for feedback on a reflection: the reflection" : {
+      "comment" : "AI-processing disclosure list item, completing 'only when you:'. The action, then what it sends to the AI processor.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask for feedback on a reflection: the reflection"
+          }
+        }
+      }
+    },
     "Ask isn't available for this book yet" : {
       "comment" : "Title in the Ask the Book sheet when the server refuses questions about this book until the reader starts or unlocks it.",
       "localizations" : {
@@ -1927,17 +1949,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Ask the Book"
-          }
-        }
-      }
-    },
-    "Ask the Book uses Anthropic, an AI company, to write its answers. To answer, ChapterFlow sends Anthropic:" : {
-      "comment" : "AI-processing disclosure: names the AI processor (Anthropic, a company name; keep untranslated) and introduces the list of what is sent.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ask the Book uses Anthropic, an AI company, to write its answers. To answer, ChapterFlow sends Anthropic:"
           }
         }
       }
@@ -2187,13 +2198,13 @@
         }
       }
     },
-    "Before you ask" : {
-      "comment" : "Title of the one-time AI-processing disclosure shown before the reader's first Ask-the-Book question.",
+    "Before you use AI features" : {
+      "comment" : "Title of the one-time AI-processing disclosure, shown before the reader's first question, reflection feedback or scenario.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Before you ask"
+            "value" : "Before you use AI features"
           }
         }
       }
@@ -10987,6 +10998,7 @@
       }
     },
     "Sends this reflection to ChapterFlow's AI processor." : {
+      "comment" : "Shown under the 'Get AI feedback' button, and read as its VoiceOver hint: what tapping the button sends.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11519,6 +11531,17 @@
         }
       }
     },
+    "Some features use Anthropic, an AI company. ChapterFlow sends text to Anthropic only when you:" : {
+      "comment" : "AI-processing disclosure: names the AI processor (Anthropic, a company name; keep untranslated) and introduces the list below, whose items complete this sentence.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some features use Anthropic, an AI company. ChapterFlow sends text to Anthropic only when you:"
+          }
+        }
+      }
+    },
     "Some narration isn't downloaded yet" : {
       "comment" : "Caption under 'Available offline' on Book Detail: the book's text and quizzes are downloaded, but narration for some chapters is not downloaded yet.",
       "localizations" : {
@@ -11932,6 +11955,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Submit Scenario"
+          }
+        }
+      }
+    },
+    "Submit a scenario: the scenario, with its book and chapter" : {
+      "comment" : "AI-processing disclosure list item, completing 'only when you:'. A scenario is the reader's own example of applying a chapter; it is reviewed automatically.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Submit a scenario: the scenario, with its book and chapter"
           }
         }
       }
@@ -12553,17 +12587,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The bookmark couldn't be changed on this device. Try again."
-          }
-        }
-      }
-    },
-    "The chapter you're on, when the app knows it" : {
-      "comment" : "AI-processing disclosure list item: the current chapter is sent when known.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The chapter you're on, when the app knows it"
           }
         }
       }
@@ -14423,17 +14446,6 @@
         }
       }
     },
-    "Which book you're asking about" : {
-      "comment" : "AI-processing disclosure list item: the book's identity is sent.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Which book you're asking about"
-          }
-        }
-      }
-    },
     "Withdraw AI Processing Consent" : {
       "localizations" : {
         "en" : {
@@ -15176,17 +15188,6 @@
         }
       }
     },
-    "Your question" : {
-      "comment" : "AI-processing disclosure list item: the reader's question is sent to the AI processor.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your question"
-          }
-        }
-      }
-    },
     "Your question: %@" : {
       "localizations" : {
         "en" : {
@@ -15245,17 +15246,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your reading partners couldn't be refreshed. Pull down to try again."
-          }
-        }
-      }
-    },
-    "Your recent questions and answers about this book" : {
-      "comment" : "AI-processing disclosure list item: the reader's recent Ask questions and answers for this book are sent.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your recent questions and answers about this book"
           }
         }
       }
