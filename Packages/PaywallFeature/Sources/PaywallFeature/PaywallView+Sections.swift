@@ -257,36 +257,34 @@ struct ProductOptionRow: View {
 
 // MARK: - ProBenefit
 
+/// The benefits shown when the server's own list is missing. Each is something
+/// the server really keeps for Pro; highlights, notes, export, quizzes and
+/// offline reading are free. The daily question limit is the server's to change,
+/// so no number is stated.
 enum ProBenefit: CaseIterable {
-    case unlimitedBooks, offlineReading, aiInsights, quizzes, notes
+    case unlimitedBooks, narration, moreQuestions
 
     var iconName: String {
         switch self {
         case .unlimitedBooks:  return "books.vertical.fill"
-        case .offlineReading:  return "arrow.down.circle.fill"
-        case .aiInsights:      return "sparkles"
-        case .quizzes:         return "checkmark.circle.fill"
-        case .notes:           return "pencil.and.outline"
+        case .narration:       return "headphones"
+        case .moreQuestions:   return "sparkles"
         }
     }
 
     var title: String {
         switch self {
-        case .unlimitedBooks:  return "Unlimited Books"
-        case .offlineReading:  return "Offline Reading"
-        case .aiInsights:      return "AI Deep Dive"
-        case .quizzes:         return "Spaced-Repetition Quizzes"
-        case .notes:           return "Highlights & Notes"
+        case .unlimitedBooks:  return String(localized: "Unlimited Books")
+        case .narration:       return String(localized: "Narrated Chapters")
+        case .moreQuestions:   return String(localized: "More Questions")
         }
     }
 
     var subtitle: String {
         switch self {
-        case .unlimitedBooks:  return "Access our full catalogue of titles"
-        case .offlineReading:  return "Read anywhere — no internet required"
-        case .aiInsights:      return "Ask anything about any book"
-        case .quizzes:         return "Retain what you read, long-term"
-        case .notes:           return "Capture insights and export them"
+        case .unlimitedBooks:  return String(localized: "Start as many books as you like")
+        case .narration:       return String(localized: "Listen to chapters that have narration")
+        case .moreQuestions:   return String(localized: "A higher daily limit in Ask the Book")
         }
     }
 }

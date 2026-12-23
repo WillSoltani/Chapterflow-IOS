@@ -370,7 +370,7 @@ public struct PaywallView: View {
                     .font(.cfLargeTitle)
                     .foregroundStyle(Color.cfLabel)
 
-                Text("Your subscription is active. Enjoy unlimited access.")
+                Text("Your subscription is active. Start any book you like.")
                     .font(.cfSubheadline)
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .multilineTextAlignment(.center)

@@ -1019,6 +1019,17 @@
         }
       }
     },
+    "A higher daily limit in Ask the Book" : {
+      "comment" : "Paywall benefit detail under 'More Questions'. 'Ask the Book' is a feature name. State no number.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A higher daily limit in Ask the Book"
+          }
+        }
+      }
+    },
     "A possible duplicate change is held on this device." : {
       "localizations" : {
         "en" : {
@@ -6952,6 +6963,17 @@
         }
       }
     },
+    "Listen to chapters that have narration" : {
+      "comment" : "Paywall benefit detail under 'Narrated Chapters'. Not every chapter has narration.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listen to chapters that have narration"
+          }
+        }
+      }
+    },
     "Listen to this chapter" : {
       "localizations" : {
         "en" : {
@@ -7327,6 +7349,17 @@
         }
       }
     },
+    "More Questions" : {
+      "comment" : "Paywall benefit title: Pro has a higher daily limit in Ask the Book.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More Questions"
+          }
+        }
+      }
+    },
     "More actions" : {
       "localizations" : {
         "en" : {
@@ -7383,6 +7416,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "My Scenarios"
+          }
+        }
+      }
+    },
+    "Narrated Chapters" : {
+      "comment" : "Paywall benefit title: audio narration is part of Pro.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narrated Chapters"
           }
         }
       }
@@ -11727,6 +11771,17 @@
         }
       }
     },
+    "Start as many books as you like" : {
+      "comment" : "Paywall benefit detail under 'Unlimited Books'.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start as many books as you like"
+          }
+        }
+      }
+    },
     "Start the %@ journey" : {
       "localizations" : {
         "en" : {
@@ -13723,6 +13778,17 @@
         }
       }
     },
+    "Unlimited Books" : {
+      "comment" : "Paywall benefit title: Pro has no limit on how many books a reader starts.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlimited Books"
+          }
+        }
+      }
+    },
     "Unlock Book" : {
       "comment" : "Button in the Ask the Book sheet that closes the sheet and opens the way to unlock this book. A verb phrase.",
       "localizations" : {
@@ -14442,6 +14508,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Where should these go?"
+          }
+        }
+      }
+    },
+    "With Pro, you can start as many books as you like." : {
+      "comment" : "Paywall line under 'Unlock (book title)', shown when the free limit stops the reader from starting a book.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "With Pro, you can start as many books as you like."
           }
         }
       }
@@ -15352,12 +15429,13 @@
         }
       }
     },
-    "Your subscription is active. Enjoy unlimited access." : {
+    "Your subscription is active. Start any book you like." : {
+      "comment" : "Paywall confirmation after a purchase.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your subscription is active. Enjoy unlimited access."
+            "value" : "Your subscription is active. Start any book you like."
           }
         }
       }

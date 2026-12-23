@@ -5,7 +5,7 @@
 public enum PaywallContext: Sendable, Equatable {
     /// User tapped "Start" on a book they cannot access (out of free slots or no Pro).
     case bookDetail(bookTitle: String)
-    /// User hit a Pro-only feature (depth levels, unlimited AI, etc.).
+    /// User hit a Pro-only feature (narration, for example).
     case lockedFeature(featureName: String)
     /// User navigated to Settings → Subscription → Upgrade.
     case settings
@@ -28,7 +28,7 @@ public enum PaywallContext: Sendable, Equatable {
     public var subtitle: String {
         switch self {
         case .bookDetail:
-            return "Upgrade to read unlimited books and unlock every feature."
+            return String(localized: "With Pro, you can start as many books as you like.")
         case .lockedFeature:
             return "This feature is available to Pro members."
         case .settings:
