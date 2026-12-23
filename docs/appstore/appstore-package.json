@@ -380,9 +380,10 @@
         "linked": true,
         "tracking": false,
         "purposes": [
-          "AppFunctionality"
+          "AppFunctionality",
+          "DeveloperAdvertising"
         ],
-        "reason": "The address used to sign in and to reach the account holder about the account.",
+        "reason": "The address used to sign in and to reach the account holder about the account. It also receives reminder, digest and announcement emails while email notifications are on.",
         "source": "Packages/AuthKit/Sources/AuthKit/LogInView.swift"
       },
       "Name": {
@@ -407,9 +408,10 @@
         "linked": true,
         "tracking": false,
         "purposes": [
-          "AppFunctionality"
+          "AppFunctionality",
+          "DeveloperAdvertising"
         ],
-        "reason": "An identifier the server gives the device to prevent abuse, and the push token when notifications are allowed.",
+        "reason": "An identifier the server gives the device to prevent abuse, and the push token when notifications are allowed. The token also carries announcements while Announcement Pushes is on.",
         "source": "Packages/Networking/Sources/Networking/APIURLSessionConfiguration.swift"
       },
       "PurchaseHistory": {
@@ -435,9 +437,10 @@
         "tracking": false,
         "purposes": [
           "Analytics",
-          "AppFunctionality"
+          "AppFunctionality",
+          "ProductPersonalization"
         ],
-        "reason": "Reading progress and quiz results that keep the account in sync. The server also records events such as quiz attempts to understand how the app is used. App usage events and reading-session analytics are added only while Share Usage Analytics is on.",
+        "reason": "Reading progress and quiz results that keep the account in sync. The server also records events such as quiz attempts to understand how the app is used. App usage events and reading-session analytics are added only while Share Usage Analytics is on. Quiz results and reading time also decide which reading depth the app recommends.",
         "source": "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+PrivacySafetySection.swift"
       },
       "CoarseLocation": {

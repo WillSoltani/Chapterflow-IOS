@@ -732,6 +732,32 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         self.sync()
         self.check("app-record")
 
+    # Apple's names for what the app does: a recommended reading depth, and
+    # announcement pushes and emails. A manifest may leave these purposes out.
+    def test_label_adds_the_personalization_and_marketing_purposes(self):
+        extra = {"EmailAddress": "DeveloperAdvertising", "DeviceID": "DeveloperAdvertising",
+                 "ProductInteraction": "ProductPersonalization"}
+        self.fixture()
+        rows = self.data["app_privacy"]["data_types"]
+        page = (self.root / PACKAGE.parent / "app-privacy.md").read_text(encoding="utf-8")
+        self.assertIn("| Analytics, App Functionality, Product Personalization |", page)
+        self.assertEqual(page.count("| App Functionality, Developer’s Advertising or Marketing |"), 2)
+        self.manifest["NSPrivacyCollectedDataTypes"].append(self.collected("DeviceID"))
+        self.plist(self.v.APP_MANIFEST, self.manifest)
+        declared = {row["NSPrivacyCollectedDataType"]: row for row in self.manifest["NSPrivacyCollectedDataTypes"]}
+        for name, purpose in extra.items():
+            with self.subTest(name=name):
+                self.assertIn(purpose, rows[name]["purposes"])
+                rows[name]["purposes"].remove(purpose)
+                self.sync()
+                self.check("privacy-manifest")
+                declared[f"NSPrivacyCollectedDataType{name}"]["NSPrivacyCollectedDataTypePurposes"].remove(
+                    f"NSPrivacyCollectedDataTypePurpose{purpose}")
+                self.plist(self.v.APP_MANIFEST, self.manifest)
+                rows[name]["purposes"] = sorted([*rows[name]["purposes"], purpose])
+                self.sync()
+                self.check()
+
     def test_product_interaction_names_the_events_recorded_without_the_analytics_setting(self):
         label = json.loads((ROOT / PACKAGE).read_text(encoding="utf-8"))["app_privacy"]
         self.assertIn("The server also records events such as quiz attempts",

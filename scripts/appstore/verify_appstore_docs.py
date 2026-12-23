@@ -171,10 +171,23 @@ PRIVACY_TYPES = {
     "OtherDiagnosticData": ("Diagnostics", "Other Diagnostic Data"),
     "OtherDataTypes": ("Other Data", "Other Data Types"),
 }
-PRIVACY_PURPOSES = {"AppFunctionality": "App Functionality", "Analytics": "Analytics"}
+PRIVACY_PURPOSES = {
+    "AppFunctionality": "App Functionality",
+    "Analytics": "Analytics",
+    "DeveloperAdvertising": "Developer’s Advertising or Marketing",
+    "ProductPersonalization": "Product Personalization",
+}
+# Purposes the label always answers, whether or not the app manifest declares
+# them: announcement emails and pushes, and the recommended reading depth.
+LABEL_PURPOSES = {
+    "EmailAddress": "DeveloperAdvertising",
+    "DeviceID": "DeveloperAdvertising",
+    "ProductInteraction": "ProductPersonalization",
+}
 # The label answers Device ID with these values whether or not the app manifest
-# declares the type; a manifest that declares it must declare the same values.
-DEVICE_ID = {"linked": True, "tracking": False, "purposes": ["AppFunctionality"]}
+# declares the type; a manifest that declares it must agree, apart from the
+# purpose in LABEL_PURPOSES.
+DEVICE_ID = {"linked": True, "tracking": False, "purposes": ["AppFunctionality", "DeveloperAdvertising"]}
 LISTING_FIELDS = {
     "locale": "Locale",
     "name": "Name",
@@ -577,8 +590,11 @@ def privacy_rules(repo, data):
         row["tracking"] |= tracking
         row["purposes"] = sorted({*row["purposes"], *(purpose.removeprefix(PURPOSE) for purpose in purposes)})
     expected.setdefault("DeviceID", DEVICE_ID)
+    for name, purpose in LABEL_PURPOSES.items():
+        if name in expected:
+            expected[name] = {**expected[name], "purposes": sorted({*expected[name]["purposes"], purpose})}
     require(expected["DeviceID"] == DEVICE_ID, APP_MANIFEST, "privacy-device-id",
-            "Device ID must be linked, for App Functionality, without tracking")
+            "Device ID must be linked, for App Functionality and announcements, without tracking")
     rows = privacy["data_types"]
     require(set(rows) == set(expected) and set(rows) <= set(PRIVACY_TYPES), "app_privacy.data_types", "privacy-types",
             "the label must list exactly the data types the app and its libraries declare")
