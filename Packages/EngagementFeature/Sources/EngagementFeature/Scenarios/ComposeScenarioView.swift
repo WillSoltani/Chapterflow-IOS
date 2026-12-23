@@ -110,9 +110,12 @@ public struct ComposeScenarioView: View {
 
     // MARK: Disclosure, then the submission gates (V2-15: OD-09 AI consent, OD-20 Conduct)
 
+    /// Who receives the text and what happens to it.
+    static let moderationDisclosureText = String(localized: "Submitting sends your text to Anthropic, an AI company, for an automatic review. If it is approved, other readers of this book may see it.")
+
     private var moderationDisclosure: some View {
         Label {
-            Text("Submitting sends your text to our AI provider for an automatic review. If it is approved, other readers of this book may see it.")
+            Text(Self.moderationDisclosureText)
                 .font(.cfFootnote)
                 .foregroundStyle(Color.cfSecondaryLabel)
                 .fixedSize(horizontal: false, vertical: true)

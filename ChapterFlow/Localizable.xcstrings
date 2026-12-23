@@ -12088,12 +12088,13 @@
         }
       }
     },
-    "Submitting sends your text to our AI provider for an automatic review. If it is approved, other readers of this book may see it." : {
+    "Submitting sends your text to Anthropic, an AI company, for an automatic review. If it is approved, other readers of this book may see it." : {
+      "comment" : "Shown above Submit when the reader writes a scenario. Anthropic is a company name; keep untranslated.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Submitting sends your text to our AI provider for an automatic review. If it is approved, other readers of this book may see it."
+            "value" : "Submitting sends your text to Anthropic, an AI company, for an automatic review. If it is approved, other readers of this book may see it."
           }
         }
       }

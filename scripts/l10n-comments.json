@@ -109,6 +109,7 @@
   "Submit a scenario: the scenario, with its book and chapter": "AI-processing disclosure list item, completing 'only when you:'. A scenario is the reader's own example of applying a chapter; it is reviewed automatically.",
   "Answers and feedback are AI-generated and can be wrong. Check anything important against the book.": "AI-processing disclosure: warns that AI answers and reflection feedback can be wrong.",
   "Sends this reflection to ChapterFlow's AI processor.": "Shown under the 'Get AI feedback' button, and read as its VoiceOver hint: what tapping the button sends.",
+  "Submitting sends your text to Anthropic, an AI company, for an automatic review. If it is approved, other readers of this book may see it.": "Shown above Submit when the reader writes a scenario. Anthropic is a company name; keep untranslated.",
   "AI processing consent withdrawn. Ask the Book, reflection feedback and new scenarios will need your consent again.": "Settings: shown after the reader withdraws the AI agreement, which covers all three features. 'Ask the Book' is a feature name.",
   "Ask the Book, reflection feedback and new scenarios will need your consent again": "VoiceOver hint of the Settings button that withdraws the AI agreement: what happens afterwards. 'Ask the Book' is a feature name.",
   "Read the Privacy Policy": "Link in the AI-processing disclosure that opens the Privacy Policy in the browser.",
