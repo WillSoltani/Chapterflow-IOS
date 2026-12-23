@@ -180,7 +180,8 @@ extension PaywallView {
 
 /// One line of the benefits list, from the server or built in. The symbol sits
 /// beside the words, and above them at accessibility sizes, where the words
-/// need the whole width.
+/// need the whole width. The words arrive finished: written by the server, or
+/// already localized.
 struct BenefitRow: View {
     let iconName: String
     let title: String
@@ -214,11 +215,11 @@ struct BenefitRow: View {
 
     private var words: some View {
         VStack(alignment: .leading, spacing: .cfSpacing2) {
-            Text(title)
+            Text(verbatim: title)
                 .font(.cfHeadline)
                 .foregroundStyle(Color.cfLabel)
             if let subtitle {
-                Text(subtitle)
+                Text(verbatim: subtitle)
                     .font(.cfFootnote)
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
@@ -271,6 +272,8 @@ struct ProductOptionRow: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
+    /// The marks stand beside the name, or under it when they do not fit. The
+    /// price stays on the name's line, so the parts read in order either way.
     private var inlineContent: some View {
         HStack(spacing: .cfSpacing12) {
             selectionSymbol
@@ -279,20 +282,26 @@ struct ProductOptionRow: View {
                     HStack(spacing: .cfSpacing8) {
                         name
                         badges
+                        Spacer(minLength: .cfSpacing4)
+                        VStack(alignment: .trailing, spacing: .cfSpacing2) {
+                            price
+                            period
+                        }
                     }
                     VStack(alignment: .leading, spacing: .cfSpacing4) {
-                        name
-                        badges
+                        HStack(alignment: .firstTextBaseline, spacing: .cfSpacing12) {
+                            name.frame(maxWidth: .infinity, alignment: .leading)
+                            price.fixedSize()
+                        }
+                        HStack(spacing: .cfSpacing12) {
+                            badges
+                            Spacer(minLength: 0)
+                            period.fixedSize()
+                        }
                     }
                 }
                 introductoryOffer
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .trailing, spacing: .cfSpacing2) {
-                price
-                period
-            }
-            .fixedSize(horizontal: true, vertical: false)
         }
     }
 
