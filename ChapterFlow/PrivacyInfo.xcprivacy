@@ -23,7 +23,7 @@
 	    • Product interaction (funnel events, no PII) → the API analytics beacon.
 	    • Coarse location → the API derives it from the request IP address and
 	      CDN headers and stores it with reading sessions, only while Share
-	      Usage Analytics is on (linked, Analytics; NL-app-store-submission-08).
+	      Usage Analytics is on.
 	    • Crash / performance / other diagnostic data → Sentry, NOT linked to
 	      the account (no user ID is attached; sendDefaultPii is off; email and
 	      Bearer tokens are scrubbed before send).

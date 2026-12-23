@@ -172,9 +172,9 @@ extension SettingsView {
     /// What VoiceOver says the withdraw button does.
     static let aiConsentWithdrawHint = String(localized: "Ask the Book, reflection feedback and new scenarios will need your consent again")
 
-    /// Withdraws the OD-09 AI-processing consent Ask the Book and scenarios record. Offered
-    /// only while the account has agreed, so it never appears as a control that
-    /// has nothing to do.
+    /// Withdraws the AI-processing consent that Ask the Book, reflection feedback
+    /// and new scenarios share. Offered only while the account has agreed, so it
+    /// never appears as a control that has nothing to do.
     @ViewBuilder
     var aiProcessingConsentRow: some View {
         if let model = settingsModel {
