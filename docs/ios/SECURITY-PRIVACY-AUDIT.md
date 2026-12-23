@@ -91,7 +91,7 @@ The label (owned by **P10.7**) must match the manifest above. Actual flows:
 | Email address | AWS Cognito / REST API (account) | yes | App Functionality | no |
 | Name / display name | REST API (profile) | yes | App Functionality | no |
 | User ID (Cognito subject) | REST API only (never sent to Sentry) | yes | App Functionality | no |
-| Device ID (identifier the API issues to the device; push token when notifications are on) | REST API: stored with the account for sign-in safety, abuse prevention and notification delivery | yes | App Functionality | no |
+| Device ID (identifier the API issues to the device; push token when notifications are on) | REST API: stored with the account for abuse prevention and, for the push token, notification delivery | yes | App Functionality | no |
 | Purchase history (sub status) | REST API (StoreKit → backend) | yes | App Functionality | no |
 | Other user content (notebook, highlights, "Ask", social) | REST API | yes | App Functionality | no |
 | Product interaction (funnel events, no PII) | REST API analytics beacon | yes | Analytics, App Functionality | no |

@@ -112,7 +112,7 @@ struct PrivacyManifestAuditTests {
                     == ["NSPrivacyCollectedDataTypePurposeAnalytics"]
             )
             // The device identifier is stored with the account (linked) and used
-            // only to run the service (sign-in safety and abuse prevention).
+            // only to run the service (abuse prevention and notification delivery).
             let device = types.first {
                 $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypeDeviceID"
             }

@@ -16,7 +16,7 @@
 	      the crash reporter has no way to attach a user or account identifier.
 	    • Device ID (the identifier the API issues to this device, and the push
 	      token when notifications are on) → the API, stored with the account
-	      for sign-in safety, abuse prevention and delivery.
+	      for abuse prevention and, for the push token, notification delivery.
 	    • Purchase history (subscription status) → the API (StoreKit → backend).
 	    • Other user content (notebook entries, highlights, "Ask the Book"
 	      questions, social posts) → the API.
