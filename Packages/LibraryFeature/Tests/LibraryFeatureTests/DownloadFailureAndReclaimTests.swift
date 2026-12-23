@@ -85,9 +85,11 @@ struct DownloadFailureAndReclaimTests {
             DownloadError.wifiRequired.errorDescription ?? ""
         ) }
 
-        // The observer has closed and the model has re-read durable state. The
-        // one message that tells the user how to fix this must still be on screen.
-        for _ in 0..<50 { await Task.yield() }
+        // The message is on screen before the model re-reads durable state, and
+        // that re-read is what could retract it. The observer stays live until
+        // the re-read has returned, so wait for that. The one message that tells
+        // the user how to fix this must still be there afterwards.
+        await waitUntil(timeout: .seconds(20)) { !model.downloadObserver.isLive }
         #expect(
             model.downloadState == .failed(DownloadError.wifiRequired.errorDescription ?? ""),
             "a control that reverts to 'Download for offline use' explains nothing"

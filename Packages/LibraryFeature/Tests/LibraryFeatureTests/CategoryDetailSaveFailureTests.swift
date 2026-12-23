@@ -105,18 +105,6 @@ struct CategoryDetailSaveFailureTests {
         }
     }
 
-    /// Bounded, clock-free settle: yields the main actor until the condition
-    /// holds. The view's retry closure spawns its write in a `Task`, so there is
-    /// nothing to `await` directly — but yielding (rather than sleeping) keeps
-    /// this deterministic under `--parallel` CPU contention.
-    private func settle(until condition: @MainActor () -> Bool) async -> Bool {
-        for _ in 0..<5_000 {
-            if condition() { return true }
-            await Task.yield()
-        }
-        return condition()
-    }
-
     // MARK: - The channel exists at all
 
     @Test("the pushed category screen has a channel for a failed save at all")
@@ -259,19 +247,31 @@ struct CategoryDetailSaveFailureTests {
         let notice = try #require(screen.categoryDetail(Self.category).saveFailureNotice)
         #expect(await repository.toggleCalls == 1)
 
+        let store = try #require(screen.categoryDetail(Self.category).savedBooks)
         await repository.setToggleError(nil)
         notice.onRetry()
 
+        // The model clears the notice when the retried write STARTS, so a
+        // cleared notice does not say the write arrived. Wait for the second
+        // write to reach the server and for the store to finish with it.
+        await waitUntil(timeout: .seconds(20)) {
+            await repository.toggleCalls >= 2 && !store.isWriting(Self.bookId)
+        }
+
         #expect(
-            await settle(until: { screen.model.saveFailure == nil }),
-            "\(presenter.rawValue): a recovered write clears the notice it raised"
+            await repository.toggleCalls == 2,
+            "\(presenter.rawValue): the retry must reach the server again, exactly once"
         )
-        #expect(await repository.toggleCalls == 2, "the retry must reach the server again")
+        #expect(screen.model.saveFailure == nil, "a recovered write leaves no notice behind")
         let pushed = screen.categoryDetail(Self.category)
         #expect(pushed.saveFailureNotice == nil)
         #expect(
             pushed.savedBookIds.contains(Self.bookId),
             "the retry asks for exactly what the first tap asked for"
+        )
+        #expect(
+            store.confirmedValue(Self.bookId) == true,
+            "the bookmark must rest on the server's answer, not on the optimistic flip"
         )
     }
 
