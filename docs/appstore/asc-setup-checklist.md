@@ -10,6 +10,7 @@ DRAFT — PENDING OWNER APPROVAL
 - apple_id — 6787864558
 - subscription_group_id — 22211821
 - subscription_group_name — ChapterFlow Pro
+- subscription_group_display_name — ChapterFlow Pro
 
 ## App IDs and capabilities
 
@@ -101,11 +102,35 @@ TODO (owner) · `ChapterflowWidgets/ChapterflowWidgets.entitlements`
 
 ## Owner actions
 
+### Paid Apps Agreement
+
+TODO (owner)
+
+Before any sandbox purchase test, open Business → Agreements as Account Holder, accept the Paid Apps Agreement, and complete the bank and tax forms. Apple allows sandbox purchases only while the agreement is Active.
+
+### Trader Status
+
+TODO (owner)
+
+Open Business → Agreements → Compliance → Digital Services Act → Complete Compliance Requirements and declare whether this is a trader account. Apple asks for the declaration even without distribution in the EU. A trader verifies an email address and a phone number, uploads a document that proves the business name and address, and has the contact details shown on the product page in the EU.
+
+### Digital Goods
+
+TODO (owner)
+
+Open App Information → Digital Goods and Services in Your Apps → Get Started. Proposed answers: Yes, customers can consume digital goods, and Yes, the app uses Apple In-App Purchase exclusively. The app sells Pro only through In-App Purchase; it also honors a subscription that already exists on the web. The choices for the EU stay locked for 12 months. No action is needed if the section does not appear.
+
+### Subscription Group
+
+TODO (owner)
+
+Open Subscriptions → ChapterFlow Pro → Display Name and Description → Add, choose English (U.S.) and enter the group display name ChapterFlow Pro. Apple reviews the group name separately from the two products.
+
 ### Availability
 
 TODO (owner)
 
-In W9, enter the English (U.S.) subscription copy for both existing products, choose their launch storefronts and add subscription review notes.
+In W9, enter the English (U.S.) display name, description and review note for both existing products. In Pricing and Availability, choose Specific Countries or Regions, select the launch storefronts and leave China mainland unselected: apps with book content need a publishing permit there.
 
 ### Provisioning
 
@@ -117,13 +142,13 @@ Before W8 TestFlight, reconcile the six shipping identifiers and capabilities, t
 
 TODO (owner)
 
-Add the subscription review screenshot and both listing screenshot sets in W9. Coordinate the listing images with W7-SCREENSHOTS-EULA.
+In W9, upload docs/appstore/subscription-review/paywall.png as the App Review screenshot of both subscriptions, and add both listing screenshot sets. Coordinate the listing images with W7-SCREENSHOTS-EULA.
 
 ### Review Contact
 
 TODO (owner)
 
-After the W8 deployment, create both reviewer accounts and enter the App Review contact in App Store Connect. Confirm <OWNER: support address> for the support page.
+After the W8 deployment, create the three reviewer accounts and enter the App Review contact in App Store Connect. Confirm <OWNER: support address> for the support page. Send a test report and check that it reaches the moderation inbox.
 
 ### Asc Api Key
 

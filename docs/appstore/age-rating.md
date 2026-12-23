@@ -2,19 +2,25 @@
 
 DRAFT — PENDING OWNER APPROVAL
 
-## Parental controls
+With these answers, Apple’s global age-rating table gives 13+.
+
+## In-App Controls
+
+### Parental controls
 
 No
 
 Settings provides no parent-managed controls.
 
-## Age assurance
+### Age assurance
 
 No
 
 Account registration uses email authentication without an age verification step.
 
-## Unrestricted web access
+## Capabilities
+
+### Unrestricted web access
 
 No
 
@@ -22,7 +28,7 @@ The app links to selected destinations such as its support and legal pages.
 
 Source: `Packages/CoreKit/Sources/CoreKit/Routing/ChapterFlowWebLinks.swift:21`
 
-## User-generated content
+### User-generated content
 
 Yes
 
@@ -30,15 +36,37 @@ Other readers’ approved scenarios appear with a Report button and, when set, t
 
 Source: `Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift`
 
-## Messaging and chat
+### Social media
 
-CONFIRM IN ASC (W9)
+No
 
-Pair nudges and AI questions ship. Confirm how the current questionnaire classifies those controls.
+Approved scenarios are a plain list inside one chapter. The app has no feed, follows, likes, comments or resharing.
+
+Source: `Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift`
+
+### Social media disabled for users under 13
+
+No
+
+The app has no social media feature to turn off and does not read an age range.
+
+### Messaging and chat
+
+Yes
+
+Apple’s definition includes public posting, and an approved scenario is posted to other readers. Reading partners can also send a nudge, which carries no text. There is no chat.
 
 Source: `Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift`
 
-## Advertising
+### Shared location
+
+No
+
+The app has no feature that shows one reader’s location to another.
+
+Source: `Packages/SocialFeature/Sources/SocialFeature/Views/PublicProfileView.swift`
+
+### Advertising
 
 No
 
@@ -46,132 +74,146 @@ The app’s subscription paywall describes ChapterFlow Pro and carries no advert
 
 Source: `Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift`
 
-## Profanity or crude humor
+## Mature Themes
 
-CONFIRM IN ASC (W9)
+### Profanity or crude humor
 
-Check the launch text and narration for profanity and account for text entered by readers.
+Infrequent
 
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
+Two catalog titles by Mark Manson contain a masked swear word. Strong language is rare in the guides.
 
-## Horror or fear themes
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
-CONFIRM IN ASC (W9)
+### Horror or fear themes
 
-Review the launch catalog for horror or fear themes in excerpts and narration.
+Infrequent
 
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
+The Denial of Death and The Gift of Fear discuss fear and mortality as subjects. No guide is written to frighten.
 
-## Alcohol, tobacco, or drug use or references
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
-CONFIRM IN ASC (W9)
+### Alcohol, tobacco, or drug use or references
 
-Check the launch excerpts and narration for references and how often they occur.
+Infrequent
 
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
+Guides on habits, such as Atomic Habits, The Power of Habit and The Tipping Point, use smoking, drinking or addiction as examples. They treat it as behavior to understand or change.
 
-## Mature or suggestive themes
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
-CONFIRM IN ASC (W9)
+### Dating and relationships
 
-Check the books, launch excerpts and generated answers for mature themes.
+No
 
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
+Reading partners join by invite code to follow each other’s reading. The app has no dating profiles, matching or companion character.
 
-## Sexual content or nudity
+Source: `Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/InvitePairView.swift`
 
-CONFIRM IN ASC (W9)
+## Medical or Wellness
 
-Review the launch excerpts and images and confirm the treatment of reader posts.
+### Medical or treatment information
 
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
+Infrequent
 
-## Graphic sexual content and nudity
+Some psychology and habit guides mention therapy, medication or addiction treatment, and Ask the Book can answer questions about them. They explain ideas from the books and are not written as care instructions.
 
-CONFIRM IN ASC (W9)
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
-Check launch artwork and content moderation against this item’s live definition.
+### Health or wellness topics
 
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
+Yes
 
-## Cartoon or fantasy violence
+Guides such as The 5 AM Club, Limitless and The Power of Habit discuss sleep, exercise, stress and routines.
 
-CONFIRM IN ASC (W9)
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
-Review launch illustrations and book content for cartoon or fantasy violence.
+## Sexuality or Nudity
 
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
+### Mature or suggestive themes
 
-## Realistic violence
+Infrequent
 
-CONFIRM IN ASC (W9)
+A small part of the catalog deals with abuse, war or politics, for example Can’t Hurt Me, Man’s Search for Meaning, The 33 Strategies of War and The Righteous Mind.
 
-Check the launch excerpts and narration for descriptions of realistic violence.
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
+### Sexual content or nudity
 
-## Prolonged graphic or sadistic realistic violence
+Infrequent
 
-CONFIRM IN ASC (W9)
+A few psychology guides, such as Predictably Irrational, describe research on attraction and sexual choices in plain, non-explicit words. None shows nudity.
 
-Check the catalog against the live definition of prolonged or graphic violence.
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
-
-## Guns or other weapons
-
-CONFIRM IN ASC (W9)
-
-Confirm launch titles and illustrations against the live descriptions of weapon content.
-
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
-
-## Simulated gambling
+### Graphic sexual content and nudity
 
 None
 
-Review cards and quizzes use chapter questions without betting mechanics.
+The catalog has no explicit sexual description or nudity.
 
-Source: `Packages/QuizFeature/Sources/QuizFeature/Views/QuizView.swift`
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
 
-## Gambling
+## Violence
+
+### Cartoon or fantasy violence
+
+None
+
+The catalog is non-fiction and has no cartoon or fantasy story.
+
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
+
+### Realistic violence
+
+Infrequent
+
+Extreme Ownership recounts combat, and The Gift of Fear discusses violent threats. The accounts are short and written as lessons.
+
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
+
+### Prolonged graphic or sadistic realistic violence
+
+None
+
+The guides are short text summaries without detailed injury or gore.
+
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
+
+### Guns or other weapons
+
+Infrequent
+
+Guides on war and combat, such as Extreme Ownership and The Art of War, mention weapons in text.
+
+Source: `Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json`
+
+## Chance-Based Activities
+
+### Gambling
 
 No
 
 The app has no real-money betting flow.
 
-## Contests
+### Simulated gambling
 
-CONFIRM IN ASC (W9)
+None
 
-Check whether the live form includes reading journeys or seasonal challenges in its contest definition.
+Thinking in Bets uses betting as a metaphor for decisions. The app has no betting or wagering, and quizzes use chapter questions.
 
-## Loot boxes
+Source: `Packages/QuizFeature/Sources/QuizFeature/Views/QuizView.swift`
+
+### Contests
+
+Infrequent
+
+A seasonal event lets a reader join a chapter goal and earn a badge and points. It has no ranking against other readers.
+
+Source: `Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventView.swift`
+
+### Loot boxes
 
 No
 
 The in-app shop offers known rewards rather than randomized purchases.
 
-## Medical or treatment information
-
-CONFIRM IN ASC (W9)
-
-Check launch titles and generated answers for treatment advice or descriptions.
-
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
-
-## Health or wellness topics
-
-CONFIRM IN ASC (W9)
-
-Review the launch catalog for health and wellness books and supporting material.
-
-Source: `Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift`
-
-## AI-generated content
-
-CONFIRM IN ASC (W9)
-
-Ask the Book returns AI-generated answers. Confirm the exact question and answer choices in ASC.
-
-Source: `Packages/AIFeature/Sources/AIFeature/Views/AskTheBookSheet.swift`
+Source: `Packages/EngagementFeature/Sources/EngagementFeature/FlowPoints/ShopItemCardView.swift`

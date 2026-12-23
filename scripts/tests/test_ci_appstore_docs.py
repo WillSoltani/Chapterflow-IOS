@@ -6,6 +6,7 @@ import json
 import plistlib
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -30,6 +31,7 @@ SOCIAL_LABELS = {
     "Scenarios from other readers": "Packages/EngagementFeature/Sources/EngagementFeature/ChapterApply/ChapterApplySheet.swift",
     "Report": "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift",
 }
+EULA_URL = "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
 ASSN_FILES = ("app/app/api/book/me/billing/apple/notifications/route.ts", "docs/ENVIRONMENT.md", "next.config.ts")
 
 
@@ -66,7 +68,9 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         shutil.copytree(ROOT / "docs/appstore", self.root / "docs/appstore", ignore=shutil.ignore_patterns("screenshots"))
         for relative in sorted({
             path for paths in (self.data["copy_sources"].values(), self.data["keyword_sources"].values(),
-                               (self.data["demo_accounts"]["source"],),
+                               (self.data["demo_accounts"]["source"], self.data["demo_accounts"]["scenario"]["source"],
+                                self.data["review"]["content"]["source"]),
+                               (row["source"] for row in self.data["app_privacy"]["data_types"].values()),
                                (row["source"] for row in self.data["age_rating"].values() if "source" in row),
                                (path for flow in self.data["review"]["flows"].values() for path in flow["sources"]))
             for path in paths
@@ -79,6 +83,19 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
             self.write(source, f'Text("{label}")\n' + "\n" * 100)
         self.write(self.v.ROUTING + "ChapterFlowWebLinks.swift",
                    'static let privacy = page("/privacy")\nstatic let support = page("/support")\n')
+        self.write(self.v.PAYWALL_LINKS, f'string: "{EULA_URL}"\n' + "\n" * 100)
+        self.manifest = {"NSPrivacyTracking": False, "NSPrivacyTrackingDomains": [], "NSPrivacyCollectedDataTypes": [
+            self.collected(name) for name in self.data["app_privacy"]["data_types"]
+            if name not in ("DeviceID", "OtherDataTypes")
+        ]}
+        self.plist(self.v.APP_MANIFEST, self.manifest)
+        self.write_json(self.v.SDK_MANIFESTS, {"manifests": [
+            {"path": "Library.bundle/PrivacyInfo.xcprivacy", "collected": [{
+                "type": "NSPrivacyCollectedDataTypeOtherDataTypes", "linked": False, "tracking": False,
+                "purposes": ["NSPrivacyCollectedDataTypePurposeAnalytics"],
+            }]},
+        ]})
+        self.paywall_image()
         main = self.data["checklist"]["bundles"]["com.chapterflow.ios"]
         self.data["checklist"]["bundles"] = {"com.chapterflow.ios": main}
         self.plist(main["source"], main["capabilities"])
@@ -111,7 +128,7 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         }})
         self.write_json("scripts/l10n-comments.json", dict.fromkeys(keys, comment))
         self.backend_file("lib/legal-urls.ts", 'path: "/privacy",\npath: "/support",\n')
-        entity = self.data["listing"]["copyright"].split(" ", 2)[2]
+        entity = self.data["listing"]["copyright"].split(" ", 1)[1]
         self.backend_file("lib/legal-entity.ts", f'export const LEGAL_ENTITY_NAME = "{entity}";\n')
         for relative, names in self.v.BACKEND_NAMES.items():
             self.backend_file(relative, "\n".join(sorted(names)))
@@ -131,6 +148,18 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
     def plist(self, relative, data):
         self.write(relative, plistlib.dumps(data).decode("utf-8"))
 
+    def collected(self, name):
+        row = self.data["app_privacy"]["data_types"][name]
+        prefix = "NSPrivacyCollectedDataType"
+        return {prefix: prefix + name, prefix + "Linked": row["linked"], prefix + "Tracking": row["tracking"],
+                prefix + "Purposes": [f"{prefix}Purpose{purpose}" for purpose in row["purposes"]]}
+
+    def paywall_image(self, size=(1320, 2868)):
+        target = self.root / "docs/appstore/subscription-review/paywall.png"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR" + struct.pack(">II", *size))
+        return target
+
     def backend_file(self, relative, text):
         self.write(self.backend / relative.replace("/", "--"), text)
 
@@ -138,6 +167,10 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         self.write_json(PACKAGE, self.data)
         for name, contents in self.v.render_docs(self.data).items():
             self.write(PACKAGE.parent / name, contents)
+
+    def sync_review(self):
+        self.data["review"]["paste_block"] = self.v.review_paste(self.data["review"])
+        self.sync()
 
     def sign_in(self, case, statements):
         self.data["review"]["sign_in"] = {"case": case, "statements": statements}
@@ -241,15 +274,17 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
 
     def test_review_notes_paste_block_over_4000_fails(self):
         self.fixture()
-        self.data["review"]["flows"]["audio"]["instructions"] = "a" * 4001
-        self.data["review"]["paste_block"] = self.v.review_paste(self.data["review"])
-        self.sync()
-        self.check("review-length")
+        flow = self.data["review"]["flows"]["audio"]
+        # Apple counts bytes: 1,400 arrows are 4,200 bytes.
+        for text in ("a" * 4001, "→" * 1400):
+            flow["instructions"] = text
+            self.sync_review()
+            self.check("review-length")
 
     def test_demo_account_spec_missing_free_or_pro_fails(self):
         self.fixture()
         accounts = dict(self.data["demo_accounts"]["accounts"])
-        for missing in ("Free", "Pro"):
+        for missing in ("Free", "Pro", "Deletion"):
             with self.subTest(missing=missing):
                 self.data["demo_accounts"]["accounts"] = {key: row for key, row in accounts.items() if key != missing}
                 self.sync()
@@ -277,9 +312,40 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
 
     def test_age_rating_answer_outside_allowed_set_fails(self):
         self.fixture()
-        self.data["age_rating"]["User-generated content"]["answer"] = "Frequent"
+        for answer in ("Frequent", "CONFIRM IN ASC (W9)"):
+            self.data["age_rating"]["User-generated content"]["answer"] = answer
+            self.sync()
+            self.check("age-answer")
+
+    def test_age_rating_follows_apples_question_list(self):
+        self.fixture()
+        self.assertEqual(len(self.v.AGE_ITEMS), 26)
+        original = copy.deepcopy(self.data["age_rating"])
+        for item in ("Social media", "Social media disabled for users under 13", "Shared location",
+                     "Dating and relationships"):
+            with self.subTest(missing=item):
+                self.data["age_rating"] = {key: row for key, row in original.items() if key != item}
+                self.sync()
+                self.check("age-item")
+        self.data["age_rating"] = {**original, "AI-generated content": {"answer": "Yes", "reason": "Ask the Book."}}
         self.sync()
-        self.check("age-answer")
+        self.check("age-item")
+        self.data["age_rating"] = {**original, "Social media": {"answer": "No"}}
+        self.sync()
+        self.check("age-evidence")
+
+    def test_age_rating_document_states_the_resulting_rating(self):
+        self.fixture()
+        page = self.root / PACKAGE.parent / "age-rating.md"
+        self.assertIn("gives 13+.", page.read_text(encoding="utf-8"))
+        for answer, rating in (("Frequent", "18+"), ("None", "13+")):
+            self.data["age_rating"]["Realistic violence"]["answer"] = answer
+            self.sync()
+            self.assertIn(f"gives {rating}.", page.read_text(encoding="utf-8"))
+            self.check()
+        for row, (allowed, _) in zip(self.data["age_rating"].values(), self.v.AGE_ITEMS.values()):
+            row["answer"] = "No" if "No" in allowed else "None"
+        self.assertEqual(self.v.age_result(self.data["age_rating"]), "4+")
 
     def test_age_rating_citation_missing_fails(self):
         self.fixture()
@@ -511,6 +577,171 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         self.backend_file(ASSN_FILES[1], "no notification URLs\n")
         self.backend_file(ASSN_FILES[2], "export default {};\n")
         self.check("backend-assn", backend=True)
+
+    def test_description_links_terms_and_privacy_and_says_the_content_is_original(self):
+        self.fixture()
+        original = self.data["listing"]["description"]
+        for text, rule in ((f"Terms of Use: {EULA_URL}", "terms-link"),
+                           (f"Privacy Policy: https://{HOST}/privacy", "terms-link"),
+                           (self.v.ORIGINAL_CONTENT, "original-content")):
+            with self.subTest(text=text):
+                self.assertIn(text, original)
+                changed = original.replace(text, "Read a chapter.")
+                self.data["copy_sources"].update(dict.fromkeys(changed.split("\n\n"), self.v.PAYWALL_LINKS))
+                self.data["copy_sources"] = {
+                    key: value for key, value in self.data["copy_sources"].items()
+                    if key in changed.split("\n\n") or key not in original.split("\n\n")
+                }
+                self.change_listing("description", changed)
+                self.check(rule)
+                self.fixture()
+
+    def test_copyright_and_marketing_url_formats(self):
+        self.fixture()
+        entity = self.data["listing"]["copyright"]
+        for value in (f"© {entity}", entity.split(" ", 1)[1]):
+            with self.subTest(copyright=value):
+                self.change_listing("copyright", value)
+                self.check("copyright-format")
+        self.change_listing("copyright", "2026 Another Company")
+        self.check("backend-entity", backend=True)
+        self.change_listing("copyright", entity)
+        for value in ("", "https://chapterflow.ca", "https://www.chapterflow.ca/app"):
+            with self.subTest(marketing=value):
+                self.change_listing("marketing_url", value)
+                self.check(backend=True, upload=True)
+        for value in ("http://chapterflow.ca", "chapterflow.ca", "https://", "https://a b.ca", "TBD"):
+            with self.subTest(marketing=value):
+                self.change_listing("marketing_url", value)
+                self.check("owner-marketing")
+
+    def test_subscription_description_over_45_fails(self):
+        self.fixture()
+        row = self.data["subscriptions"][0]
+        self.data["copy_sources"]["a" * 46] = self.data["copy_sources"].pop(row["description"])
+        row["description"] = "a" * 46
+        self.sync()
+        self.check("subscription-copy")
+
+    def test_subscription_review_note_and_image(self):
+        self.fixture()
+        row = self.data["subscriptions"][0]
+        for field, value in (("review_note", ""), ("review_note", "Two\nlines"),
+                             ("review_note", "The owner adds this at W9."), ("review_screenshot", "paywall.png")):
+            with self.subTest(field=field, value=value):
+                original, row[field] = row[field], value
+                self.sync()
+                self.check("subscription-review")
+                row[field] = original
+        self.sync()
+        self.paywall_image(size=(100, 100))
+        self.check(backend=True)
+        self.check("subscription-image", backend=True, upload=True)
+        self.paywall_image().unlink()
+        self.check(backend=True)
+        self.check("subscription-image", backend=True, upload=True)
+
+    def test_planning_words_in_the_review_notes_fail(self):
+        self.fixture()
+        flow = self.data["review"]["flows"]["pairing"]
+        original = flow["instructions"]
+        for text in ("Confirm the response target at W9.", "Do this after the owner resets the pair.",
+                     "Restore the seeded pair after testing.", "See OD-26.", "TODO: add the login."):
+            with self.subTest(text=text):
+                flow["instructions"] = f"{original} {text}"
+                self.sync_review()
+                self.check("review-internal")
+
+    def test_review_notes_keep_the_content_sentence_and_both_login_places(self):
+        self.fixture()
+        original = copy.deepcopy(self.data["review"])
+        for name in original["accounts"]:
+            self.assertIn(f"{name}: <OWNER: ", original["paste_block"])
+            self.data["review"] = copy.deepcopy(original)
+            self.data["review"]["accounts"][name] = "reviewer"
+            self.sync_review()
+            self.check("review-accounts")
+        self.data["review"] = copy.deepcopy(original)
+        self.data["review"]["content"]["statement"] = "ChapterFlow has books."
+        self.sync_review()
+        self.check("original-content")
+
+    def test_demo_scenario_and_sandbox_lane(self):
+        self.fixture()
+        original = copy.deepcopy(self.data["demo_accounts"])
+        for part, key, value, rule in (
+            ("scenario", "chapter", 2, "demo-scenario"), ("scenario", "state", "Pending", "demo-scenario"),
+            ("sandbox_purchases", "allowlist_secret", "OTHER_NAME", "demo-sandbox"),
+            ("sandbox_purchases", "switch_value", "true", "demo-sandbox"),
+        ):
+            with self.subTest(part=part, key=key):
+                self.data["demo_accounts"] = copy.deepcopy(original)
+                self.data["demo_accounts"][part][key] = value
+                self.sync()
+                self.check(rule)
+        self.data["demo_accounts"] = copy.deepcopy(original)
+        self.data["demo_accounts"]["steps"] = [step for step in original["steps"] if "deploy" not in step]
+        self.sync()
+        self.check("demo-sandbox")
+
+    def test_setup_tasks_cover_agreements_group_name_and_china(self):
+        self.fixture()
+        original = copy.deepcopy(self.data["checklist"])
+        for task in ("paid_apps_agreement", "trader_status", "digital_goods", "subscription_group"):
+            with self.subTest(task=task):
+                self.data["checklist"] = copy.deepcopy(original)
+                del self.data["checklist"]["tasks"][task]
+                self.sync()
+                self.check("owner-status")
+        self.data["checklist"] = copy.deepcopy(original)
+        self.data["checklist"]["tasks"]["availability"]["instructions"] = "Choose all storefronts."
+        self.sync()
+        self.check("availability-china")
+        self.data["checklist"] = copy.deepcopy(original)
+        del self.data["checklist"]["app_record"]["subscription_group_display_name"]
+        self.sync()
+        self.check("app-record")
+
+    # The label always answers Device ID. The app manifest may or may not
+    # declare the type, and must agree with the label when it does.
+    def test_privacy_label_matches_the_manifest_with_and_without_device_id(self):
+        self.fixture()
+        self.check()
+        types = self.manifest["NSPrivacyCollectedDataTypes"]
+        types.append(self.collected("DeviceID"))
+        self.plist(self.v.APP_MANIFEST, self.manifest)
+        self.check()
+        types[-1]["NSPrivacyCollectedDataTypeLinked"] = False
+        self.plist(self.v.APP_MANIFEST, self.manifest)
+        self.check("privacy-device-id")
+
+    def test_privacy_label_differs_from_the_manifest_fails(self):
+        self.fixture()
+        original = copy.deepcopy(self.data["app_privacy"])
+        for name in original["data_types"]:
+            with self.subTest(missing=name):
+                self.data["app_privacy"] = copy.deepcopy(original)
+                del self.data["app_privacy"]["data_types"][name]
+                self.sync()
+                self.check("privacy-types")
+            for field, value in (("linked", not original["data_types"][name]["linked"]), ("tracking", True),
+                                 ("purposes", [])):
+                with self.subTest(name=name, field=field):
+                    self.data["app_privacy"] = copy.deepcopy(original)
+                    self.data["app_privacy"]["data_types"][name][field] = value
+                    self.sync()
+                    self.check("privacy-manifest")
+        self.data["app_privacy"] = {**copy.deepcopy(original), "tracking": "Yes"}
+        self.sync()
+        self.check("privacy-answers")
+        self.data["app_privacy"] = original
+        self.sync()
+        self.plist(self.v.APP_MANIFEST, {**self.manifest, "NSPrivacyTracking": True})
+        self.check("privacy-tracking")
+        extra = {**self.collected("Name"), "NSPrivacyCollectedDataType": "NSPrivacyCollectedDataTypePhoneNumber"}
+        self.manifest["NSPrivacyCollectedDataTypes"].append(extra)
+        self.plist(self.v.APP_MANIFEST, self.manifest)
+        self.check("privacy-types")
 
     def test_backend_dir_without_any_backend_source_fails(self):
         self.fixture()

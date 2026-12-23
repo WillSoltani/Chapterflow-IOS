@@ -1,0 +1,41 @@
+# App Privacy answers
+
+DRAFT — PENDING OWNER APPROVAL
+
+## First questions
+
+- Do you or your third-party partners collect data from this app? — Yes
+- Is any of it used to track people? — No
+- Privacy policy URL — https://app.chapterflow.ca/privacy
+
+## Data types
+
+| Data type | Category | Collected | Linked to the user | Purposes | Used for tracking |
+|---|---|---|---|---|---|
+| Email Address | Contact Info | Yes | Yes | App Functionality | No |
+| Name | Contact Info | Yes | Yes | App Functionality | No |
+| User ID | Identifiers | Yes | Yes | App Functionality | No |
+| Device ID | Identifiers | Yes | Yes | App Functionality | No |
+| Purchase History | Purchases | Yes | Yes | App Functionality | No |
+| Other User Content | User Content | Yes | Yes | App Functionality | No |
+| Product Interaction | Usage Data | Yes | Yes | Analytics, App Functionality | No |
+| Coarse Location | Location | Yes | Yes | Analytics | No |
+| Crash Data | Diagnostics | Yes | No | App Functionality | No |
+| Performance Data | Diagnostics | Yes | No | App Functionality | No |
+| Other Diagnostic Data | Diagnostics | Yes | No | App Functionality | No |
+| Other Data Types | Other Data | Yes | No | Analytics | No |
+
+## What each data type covers
+
+- Email Address — The address used to sign in and to reach the account holder about the account. Source: `Packages/AuthKit/Sources/AuthKit/LogInView.swift`
+- Name — The display name on the reader’s profile, which reading partners see. Source: `Packages/SocialFeature/Sources/SocialFeature/Views/EditProfileView.swift`
+- User ID — The account identifier that ties requests to the account. Crash reports do not carry it. Source: `Packages/AuthKit/Sources/AuthKit/SessionIdentity.swift`
+- Device ID — An identifier the server gives the device to prevent abuse, and the push token when notifications are allowed. Source: `Packages/Networking/Sources/Networking/APIURLSessionConfiguration.swift`
+- Purchase History — App Store transactions and subscription status, used to unlock Pro. Source: `Packages/PaywallFeature/Sources/PaywallFeature/AppleVerifyReply.swift`
+- Other User Content — Notes, highlights, reflections, scenarios, reports and Ask the Book questions. Source: `Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift`
+- Product Interaction — Reading progress and quiz results that keep the account in sync. Usage analytics are added only while Share Usage Analytics is on. Source: `Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+PrivacySafetySection.swift`
+- Coarse Location — An approximate place the server derives from the IP address and stores only while Share Usage Analytics is on. Source: `docs/ios/SECURITY-PRIVACY-AUDIT.md`
+- Crash Data — Crash reports sent to Sentry without an account identifier. Source: `Packages/CoreKit/Sources/CoreKit/Crash/SentryCrashReporter.swift`
+- Performance Data — Performance measurements declared by the Sentry library. Source: `Packages/CoreKit/Sources/CoreKit/Crash/SentryCrashReporter.swift`
+- Other Diagnostic Data — Diagnostic details declared by the Sentry and AWS libraries. Source: `Packages/CoreKit/Sources/CoreKit/Crash/SentryCrashReporter.swift`
+- Other Data Types — Declared by the Amplify sign-in library in its own privacy manifest. Source: `docs/ios/SDK-PRIVACY-MANIFESTS.json`

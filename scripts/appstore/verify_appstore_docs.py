@@ -5,18 +5,40 @@ import argparse
 import json
 import plistlib
 import re
+import struct
 import sys
 from pathlib import Path
 
 
 BANNER = "DRAFT — PENDING OWNER APPROVAL"
 TODO = "TODO (owner)"
-CONFIRM = "CONFIRM IN ASC (W9)"
 EULA = "Apple’s Standard Licensed Application End User License Agreement"
 EMAIL_ONLY = "This build uses email sign-in only."
 FEDERATED = "Sign in with Apple and Google (Cognito hosted UI)."
 FALLBACK = "If provider setup is incomplete, the submitted build uses email sign-in only."
 SIGN_IN_CONFIRM = "CONFIRM AT W9 (OD-12)"
+# Said once in the description and once in the review notes. It follows the
+# copyright page of the ChapterFlow website.
+ORIGINAL_CONTENT = (
+    "ChapterFlow’s summaries, examples and quizzes are original works built around the ideas in non-fiction books; "
+    "they are not the original books, and ChapterFlow is not affiliated with their authors or publishers."
+)
+PAYWALL_LINKS = "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView+Sections.swift"
+# Logins are typed into App Store Connect only, so the repository keeps these
+# placeholders for good.
+REVIEW_ACCOUNTS = {
+    "Pro account": "<OWNER: Pro reviewer login>",
+    "Account for testing deletion": "<OWNER: expendable reviewer login>",
+}
+# Planning wording that App Review must never read in the paste block.
+INTERNAL = re.compile(r"\b(?:owner|seed(?:ed)?|W\d+|OD-\d+|TODO|ASC)\b", re.I)
+PAYWALL_IMAGE = "docs/appstore/subscription-review/paywall.png"
+PAYWALL_IMAGE_SIZE = (1320, 2868)
+SANDBOX_LANE = {
+    "allowlist_secret": "APPLE_IAP_TESTFLIGHT_QA_USER_IDS",
+    "switch_variable": "APPLE_IAP_TESTFLIGHT_SANDBOX_ENABLED",
+    "switch_value": "1",
+}
 PROJECT = "ChapterFlow.xcodeproj/project.pbxproj"
 ROUTING = "Packages/CoreKit/Sources/CoreKit/Routing/"
 CATALOG = "ChapterFlow/Localizable.xcstrings"
@@ -82,31 +104,77 @@ SOCIAL_PATH = {
 }
 YES_NO = ("Yes", "No")
 FREQUENCY = ("None", "Infrequent", "Frequent")
-AGE_ITEMS = {
-    "Parental controls": YES_NO,
-    "Age assurance": YES_NO,
-    "Unrestricted web access": YES_NO,
-    "User-generated content": YES_NO,
-    "Messaging and chat": YES_NO,
-    "Advertising": YES_NO,
-    "Profanity or crude humor": FREQUENCY,
-    "Horror or fear themes": FREQUENCY,
-    "Alcohol, tobacco, or drug use or references": FREQUENCY,
-    "Mature or suggestive themes": FREQUENCY,
-    "Sexual content or nudity": FREQUENCY,
-    "Graphic sexual content and nudity": FREQUENCY,
-    "Cartoon or fantasy violence": FREQUENCY,
-    "Realistic violence": FREQUENCY,
-    "Prolonged graphic or sadistic realistic violence": FREQUENCY,
-    "Guns or other weapons": FREQUENCY,
-    "Simulated gambling": FREQUENCY,
-    "Gambling": YES_NO,
-    "Contests": FREQUENCY,
-    "Loot boxes": YES_NO,
-    "Medical or treatment information": FREQUENCY,
-    "Health or wellness topics": YES_NO,
-    "AI-generated content": (),
+RATINGS = ("4+", "9+", "13+", "16+", "18+", "Unrated")
+# Apple's question list, in Apple's order: the allowed answers, and the lowest
+# rating Apple's global table gives an answer. An answer not listed keeps 4+.
+# https://developer.apple.com/help/app-store-connect/reference/app-information/age-ratings-values-and-definitions
+AGE_SECTIONS = {
+    "In-App Controls": {
+        "Parental controls": (YES_NO, {}),
+        "Age assurance": (YES_NO, {}),
+    },
+    "Capabilities": {
+        "Unrestricted web access": (YES_NO, {"Yes": "16+"}),
+        "User-generated content": (YES_NO, {}),
+        "Social media": (YES_NO, {"Yes": "13+"}),
+        "Social media disabled for users under 13": (YES_NO, {}),
+        "Messaging and chat": (YES_NO, {}),
+        "Shared location": (YES_NO, {}),
+        "Advertising": (YES_NO, {}),
+    },
+    "Mature Themes": {
+        "Profanity or crude humor": (FREQUENCY, {"Infrequent": "9+", "Frequent": "13+"}),
+        "Horror or fear themes": (FREQUENCY, {"Infrequent": "9+", "Frequent": "13+"}),
+        "Alcohol, tobacco, or drug use or references": (FREQUENCY, {"Infrequent": "13+", "Frequent": "18+"}),
+        "Dating and relationships": (YES_NO, {"Yes": "18+"}),
+    },
+    "Medical or Wellness": {
+        "Medical or treatment information": (FREQUENCY, {"Infrequent": "13+", "Frequent": "16+"}),
+        "Health or wellness topics": (YES_NO, {"Yes": "9+"}),
+    },
+    "Sexuality or Nudity": {
+        "Mature or suggestive themes": (FREQUENCY, {"Infrequent": "9+", "Frequent": "16+"}),
+        "Sexual content or nudity": (FREQUENCY, {"Infrequent": "13+", "Frequent": "18+"}),
+        "Graphic sexual content and nudity": (FREQUENCY, {"Infrequent": "Unrated", "Frequent": "Unrated"}),
+    },
+    "Violence": {
+        "Cartoon or fantasy violence": (FREQUENCY, {"Infrequent": "9+", "Frequent": "13+"}),
+        "Realistic violence": (FREQUENCY, {"Infrequent": "13+", "Frequent": "18+"}),
+        "Prolonged graphic or sadistic realistic violence": (
+            FREQUENCY, {"Infrequent": "Unrated", "Frequent": "Unrated"}),
+        "Guns or other weapons": (FREQUENCY, {"Infrequent": "9+", "Frequent": "13+"}),
+    },
+    "Chance-Based Activities": {
+        "Gambling": (YES_NO, {"Yes": "18+"}),
+        "Simulated gambling": (FREQUENCY, {"Infrequent": "13+", "Frequent": "18+"}),
+        "Contests": (FREQUENCY, {"Frequent": "13+"}),
+        "Loot boxes": (YES_NO, {"Yes": "9+"}),
+    },
 }
+AGE_ITEMS = {item: rule for rows in AGE_SECTIONS.values() for item, rule in rows.items()}
+APP_MANIFEST = "ChapterFlow/PrivacyInfo.xcprivacy"
+SDK_MANIFESTS = "docs/ios/SDK-PRIVACY-MANIFESTS.json"
+DATA_TYPE = "NSPrivacyCollectedDataType"
+PURPOSE = DATA_TYPE + "Purpose"
+# Apple's category and label for each data type the app or a library declares.
+PRIVACY_TYPES = {
+    "EmailAddress": ("Contact Info", "Email Address"),
+    "Name": ("Contact Info", "Name"),
+    "UserID": ("Identifiers", "User ID"),
+    "DeviceID": ("Identifiers", "Device ID"),
+    "PurchaseHistory": ("Purchases", "Purchase History"),
+    "OtherUserContent": ("User Content", "Other User Content"),
+    "ProductInteraction": ("Usage Data", "Product Interaction"),
+    "CoarseLocation": ("Location", "Coarse Location"),
+    "CrashData": ("Diagnostics", "Crash Data"),
+    "PerformanceData": ("Diagnostics", "Performance Data"),
+    "OtherDiagnosticData": ("Diagnostics", "Other Diagnostic Data"),
+    "OtherDataTypes": ("Other Data", "Other Data Types"),
+}
+PRIVACY_PURPOSES = {"AppFunctionality": "App Functionality", "Analytics": "Analytics"}
+# The label answers Device ID with these values whether or not the app manifest
+# declares the type; a manifest that declares it must declare the same values.
+DEVICE_ID = {"linked": True, "tracking": False, "purposes": ["AppFunctionality"]}
 LISTING_FIELDS = {
     "locale": "Locale",
     "name": "Name",
@@ -161,6 +229,7 @@ DOCS = {
     "review-notes.md": "App Review notes",
     "demo-accounts.md": "App Review demo accounts",
     "age-rating.md": "Age-rating questionnaire",
+    "app-privacy.md": "App Privacy answers",
     "asc-setup-checklist.md": "App Store Connect setup checklist",
 }
 
@@ -276,8 +345,11 @@ def listing_rules(repo, data):
     require(catalog["sourceLanguage"] == "en" and localizations <= {"en"} and listing["locale"] == "en-US",
             "listing.locale", "listing-locale", "expected English (U.S.) for the English-only catalog")
     require(listing["eula"] == EULA, "listing.eula", "standard-eula", "OD-21 requires Apple's standard EULA")
-    require(listing["marketing_url"] == "<OWNER: marketing URL>", "listing.marketing_url", "owner-marketing",
-            "marketing URL is pending the owner's decision")
+    require(re.fullmatch(r"(?:<OWNER: marketing URL>|https://[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:/[^\s<>]*)?)?",
+                         listing["marketing_url"]), "listing.marketing_url", "owner-marketing",
+            "expected an https address, an empty value or the owner placeholder")
+    require(re.fullmatch(r"\d{4} [^\s©].*", listing["copyright"]), "listing.copyright", "copyright-format",
+            "expected the year and the owner; App Store Connect adds the symbol")
     require(all(listing[field].strip() for field in ("copyright", "primary_category", "secondary_category")),
             "listing", "listing-fields", "copyright and both category choices are required")
 
@@ -298,7 +370,7 @@ def listing_rules(repo, data):
                    ("name", "subtitle", "promotional_text", "description", "keywords")}
     for index, product in enumerate(data["subscriptions"]):
         label = f"subscriptions[{index}]"
-        for field, limit in (("display_name", 30), ("description", 55)):
+        for field, limit in (("display_name", 30), ("description", 45)):
             require(0 < len(product[field].strip()) <= len(product[field]) <= limit,
                     f"{label}.{field}", "subscription-copy", f"expected 1–{limit} characters")
             copy_fields[f"{label}.{field}"] = product[field]
@@ -324,6 +396,13 @@ def listing_rules(repo, data):
             "copy-source", "sources must match current listing copy")
     for source in (*sources.values(), *data["science_sources"].values()):
         citation(repo, source, "listing.copy_sources")
+    eula = re.search(r'"(https://www\.apple\.com/[^"\s]+/stdeula/)"', read(repo, PAYWALL_LINKS))
+    require(eula, PAYWALL_LINKS, "terms-link", "could not read the in-app standard EULA address")
+    lines = listing["description"].splitlines()
+    require(f"Terms of Use: {eula[1]}" in lines and f"Privacy Policy: {listing['privacy_url']}" in lines,
+            "listing.description", "terms-link", "the description must link the terms and the privacy policy")
+    require(ORIGINAL_CONTENT in lines, "listing.description", "original-content",
+            "the description must say the content is original and not the books")
     return host[1], path_by_field
 
 
@@ -337,14 +416,23 @@ def review_rules(repo, data, workflow, upload):
                 f"review.flows.{name}", "review-flow", "expected navigation, instructions and sources")
         for source in flow["sources"]:
             citation(repo, source, f"review.flows.{name}")
-    require(len(review["paste_block"]) <= 4000, "review.paste_block", "review-length",
-            "App Review paste block exceeds 4,000 characters")
+    require(len(review["paste_block"].encode("utf-8")) <= 4000, "review.paste_block", "review-length",
+            "App Review paste block exceeds 4,000 UTF-8 bytes")
+    require(review["content"]["statement"] == ORIGINAL_CONTENT, "review.content", "original-content",
+            "the review notes must repeat the description's sentence about original content")
+    citation(repo, review["content"]["source"], "review.content")
+    require(review["accounts"] == REVIEW_ACCOUNTS, "review.accounts", "review-accounts",
+            "keep the placeholders for the Pro and the expendable account")
     require(review["paste_block"] == review_paste(review), "review.paste_block", "review-parity",
             "paste block must contain the sign-in statement and all current reviewer flows")
     require(review["contact"] == {"name": "<OWNER: App Review contact name>",
                                  "email": "<OWNER: App Review contact email>",
                                  "telephone": "<OWNER: App Review contact phone>"},
             "review.contact", "owner-contact", "use the owner contact placeholders")
+    # The sign-in statement has its own rule below.
+    written = review_paste({**review, "sign_in": {"statements": []}})
+    require(not INTERNAL.search(PLACEHOLDER.sub("", written)), "review.paste_block", "review-internal",
+            "App Review reads this text; keep planning notes and owner tasks out of it")
     claims = " ".join([review["paste_block"], *review["sign_in"]["statements"]])
     require(not re.search(r"\bgoogle\b", claims, re.I) or re.search(r"\bapple\b", " ".join(
         review["sign_in"]["statements"]), re.I), "review.sign_in", "google-without-apple",
@@ -381,7 +469,12 @@ def review_rules(repo, data, workflow, upload):
 
 
 def review_paste(review):
-    parts = [" ".join(review["sign_in"]["statements"])]
+    parts = [
+        " ".join(review["sign_in"]["statements"]),
+        review["content"]["statement"],
+        "\n".join(["Reviewer accounts", "Free account: in the sign-in fields of App Review Information.",
+                   *(f"{name}: {login}" for name, login in review["accounts"].items())]),
+    ]
     for name, title in REVIEW_FLOWS.items():
         flow = review["flows"][name]
         parts.append(f"{title}\n{flow['navigation']}\n{flow['instructions']}")
@@ -410,16 +503,28 @@ def reflection_rules(repo, data):
 
 def demo_rules(repo, data):
     demo = data["demo_accounts"]
-    require(set(demo["accounts"]) == {"Free", "Pro"}, "demo_accounts.accounts", "demo-plans",
-            "expected exactly one Free and one Pro reviewer account")
+    require(set(demo["accounts"]) == {"Free", "Pro", "Deletion"}, "demo_accounts.accounts", "demo-plans",
+            "expected exactly one Free, one Pro and one expendable reviewer account")
     require(demo["creator"] == "Owner" and demo["timing"] == "After the W8 backend deploy (OD-26)"
             and demo["verification"].strip() and demo["source"], "demo_accounts", "demo-setup",
             "require an owner, W8 dependency, W9 verification and an entitlement citation")
     citation(repo, demo["source"], "demo_accounts.source")
+    scenario = demo["scenario"]
+    citation(repo, scenario["source"], "demo_accounts.scenario")
+    require(scenario["author"] == "Pro" and scenario["reader"] == "Free" and scenario["state"] == "Approved"
+            and f"{scenario['book']}, chapter {scenario['chapter']}" in data["review"]["paste_block"],
+            "demo_accounts.scenario", "demo-scenario",
+            "expected one approved scenario on the chapter the review notes name")
+    require(demo["sandbox_purchases"] == SANDBOX_LANE and demo["steps"] and all(
+        any(name in step for step in demo["steps"]) for name in (
+            SANDBOX_LANE["allowlist_secret"], SANDBOX_LANE["switch_variable"], "deploy")
+    ), "demo_accounts.sandbox_purchases", "demo-sandbox",
+            "expected the allowlist, the switch and the server deploy by name")
     for name, account in demo["accounts"].items():
         expected = {
-            "onboarding": "Complete", "books_in_progress": 1, "reflections": 1,
-            "paired_with": "Pro" if name == "Free" else "Free",
+            "onboarding": "Complete", "book_in_progress": scenario["book"],
+            "reflections": 0 if name == "Deletion" else 1,
+            "paired_with": {"Free": "Pro", "Pro": "Free"}.get(name),
             "grant": "Admin Pro grant" if name == "Pro" else "Free plan",
             "proSource": "admin" if name == "Pro" else None,
         }
@@ -430,20 +535,65 @@ def demo_rules(repo, data):
 def age_rules(repo, data):
     age = data["age_rating"]
     require(set(age) == set(AGE_ITEMS), "age_rating", "age-item", "expected all questionnaire items")
-    for item, allowed in AGE_ITEMS.items():
+    for item, (allowed, _) in AGE_ITEMS.items():
         row = age[item]
         require(row.get("answer"), "age_rating", "age-answer-required", "each item requires an answer")
-        require(row["answer"] in (*allowed, CONFIRM), "age_rating", "age-answer",
+        require(row["answer"] in allowed, "age_rating", "age-answer",
                 "answer is outside the item's allowed set")
-        require(row.get("source") or row.get("reason", "").strip(), "age_rating", "age-evidence",
-                "each item requires a source citation or a one-line reason")
+        require(row.get("reason", "").strip() and "\n" not in row["reason"], "age_rating", "age-evidence",
+                "each item requires a one-line reason")
         if row.get("source"):
             citation(repo, row["source"], "age_rating")
-        if row.get("reason"):
-            require("\n" not in row["reason"], "age_rating", "age-evidence", "expected a one-line reason")
-        if row["answer"] == CONFIRM:
-            require(row.get("reason", "").strip(), "age_rating", "age-evidence",
-                    "explain what the owner must confirm in ASC")
+
+
+def age_result(age):
+    """The rating Apple's global table gives these answers."""
+    return max((AGE_ITEMS[item][1].get(row.get("answer"), "4+") for item, row in age.items() if item in AGE_ITEMS),
+               key=RATINGS.index, default="4+")
+
+
+def privacy_rules(repo, data):
+    """The label answers equal what the app and its libraries declare."""
+    privacy = data["app_privacy"]
+    require(privacy["collects_data"] == "Yes" and privacy["tracking"] == "No", "app_privacy", "privacy-answers",
+            "expected data collection without tracking")
+    manifest = read_plist(repo, APP_MANIFEST)
+    require(manifest["NSPrivacyTracking"] is False and manifest["NSPrivacyTrackingDomains"] == [], APP_MANIFEST,
+            "privacy-tracking", "the label answers no tracking")
+    declared = [(row[DATA_TYPE], row[DATA_TYPE + "Linked"], row[DATA_TYPE + "Tracking"], row[DATA_TYPE + "Purposes"])
+                for row in manifest["NSPrivacyCollectedDataTypes"]]
+    # The record also restates the app's own manifest, which is read above.
+    declared += [(row["type"], row["linked"], row["tracking"], row["purposes"])
+                 for library in read_json(repo, SDK_MANIFESTS)["manifests"] if library["path"] != Path(APP_MANIFEST).name
+                 for row in library["collected"]]
+    expected = {}
+    for name, linked, tracking, purposes in declared:
+        row = expected.setdefault(name.removeprefix(DATA_TYPE), {"linked": False, "tracking": False, "purposes": []})
+        row["linked"] |= linked
+        row["tracking"] |= tracking
+        row["purposes"] = sorted({*row["purposes"], *(purpose.removeprefix(PURPOSE) for purpose in purposes)})
+    expected.setdefault("DeviceID", DEVICE_ID)
+    require(expected["DeviceID"] == DEVICE_ID, APP_MANIFEST, "privacy-device-id",
+            "Device ID must be linked, for App Functionality, without tracking")
+    rows = privacy["data_types"]
+    require(set(rows) == set(expected) and set(rows) <= set(PRIVACY_TYPES), "app_privacy.data_types", "privacy-types",
+            "the label must list exactly the data types the app and its libraries declare")
+    for name, row in rows.items():
+        require({key: row[key] for key in ("linked", "tracking", "purposes")} == expected[name],
+                f"app_privacy.{name}", "privacy-manifest", "the answers must match the privacy manifests")
+        require(row["reason"].strip() and "\n" not in row["reason"], f"app_privacy.{name}", "privacy-evidence",
+                "each data type requires a one-line reason")
+        citation(repo, row["source"], f"app_privacy.{name}")
+
+
+def paywall_image_rules(repo):
+    path = repo / PAYWALL_IMAGE
+    require(path.is_file() and not path.is_symlink(), PAYWALL_IMAGE, "subscription-image",
+            "--for-upload requires the paywall image for the subscription review")
+    header = path.read_bytes()[:24]
+    require(header[:8] == b"\x89PNG\r\n\x1a\n" and header[12:16] == b"IHDR"
+            and struct.unpack(">II", header[16:24]) == PAYWALL_IMAGE_SIZE, PAYWALL_IMAGE, "subscription-image",
+            "expected a 1320 × 2868 PNG")
 
 
 def entitlements(repo, project):
@@ -508,7 +658,8 @@ def checklist_rules(repo, data, project, workflow, upload, host):
     record = checklist["app_record"]
     require(record == {"status": TODO, "team": "<OWNER: Apple Team ID>", "bundle_id": APP_ID,
                        "apple_id": "6787864558", "subscription_group_id": "22211821",
-                       "subscription_group_name": "ChapterFlow Pro"},
+                       "subscription_group_name": "ChapterFlow Pro",
+                       "subscription_group_display_name": "ChapterFlow Pro"},
             "checklist.app_record", "app-record", "expected the existing OD-04 app and subscription group")
     kit = read_json(repo, STOREKIT)
     groups = kit["subscriptionGroups"]
@@ -528,6 +679,9 @@ def checklist_rules(repo, data, project, workflow, upload, host):
         require((row["apple_id"], row["asc_us_price"], row["period"], row["status"], row["asc_record_state"])
                 == (apple_id, expected_price, period, TODO, "Missing Metadata"), "checklist.products",
                 "product-record", "draft must match the recorded OD-04 subscription metadata, price and status")
+        require(row["review_note"].strip() and "\n" not in row["review_note"] and len(row["review_note"]) <= 4000
+                and not INTERNAL.search(row["review_note"]) and row["review_screenshot"] == PAYWALL_IMAGE,
+                "checklist.products", "subscription-review", "expected one review-note line and the paywall image path")
         source = kit_products[product_id]
         require(source["recurringSubscriptionPeriod"] == period and source["familyShareable"] is False,
                 STOREKIT, "product-configuration", "OD-05 requires recurring products with Family Sharing disabled")
@@ -535,12 +689,15 @@ def checklist_rules(repo, data, project, workflow, upload, host):
             print("FINDING: OD-36: W5-RELEASE-LANE: StoreKit displayPrice differs from ASC for " + product_id)
             require(not upload, STOREKIT, "storekit-price", "OD-36 mismatch blocks upload")
 
-    tasks = {"availability", "provisioning", "review_screenshots", "review_contact",
+    tasks = {"paid_apps_agreement", "trader_status", "digital_goods", "subscription_group",
+             "availability", "provisioning", "review_screenshots", "review_contact",
              "asc_api_key", "apns_key", "od20_catalog", "cognito_hosted_ui", "terms_deploy"}
     require(checklist["tasks"].keys() == tasks and all(
         row.get("status") == TODO and row.get("instructions", "").strip()
         for row in checklist["tasks"].values()
     ), "checklist.tasks", "owner-status", "each required checklist action must be an owner TODO")
+    require("China mainland unselected" in checklist["tasks"]["availability"]["instructions"], "checklist.tasks",
+            "availability-china", "apps with book content need a publishing permit there")
     comments = read_json(repo, "scripts/l10n-comments.json")
     catalog = read_json(repo, CATALOG)["strings"]
     od20 = {key for key, entry in catalog.items() if "pending owner approval (OD-20)" in entry.get("comment", "")}
@@ -598,7 +755,7 @@ def backend_rules(backend, data, host, paths, upload):
                     "backend/lib/legal-urls.ts", "backend-legal-url", "legal path is missing")
     if "copyright entity" in evaluated:
         entity = re.search(r'\bLEGAL_ENTITY_NAME\s*=\s*"([^"]+)"', source("lib/legal-entity.ts"))
-        require(entity and re.fullmatch(rf"© \d{{4}} {re.escape(entity[1])}", data["listing"]["copyright"]),
+        require(entity and re.fullmatch(rf"\d{{4}} {re.escape(entity[1])}", data["listing"]["copyright"]),
                 "listing.copyright", "backend-entity", "copyright must name the backend legal entity")
     if "OD-04 environment names" in evaluated:
         for relative, names in BACKEND_NAMES.items():
@@ -636,7 +793,8 @@ def render_docs(data):
     for product in data["subscriptions"]:
         listing.append(section(product["product_id"], "\n\n".join([
             "Display name", block(product["display_name"]), "Description",
-            block(product["description"]), "Price as configured in App Store Connect.",
+            block(product["description"]), "Review note", block(product["review_note"]),
+            f"Review screenshot: `{product['review_screenshot']}`", "Price as configured in App Store Connect.",
         ])))
     listing.append(section("Copy sources", items({
         claim.replace("\n", " "): f"`{source}`" for claim, source in data["copy_sources"].items()
@@ -651,23 +809,51 @@ def render_docs(data):
     notes = [
         section("App Review contact", items(review["contact"])),
         section("Review Notes paste block", block(review["paste_block"])),
-        section("Source references", "\n".join(
+        section("Source references", f"- Original content — `{review['content']['source']}`\n" + "\n".join(
             f"- {REVIEW_FLOWS[name]} — " + ", ".join(f"`{path}`" for path in review["flows"][name]["sources"])
             for name in REVIEW_FLOWS if name in review["flows"]
         )),
     ]
     demo = data["demo_accounts"]
     accounts = [
-        section("Owner setup", f"{demo['creator']} · {demo['timing']}"),
+        section("Owner setup", f"{demo['creator']} · {demo['timing']}\n\n" + "\n".join(
+            f"{number}. {step}" for number, step in enumerate(demo["steps"], 1))),
         section("W9 verification", demo["verification"] + f"\n\nSource: `{demo['source']}`"),
         *[section(name, items({key: str(value) if value is not None else "none"
                                for key, value in account.items()}))
           for name, account in demo["accounts"].items()],
+        section("Approved scenario", items({key: f"`{value}`" if key == "source" else value
+                                            for key, value in demo["scenario"].items()})),
+        section("Sandbox purchases", items({key: f"`{value}`" for key, value in demo["sandbox_purchases"].items()})),
     ]
-    age = [section(item, "\n\n".join(
-        [row.get("answer", ""), *([row["reason"]] if row.get("reason") else []),
-         *([f"Source: `{row['source']}`"] if row.get("source") else [])]
-    )) for item, row in data["age_rating"].items()]
+    age = [f"With these answers, Apple’s global age-rating table gives {age_result(data['age_rating'])}."]
+    for title, rules in AGE_SECTIONS.items():
+        rows = []
+        for item in rules:
+            row = data["age_rating"].get(item, {})
+            rows.append("\n\n".join([f"### {item}", row.get("answer", ""), row.get("reason", ""),
+                                     *([f"Source: `{row['source']}`"] if row.get("source") else [])]))
+        age.append(section(title, "\n\n".join(rows)))
+
+    label = data["app_privacy"]
+    table = ["| Data type | Category | Collected | Linked to the user | Purposes | Used for tracking |",
+             "|---|---|---|---|---|---|"]
+    details = []
+    for name, row in label["data_types"].items():
+        category, title = PRIVACY_TYPES.get(name, ("", name))
+        purposes = ", ".join(PRIVACY_PURPOSES.get(purpose, purpose) for purpose in row["purposes"])
+        table.append(f"| {title} | {category} | Yes | {'Yes' if row['linked'] else 'No'} | {purposes} | "
+                     f"{'Yes' if row['tracking'] else 'No'} |")
+        details.append(f"- {title} — {row['reason']} Source: `{row['source']}`")
+    privacy = [
+        section("First questions", items({
+            "Do you or your third-party partners collect data from this app?": label["collects_data"],
+            "Is any of it used to track people?": label["tracking"],
+            "Privacy policy URL": data["listing"]["privacy_url"],
+        })),
+        section("Data types", "\n".join(table)),
+        section("What each data type covers", "\n".join(details)),
+    ]
 
     setup = data["checklist"]
     bundles = []
@@ -705,7 +891,7 @@ def render_docs(data):
         name: f"# {DOCS[name]}\n\n{BANNER}\n\n" + "\n\n".join(sections) + "\n"
         for name, sections in {
             "listing.md": listing, "review-notes.md": notes, "demo-accounts.md": accounts,
-            "age-rating.md": age, "asc-setup-checklist.md": checklist,
+            "age-rating.md": age, "app-privacy.md": privacy, "asc-setup-checklist.md": checklist,
         }.items()
     }
 
@@ -726,11 +912,14 @@ def verify(repo, backend, upload):
     reflection_rules(repo, data)
     demo_rules(repo, data)
     age_rules(repo, data)
+    privacy_rules(repo, data)
     checklist_rules(repo, data, project, workflow, upload, host)
     for name, expected in render_docs(data).items():
         require(files[name] == expected, f"docs/appstore/{name}", "document-parity",
                 "Markdown fields must mirror the JSON package exactly")
     backend_rules(backend, data, host, paths, upload)
+    if upload:
+        paywall_image_rules(repo)
     label = "upload checks" if upload else "draft checks"
     print(f"PASS: App Store {label}; {len(files)} Markdown drafts and one JSON package")
 
