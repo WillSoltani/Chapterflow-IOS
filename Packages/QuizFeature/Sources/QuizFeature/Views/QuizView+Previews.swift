@@ -1,3 +1,4 @@
+import DesignSystem
 import SwiftUI
 
 // Previews for ``QuizView`` and ``QuizResultView``, kept out of `QuizView.swift`
@@ -64,6 +65,38 @@ import SwiftUI
         onContinue: {},
         onRetry: {}
     )
+}
+
+#Preview("Quiz — cards and submit area") {
+    quizSurfaces
+}
+
+#Preview("Quiz — cards and submit area (dark)") {
+    quizSurfaces
+        .preferredColorScheme(.dark)
+}
+
+@MainActor
+private var quizSurfaces: some View {
+    let question = QuizPreviewData.session.questions[0]
+    let result = QuizPreviewData.failedResult.questionResults[0]
+    return VStack(spacing: .cfSpacing16) {
+        QuizQuestionCard(
+            index: 0, total: 3, question: question,
+            selectedChoiceId: result.selectedChoiceId, questionResult: nil, onSelect: { _ in }
+        )
+        QuizQuestionCard(
+            index: 0, total: 3, question: question,
+            selectedChoiceId: result.selectedChoiceId, questionResult: result, onSelect: { _ in }
+        )
+        QuizSubmitArea {
+            Button("Submit Quiz") {}
+                .buttonStyle(QuizPrimaryButtonStyle())
+                .disabled(true)
+                .padding(.cfSpacing20)
+        }
+    }
+    .background(QuizSurface.page)
 }
 
 #Preview("Quiz — XXL text") {

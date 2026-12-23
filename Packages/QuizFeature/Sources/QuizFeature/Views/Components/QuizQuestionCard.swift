@@ -73,7 +73,7 @@ public struct QuizQuestionCard: View {
         .padding(.cfSpacing20)
         .background(
             RoundedRectangle(cornerRadius: .cfRadius16)
-                .fill(.regularMaterial)
+                .fill(QuizSurface.card)
         )
         .accessibilityElement(children: .contain)
     }

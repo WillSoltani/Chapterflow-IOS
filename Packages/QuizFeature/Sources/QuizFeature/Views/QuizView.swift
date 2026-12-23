@@ -33,7 +33,6 @@ public struct QuizView: View {
     /// ``QuizResultView`` (QUIZ-CONT). Defaults to `true` for hosts that do not know.
     public let nextChapterExists: Bool
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     /// The ONE shared path monitor, if the composition root's environment
     /// reaches this view — it is presented as a sheet inside a full-screen
     /// cover, and nothing in this package can prove that hop resolves. So it is
@@ -72,6 +71,8 @@ public struct QuizView: View {
     public var body: some View {
         NavigationStack {
             content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(QuizSurface.page)
                 .navigationTitle("Chapter \(model.chapterNumber) Quiz")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
@@ -180,7 +181,7 @@ public struct QuizView: View {
     // MARK: - Submit area
 
     private var submitArea: some View {
-        VStack(spacing: 0) {
+        QuizSubmitArea {
             switch submitBanner {
             case .refreshRequired:
                 refreshRequiredBanner
@@ -214,24 +215,13 @@ public struct QuizView: View {
                         Text("Submit Quiz")
                     }
                 }
-                .font(.cfHeadline)
-                .frame(maxWidth: .infinity)
-                .padding(.cfSpacing16)
-                .background(
-                    primaryActionEnabled
-                        ? Color.cfAccent
-                        : Color.cfSecondaryBackground,
-                    in: RoundedRectangle(cornerRadius: .cfRadius12)
-                )
-                .foregroundStyle(primaryActionEnabled ? .white : Color.cfTertiaryLabel)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(QuizPrimaryButtonStyle())
             .disabled(!primaryActionEnabled)
             .accessibilityLabel(submitAccessibilityLabel)
             .padding(.horizontal, .cfSpacing20)
             .padding(.vertical, .cfSpacing16)
         }
-        .background(reduceTransparency ? AnyShapeStyle(Color.cfBackground) : AnyShapeStyle(.regularMaterial))
     }
 
     private var offlineBanner: some View {
@@ -363,7 +353,7 @@ public struct QuizView: View {
             .foregroundStyle(.secondary)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.cfSpacing12)
-            .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: .cfRadius12))
+            .background(QuizSurface.card, in: RoundedRectangle(cornerRadius: .cfRadius12))
             .accessibilityElement(children: .combine)
             .accessibilityLabel("\(noticeAccessibilityPrefix). \(message)")
     }

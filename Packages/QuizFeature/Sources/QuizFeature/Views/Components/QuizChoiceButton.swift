@@ -17,6 +17,10 @@ import DesignSystem
 /// disabled and drops the button trait, so the answer review offers nothing to
 /// tap. The indicator scales with Dynamic Type relative to `.body`.
 ///
+/// The answer itself is always in the label colour: the accent on its own tint,
+/// and green or red on a card, are too faint to read. The mark, the border and
+/// the tint show the state.
+///
 /// No correctness logic lives here — all state is injected from ``QuizModel``.
 public struct QuizChoiceButton: View {
 
@@ -47,7 +51,7 @@ public struct QuizChoiceButton: View {
 
                 Text(choice.text)
                     .font(.cfBody)
-                    .foregroundStyle(labelColor)
+                    .foregroundStyle(Color.cfLabel)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -55,7 +59,7 @@ public struct QuizChoiceButton: View {
             .background(backgroundShape)
             .contentShape(RoundedRectangle(cornerRadius: .cfRadius12))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(QuizAnswerButtonStyle())
         .disabled(!Self.isInteractive(state))
         .accessibilityRemoveTraits(Self.isInteractive(state) ? [] : .isButton)
         .accessibilityAddTraits(state == .selected ? .isSelected : [])
@@ -153,15 +157,6 @@ public struct QuizChoiceButton: View {
                     RoundedRectangle(cornerRadius: .cfRadius12)
                         .strokeBorder(Color.red.opacity(0.6), lineWidth: 1.5)
                 )
-        }
-    }
-
-    private var labelColor: Color {
-        switch state {
-        case .idle, .reviewDistractor: return Color.cfLabel
-        case .selected:  return .cfAccent
-        case .correct:   return .green
-        case .incorrectSelected: return .red
         }
     }
 }
