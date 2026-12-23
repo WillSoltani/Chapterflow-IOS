@@ -147,7 +147,9 @@ struct HomeTodayLane: View {
                 .accessibilityAddTraits(.isHeader)
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: Space.sm) { tiles }
+                    .fixedSize(horizontal: false, vertical: true)
                 VStack(alignment: .leading, spacing: Space.sm) { tiles }
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, Space.md)
@@ -158,7 +160,7 @@ struct HomeTodayLane: View {
 
     @ViewBuilder private var tiles: some View {
         Button(action: model.startReview) {
-            tile(systemImage: "rectangle.stack", value: dueValue, caption: Text("Reviews due"))
+            HomeTodayTile(systemImage: "rectangle.stack", caption: Text("Reviews due")) { dueValue }
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
@@ -168,32 +170,17 @@ struct HomeTodayLane: View {
         .accessibilityIdentifier("home-today-reviews")
 
         if let goal = model.goal {
-            tile(systemImage: "target", value: goalValue(goal), caption: goalCaption(goal))
+            HomeTodayTile(systemImage: "target", caption: goalCaption(goal)) { goalValue(goal) }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(goalAccessibilityLabel(goal))
                 .accessibilityIdentifier("home-today-goal")
         }
         if let streak = model.streakDays {
-            tile(systemImage: "flame", value: streakValue(streak), caption: Text("Day streak"))
+            HomeTodayTile(systemImage: "flame", caption: Text("Day streak")) { streakValue(streak) }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(streakAccessibilityLabel(streak))
                 .accessibilityIdentifier("home-today-streak")
         }
-    }
-
-    private func tile(systemImage: String, value: some View, caption: Text) -> some View {
-        VStack(alignment: .leading, spacing: Space.xs) {
-            Image(systemName: systemImage)
-                .foregroundStyle(Color.cfAccent)
-                .accessibilityHidden(true)
-            value
-            caption
-                .cfTextStyle(.footnote)
-                .foregroundStyle(Color.cfContentSecondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(Space.md)
-        .background(Color.cfSurfaceSecondary, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
     }
 
     // MARK: Values (unknown is "—", never 0)
@@ -249,6 +236,42 @@ struct HomeTodayLane: View {
         case .known(let days): Text("Current streak: ^[\(days) day](inflect: true)")
         case .unknown: Text("Streak: not available")
         }
+    }
+}
+
+/// One card of the Today lane: a symbol, a value and what the value counts.
+///
+/// Side by side the cards line up: the symbol and the value each take the same
+/// room whatever they are (the symbols differ in height, and a value may still be
+/// a spinner), and a card grows to its row's height when a neighbour's caption
+/// wraps. The row must be `fixedSize` vertically, or the cards fill the screen.
+struct HomeTodayTile<Value: View>: View {
+    let systemImage: String
+    let caption: Text
+    @ViewBuilder let value: Value
+
+    /// Taller than any of the lane's symbols, and grows with them.
+    @ScaledMetric(relativeTo: .body) private var symbolHeight = CGFloat.cfSpacing24
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Image(systemName: systemImage)
+                .foregroundStyle(Color.cfAccent)
+                .frame(height: symbolHeight)
+                .accessibilityHidden(true)
+            ZStack(alignment: .leading) {
+                Text(verbatim: "0")
+                    .cfTextStyle(.title)
+                    .hidden()
+                value
+            }
+            caption
+                .cfTextStyle(.footnote)
+                .foregroundStyle(Color.cfContentSecondary)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(Space.md)
+        .background(Color.cfSurfaceSecondary, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
     }
 }
 
