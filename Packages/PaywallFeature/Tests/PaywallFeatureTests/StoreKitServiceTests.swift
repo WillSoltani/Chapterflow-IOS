@@ -564,6 +564,24 @@ struct PaywallModelTests {
         #expect(model.serverBenefits == nil)
     }
 
+    @Test("the server's benefits are shown; with none usable the built-in list stays", arguments: [
+        (#"{"price":"$7.99","pricingTiers":[],"benefits":["Read every book",null]}"#, ["Read every book"]),
+        (#"{"benefits":["Read every book"]}"#, ["Read every book"]),
+        (#"{"price":"$7.99","pricingTiers":[],"benefits":[]}"#, nil),
+        (#"{"price":"$7.99","pricingTiers":[],"benefits":[null]}"#, nil),
+        (#"{"price":"$7.99","pricingTiers":[]}"#, nil)
+    ] as [(String, [String]?)])
+    func benefitsFromTheServerReply(paywall: String, shown: [String]?) async throws {
+        let whole = DeployedEntitlementBodies.free
+        let start = try #require(whole.range(of: #""paywall":"#)?.upperBound)
+        let api = MockAPIClient()
+        await stubEntitlements(api, body: whole[..<start] + paywall + "}")
+        let model = PaywallModel(storeKitService: StubStoreKitService(), apiClient: api)
+        await model.onAppear()
+        // `nil` is what makes the view draw `ProBenefit.allCases`.
+        #expect(model.serverBenefits == shown)
+    }
+
     @Test("inject sets serverBenefits")
     func injectServerBenefits() {
         let model = PaywallModel(
