@@ -63,7 +63,7 @@ TODO (owner) · `ChapterflowWidgets/ChapterflowWidgets.entitlements`
 
 - status — TODO (owner)
 - production — https://app.chapterflow.ca/app/api/book/me/billing/apple/notifications
-- sandbox — https://<OWNER: staging host>/app/api/book/me/billing/apple/notifications
+- sandbox — https://app.chapterflow.ca/app/api/book/me/billing/apple/notifications
 
 ## Release workflow secret names
 

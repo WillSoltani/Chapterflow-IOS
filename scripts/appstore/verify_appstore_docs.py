@@ -7,7 +7,6 @@ import plistlib
 import re
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
 
 
 BANNER = "DRAFT — PENDING OWNER APPROVAL"
@@ -30,7 +29,6 @@ STOREKIT = "Config/StoreKit/ChapterFlow.storekit"
 APP_ID = "com.chapterflow.ios"
 ASSN_ROUTE = "app/app/api/book/me/billing/apple/notifications/route.ts"
 ASSN_PATH = "/" + ASSN_ROUTE.split("/", 1)[1].removesuffix("/route.ts")
-ASSN_SANDBOX = "https://<OWNER: staging host>" + ASSN_PATH
 HOSTED_KEYS = {
     "CognitoFederatedProviders": "CF_COGNITO_FEDERATED_PROVIDERS",
     "CognitoSignInRedirectURI": "CF_COGNITO_SIGN_IN_REDIRECT_URI",
@@ -553,17 +551,12 @@ def checklist_rules(repo, data, project, workflow, upload, host):
             "checklist.tasks.cognito_hosted_ui", "hosted-ui-keys", "expected all four release input names")
     require(checklist["tasks"]["terms_deploy"]["route"] == "POST /book/me/terms",
             "checklist.tasks.terms_deploy", "terms-deploy", "expected the W8 terms deployment owner action")
-    assn = checklist["assn"]
-    sandbox = assn["sandbox"]
-    valid_sandbox = sandbox == ASSN_SANDBOX
-    if not valid_sandbox:
-        parsed = urlsplit(sandbox)
-        valid_sandbox = (parsed.scheme == "https" and bool(re.fullmatch(r"[a-z0-9.-]+", parsed.netloc))
-                         and parsed.netloc != host and parsed.path == ASSN_PATH
-                         and not parsed.query and not parsed.fragment)
-    require(assn["status"] == TODO and assn["production"] == f"https://{host}{ASSN_PATH}"
-            and valid_sandbox, "checklist.assn", "assn-url",
-            "expected the production notification route and a separate staging route for Sandbox")
+    # There is no staging server: App Store Connect gets the production address
+    # for the Production URL and for the Sandbox URL.
+    assn_url = f"https://{host}{ASSN_PATH}"
+    require(checklist["assn"] == {"status": TODO, "production": assn_url, "sandbox": assn_url},
+            "checklist.assn", "assn-url",
+            "expected the production notification route for both Production and Sandbox")
 
 
 def backend_rules(backend, data, host, paths, upload):
@@ -619,9 +612,8 @@ def backend_rules(backend, data, host, paths, upload):
         config = source("next.config.ts")
         require(re.search(r"\bexport\s+(?:async\s+)?function\s+POST\b", route)
                 and f"https://<prod-apex>{ASSN_PATH}" in guide
-                and f"https://<staging-host>{ASSN_PATH}" in guide
                 and not re.search(r"(?m)^\s*basePath\s*:", config),
-                "checklist.assn", "backend-assn", "expected POST route and matching environment instructions")
+                "checklist.assn", "backend-assn", "expected POST route and the production URL in the environment guide")
     print("EVALUATED: " + ", ".join(evaluated))
     require(not (upload and skipped), "backend", "backend-required",
             "--for-upload requires every backend check to be evaluated")

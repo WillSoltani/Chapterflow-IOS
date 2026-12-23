@@ -116,8 +116,7 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
         for relative, names in self.v.BACKEND_NAMES.items():
             self.backend_file(relative, "\n".join(sorted(names)))
         self.backend_file(self.v.ASSN_ROUTE, "export async function POST(request) {}\n")
-        self.backend_file("docs/ENVIRONMENT.md",
-                          f"https://<prod-apex>{self.v.ASSN_PATH}\nhttps://<staging-host>{self.v.ASSN_PATH}\n")
+        self.backend_file("docs/ENVIRONMENT.md", f"https://<prod-apex>{self.v.ASSN_PATH}\n")
         self.backend_file("next.config.ts", "export default {};\n")
         self.sync()
 
@@ -476,6 +475,25 @@ class VerifyAppStoreDocsTests(unittest.TestCase):
                 self.write(source, "\n" * 100)
                 self.check("social-path")
                 self.write(source, f'Text("{label}")\n' + "\n" * 100)
+
+    # There is no staging server, so App Store Connect takes the production
+    # address for both notification URLs.
+    def test_both_notification_urls_are_the_production_route(self):
+        self.fixture()
+        url = f"https://{HOST}/app/api/book/me/billing/apple/notifications"
+        self.assertEqual(self.data["checklist"]["assn"],
+                         {"status": self.v.TODO, "production": url, "sandbox": url})
+        self.check()
+        original = copy.deepcopy(self.data)
+        path = self.v.ASSN_PATH
+        for field in ("production", "sandbox"):
+            for wrong in (f"https://staging.chapterflow.ca{path}", f"https://<OWNER: staging host>{path}",
+                          f"http://{HOST}{path}", f"https://{HOST}{path}/", f"https://{HOST}/other", ""):
+                with self.subTest(field=field, wrong=wrong):
+                    self.data = copy.deepcopy(original)
+                    self.data["checklist"]["assn"][field] = wrong
+                    self.sync()
+                    self.check("assn-url")
 
     # Gate round 1 (tester and reviewer): the brief's lane extracts five backend
     # files; a check whose files are absent is NOT EVALUATED, never passed.
