@@ -3,19 +3,19 @@
   "contractVersion": "1",
   "provenance": {
     "backendRepository": "WillSoltani/ChapterFlow",
-    "sourceRevision": "de94b4f4b14831cf98f0c4f20e074a47cd4adf69",
+    "sourceRevision": "3574cb443e3a0085834f9e3bb3bded0d295d7462",
     "behaviorSourceRevision": "6a792cf2572f585e56ce5dbb181307955c1896a8",
     "behaviorSourceTimestamp": "2026-07-13T23:19:13-03:00",
     "sourceRevisionPhase": "merged_backend",
     "generatedAt": "2026-07-15T03:48:02-03:00",
     "generatorVersion": "chapterflow-native-contract-generator-v1",
-    "generatorTreeDigest": "d908be5b9411ade01a518f3c5b0baca45d67213f11105cc1f83cce23dd6b812f",
+    "generatorTreeDigest": "ca0d7ce62d35241638ba83342e5d108db334c54aeca7ca3329ce0a74dfa91fca",
     "committedInputTree": {
-      "sha256": "7b658d85bb6e75761d77120947bbeedb292d6ea7f4b526568b13a4f83e61818c",
+      "sha256": "e6266b1f67feb7a334c5aabe50fea3e47f3eade2ad738ab4cdf8e910a427c5b6",
       "inputPathCount": 156,
       "expectedMissingPathCount": 3,
       "trustedMainRef": "refs/remotes/origin/main",
-      "trustedMainRevision": "ab06b8e6efd653e6726eda68ffd463425123b22a"
+      "trustedMainRevision": "bae89cd7b06f9a2bac0b12973e0c273906be0d36"
     },
     "syntheticDataOnly": true,
     "deployedRevision": null,
@@ -651,12 +651,12 @@
           {
             "path": "app/app/api/book/_lib/library-catalog.ts",
             "role": "response_builder",
-            "sourceSha256": "705492c23120e0c4be7bbf25c88d98f395afe6cba50349bd8e7c6c23967aa426"
+            "sourceSha256": "d49c3fd88b8317827addd2d020284469010ceae4713b467a0b7afc63e2c047e7"
           },
           {
             "path": "app/app/api/book/_lib/types.ts",
             "role": "schema",
-            "sourceSha256": "df59e1cf6028d89121f7cf43abe0f971e2fadbb574a55661ae1ae6ea0b59ab64"
+            "sourceSha256": "1b780d5d20c45f8949220a9304215393283dc06d6b4c074024c343c3b77fc7dd"
           }
         ],
         "serializerProof": {
@@ -1093,7 +1093,7 @@
           {
             "path": "app/app/api/book/_lib/library-catalog.ts",
             "role": "response_builder",
-            "sourceSha256": "705492c23120e0c4be7bbf25c88d98f395afe6cba50349bd8e7c6c23967aa426"
+            "sourceSha256": "d49c3fd88b8317827addd2d020284469010ceae4713b467a0b7afc63e2c047e7"
           }
         ],
         "serializerProof": {
@@ -1446,7 +1446,7 @@
           {
             "path": "app/app/api/book/_lib/types.ts",
             "role": "schema",
-            "sourceSha256": "df59e1cf6028d89121f7cf43abe0f971e2fadbb574a55661ae1ae6ea0b59ab64"
+            "sourceSha256": "1b780d5d20c45f8949220a9304215393283dc06d6b4c074024c343c3b77fc7dd"
           },
           {
             "path": "lib/book-package-types.ts",
@@ -1456,7 +1456,7 @@
           {
             "path": "app/app/api/book/_lib/ensure-book-started.ts",
             "role": "request_validator",
-            "sourceSha256": "d2e2876f308900a8c26f65bb672d5ed88c2d6f7e0e5ae1add800ac08a9c68cdd"
+            "sourceSha256": "98bf30d542f456633d79afe2d0095f8776da33675b1abccb8a0e72e236984cd2"
           },
           {
             "path": "app/app/api/book/_lib/ensure-book-started-core.ts",
@@ -1815,7 +1815,7 @@
           {
             "path": "app/app/api/book/_lib/ensure-book-started.ts",
             "role": "request_validator",
-            "sourceSha256": "d2e2876f308900a8c26f65bb672d5ed88c2d6f7e0e5ae1add800ac08a9c68cdd"
+            "sourceSha256": "98bf30d542f456633d79afe2d0095f8776da33675b1abccb8a0e72e236984cd2"
           },
           {
             "path": "app/app/api/book/_lib/ensure-book-started-core.ts",
@@ -1944,7 +1944,7 @@
         "kind": "response_mismatch",
         "reason": "With mode=plan the backend returns the raw AudioNarrationPlan, while native decodes AudioNarrationResponse {plan}.",
         "evidence": [
-          "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:549 returns JSON.stringify(result.plan)",
+          "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts:467 returns JSON.stringify(result.plan)",
           "Packages/Models/Sources/Models/Audio/AudioNarrationPlan.swift requires the plan wrapper"
         ],
         "resolution": {
@@ -1963,7 +1963,7 @@
             {
               "path": "app/app/api/book/books/[bookId]/chapters/[chapterNumber]/audio/route.ts",
               "role": "route",
-              "sourceSha256": "8092b2de9487eea99f18a465a23f015548a75c80c52710a691175439da23e815"
+              "sourceSha256": "7945171a95d246d55c5b5d01f10a093d760b6509780f6529877593f0eb351636"
             },
             {
               "path": "app/app/api/book/_lib/http.ts",
@@ -2187,7 +2187,7 @@
           {
             "path": "app/app/api/book/_lib/types.ts",
             "role": "schema",
-            "sourceSha256": "df59e1cf6028d89121f7cf43abe0f971e2fadbb574a55661ae1ae6ea0b59ab64"
+            "sourceSha256": "1b780d5d20c45f8949220a9304215393283dc06d6b4c074024c343c3b77fc7dd"
           },
           {
             "path": "lib/book-package-types.ts",
@@ -2743,7 +2743,7 @@
           {
             "path": "app/app/api/book/_lib/types.ts",
             "role": "schema",
-            "sourceSha256": "df59e1cf6028d89121f7cf43abe0f971e2fadbb574a55661ae1ae6ea0b59ab64"
+            "sourceSha256": "1b780d5d20c45f8949220a9304215393283dc06d6b4c074024c343c3b77fc7dd"
           },
           {
             "path": "lib/book-package-types.ts",
@@ -3467,7 +3467,7 @@
           {
             "path": "app/app/api/book/_lib/types.ts",
             "role": "schema",
-            "sourceSha256": "df59e1cf6028d89121f7cf43abe0f971e2fadbb574a55661ae1ae6ea0b59ab64"
+            "sourceSha256": "1b780d5d20c45f8949220a9304215393283dc06d6b4c074024c343c3b77fc7dd"
           }
         ],
         "serializerProof": {
@@ -6237,7 +6237,7 @@
           {
             "path": "app/app/api/book/_lib/types.ts",
             "role": "schema",
-            "sourceSha256": "df59e1cf6028d89121f7cf43abe0f971e2fadbb574a55661ae1ae6ea0b59ab64"
+            "sourceSha256": "1b780d5d20c45f8949220a9304215393283dc06d6b4c074024c343c3b77fc7dd"
           }
         ],
         "serializerProof": {
@@ -8825,7 +8825,7 @@
           {
             "path": "app/app/api/book/me/books/[bookId]/chapters/[chapterNumber]/scenarios/route.ts",
             "role": "route",
-            "sourceSha256": "1f2b964e0e3c37ad1f1792ffb5749ca9efae7658d58e3c51861d01f1dfaa343a"
+            "sourceSha256": "31c8d91985c66bdbf236d12ce5b8892ae5e18559575c59fd7147093125f03663"
           },
           {
             "path": "app/app/api/book/_lib/http.ts",
@@ -8850,7 +8850,7 @@
           {
             "path": "app/app/api/book/_lib/scenario-repo.ts",
             "role": "response_builder",
-            "sourceSha256": "163cae528fc45ed71cc3a04401f72a886b331999dcc82d4e31dc9ce4b8fd3f3a"
+            "sourceSha256": "6d5f805e6ac4b6b123f8f95ea99d7602f8410ce5acb5056599194409a651a884"
           },
           {
             "path": "app/app/api/book/_lib/book-metrics-repo.ts",
@@ -9085,7 +9085,7 @@
           {
             "path": "app/app/api/book/_lib/ensure-book-started.ts",
             "role": "response_builder",
-            "sourceSha256": "d2e2876f308900a8c26f65bb672d5ed88c2d6f7e0e5ae1add800ac08a9c68cdd"
+            "sourceSha256": "98bf30d542f456633d79afe2d0095f8776da33675b1abccb8a0e72e236984cd2"
           },
           {
             "path": "app/app/api/book/_lib/ensure-book-started-core.ts",
@@ -9782,7 +9782,7 @@
           {
             "path": "app/app/api/book/_lib/keys.ts",
             "role": "schema",
-            "sourceSha256": "ae7c15944ff6a3666d85f1272778697d04fc61f6e04048b3d648788b7e6d7a77"
+            "sourceSha256": "17bf1d1d36d9d453389469c7e87d333dc5bdb230f17d6eaa28df0651f5f4b8ff"
           }
         ],
         "serializerProof": {
@@ -10925,7 +10925,7 @@
           {
             "path": "app/app/api/book/_lib/types.ts",
             "role": "schema",
-            "sourceSha256": "df59e1cf6028d89121f7cf43abe0f971e2fadbb574a55661ae1ae6ea0b59ab64"
+            "sourceSha256": "1b780d5d20c45f8949220a9304215393283dc06d6b4c074024c343c3b77fc7dd"
           }
         ],
         "serializerProof": {
@@ -11445,7 +11445,7 @@
           {
             "path": "app/app/api/book/_lib/types.ts",
             "role": "schema",
-            "sourceSha256": "df59e1cf6028d89121f7cf43abe0f971e2fadbb574a55661ae1ae6ea0b59ab64"
+            "sourceSha256": "1b780d5d20c45f8949220a9304215393283dc06d6b4c074024c343c3b77fc7dd"
           }
         ],
         "serializerProof": {
@@ -11896,7 +11896,7 @@
         "kind": "response_mismatch",
         "reason": "Backend returns text/event-stream SSE tokens while the native API client decodes one JSON BookAskResponse.",
         "evidence": [
-          "app/app/api/book/books/[bookId]/ask/route.ts:429-436 returns text/event-stream",
+          "app/app/api/book/books/[bookId]/ask/route.ts:416-423 returns text/event-stream",
           "Packages/AIFeature/Sources/AIFeature/Repository/LiveAIRepository.swift:24 decodes BookAskResponse"
         ],
         "resolution": {
@@ -11915,7 +11915,7 @@
             {
               "path": "app/app/api/book/books/[bookId]/ask/route.ts",
               "role": "route",
-              "sourceSha256": "dff59b58cd3e9df3a041f954366069798b19263fe510d9d3e955e5eb9077e3d0"
+              "sourceSha256": "6927d5c36ed5d31fa6b420b62b5fd92e31a0a1dec83650669a86d0dd36854c93"
             },
             {
               "path": "app/app/api/book/_lib/http.ts",
@@ -12119,7 +12119,7 @@
           {
             "path": "app/app/api/book/me/account/deactivate/route.ts",
             "role": "route",
-            "sourceSha256": "cd21a44840fbe8f918dd96ca8c0b10e1f820bf4260fc6e98e6da9897252b4707"
+            "sourceSha256": "d73f79c40a5de0a91520f908afd99daee5f10c737abb0748ee34e441ad54bb2d"
           },
           {
             "path": "app/app/api/book/_lib/http.ts",
@@ -12235,7 +12235,7 @@
         "reason": "Native sends {}; backend requires {confirm:\"DELETE\"} plus recent authentication.",
         "evidence": [
           "Packages/Networking/Sources/Networking/Endpoint+Account.swift:20-26 Endpoint.deleteAccount sends an empty JSON object",
-          "app/app/api/book/me/account/delete/route.ts:31-60 POST calls requireUser and requireRecentAuth, then requires confirm=DELETE",
+          "app/app/api/book/me/account/delete/route.ts:41-69 POST calls requireUser and requireRecentAuth, then requires confirm=DELETE",
           "app/app/api/_lib/auth.ts:131-199 requireUser and requireRecentAuth define the identity and recency gates",
           "app/app/api/book/_lib/account-guard.ts:13-27 documents account delete as an intentional requireActiveBookUser bypass"
         ],
@@ -12255,7 +12255,7 @@
             {
               "path": "app/app/api/book/me/account/delete/route.ts",
               "role": "route",
-              "sourceSha256": "86200a625c1a6e166795a115fd724a534c908b40f0ad0f10fc19c32571264684"
+              "sourceSha256": "7a3a66b35e7bed0f4e3137d6244f4403db27cdf8a7900e188045be7ebea202c8"
             },
             {
               "path": "app/app/api/book/_lib/http.ts",
@@ -13714,7 +13714,7 @@
           {
             "path": "app/app/api/book/_lib/types.ts",
             "role": "schema",
-            "sourceSha256": "df59e1cf6028d89121f7cf43abe0f971e2fadbb574a55661ae1ae6ea0b59ab64"
+            "sourceSha256": "1b780d5d20c45f8949220a9304215393283dc06d6b4c074024c343c3b77fc7dd"
           }
         ],
         "serializerProof": {
@@ -15469,7 +15469,7 @@
           {
             "path": "app/app/api/book/me/entitlements/route.ts",
             "role": "route",
-            "sourceSha256": "cdfc60a6425f59e41a33e1144b042a4f5694fe2c16f7606e5885a5e2ef78c548"
+            "sourceSha256": "7f0b38c6b83d06b756b44ad26ba1edf3b66aca08bb945d720d2ad21622925437"
           },
           {
             "path": "app/app/api/book/_lib/http.ts",
@@ -16813,7 +16813,7 @@
           {
             "path": "app/app/api/book/_lib/types.ts",
             "role": "schema",
-            "sourceSha256": "df59e1cf6028d89121f7cf43abe0f971e2fadbb574a55661ae1ae6ea0b59ab64"
+            "sourceSha256": "1b780d5d20c45f8949220a9304215393283dc06d6b4c074024c343c3b77fc7dd"
           }
         ],
         "serializerProof": {
@@ -18528,7 +18528,7 @@
           {
             "path": "app/app/api/book/me/books/[bookId]/chapters/[chapterNumber]/scenarios/route.ts",
             "role": "route",
-            "sourceSha256": "1f2b964e0e3c37ad1f1792ffb5749ca9efae7658d58e3c51861d01f1dfaa343a"
+            "sourceSha256": "31c8d91985c66bdbf236d12ce5b8892ae5e18559575c59fd7147093125f03663"
           },
           {
             "path": "app/app/api/book/_lib/http.ts",
@@ -18543,7 +18543,7 @@
           {
             "path": "app/app/api/book/_lib/scenario-repo.ts",
             "role": "response_builder",
-            "sourceSha256": "163cae528fc45ed71cc3a04401f72a886b331999dcc82d4e31dc9ce4b8fd3f3a"
+            "sourceSha256": "6d5f805e6ac4b6b123f8f95ea99d7602f8410ce5acb5056599194409a651a884"
           },
           {
             "path": "app/app/api/book/_lib/book-metrics-repo.ts",
@@ -19041,7 +19041,7 @@
           {
             "path": "app/app/api/book/_lib/types.ts",
             "role": "schema",
-            "sourceSha256": "df59e1cf6028d89121f7cf43abe0f971e2fadbb574a55661ae1ae6ea0b59ab64"
+            "sourceSha256": "1b780d5d20c45f8949220a9304215393283dc06d6b4c074024c343c3b77fc7dd"
           }
         ],
         "serializerProof": {
@@ -19553,7 +19553,7 @@
           {
             "path": "app/app/api/book/_lib/library-catalog.ts",
             "role": "response_builder",
-            "sourceSha256": "705492c23120e0c4be7bbf25c88d98f395afe6cba50349bd8e7c6c23967aa426"
+            "sourceSha256": "d49c3fd88b8317827addd2d020284469010ceae4713b467a0b7afc63e2c047e7"
           },
           {
             "path": "app/app/api/book/_lib/streak-repo.ts",
