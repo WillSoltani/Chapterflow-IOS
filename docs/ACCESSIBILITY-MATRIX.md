@@ -166,6 +166,21 @@ removes the race between two live queries, and pure rules mean every rule is
 proved to fail on a defect by `AccessibilityRuleSelfTests` — without an app, a
 simulator or a lane.
 
+### When a surface is captured
+
+That one capture is taken when the screen has come to rest. Two captures half a
+second apart must agree on every element and frame, and nothing may hang past
+the side of the screen. The second condition is there because a navigation push
+reports final positions while it runs: the outgoing screen stands still, partly
+off the side, until the push ends.
+
+The wait is at most 10 seconds and never outlasts the journey's budget. It only
+delays the capture. A control that rests past the side, or a surface that never
+stops moving, is captured when the wait ends and judged by the same rules, and
+the log carries a `CF-AX-NOT-AT-REST` line that names the surface and the reason.
+A cross-fade or a cover that moves no frame and takes longer than half a second
+cannot be told from a screen at rest.
+
 ### Rules
 
 | Rule | Expectation |

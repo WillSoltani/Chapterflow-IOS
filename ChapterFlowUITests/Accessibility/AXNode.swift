@@ -374,6 +374,60 @@ struct AXNode: Sendable {
     ]
 }
 
+// MARK: - Coming to rest
+
+/// What two captures of one surface, taken a moment apart, say about whether
+/// the screen has come to rest.
+///
+/// Two facts are needed, because a transition shows itself in two ways. SwiftUI
+/// publishes the frames it animates through, so the tree differs from one
+/// capture to the next. A UIKit push does not: the tree reports where each
+/// screen will END, so the outgoing one stands still, partly past the side of
+/// the screen, until the push completes and removes it. Two equal captures
+/// alone would call that settled and certify the previous screen.
+///
+/// This decides only WHEN to capture. It never drops an element: what is still
+/// past the side when the wait ends is captured, and
+/// ``AccessibilityRules/clipped(_:surface:)`` reports it.
+enum AXRest: Equatable {
+    /// Nothing moved and nothing hangs past the side of the screen.
+    case atRest
+    /// The tree changed between the two captures.
+    case moving(String)
+    /// Nothing moved, but this element is past the side of the screen: either a
+    /// screen that is leaving, or a real defect. Only waiting tells them apart.
+    case pastTheSide(String)
+
+    /// Movement below this is rounding, in points.
+    static let tolerance: CGFloat = 0.5
+
+    /// Compares structure, identifiers and frames. A label or a value that
+    /// changes in place (a clock, a progress value) is not movement.
+    static func verdict(from earlier: AXNode, to later: AXNode) -> AXRest {
+        let before = earlier.flattened
+        let after = later.flattened
+        guard before.count == after.count else {
+            return .moving("\(before.count) elements became \(after.count)")
+        }
+        for (old, new) in zip(before, after)
+        where old.type != new.type || old.path != new.path
+            || old.identifier != new.identifier || moved(old.frame, new.frame) {
+            return .moving(new.describedForReport)
+        }
+        if let finding = AccessibilityRules.clipped(later, surface: "").first {
+            return .pastTheSide(finding.element)
+        }
+        return .atRest
+    }
+
+    private static func moved(_ old: CGRect, _ new: CGRect) -> Bool {
+        abs(old.minX - new.minX) > tolerance
+            || abs(old.minY - new.minY) > tolerance
+            || abs(old.width - new.width) > tolerance
+            || abs(old.height - new.height) > tolerance
+    }
+}
+
 // MARK: - Test-only construction
 
 extension AXNode {

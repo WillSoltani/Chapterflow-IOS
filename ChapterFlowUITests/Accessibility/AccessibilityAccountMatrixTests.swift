@@ -133,7 +133,6 @@ final class AccessibilityFirstRunMatrixTests: AccessibilityMatrixTestCase {
                 robot.waitUntil("the Terms and Code of Conduct agreement", timeout: 30) {
                     agree.exists && agree.isEnabled
                 }
-                waitForStableFrame(agree, on: "the Terms and Code of Conduct agreement")
                 certify("Onboarding — Terms and Code of Conduct agreement")
 
                 robot.reveal(agree, "I Agree")
@@ -142,7 +141,6 @@ final class AccessibilityFirstRunMatrixTests: AccessibilityMatrixTestCase {
                 robot.waitUntil("the interests step with its Back control", timeout: 30) {
                     self.app.buttons["Psychology"].exists && back.exists
                 }
-                waitForStableFrame(back, on: "the interests step")
                 certify("Onboarding — interests step with Back")
             }
         }
@@ -153,20 +151,5 @@ final class AccessibilityFirstRunMatrixTests: AccessibilityMatrixTestCase {
                 + "the steps cannot be captured at both type sizes here. W9 checklist"
         )
         certifyAcrossTypeSizes()
-    }
-
-    // Existence can become true while the incoming step is still sliding on screen.
-    private func waitForStableFrame(_ element: XCUIElement, on surface: String) {
-        var previous = CGRect.null
-        var lastChange = ContinuousClock.now
-        robot.waitUntil("\(surface) to settle") {
-            guard element.exists else { return false }
-            let frame = element.frame
-            if frame != previous {
-                previous = frame
-                lastChange = .now
-            }
-            return !frame.isEmpty && lastChange.duration(to: .now) >= .milliseconds(500)
-        }
     }
 }

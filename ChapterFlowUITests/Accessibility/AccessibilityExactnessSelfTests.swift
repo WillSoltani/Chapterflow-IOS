@@ -16,6 +16,9 @@ import XCTest
 /// - **The ledger cannot rot into a suppression list.** A row that stops
 ///   reproducing is found; a row that still reproduces is not; and a finding no
 ///   row names stays unrouted.
+/// - **A capture is taken at rest.** A screen that is leaving is told apart from
+///   the one being certified, and the wait never hides a control that stays off
+///   the side.
 ///
 /// Each of these runs without an app, a simulator or a lane. The two lane-level
 /// halves — the matrix going red on an unrouted defect and on a stale row — are
@@ -191,6 +194,99 @@ final class AccessibilityExactnessSelfTests: XCTestCase {
             ])
         )
         XCTAssertTrue(AccessibilityRules.largeTypeEffect(base: base, large: large).grew)
+    }
+
+    // MARK: - A capture is taken at rest
+
+    private let screen = CGRect(x: 0, y: 0, width: 402, height: 874)
+
+    /// A screen with one button at `minX`, as a capture of the application.
+    private func screenWithButton(
+        minX: CGFloat,
+        value: String = "",
+        leaving: [AXNode] = []
+    ) -> AXNode {
+        AXNode.capturedLike(
+            AXNode.make(type: .other, label: "ChapterFlow", frame: screen, children: leaving + [
+                AXNode.make(
+                    type: .button,
+                    label: "Resend code",
+                    value: value,
+                    frame: CGRect(x: minX, y: 500, width: 200, height: 44)
+                ),
+            ])
+        )
+    }
+
+    func testAScreenThatDidNotMoveIsAtRest() {
+        XCTAssertEqual(
+            AXRest.verdict(from: screenWithButton(minX: 24), to: screenWithButton(minX: 24.3)),
+            .atRest
+        )
+    }
+
+    func testAScreenStillSlidingInIsMoving() {
+        XCTAssertEqual(
+            AXRest.verdict(from: screenWithButton(minX: 60), to: screenWithButton(minX: 24)),
+            .moving("button label:Resend code")
+        )
+    }
+
+    func testAScreenThatIsRemovedBetweenTheCapturesIsMoving() {
+        let previous = AXNode.make(type: .button, label: "Create an account")
+        XCTAssertEqual(
+            AXRest.verdict(
+                from: screenWithButton(minX: 24, leaving: [previous]),
+                to: screenWithButton(minX: 24)
+            ),
+            .moving("3 elements became 2")
+        )
+    }
+
+    func testAnElementReplacedByAnotherInTheSamePlaceIsMoving() {
+        let first = AXNode.make(type: .other, identifier: "onboarding-valueprop-1")
+        let second = AXNode.make(type: .other, identifier: "onboarding-valueprop-2")
+        XCTAssertEqual(
+            AXRest.verdict(from: first, to: second),
+            .moving("other id:onboarding-valueprop-2")
+        )
+    }
+
+    func testAnOutgoingScreenThatStandsStillPastTheSideIsNotAtRest() {
+        // What a UIKit push publishes from its first frame to its last: the
+        // outgoing screen at its final place, 30 % past the leading edge.
+        let previous = AXNode.make(
+            type: .button,
+            label: "Create an account",
+            frame: CGRect(x: -89, y: 502, width: 338, height: 64)
+        )
+        let pushing = screenWithButton(minX: 24, leaving: [previous])
+        XCTAssertEqual(
+            AXRest.verdict(from: pushing, to: pushing),
+            .pastTheSide("label:Create an account"),
+            "Two equal captures of a push in progress must not pass for a settled screen"
+        )
+    }
+
+    func testAValueThatChangesInPlaceIsNotMovement() {
+        XCTAssertEqual(
+            AXRest.verdict(
+                from: screenWithButton(minX: 24, value: "0:01"),
+                to: screenWithButton(minX: 24, value: "0:02")
+            ),
+            .atRest
+        )
+    }
+
+    func testAControlThatRestsPastTheSideIsStillReported() {
+        // The wait may only delay a capture. When it ends the control is still
+        // in the tree and the rule still finds it.
+        let defect = screenWithButton(minX: 300)
+        XCTAssertEqual(AXRest.verdict(from: defect, to: defect), .pastTheSide("label:Resend code"))
+        XCTAssertEqual(
+            AccessibilityRules.evaluate(defect, surface: surface).map(\.rule),
+            [.horizontallyClipped]
+        )
     }
 
     // MARK: - The routing ledger
