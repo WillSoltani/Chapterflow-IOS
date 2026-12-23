@@ -167,46 +167,20 @@ public struct PaywallView: View {
 
     // MARK: - Benefits
 
-    @ViewBuilder
     private var benefitsSection: some View {
-        if let serverBenefits = model.serverBenefits {
-            VStack(alignment: .leading, spacing: .cfSpacing12) {
+        VStack(alignment: .leading, spacing: .cfSpacing12) {
+            if let serverBenefits = model.serverBenefits {
                 ForEach(serverBenefits, id: \.self) { benefit in
-                    HStack(spacing: .cfSpacing12) {
-                        Image(systemName: "checkmark.circle.fill")
-                            .foregroundStyle(Color.cfAccent)
-                            .frame(width: .cfIconSmall)
-                            .accessibilityHidden(true)
-                        Text(benefit)
-                            .font(.cfHeadline)
-                            .foregroundStyle(Color.cfLabel)
-                    }
+                    BenefitRow(iconName: "checkmark.circle.fill", title: benefit)
                 }
-            }
-            .padding(.cfSpacing16)
-            .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: .cfRadius16))
-        } else {
-            VStack(alignment: .leading, spacing: .cfSpacing12) {
+            } else {
                 ForEach(ProBenefit.allCases, id: \.self) { benefit in
-                    HStack(spacing: .cfSpacing12) {
-                        Image(systemName: benefit.iconName)
-                            .foregroundStyle(Color.cfAccent)
-                            .frame(width: .cfIconSmall)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(benefit.title)
-                                .font(.cfHeadline)
-                                .foregroundStyle(Color.cfLabel)
-                            Text(benefit.subtitle)
-                                .font(.cfFootnote)
-                                .foregroundStyle(Color.cfSecondaryLabel)
-                        }
-                    }
+                    BenefitRow(iconName: benefit.iconName, title: benefit.title, subtitle: benefit.subtitle)
                 }
             }
-            .padding(.cfSpacing16)
-            .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: .cfRadius16))
         }
+        .padding(.cfSpacing16)
+        .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: .cfRadius16))
     }
 
     // MARK: - Products

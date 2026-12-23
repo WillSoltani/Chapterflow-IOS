@@ -170,6 +170,16 @@ import DesignSystem
     PaywallView(model: previewPaywallModel(status: .notSubscribed, products: previewSampleProducts))
         .dynamicTypeSize(.accessibility3)
 }
+
+#Preview("Largest text") {
+    PaywallView(model: previewPaywallModel(status: .notSubscribed, products: previewSampleProducts))
+        .dynamicTypeSize(.accessibility5)
+}
+
+#Preview("Largest text — server benefits") {
+    PaywallView(model: previewPaywallModelWithBenefits())
+        .dynamicTypeSize(.accessibility5)
+}
 #endif
 
 // MARK: - Preview helpers
