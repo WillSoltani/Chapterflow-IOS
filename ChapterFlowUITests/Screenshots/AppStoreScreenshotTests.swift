@@ -14,9 +14,10 @@ final class AppStoreScreenshotTests: JourneyTestCase {
     private static let bookTitle = "Meditations"
     private static let chapterTitle = "Book III — Make Haste While Judgment Is Clear"
     private static let dueCards = 6
-    private static let openingWords = "The cursor blinks under Statement of Facts"
     /// The padding inside an answer's row, and above the Submit button.
     private static let padding: CGFloat = 16
+    private static let openingWords = "The cursor blinks under Statement of Facts"
+    private static let closingWords = "Make haste by choosing judgment now"
     private static let firstQuestion = "A designer says she needs to make haste"
     /// The start of one answer to each of the five questions, in their order.
     private static let chosenAnswers = [
@@ -76,8 +77,8 @@ final class AppStoreScreenshotTests: JourneyTestCase {
         openReader()
         let takeQuiz = app.buttons["Take the quiz for this chapter"]
         robot.readForward(until: "the quiz at the end of the chapter") { takeQuiz.exists && takeQuiz.isHittable }
-        // On iPad the page stays in sight around the quiz.
         putControlsAway()
+        if UIDevice.current.userInterfaceIdiom == .pad { showWholeLinesAtTheChapterEnd() }
         robot.tap(takeQuiz, "the quiz at the end of the chapter")
         let question = element(app.staticTexts, containing: Self.firstQuestion)
         robot.waitUntil("the first question", timeout: 40) { question.exists && question.isHittable }
@@ -95,6 +96,23 @@ final class AppStoreScreenshotTests: JourneyTestCase {
         }
         moveCutTextAboveTheSubmitArea()
         try screenshot.capture("04-quiz", anchoredBy: answer)
+    }
+
+    /// On iPad the page stays in sight around the quiz. At its very end the top edge
+    /// cuts a quotation. 122 points before the end that edge falls in the space above
+    /// the quotation, and the quiz covers no half line.
+    private func showWholeLinesAtTheChapterEnd() {
+        app.swipeUp()
+        let lastText = element(app.descendants(matching: .any), containing: Self.closingWords)
+        robot.waitUntil("the chapter's closing words") { lastText.exists }
+        app.swipeUp()
+        let target = lastText.frame.minY + 122
+        for _ in 0..<3 where abs(target - lastText.frame.minY) > 4 {
+            app.swipeUp()
+            // The page starts to move 18 points into the drag.
+            drag(from: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), by: 140)
+        }
+        XCTAssertEqual(lastText.frame.minY, target, accuracy: 25, "a line of text is cut at the top of the page")
     }
 
     /// The submit area's edge can fall on a line of the next question. Its row moves
@@ -130,16 +148,20 @@ final class AppStoreScreenshotTests: JourneyTestCase {
         app.scrollViews.containing(NSPredicate(format: "label CONTAINS %@", Self.firstQuestion)).firstMatch
     }
 
-    /// Drags slowly beside the cards and holds, so the page stops where the drag ends:
-    /// a quick drag throws it on by several questions. One drag covers at most half
-    /// of the page.
+    /// Drags beside the cards, at most half of the page at a time.
     private func scrollQuiz(by distance: CGFloat) {
         let page = quizPage
-        let drag = max(-page.frame.height / 2, min(page.frame.height / 2, distance))
+        let limit = page.frame.height / 2
         let middle = page.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-        middle.withOffset(CGVector(dx: Self.padding / 2, dy: -drag / 2)).press(
+        drag(from: middle.withOffset(CGVector(dx: Self.padding / 2, dy: 0)), by: max(-limit, min(limit, distance)))
+    }
+
+    /// A slow drag around `middle` that holds before it lets go, so the page stops
+    /// where the drag ends: a quick one throws it on by several questions.
+    private func drag(from middle: XCUICoordinate, by distance: CGFloat) {
+        middle.withOffset(CGVector(dx: 0, dy: -distance / 2)).press(
             forDuration: 0.1,
-            thenDragTo: middle.withOffset(CGVector(dx: Self.padding / 2, dy: drag / 2)),
+            thenDragTo: middle.withOffset(CGVector(dx: 0, dy: distance / 2)),
             withVelocity: .slow,
             thenHoldForDuration: 0.5
         )
