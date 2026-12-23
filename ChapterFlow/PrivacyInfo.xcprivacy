@@ -14,6 +14,9 @@
 	    • Account (email, name) → AWS Cognito / the ChapterFlow REST API.
 	    • User ID (Cognito subject) → the API only. It is never sent to Sentry:
 	      the crash reporter has no way to attach a user or account identifier.
+	    • Device ID (the identifier the API issues to this device, and the push
+	      token when notifications are on) → the API, stored with the account
+	      for sign-in safety, abuse prevention and delivery.
 	    • Purchase history (subscription status) → the API (StoreKit → backend).
 	    • Other user content (notebook entries, highlights, "Ask the Book"
 	      questions, social posts) → the API.
@@ -70,6 +73,18 @@
 		<dict>
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeUserID</string>
+			<key>NSPrivacyCollectedDataTypeLinked</key>
+			<true/>
+			<key>NSPrivacyCollectedDataTypeTracking</key>
+			<false/>
+			<key>NSPrivacyCollectedDataTypePurposes</key>
+			<array>
+				<string>NSPrivacyCollectedDataTypePurposeAppFunctionality</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSPrivacyCollectedDataType</key>
+			<string>NSPrivacyCollectedDataTypeDeviceID</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
 			<true/>
 			<key>NSPrivacyCollectedDataTypeTracking</key>

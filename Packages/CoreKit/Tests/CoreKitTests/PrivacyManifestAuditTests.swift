@@ -84,6 +84,8 @@ struct PrivacyManifestAuditTests {
                 "NSPrivacyCollectedDataTypeEmailAddress",
                 "NSPrivacyCollectedDataTypeName",
                 "NSPrivacyCollectedDataTypeUserID",
+                // The identifier the API issues to this device and stores with the account.
+                "NSPrivacyCollectedDataTypeDeviceID",
                 "NSPrivacyCollectedDataTypePurchaseHistory",
                 "NSPrivacyCollectedDataTypeOtherUserContent",
                 "NSPrivacyCollectedDataTypeProductInteraction",
@@ -108,6 +110,16 @@ struct PrivacyManifestAuditTests {
             #expect(
                 (coarse?["NSPrivacyCollectedDataTypePurposes"] as? [String])
                     == ["NSPrivacyCollectedDataTypePurposeAnalytics"]
+            )
+            // The device identifier is stored with the account (linked) and used
+            // only to run the service (sign-in safety and abuse prevention).
+            let device = types.first {
+                $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypeDeviceID"
+            }
+            #expect((device?["NSPrivacyCollectedDataTypeLinked"] as? Bool) == true)
+            #expect(
+                (device?["NSPrivacyCollectedDataTypePurposes"] as? [String])
+                    == ["NSPrivacyCollectedDataTypePurposeAppFunctionality"]
             )
         }
     }

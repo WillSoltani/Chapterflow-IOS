@@ -152,6 +152,14 @@
           ]
         },
         {
+          "type": "NSPrivacyCollectedDataTypeDeviceID",
+          "linked": true,
+          "tracking": false,
+          "purposes": [
+            "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+          ]
+        },
+        {
           "type": "NSPrivacyCollectedDataTypeEmailAddress",
           "linked": true,
           "tracking": false,
