@@ -102,6 +102,53 @@ final class ReaderCraftJourneyTests: JourneyTestCase {
         }
     }
 
+    // MARK: - The controls at the largest text size
+
+    /// At AX5 the reader opens with at least a quarter of the reading column
+    /// clear of its floating controls, and still has it when the chapter-end
+    /// panel is offered, so there is always a page to read, to scroll and to
+    /// turn. Both draw over the page and take the touches that land on them.
+    func testTheControlsLeaveThePageInReachAtTheLargestTextSize() throws {
+        app.launchArguments = AXTypeSize.ax5.launchArguments
+        app.terminate()
+        app.launch()
+        robot.waitForShell()
+        robot.openBookFromCatalog()
+        robot.waitUntil("Book Detail's primary action to be laid out") {
+            self.robot.detailPrimaryAction.exists
+        }
+        for _ in 0..<4 where !robot.detailPrimaryAction.isHittable {
+            app.scrollViews.firstMatch.swipeUp()
+        }
+        robot.startReading()
+        XCTAssertTrue(robot.isChromeVisible, "the reader opened without its chrome")
+
+        assertAQuarterOfThePageIsUncovered(by: "the reader's controls")
+
+        robot.switchToPaginatedReading()
+        let quizCTA = app.buttons["Take the quiz for this chapter"]
+        for page in 1..<5 {
+            robot.waitUntil("page \(page) to be on screen") {
+                self.robot.pageIndicator(reporting: page).exists
+            }
+            robot.turnPageForward()
+        }
+        robot.waitUntil("the chapter-end panel to be offered at rest") {
+            quizCTA.exists && quizCTA.isHittable
+        }
+        assertAQuarterOfThePageIsUncovered(by: "the chapter-end panel")
+    }
+
+    private func assertAQuarterOfThePageIsUncovered(by chrome: String, line: UInt = #line) {
+        let page = robot.uncoveredPageFrame
+        XCTAssertGreaterThanOrEqual(
+            page.height,
+            robot.readingColumnHeight / 4,
+            "\(chrome) leaves only \(AccessibilityRules.rect(page)) of the page uncovered",
+            line: line
+        )
+    }
+
     // MARK: - Annotations across reading modes
 
     func testHighlightMadeInScrollModeAppearsInPageMode() {

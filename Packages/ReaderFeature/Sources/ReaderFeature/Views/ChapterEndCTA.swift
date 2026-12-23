@@ -50,6 +50,7 @@ public struct ChapterEndCTA: View {
         .shadow(color: .black.opacity(0.1), radius: 16, x: 0, y: -4)
         .padding(.horizontal, .cfSpacing16)
         .padding(.bottom, .cfSpacing8)
+        .dynamicTypeSize(...ReaderFloatingChrome.largestTextSize)
         .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
