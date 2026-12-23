@@ -47,7 +47,8 @@ struct AIProcessingDisclosureViewTests {
         ] {
             #expect(source.contains(phrase), "missing: \(phrase)")
         }
-        // Not worded for Ask alone: the reflection and scenario screens agree here too.
+        // Not worded for Ask alone: the scenario screen presents this sheet too, and
+        // the agreement also allows reflection feedback.
         #expect(!source.contains("Before you ask"))
         #expect(!source.contains("To answer, ChapterFlow sends"))
     }

@@ -165,7 +165,14 @@ extension SettingsView {
 
     // MARK: - AI processing consent (V2-13)
 
-    /// Withdraws the OD-09 AI-processing consent Ask the Book records. Offered
+    /// Shown once the agreement is withdrawn. One agreement covers all three
+    /// features, so all three need it again.
+    static let aiConsentWithdrawnMessage = String(localized: "AI processing consent withdrawn. Ask the Book, reflection feedback and new scenarios will need your consent again.")
+
+    /// What VoiceOver says the withdraw button does.
+    static let aiConsentWithdrawHint = String(localized: "Ask the Book, reflection feedback and new scenarios will need your consent again")
+
+    /// Withdraws the OD-09 AI-processing consent Ask the Book and scenarios record. Offered
     /// only while the account has agreed, so it never appears as a control that
     /// has nothing to do.
     @ViewBuilder
@@ -178,9 +185,9 @@ extension SettingsView {
                     Label("Withdraw AI Processing Consent", systemImage: "sparkles")
                 }
                 .accessibilityIdentifier("settings-withdraw-ai-consent")
-                .accessibilityHint("Ask the Book will ask for your consent again before your next question")
+                .accessibilityHint(Self.aiConsentWithdrawHint)
             } else if model.aiProcessingConsentWithdrawn {
-                Text("AI processing consent withdrawn. Ask the Book will ask again before your next question.")
+                Text(Self.aiConsentWithdrawnMessage)
                     .font(.cf(.caption))
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .fixedSize(horizontal: false, vertical: true)

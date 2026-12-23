@@ -1130,12 +1130,13 @@
         }
       }
     },
-    "AI processing consent withdrawn. Ask the Book will ask again before your next question." : {
+    "AI processing consent withdrawn. Ask the Book, reflection feedback and new scenarios will need your consent again." : {
+      "comment" : "Settings: shown after the reader withdraws the AI agreement, which covers all three features. 'Ask the Book' is a feature name.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI processing consent withdrawn. Ask the Book will ask again before your next question."
+            "value" : "AI processing consent withdrawn. Ask the Book, reflection feedback and new scenarios will need your consent again."
           }
         }
       }
@@ -1964,12 +1965,13 @@
         }
       }
     },
-    "Ask the Book will ask for your consent again before your next question" : {
+    "Ask the Book, reflection feedback and new scenarios will need your consent again" : {
+      "comment" : "VoiceOver hint of the Settings button that withdraws the AI agreement: what happens afterwards. 'Ask the Book' is a feature name.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ask the Book will ask for your consent again before your next question"
+            "value" : "Ask the Book, reflection feedback and new scenarios will need your consent again"
           }
         }
       }
@@ -2210,7 +2212,7 @@
       }
     },
     "Before you use AI features" : {
-      "comment" : "Title of the one-time AI-processing disclosure, shown before the reader's first question, reflection feedback or scenario.",
+      "comment" : "Title of the one-time AI-processing disclosure, shown before the reader's first question or scenario. The same agreement also allows feedback on reflections.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
