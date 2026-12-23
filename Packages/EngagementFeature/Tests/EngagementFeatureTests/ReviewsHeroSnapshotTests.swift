@@ -60,11 +60,15 @@ struct ReviewsHeroSnapshotTests {
     /// wall clock and would change what the picture says depending on the day
     /// the suite runs. A snapshot that depends on today's date is a snapshot
     /// that fails on a Tuesday.
+    ///
+    /// The page is `cfSecondaryBackground`: on iOS that is the grouped page's own
+    /// colour in Light, while macOS gives `cfGroupedBackground` the card's colour,
+    /// and a card nobody can see hides how much taller one state is than another.
     private func hero(_ state: ReviewsModel.LoadState) -> some View {
         ReviewsHeroView(loadState: state, onRetry: {})
             .padding(.cfSpacing16)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(Color.cfGroupedBackground)
+            .background(Color.cfSecondaryBackground)
     }
 
     private var loadFailure: AppError {
