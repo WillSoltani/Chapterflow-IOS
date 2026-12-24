@@ -50,6 +50,15 @@
       "key": "CF_APPSTORE_SCREENSHOTS",
       "manualReason": "App Store capture lane, re-run by W9-SUBMISSION before upload; not a CI job",
       "owner": "W7-SCREENSHOTS-EULA"
+    },
+    {
+      "file": "ChapterFlowUITests/Screenshots/AppStoreScreenshotTests.swift",
+      "type": "AppReviewScreenshotTests",
+      "function": "setUp",
+      "kind": "env",
+      "key": "CF_APPSTORE_SCREENSHOTS",
+      "manualReason": "Capture of the purchase screen for App Review, run by hand before upload; not a CI job",
+      "owner": "iOS"
     }
   ],
   "appLaunchingLanes": [
@@ -74,7 +83,7 @@
     {
       "file": "scripts/appstore/capture-screenshots.sh",
       "signing": "hermetic",
-      "reason": "AppStoreScreenshotTests inherits JourneyTestCase, whose CFUITestCase setUp launches with the hermetic configuration and stub server."
+      "reason": "AppStoreScreenshotTests and AppReviewScreenshotTests inherit JourneyTestCase, whose CFUITestCase setUp launches with the hermetic configuration and stub server."
     }
   ]
 }

@@ -126,10 +126,9 @@ public struct NowPlayingView: View {
 
     private var artworkSection: some View {
         let emoji = model.plan?.coverEmoji ?? "📚"
-        let hex = model.plan?.coverColor ?? "#3B82F6"
         return AudioArtworkView(
             emoji: emoji,
-            color: Color(hex: hex),
+            color: model.plan?.artworkColor ?? .cfAccent,
             size: 240
         )
         .scaleEffect(model.isPlaying ? 1.0 : 0.92)

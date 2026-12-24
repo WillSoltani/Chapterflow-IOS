@@ -583,7 +583,7 @@ nonisolated enum CFStubRoutes {
     // swiftlint's 600-line limit.
 
     private static let entitlementFree = """
-    {"entitlement":{"plan":"FREE","proStatus":null,"proSource":null,"freeBookSlots":2,"unlockedBookIds":["b-atomic-habits"],"unlockedBooksCount":1,"remainingFreeStarts":1,"currentPeriodEnd":null,"cancelAtPeriodEnd":null,"licenseKey":null,"licenseExpiresAt":null},"paywall":{"price":"$7.99/month","pricingTiers":[{"id":"pro_monthly","name":"Monthly","price":"$7.99","period":"month","isPopular":false},{"id":"pro_annual","name":"Annual","price":"$44.99","period":"year","isPopular":true}],"benefits":["Unlimited books","All depth variants","Priority support"]}}
+    {"entitlement":{"plan":"FREE","proStatus":null,"proSource":null,"freeBookSlots":2,"unlockedBookIds":["b-atomic-habits"],"unlockedBooksCount":1,"remainingFreeStarts":1,"currentPeriodEnd":null,"cancelAtPeriodEnd":null,"licenseKey":null,"licenseExpiresAt":null},"paywall":{"price":"$7.99/month","pricingTiers":[{"id":"pro_monthly","name":"Monthly","price":"$7.99","period":"month","isPopular":false},{"id":"pro_annual","name":"Annual","price":"$44.99","period":"year","isPopular":true}],"benefits":["Read every book, with no free-book limit","Listen to narrated chapters","Ask up to 20 questions a day instead of 5"]}}
     """
 
     private static let entitlementPro = """

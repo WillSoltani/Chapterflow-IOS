@@ -5,11 +5,11 @@ import Observation
 
 /// Renders public remote artwork over the book's generated fallback when available.
 ///
-/// The design is an emoji centred on a vertical gradient derived from the
-/// `cover.color` hex string — the dominant-color placeholder the real artwork
-/// cross-fades over (0.2s) once loaded (DESIGN_LANGUAGE_SPEC §State treatments).
-/// Falls back to a neutral DesignSystem fill when the cover data is absent or the
-/// hex cannot be parsed.
+/// The design is an emoji centred on a soft gradient — the placeholder the real
+/// artwork cross-fades over (0.2s) once loaded (DESIGN_LANGUAGE_SPEC §State
+/// treatments). The gradient's colour is `cover.color` when the server sends a
+/// usable one, otherwise the book's own colour from ``CFCoverPalette``. Only a
+/// cover that names no book at all is neutral.
 ///
 /// Two layout modes:
 /// - fixed `size` (default): a `size × size*aspect` cover, used in rows/heroes.
@@ -156,24 +156,31 @@ public struct BookCoverView: View {
         }
     }
 
-    private var gradient: LinearGradient {
-        let base = parseHex(cover?.color) ?? Color.cfSecondaryFill
-        return LinearGradient(
-            colors: [base.opacity(0.95), base.opacity(0.65)],
-            startPoint: .topLeading,
-            endPoint: .bottomTrailing
-        )
+    /// What the generated cover is filled with.
+    enum Fill: Hashable {
+        /// The colour the server sent.
+        case server(Color)
+        /// The book's own colour, when the server sent none.
+        case palette(CFCoverTint)
+        /// Nothing says which book this is.
+        case neutral
     }
 
-    private func parseHex(_ hex: String?) -> Color? {
-        guard let hex else { return nil }
-        let clean = hex.trimmingCharacters(in: .init(charactersIn: "#"))
-        guard clean.count == 6, let rgb = UInt64(clean, radix: 16) else { return nil }
-        return Color(
-            red:   Double((rgb >> 16) & 0xFF) / 255,
-            green: Double((rgb >> 8)  & 0xFF) / 255,
-            blue:  Double( rgb        & 0xFF) / 255
-        )
+    /// The book names the colour. A cover of no known book falls back to its
+    /// emoji, which other books may share.
+    static func fill(for cover: Cover?) -> Fill {
+        if let server = CFCoverPalette.usableServerHex(cover?.color) { return .server(Color(hex: server)) }
+        guard let key = cover?.bookId ?? cover?.emoji else { return .neutral }
+        return .palette(CFCoverPalette.tint(forBook: key))
+    }
+
+    private var gradient: LinearGradient {
+        let colors: [Color] = switch Self.fill(for: cover) {
+        case .server(let color): [color.opacity(0.95), color.opacity(0.65)]
+        case .palette(let tint): [tint.color, tint.color.opacity(CFCoverPalette.gradientEndOpacity)]
+        case .neutral: [Color.cfSecondaryFill.opacity(0.95), Color.cfSecondaryFill.opacity(0.65)]
+        }
+        return LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 }
 
@@ -249,6 +256,42 @@ final class BookArtworkViewState {
         BookCoverView(cover: PreviewData.deepWork.cover, aspect: CFCoverMetrics.editorialAspect, fillsWidth: true)
     }
     .padding()
+}
+
+/// Twelve books as the live catalog sends them: an emoji, no colour, and the
+/// same emoji on several of them.
+private struct GeneratedCoverShelfPreview: View {
+    static let books: [(id: String, emoji: String)] = [
+        ("atomic-habits", "✅"), ("deep-work", "🎯"), ("thinking-fast-and-slow", "🧠"), ("antifragile", "🧬"),
+        ("seven-powers", "♟️"), ("grit", "🎯"), ("influence", "🧠"), ("never-split-the-difference", "🤝"),
+        ("the-lean-startup", "🧪"), ("mindset", "🧠"), ("essentialism", "🎯"), ("the-psychology-of-money", "💰")
+    ]
+
+    var body: some View {
+        Grid(horizontalSpacing: Space.md, verticalSpacing: Space.md) {
+            ForEach(0..<4, id: \.self) { row in
+                GridRow {
+                    ForEach(Self.books[(row * 3)..<(row * 3 + 3)], id: \.id) { book in
+                        BookCoverView(
+                            cover: Cover(emoji: book.emoji, color: nil, bookId: book.id),
+                            size: 104,
+                            aspect: CFCoverMetrics.editorialAspect
+                        )
+                    }
+                }
+            }
+        }
+        .padding(Space.md)
+        .background(Color.cfSurfacePrimary)
+    }
+}
+
+#Preview("Generated covers, light", traits: .sizeThatFitsLayout) {
+    GeneratedCoverShelfPreview().preferredColorScheme(.light)
+}
+
+#Preview("Generated covers, dark", traits: .sizeThatFitsLayout) {
+    GeneratedCoverShelfPreview().preferredColorScheme(.dark)
 }
 
 #Preview("Dark mode", traits: .sizeThatFitsLayout) {

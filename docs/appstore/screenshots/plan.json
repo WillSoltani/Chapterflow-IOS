@@ -2,6 +2,8 @@
   "slugs": [
     "01-home",
     "02-book-detail",
+    "03-reader",
+    "04-quiz",
     "05-review"
   ]
 }

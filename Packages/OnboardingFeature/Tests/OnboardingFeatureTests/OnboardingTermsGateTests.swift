@@ -512,7 +512,9 @@ actor HeldAcceptanceRepository: OnboardingRepository {
     }
 
     /// Yields until `count` POSTs have started; fails rather than hangs.
-    nonisolated func waitForAcceptance(count: Int, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    /// Polls on the main actor, which the package's tests share: a sibling that
+    /// holds it then costs one check, not the whole budget.
+    @MainActor func waitForAcceptance(count: Int, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         for _ in 0..<2_000 {
             if await accepted.count >= count { break }
             try await Task.sleep(for: .milliseconds(5))

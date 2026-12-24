@@ -105,6 +105,14 @@ struct ScenarioSubmissionGateTests {
         ApplyRouteStub.requests(host: host).filter { $0.method == "POST" && $0.path.hasSuffix("/book/me/terms") }
     }
 
+    /// The line above Submit names the same company as the sheet Submit may open.
+    @Test("the line above Submit names who reviews the text")
+    @MainActor
+    func disclosureNamesTheProcessor() {
+        #expect(ComposeScenarioView.moderationDisclosureText.contains("Anthropic"))
+        #expect(ComposeScenarioView.moderationDisclosureText.contains("other readers of this book may see it"))
+    }
+
     @Test("no scenario POST without AI consent")
     func noScenarioPostWithoutAIConsent() async throws {
         let suite = ScenarioConsentSuite(); defer { suite.tearDown() }

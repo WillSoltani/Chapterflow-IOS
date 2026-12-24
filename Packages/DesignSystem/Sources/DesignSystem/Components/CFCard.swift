@@ -1,15 +1,16 @@
 import SwiftUI
 
-/// A surface-level container card with a material-backed background.
+/// A surface-level container card for a grouped page (`cfGroupedBackground`).
 ///
-/// On iOS/macOS 26+ the background is `.regularMaterial`; when
-/// Reduce Transparency is enabled the system replaces the blur with a
-/// solid `cfSecondaryBackground` fill automatically, but we also honour
-/// the environment flag explicitly for a cleaner fallback.
+/// The fill is opaque. A material only blurs what is behind it, and behind a
+/// card there is just the flat page, so a material card came out in almost the
+/// page's own colour, with faint bands at its edges. Being opaque it is also the
+/// same card under Reduce Transparency.
 public struct CFCard<Content: View>: View {
-    private let content: Content
+    /// White on the light grouped page; the lightest system background in Dark.
+    static var fill: Color { .cfTertiaryBackground }
 
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    private let content: Content
 
     public init(@ViewBuilder content: () -> Content) {
         self.content = content()
@@ -18,13 +19,7 @@ public struct CFCard<Content: View>: View {
     public var body: some View {
         content
             .padding(.cfSpacing16)
-            .background(cardBackground, in: RoundedRectangle(cornerRadius: .cfRadius16))
-    }
-
-    private var cardBackground: some ShapeStyle {
-        reduceTransparency
-            ? AnyShapeStyle(Color.cfSecondaryBackground)
-            : AnyShapeStyle(.regularMaterial)
+            .background(Self.fill, in: RoundedRectangle(cornerRadius: .cfRadius16))
     }
 }
 

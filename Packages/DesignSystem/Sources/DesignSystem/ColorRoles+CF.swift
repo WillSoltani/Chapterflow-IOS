@@ -9,8 +9,9 @@ import SwiftUI
 /// `cfBackground` tokens so both spellings resolve identically.
 ///
 /// Dark-mode rules the resolved values honor:
-/// - Elevated surfaces are **materials** (``CFMaterial/elevated``), not opaque
-///   grays — the blur lightens correctly in Dark Mode automatically.
+/// - Surfaces that float over content are **materials** (``CFMaterial/elevated``),
+///   not opaque grays — the blur lightens correctly in Dark Mode automatically.
+///   A card on a flat page (``CFCard``) has nothing to blur and is opaque.
 /// - Artwork/edges get a 1pt hairline via `cfSeparator` to hold their bounds
 ///   (applied at the call site; documented here as the governing rule).
 /// - The accent desaturates one step in Dark Mode, resolved by the dynamic
@@ -66,9 +67,10 @@ public extension Color {
 
 /// Elevated-surface material (`surface.elevated`).
 ///
-/// Sheets and cards use system materials, not opaque grays, so Dark Mode
-/// elevation reads correctly. Reduce Transparency callers fall back to
-/// `cfSurfaceSecondary` (see ``CFCard``).
+/// For surfaces with content behind them, such as bars and overlays: system
+/// materials, not opaque grays, so Dark Mode elevation reads correctly. Reduce
+/// Transparency callers fall back to `cfSurfaceSecondary`. A card on a flat page
+/// is a ``CFCard``, which is opaque.
 public enum CFMaterial {
     /// `surface.elevated` — the standard elevated material.
     public static var elevated: Material { .regularMaterial }

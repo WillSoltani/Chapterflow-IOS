@@ -1,6 +1,18 @@
 import SwiftUI
 import DesignSystem
 
+// MARK: - Chrome that floats over the page
+
+/// What the reader's floating chrome — ``ReaderToolbar`` and ``ChapterEndCTA`` —
+/// has in common.
+enum ReaderFloatingChrome {
+    /// The largest text size the floating chrome grows to. It covers the page
+    /// and takes the touches that land on it, so above this size there was
+    /// almost no page left to read, scroll or swipe on: at AX5 the toolbar left
+    /// 41 pt of it, with its own labels cut short. The page has no such limit.
+    static let largestTextSize = DynamicTypeSize.accessibility1
+}
+
 // MARK: - Where a tap landed
 
 /// The three bands a tap on the reading surface can land in

@@ -463,6 +463,27 @@ struct EntitlementPlanAuthorityTests {
         #expect(!service.isPro)
     }
 
+    /// Settings offers Upgrade only for a confirmed FREE, so a flaw in the
+    /// paywall object beside the plan must not leave the plan unconfirmed.
+    @Test("a FREE reply with an incomplete paywall object is still the server's FREE", arguments: [
+        #"{"price":"$7.99","pricingTiers":[]}"#,
+        #"{"price":"$7.99","pricingTiers":[],"benefits":null}"#,
+        #"{"price":null,"pricingTiers":[null],"benefits":["Read every book",null]}"#,
+        "{}",
+        "[]"
+    ])
+    func incompletePaywallKeepsTheFreePlan(paywall: String) async throws {
+        let whole = Self.freeBody(remainingFreeStarts: 2)
+        let start = try #require(whole.range(of: #""paywall":"#)?.upperBound)
+        let api = MockAPIClient()
+        await stubEntitlements(api, body: whole[..<start] + paywall + "}")
+        let service = makeService(store: freshStore(), api: api)
+
+        await service.refresh()
+
+        #expect(service.planAuthority == .free(remainingFreeStarts: 2))
+    }
+
     @Test("the server's active PRO is pro(isActive: true) and gates as Pro")
     func serverActivePro() async {
         let api = MockAPIClient()

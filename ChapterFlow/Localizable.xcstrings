@@ -1019,6 +1019,17 @@
         }
       }
     },
+    "A higher daily limit in Ask the Book" : {
+      "comment" : "Paywall benefit detail under 'More Questions'. 'Ask the Book' is a feature name. State no number.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "A higher daily limit in Ask the Book"
+          }
+        }
+      }
+    },
     "A possible duplicate change is held on this device." : {
       "localizations" : {
         "en" : {
@@ -1119,12 +1130,13 @@
         }
       }
     },
-    "AI processing consent withdrawn. Ask the Book will ask again before your next question." : {
+    "AI processing consent withdrawn. Ask the Book, reflection feedback and new scenarios will need your consent again." : {
+      "comment" : "Settings: shown after the reader withdraws the AI agreement, which covers all three features. 'Ask the Book' is a feature name.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "AI processing consent withdrawn. Ask the Book will ask again before your next question."
+            "value" : "AI processing consent withdrawn. Ask the Book, reflection feedback and new scenarios will need your consent again."
           }
         }
       }
@@ -1462,7 +1474,7 @@
       }
     },
     "Agree" : {
-      "comment" : "AI-processing disclosure button: the reader consents to sending their question to the AI processor.",
+      "comment" : "AI-processing disclosure button: the reader consents to the sending described above it.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -1675,13 +1687,13 @@
         }
       }
     },
-    "Answers are AI-generated and can be wrong. Check anything important against the book." : {
-      "comment" : "AI-processing disclosure: warns that AI answers can be wrong.",
+    "Answers and feedback are AI-generated and can be wrong. Check anything important against the book." : {
+      "comment" : "AI-processing disclosure: warns that AI answers and reflection feedback can be wrong.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Answers are AI-generated and can be wrong. Check anything important against the book."
+            "value" : "Answers and feedback are AI-generated and can be wrong. Check anything important against the book."
           }
         }
       }
@@ -1880,6 +1892,17 @@
         }
       }
     },
+    "Ask about a book: your question, your recent questions and answers about it, and the book and chapter" : {
+      "comment" : "AI-processing disclosure list item, completing 'only when you:'. The action, then what it sends to the AI processor.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask about a book: your question, your recent questions and answers about it, and the book and chapter"
+          }
+        }
+      }
+    },
     "Ask about this" : {
       "localizations" : {
         "en" : {
@@ -1910,6 +1933,17 @@
         }
       }
     },
+    "Ask for feedback on a reflection: the reflection" : {
+      "comment" : "AI-processing disclosure list item, completing 'only when you:'. The action, then what it sends to the AI processor.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ask for feedback on a reflection: the reflection"
+          }
+        }
+      }
+    },
     "Ask isn't available for this book yet" : {
       "comment" : "Title in the Ask the Book sheet when the server refuses questions about this book until the reader starts or unlocks it.",
       "localizations" : {
@@ -1931,23 +1965,13 @@
         }
       }
     },
-    "Ask the Book uses Anthropic, an AI company, to write its answers. To answer, ChapterFlow sends Anthropic:" : {
-      "comment" : "AI-processing disclosure: names the AI processor (Anthropic, a company name; keep untranslated) and introduces the list of what is sent.",
+    "Ask the Book, reflection feedback and new scenarios will need your consent again" : {
+      "comment" : "VoiceOver hint of the Settings button that withdraws the AI agreement: what happens afterwards. 'Ask the Book' is a feature name.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ask the Book uses Anthropic, an AI company, to write its answers. To answer, ChapterFlow sends Anthropic:"
-          }
-        }
-      }
-    },
-    "Ask the Book will ask for your consent again before your next question" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ask the Book will ask for your consent again before your next question"
+            "value" : "Ask the Book, reflection feedback and new scenarios will need your consent again"
           }
         }
       }
@@ -2187,13 +2211,13 @@
         }
       }
     },
-    "Before you ask" : {
-      "comment" : "Title of the one-time AI-processing disclosure shown before the reader's first Ask-the-Book question.",
+    "Before you use AI features" : {
+      "comment" : "Title of the one-time AI-processing disclosure, shown before the reader's first question or scenario. The same agreement also allows feedback on reflections.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Before you ask"
+            "value" : "Before you use AI features"
           }
         }
       }
@@ -6941,6 +6965,17 @@
         }
       }
     },
+    "Listen to chapters that have narration" : {
+      "comment" : "Paywall benefit detail under 'Narrated Chapters'. Not every chapter has narration.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listen to chapters that have narration"
+          }
+        }
+      }
+    },
     "Listen to this chapter" : {
       "localizations" : {
         "en" : {
@@ -7316,6 +7351,17 @@
         }
       }
     },
+    "More Questions" : {
+      "comment" : "Paywall benefit title: Pro has a higher daily limit in Ask the Book.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "More Questions"
+          }
+        }
+      }
+    },
     "More actions" : {
       "localizations" : {
         "en" : {
@@ -7372,6 +7418,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "My Scenarios"
+          }
+        }
+      }
+    },
+    "Narrated Chapters" : {
+      "comment" : "Paywall benefit title: audio narration is part of Pro.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Narrated Chapters"
           }
         }
       }
@@ -7618,12 +7675,12 @@
         }
       }
     },
-    "No previous purchase was found for this Apple ID." : {
+    "No previous purchase was found for this Apple Account." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No previous purchase was found for this Apple ID."
+            "value" : "No previous purchase was found for this Apple Account."
           }
         }
       }
@@ -10987,6 +11044,7 @@
       }
     },
     "Sends this reflection to ChapterFlow's AI processor." : {
+      "comment" : "Shown under the 'Get AI feedback' button, and read as its VoiceOver hint: what tapping the button sends.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -11519,6 +11577,17 @@
         }
       }
     },
+    "Some features use Anthropic, an AI company. ChapterFlow sends text to Anthropic only when you:" : {
+      "comment" : "AI-processing disclosure: names the AI processor (Anthropic, a company name; keep untranslated) and introduces the list below, whose items complete this sentence.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Some features use Anthropic, an AI company. ChapterFlow sends text to Anthropic only when you:"
+          }
+        }
+      }
+    },
     "Some narration isn't downloaded yet" : {
       "comment" : "Caption under 'Available offline' on Book Detail: the book's text and quizzes are downloaded, but narration for some chapters is not downloaded yet.",
       "localizations" : {
@@ -11700,6 +11769,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Start a review session with %lld cards"
+          }
+        }
+      }
+    },
+    "Start as many books as you like" : {
+      "comment" : "Paywall benefit detail under 'Unlimited Books'.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Start as many books as you like"
           }
         }
       }
@@ -11936,6 +12016,17 @@
         }
       }
     },
+    "Submit a scenario: the scenario, with its book and chapter" : {
+      "comment" : "AI-processing disclosure list item, completing 'only when you:'. A scenario is the reader's own example of applying a chapter; it is reviewed automatically.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Submit a scenario: the scenario, with its book and chapter"
+          }
+        }
+      }
+    },
     "Submit reflection" : {
       "localizations" : {
         "en" : {
@@ -11997,12 +12088,13 @@
         }
       }
     },
-    "Submitting sends your text to our AI provider for an automatic review. If it is approved, other readers of this book may see it." : {
+    "Submitting sends your text to Anthropic, an AI company, for an automatic review. If it is approved, other readers of this book may see it." : {
+      "comment" : "Shown above Submit when the reader writes a scenario. Anthropic is a company name; keep untranslated.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Submitting sends your text to our AI provider for an automatic review. If it is approved, other readers of this book may see it."
+            "value" : "Submitting sends your text to Anthropic, an AI company, for an automatic review. If it is approved, other readers of this book may see it."
           }
         }
       }
@@ -12077,12 +12169,12 @@
         }
       }
     },
-    "Subscriptions renew automatically. Cancel any time in Settings → Apple ID → Subscriptions." : {
+    "Subscriptions renew automatically. Cancel any time in Settings → Apple Account → Subscriptions." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Subscriptions renew automatically. Cancel any time in Settings → Apple ID → Subscriptions."
+            "value" : "Subscriptions renew automatically. Cancel any time in Settings → Apple Account → Subscriptions."
           }
         }
       }
@@ -12553,17 +12645,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The bookmark couldn't be changed on this device. Try again."
-          }
-        }
-      }
-    },
-    "The chapter you're on, when the app knows it" : {
-      "comment" : "AI-processing disclosure list item: the current chapter is sent when known.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The chapter you're on, when the app knows it"
           }
         }
       }
@@ -13700,6 +13781,17 @@
         }
       }
     },
+    "Unlimited Books" : {
+      "comment" : "Paywall benefit title: Pro has no limit on how many books a reader starts.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unlimited Books"
+          }
+        }
+      }
+    },
     "Unlock Book" : {
       "comment" : "Button in the Ask the Book sheet that closes the sheet and opens the way to unlock this book. A verb phrase.",
       "localizations" : {
@@ -14423,13 +14515,13 @@
         }
       }
     },
-    "Which book you're asking about" : {
-      "comment" : "AI-processing disclosure list item: the book's identity is sent.",
+    "With Pro, you can start as many books as you like." : {
+      "comment" : "Paywall line under 'Unlock (book title)', shown when the free limit stops the reader from starting a book.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Which book you're asking about"
+            "value" : "With Pro, you can start as many books as you like."
           }
         }
       }
@@ -15176,17 +15268,6 @@
         }
       }
     },
-    "Your question" : {
-      "comment" : "AI-processing disclosure list item: the reader's question is sent to the AI processor.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your question"
-          }
-        }
-      }
-    },
     "Your question: %@" : {
       "localizations" : {
         "en" : {
@@ -15245,17 +15326,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your reading partners couldn't be refreshed. Pull down to try again."
-          }
-        }
-      }
-    },
-    "Your recent questions and answers about this book" : {
-      "comment" : "AI-processing disclosure list item: the reader's recent Ask questions and answers for this book are sent.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your recent questions and answers about this book"
           }
         }
       }
@@ -15362,12 +15432,13 @@
         }
       }
     },
-    "Your subscription is active. Enjoy unlimited access." : {
+    "Your subscription is active. Start any book you like." : {
+      "comment" : "Paywall confirmation after a purchase.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your subscription is active. Enjoy unlimited access."
+            "value" : "Your subscription is active. Start any book you like."
           }
         }
       }

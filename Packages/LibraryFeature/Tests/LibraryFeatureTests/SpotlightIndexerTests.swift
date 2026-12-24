@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import CoreSpotlight
+import DesignSystem
 @testable import LibraryFeature
 import Models
 import CoreKit
@@ -226,16 +227,18 @@ struct SpotlightBuildItemsTests {
 
 // MARK: - Test seams (SPOTLIGHT)
 
-/// Counts renders. `renderThumbnail` itself is UIKit-only and not compiled by the
-/// macOS test host, so the count goes through the injected renderer.
+/// Records renders. `renderThumbnail` itself is UIKit-only and not compiled by the
+/// macOS test host, so what it is asked to draw goes through the injected renderer.
 private final class ThumbnailRenderCounter: @unchecked Sendable {
     private let lock = NSLock()
-    private var calls = 0
-    var count: Int { lock.withLock { calls } }
+    private var colors: [String?] = []
+    var count: Int { lock.withLock { colors.count } }
+    /// The colour of each render, in order.
+    var hexColors: [String?] { lock.withLock { colors } }
 
     var renderer: SpotlightThumbnailRenderer {
-        { [self] emoji, _ in
-            lock.withLock { calls += 1 }
+        { [self] emoji, hexColor in
+            lock.withLock { colors.append(hexColor) }
             return Data((emoji ?? "none").utf8)
         }
     }
@@ -317,6 +320,24 @@ struct SpotlightThumbnailReuseTests {
         await indexer.index(books: books, searchBooks: books.map { searchBook($0, chapters: 1...9) })
 
         #expect(counter.count == books.count)
+    }
+
+    @Test("a thumbnail is drawn in the server's colour, else in the book's own colour")
+    func thumbnailColour() {
+        let counter = ThumbnailRenderCounter()
+        let books = [("deep-work", nil), ("grit", "#1B4332"), ("mindset", "not a colour")].map { id, color in
+            BookCatalogItem(
+                bookId: id, title: id, author: "", categories: [], tags: [],
+                cover: Cover(emoji: "🎯", color: color), variantFamily: .emh
+            )
+        }
+        _ = SpotlightIndexer.buildItems(books: books, searchBooks: [], renderThumbnail: counter.renderer)
+
+        #expect(counter.hexColors == [
+            CFCoverPalette.tint(forBook: "deep-work").hex,
+            "#1B4332",
+            CFCoverPalette.tint(forBook: "mindset").hex
+        ])
     }
 }
 

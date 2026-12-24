@@ -31,7 +31,7 @@ import DesignSystem
     PaywallView(model: previewPaywallModel(
         status: .notSubscribed,
         products: previewSampleProducts,
-        context: .lockedFeature(featureName: "AI Deep Dive")
+        context: .lockedFeature(featureName: "Narrated Chapters")
     ))
 }
 
@@ -170,6 +170,16 @@ import DesignSystem
     PaywallView(model: previewPaywallModel(status: .notSubscribed, products: previewSampleProducts))
         .dynamicTypeSize(.accessibility3)
 }
+
+#Preview("Largest text") {
+    PaywallView(model: previewPaywallModel(status: .notSubscribed, products: previewSampleProducts))
+        .dynamicTypeSize(.accessibility5)
+}
+
+#Preview("Largest text — server benefits") {
+    PaywallView(model: previewPaywallModelWithBenefits())
+        .dynamicTypeSize(.accessibility5)
+}
 #endif
 
 // MARK: - Preview helpers
@@ -280,11 +290,9 @@ private func previewPaywallModelWithBenefits() -> PaywallModel {
         productInfos: previewSampleProducts,
         status: .notSubscribed,
         serverBenefits: [
-            "Unlimited books from our full catalogue",
-            "Offline reading — no internet required",
-            "AI Deep Dive — ask any question about a book",
-            "Unlimited spaced-repetition quizzes",
-            "Highlights, notes & export"
+            "Start unlimited books",
+            "Listen to narrated chapters",
+            "Ask more questions every day"
         ]
     )
     return model

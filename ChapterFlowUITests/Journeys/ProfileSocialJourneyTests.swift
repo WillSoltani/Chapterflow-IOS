@@ -184,6 +184,11 @@ extension SocialSurfacesJourneyTests {
 
         let request = app.buttons["reflection.feedback.request"]
         steps.reveal(request, "the reflection's Get AI feedback control")
+        // What tapping sends is drawn inside the control, never beside it: beside it,
+        // VoiceOver would stop on the sentence and read it again as the hint.
+        let sends = NSPredicate(format: "label == %@", "Sends this reflection to ChapterFlow's AI processor.")
+        XCTAssertEqual(request.staticTexts.matching(sends).count, 1)
+        XCTAssertEqual(app.staticTexts.matching(sends).count, 1)
         robot.tap(request, "Get AI feedback (reflection.feedback.request)")
 
         let complete = app.descendants(matching: .any)["reflection.feedback.complete"]

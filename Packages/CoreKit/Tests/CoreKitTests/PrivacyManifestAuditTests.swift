@@ -84,6 +84,8 @@ struct PrivacyManifestAuditTests {
                 "NSPrivacyCollectedDataTypeEmailAddress",
                 "NSPrivacyCollectedDataTypeName",
                 "NSPrivacyCollectedDataTypeUserID",
+                // The identifier the API issues to this device and stores with the account.
+                "NSPrivacyCollectedDataTypeDeviceID",
                 "NSPrivacyCollectedDataTypePurchaseHistory",
                 "NSPrivacyCollectedDataTypeOtherUserContent",
                 "NSPrivacyCollectedDataTypeProductInteraction",
@@ -99,16 +101,61 @@ struct PrivacyManifestAuditTests {
             for type in types {
                 #expect((type["NSPrivacyCollectedDataTypeTracking"] as? Bool) == false)
             }
-            // Coarse location is stored with the account's reading sessions
-            // (linked) and only for analytics (W2-BE-WEB-LEGAL report).
-            let coarse = types.first {
-                $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataTypeCoarseLocation"
+            // Coarse location is stored with the account's reading sessions, and
+            // the device identifier with the account: both are linked.
+            for name in ["CoarseLocation", "DeviceID"] {
+                let entry = types.first {
+                    $0["NSPrivacyCollectedDataType"] as? String == "NSPrivacyCollectedDataType\(name)"
+                }
+                #expect((entry?["NSPrivacyCollectedDataTypeLinked"] as? Bool) == true)
             }
-            #expect((coarse?["NSPrivacyCollectedDataTypeLinked"] as? Bool) == true)
-            #expect(
-                (coarse?["NSPrivacyCollectedDataTypePurposes"] as? [String])
-                    == ["NSPrivacyCollectedDataTypePurposeAnalytics"]
+        }
+    }
+
+    /// What each data type is used for. Announcements (developer marketing) go
+    /// out by email and push, and their recipients can be chosen by plan, by
+    /// country and by activity; activity also decides the recommended reading
+    /// depth (product personalization). The App Privacy label answers the same.
+    static let expectedPurposes: [String: Set<String>] = [
+        "EmailAddress": ["AppFunctionality", "DeveloperAdvertising"],
+        "Name": ["AppFunctionality"],
+        "UserID": ["AppFunctionality"],
+        "DeviceID": ["AppFunctionality", "DeveloperAdvertising"],
+        "PurchaseHistory": ["AppFunctionality", "DeveloperAdvertising"],
+        "OtherUserContent": ["AppFunctionality"],
+        "ProductInteraction": [
+            "Analytics", "AppFunctionality", "DeveloperAdvertising", "ProductPersonalization"
+        ],
+        "CoarseLocation": ["Analytics", "DeveloperAdvertising"],
+        "CrashData": ["AppFunctionality"],
+        "PerformanceData": ["AppFunctionality"],
+        "OtherDiagnosticData": ["AppFunctionality"]
+    ]
+
+    @Test("main app declares every purpose of each data type, as the App Privacy label answers it")
+    func appDataTypePurposes() throws {
+        try withKnownIssueIfNoRepo {
+            let dict = try load("ChapterFlow/PrivacyInfo.xcprivacy")
+            let types = try #require(dict["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+            var declared: [String: Set<String>] = [:]
+            for type in types {
+                let name = try #require(type["NSPrivacyCollectedDataType"] as? String)
+                let purposes = try #require(type["NSPrivacyCollectedDataTypePurposes"] as? [String])
+                #expect(purposes.count == Set(purposes).count, "\(name) lists a purpose twice")
+                declared[String(name.dropFirst("NSPrivacyCollectedDataType".count))] = Set(
+                    purposes.map { String($0.dropFirst("NSPrivacyCollectedDataTypePurpose".count)) }
+                )
+            }
+            #expect(declared == Self.expectedPurposes)
+
+            let root = try #require(Self.repoRoot())
+            let package = try JSONSerialization.jsonObject(
+                with: Data(contentsOf: root.appendingPathComponent("docs/appstore/appstore-package.json"))
+            ) as? [String: Any]
+            let label = try #require(
+                (package?["app_privacy"] as? [String: Any])?["manifest_purposes"] as? [String: [String]]
             )
+            #expect(label.mapValues(Set.init) == declared)
         }
     }
 

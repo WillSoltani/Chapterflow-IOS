@@ -52,10 +52,14 @@
 	<key>SKAnnualUpfrontProductID</key>
 	<string>$(SK_ANNUAL_UPFRONT_PRODUCT_ID)</string>
 	<!--
-	  Export compliance (OD-23, CL-146): exempt. The app uses only standard
-	  HTTPS/TLS and the platform's own crypto (Keychain, CryptoKit), so each
-	  upload answers App Store Connect's encryption question here instead of
-	  waiting on "Missing Compliance". Owner confirmation of the
+	  Export compliance (OD-23, CL-146): exempt. All encryption of data
+	  (HTTPS, Keychain, file protection) is Apple's. The linked sign-in
+	  library, Amplify Auth, also contains the published SRP sign-in method:
+	  its big-number arithmetic is a third-party library and runs at
+	  email-and-password sign-in, with hashing by CryptoKit. The AWS SDK's
+	  request-signing code is linked too. There is no proprietary encryption.
+	  So each upload answers App Store Connect's encryption question here
+	  instead of waiting on "Missing Compliance". Owner confirmation of the
 	  determination is pending (docs/ios/SIGNING-AND-RELEASE.md). The
 	  release verifier fails a build whose Info.plist lacks this key or
 	  carries anything but false.

@@ -1,5 +1,6 @@
 import Foundation
 import CoreKit
+import DesignSystem
 import Models
 import Networking
 import Persistence
@@ -511,7 +512,11 @@ public actor EngagementRepository {
             continueBookId: continueBook?.bookId,
             continueBookTitle: continueBook?.title,
             continueBookCoverEmoji: continueBook?.cover?.emoji,
-            continueBookCoverColor: continueBook?.cover?.color,
+            // Resolved here, so the widget and the Live Activity draw the colour
+            // the app's own shelves draw.
+            continueBookCoverColor: CFCoverPalette.hex(
+                serverHex: continueBook?.cover?.color, bookId: continueBook?.bookId
+            ),
             continueChapterNumber: continueRow?.currentChapterNumber,
             continueProgress: continueRow?.knownCompletionFraction(totalChapterHint: continueBook?.chapterCount),
             dueReviewCount: snapshot.dueReviewTotal ?? 0,

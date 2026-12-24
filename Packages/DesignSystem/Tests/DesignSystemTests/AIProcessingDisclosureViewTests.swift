@@ -29,22 +29,28 @@ struct AIProcessingDisclosureViewTests {
         #expect(source.components(separatedBy: "https://app.chapterflow.ca/privacy").count == 2)
     }
 
-    @Test("the copy names Anthropic, says what is sent, says answers can be wrong, and offers Agree and Not now")
+    /// One agreement unlocks three features, so the sheet names all three and
+    /// what each sends, whichever of them presents it.
+    @Test("the copy names Anthropic, everything the agreement covers, says answers can be wrong, and offers Agree and Not now")
     func copyDisclosesProcessorAndData() throws {
         let source = try Self.source()
         for phrase in [
-            "Anthropic",
-            "Your question",
-            "Your recent questions and answers about this book",
-            "Which book you're asking about",
-            "The chapter you're on, when the app knows it",
-            "Answers are AI-generated and can be wrong.",
+            "Before you use AI features",
+            "Some features use Anthropic, an AI company. ChapterFlow sends text to Anthropic only when you:",
+            "Ask about a book: your question, your recent questions and answers about it, and the book and chapter",
+            "Ask for feedback on a reflection: the reflection",
+            "Submit a scenario: the scenario, with its book and chapter",
+            "Answers and feedback are AI-generated and can be wrong.",
             "Read the Privacy Policy",
             "Text(\"Agree\")",
             "Text(\"Not now\")",
         ] {
             #expect(source.contains(phrase), "missing: \(phrase)")
         }
+        // Not worded for Ask alone: the scenario screen presents this sheet too, and
+        // the agreement also allows reflection feedback.
+        #expect(!source.contains("Before you ask"))
+        #expect(!source.contains("To answer, ChapterFlow sends"))
     }
 
     /// The container's identifier must not overwrite the buttons' own: on a plain

@@ -140,7 +140,8 @@
           "linked": true,
           "tracking": false,
           "purposes": [
-            "NSPrivacyCollectedDataTypePurposeAnalytics"
+            "NSPrivacyCollectedDataTypePurposeAnalytics",
+            "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising"
           ]
         },
         {
@@ -152,11 +153,21 @@
           ]
         },
         {
+          "type": "NSPrivacyCollectedDataTypeDeviceID",
+          "linked": true,
+          "tracking": false,
+          "purposes": [
+            "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising"
+          ]
+        },
+        {
           "type": "NSPrivacyCollectedDataTypeEmailAddress",
           "linked": true,
           "tracking": false,
           "purposes": [
-            "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising"
           ]
         },
         {
@@ -197,7 +208,9 @@
           "tracking": false,
           "purposes": [
             "NSPrivacyCollectedDataTypePurposeAnalytics",
-            "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising",
+            "NSPrivacyCollectedDataTypePurposeProductPersonalization"
           ]
         },
         {
@@ -205,7 +218,8 @@
           "linked": true,
           "tracking": false,
           "purposes": [
-            "NSPrivacyCollectedDataTypePurposeAppFunctionality"
+            "NSPrivacyCollectedDataTypePurposeAppFunctionality",
+            "NSPrivacyCollectedDataTypePurposeDeveloperAdvertising"
           ]
         },
         {

@@ -298,6 +298,26 @@ final class EngagementSurfacesJourneyTests: JourneyTestCase {
         }
     }
 
+    /// Home's cards and headings on one grid: the three Today cards share a top
+    /// and a height, and every section heading starts where "Today" starts.
+    func testHomeTodayCardsAndSectionHeadingsLineUp() {
+        robot.waitForShell()
+        let cards = ["home-today-reviews", "home-today-goal", "home-today-streak"]
+            .map { app.descendants(matching: .any)[$0] }
+        robot.waitUntil("the three Today cards", timeout: 30) { cards.allSatisfy(\.exists) }
+        let frames = cards.map(\.frame)
+        for frame in frames.dropFirst() {
+            XCTAssertEqual(frame.minY, frames[0].minY, accuracy: 0.5, "a Today card starts lower than the first")
+            XCTAssertEqual(frame.height, frames[0].height, accuracy: 0.5, "the Today cards differ in height")
+        }
+
+        let edge = app.staticTexts["Today"].firstMatch.frame.minX
+        let discover = app.staticTexts["Discover"].firstMatch
+        for _ in 0..<6 where !discover.exists { app.swipeUp() }
+        XCTAssertTrue(discover.exists, "Home shows its Discover section")
+        XCTAssertEqual(discover.frame.minX, edge, accuracy: 0.5, "Discover is indented further than Today")
+    }
+
     // MARK: Support
 
     private func anyLabel(containing text: String) -> XCUIElement {

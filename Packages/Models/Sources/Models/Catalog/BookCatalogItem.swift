@@ -54,7 +54,7 @@ public struct BookCatalogItem: Codable, Sendable, Identifiable, Equatable {
         self.author = author
         self.categories = categories
         self.tags = tags
-        self.cover = cover
+        self.cover = cover?.identified(as: bookId)
         self.coverImageURL = coverImageURL
         self.variantFamily = variantFamily
         self.status = status
@@ -81,9 +81,9 @@ public struct BookCatalogItem: Codable, Sendable, Identifiable, Equatable {
         tags = c.decodeFirst([String].self, keys: [.tags]) ?? []
         // Canonical cover object, else synthesize from the web shape's emoji icon.
         if let coverObject = c.decodeFirst(Cover.self, keys: [.cover]) {
-            cover = coverObject
+            cover = coverObject.identified(as: bookId)
         } else if let icon = c.decodeFirst(String.self, keys: [.icon]) {
-            cover = Cover(emoji: icon, color: nil)
+            cover = Cover(emoji: icon, color: nil, bookId: bookId)
         } else {
             cover = nil
         }
@@ -123,9 +123,21 @@ public struct BookCatalogItem: Codable, Sendable, Identifiable, Equatable {
 public struct Cover: Codable, Sendable, Equatable {
     public let emoji: String?
     public let color: String?
+    /// The book this cover belongs to. Not on the wire: the item that carries
+    /// the cover fills it in, so a cover without a colour of its own can be drawn
+    /// in the same colour wherever the book appears.
+    public private(set) var bookId: String?
 
-    public init(emoji: String?, color: String?) {
+    public init(emoji: String?, color: String?, bookId: String? = nil) {
         self.emoji = emoji
         self.color = color
+        self.bookId = bookId
+    }
+
+    private enum CodingKeys: String, CodingKey { case emoji, color }
+
+    /// This cover, named as `bookId`'s.
+    func identified(as bookId: String) -> Cover {
+        Cover(emoji: emoji, color: color, bookId: bookId)
     }
 }

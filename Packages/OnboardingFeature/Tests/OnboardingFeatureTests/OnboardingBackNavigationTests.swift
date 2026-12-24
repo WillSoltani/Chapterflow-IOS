@@ -44,7 +44,9 @@ actor HeldProgressRepository: OnboardingRepository {
     }
 
     /// Yields until `count` PATCHes have started; fails rather than hangs.
-    nonisolated func waitForSave(count: Int, sourceLocation: SourceLocation = #_sourceLocation) async throws {
+    /// Polls on the main actor, which the package's tests share: a sibling that
+    /// holds it then costs one check, not the whole budget.
+    @MainActor func waitForSave(count: Int, sourceLocation: SourceLocation = #_sourceLocation) async throws {
         for _ in 0..<2_000 {
             if await saved.count >= count { break }
             try await Task.sleep(for: .milliseconds(5))

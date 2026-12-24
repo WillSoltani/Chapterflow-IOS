@@ -5,12 +5,12 @@
     "name": "ChapterFlow",
     "subtitle": "Read, Listen, and Review",
     "promotional_text": "Read a chapter, pick up where you left off, and revisit your notes in your notebook.",
-    "description": "Explore the ChapterFlow library and read one chapter at a time.\n\nHighlight a passage or add a note as you read. Return to your notes and highlights in your notebook.\n\nTry a chapter quiz or work through your review cards.\n\nWith ChapterFlow Pro, listen to available narrated chapters. Use Ask the Book to ask a question about the chapter and read an AI-generated answer.",
+    "description": "Explore the ChapterFlow library and read one chapter at a time.\n\nChapterFlow’s summaries, examples and quizzes are original works built around the ideas in non-fiction books; they are not the original books, and ChapterFlow is not affiliated with their authors or publishers.\n\nHighlight a passage or add a note as you read. Return to your notes and highlights in your notebook.\n\nTry a chapter quiz or work through your review cards.\n\nAsk the Book answers questions about a book you have started. Answers are AI-generated and can be wrong, and there is a daily limit.\n\nFree accounts can start a limited number of books. ChapterFlow Pro removes that limit.\n\nWith ChapterFlow Pro, you can also listen to available narrated chapters.\n\nChapterFlow Pro is an auto-renewable subscription, offered monthly or annually.\nTerms of Use: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/\nPrivacy Policy: https://app.chapterflow.ca/privacy",
     "keywords": "books,chapters,quiz,notebook,highlights,bookmark,narration",
     "support_url": "https://app.chapterflow.ca/support",
     "marketing_url": "<OWNER: marketing URL>",
     "privacy_url": "https://app.chapterflow.ca/privacy",
-    "copyright": "© 2026 SiliconX Software Solutions",
+    "copyright": "2026 SiliconX Software Solutions",
     "primary_category": "Education",
     "secondary_category": "Books",
     "eula": "Apple’s Standard Licensed Application End User License Agreement"
@@ -20,9 +20,13 @@
     "Read, Listen, and Review": "Packages/AppFeature/Sources/AppFeature/ReadingFlowView.swift",
     "Read a chapter, pick up where you left off, and revisit your notes in your notebook.": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift",
     "Explore the ChapterFlow library and read one chapter at a time.": "Packages/LibraryFeature/Sources/LibraryFeature/Views/LibraryView.swift",
+    "ChapterFlow’s summaries, examples and quizzes are original works built around the ideas in non-fiction books; they are not the original books, and ChapterFlow is not affiliated with their authors or publishers.": "Packages/Models/Sources/Models/Content/ChapterVariantContent.swift",
     "Highlight a passage or add a note as you read. Return to your notes and highlights in your notebook.": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift",
     "Try a chapter quiz or work through your review cards.": "Packages/EngagementFeature/Sources/EngagementFeature/Reviews/ReviewsView.swift",
-    "With ChapterFlow Pro, listen to available narrated chapters. Use Ask the Book to ask a question about the chapter and read an AI-generated answer.": "Packages/AppFeature/Sources/AppFeature/ReadingFlowView.swift",
+    "Ask the Book answers questions about a book you have started. Answers are AI-generated and can be wrong, and there is a daily limit.": "Packages/AIFeature/Sources/AIFeature/Views/AskTheBookSheet.swift",
+    "Free accounts can start a limited number of books. ChapterFlow Pro removes that limit.": "Packages/Models/Sources/Models/Evaluator/EntitlementEvaluator.swift",
+    "With ChapterFlow Pro, you can also listen to available narrated chapters.": "Packages/AppFeature/Sources/AppFeature/ReadingFlowView.swift",
+    "ChapterFlow Pro is an auto-renewable subscription, offered monthly or annually.\nTerms of Use: https://www.apple.com/legal/internet-services/itunes/dev/stdeula/\nPrivacy Policy: https://app.chapterflow.ca/privacy": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView+Sections.swift",
     "ChapterFlow Pro Monthly": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift",
     "Pro access with a monthly subscription.": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift",
     "ChapterFlow Pro Annual": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift",
@@ -47,7 +51,9 @@
       "asc_record_state": "Missing Metadata",
       "status": "TODO (owner)",
       "display_name": "ChapterFlow Pro Monthly",
-      "description": "Pro access with a monthly subscription."
+      "description": "Pro access with a monthly subscription.",
+      "review_note": "Renews every month. Pro removes the limit on how many books an account can start and adds narration for chapters that have it. To see the offer, sign in with the Free account, open Settings → Upgrade to ChapterFlow Pro and choose ChapterFlow Pro Monthly.",
+      "review_screenshot": "docs/appstore/subscription-review/paywall.png"
     },
     {
       "product_id": "com.chapterflow.pro.annual",
@@ -57,7 +63,9 @@
       "asc_record_state": "Missing Metadata",
       "status": "TODO (owner)",
       "display_name": "ChapterFlow Pro Annual",
-      "description": "Pro access with an annual subscription."
+      "description": "Pro access with an annual subscription.",
+      "review_note": "Renews every year. Pro removes the limit on how many books an account can start and adds narration for chapters that have it. To see the offer, sign in with the Free account, open Settings → Upgrade to ChapterFlow Pro and choose ChapterFlow Pro Annual.",
+      "review_screenshot": "docs/appstore/subscription-review/paywall.png"
     }
   ],
   "review": {
@@ -72,17 +80,25 @@
         "This build uses email sign-in only."
       ]
     },
+    "content": {
+      "statement": "ChapterFlow’s summaries, examples and quizzes are original works built around the ideas in non-fiction books; they are not the original books, and ChapterFlow is not affiliated with their authors or publishers.",
+      "source": "Packages/Models/Sources/Models/Content/ChapterVariantContent.swift"
+    },
+    "accounts": {
+      "Pro account": "<OWNER: Pro reviewer login>",
+      "Account for testing deletion": "<OWNER: expendable reviewer login>"
+    },
     "flows": {
       "sign-in": {
         "navigation": "Welcome → Log In.",
-        "instructions": "Use the Free or Pro reviewer credentials supplied in App Review Information.",
+        "instructions": "Use one of the reviewer accounts above. Each one has finished onboarding.",
         "sources": [
           "Packages/AuthKit/Sources/AuthKit/AuthFlowView.swift",
           "Packages/AuthKit/Sources/AuthKit/LogInView.swift"
         ]
       },
       "pro-iap": {
-        "navigation": "Free reviewer account → Settings → Upgrade to ChapterFlow Pro.",
+        "navigation": "Free account → Settings → Upgrade to ChapterFlow Pro.",
         "instructions": "Open the paywall, choose Monthly or Annual and complete an Apple sandbox purchase. Restore Purchases is on the paywall. The paywall links Apple's standard EULA.",
         "sources": [
           "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+SubscriptionSection.swift",
@@ -91,8 +107,8 @@
         ]
       },
       "social": {
-        "navigation": "Profile → Reading Partners → open the pair → View profile. For other readers’ scenarios: open a chapter → Reflect at the chapter end → Scenarios from other readers.",
-        "instructions": "Reflections are private to each account, so no other reader sees them. On the pair or the public profile, open the More actions menu to Report or Block; a pair row also offers both by swipe or long press. Each scenario from another reader has a Report button; Scenarios from other readers appears only when the chapter has approved scenarios. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action. Confirm moderation delivery and the 24-hour response target at W9.",
+        "navigation": "Profile → Reading Partners → open the pair → View profile. For other readers’ scenarios: Free account → Atomic Habits, chapter 1 → Reflect at the chapter end → Scenarios from other readers.",
+        "instructions": "Reflections are private to each account, so no other reader sees them. On the pair or the public profile, open the More actions menu to Report or Block; a pair row also offers both by swipe or long press. Each scenario from another reader has a Report button; Scenarios from other readers appears only when the chapter has approved scenarios. Every report is reviewed by the ChapterFlow team. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action.",
         "sources": [
           "Packages/SocialFeature/Sources/SocialFeature/Views/ProfileView.swift",
           "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift",
@@ -109,23 +125,28 @@
       },
       "pairing": {
         "navigation": "Profile → Reading Partners → open the existing pair.",
-        "instructions": "To test invitation, use Invite a Partner on one demo account and Enter Invite Code on the other after the owner resets the seeded pair. Confirm agreement if asked. Restore the seeded pair after testing.",
+        "instructions": "The Free and Pro accounts are paired with each other, and an account has one partner at a time. To test an invitation, finish the profile and Report steps first. Then choose End Partnership on the Free account, choose Invite a Partner, and use the code with Enter Invite Code on the account for testing deletion. Agree to the Code of Conduct if asked.",
         "sources": [
           "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairDetailView.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsEmptyStateView.swift",
           "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/PairingConsentView.swift"
         ]
       },
       "ask": {
-        "navigation": "Pro reviewer account → open a book → Ask.",
-        "instructions": "On first use, review the AI processing disclosure and grant consent to send a question. Anthropic processes the request. Choose Not Now to leave processing off.",
+        "navigation": "Pro account → open a book → tap the sparkle button at the top of the book page. The Free account can ask about the book it has started.",
+        "instructions": "On first use, the app names Anthropic, which processes the request, and lists what is sent. Choose Agree to send the question or Not now to send nothing. The same consent is required before feedback on a reflection or a submitted scenario. Answers are AI-generated.",
         "sources": [
           "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift",
           "Packages/AIFeature/Sources/AIFeature/Views/AskTheBookSheet.swift",
-          "Packages/DesignSystem/Sources/DesignSystem/Components/AIProcessingDisclosureView.swift"
+          "Packages/DesignSystem/Sources/DesignSystem/Components/AIProcessingDisclosureView.swift",
+          "Packages/LibraryFeature/Sources/LibraryFeature/Model/BookDetailModel+Ask.swift",
+          "Packages/SocialFeature/Sources/SocialFeature/Views/Reflections/ReflectionFeedbackModel.swift",
+          "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ComposeScenarioView.swift"
         ]
       },
       "audio": {
-        "navigation": "Pro reviewer account → open a chapter with narration → Listen.",
+        "navigation": "Pro account → open <OWNER: book and chapter with narration> → Listen.",
         "instructions": "Start playback and background the app or lock the device to check continued playback.",
         "sources": [
           "Packages/AppFeature/Sources/AppFeature/ReadingFlowView.swift",
@@ -134,42 +155,55 @@
         ]
       },
       "notifications": {
-        "navigation": "Settings → Notifications.",
-        "instructions": "Grant permission on the review device to test a local reading reminder. Quiet hours apply to server pushes when enabled. Promotional pushes require separate opt-in.",
+        "navigation": "Settings → Notifications → Notification Preferences.",
+        "instructions": "Grant permission on the review device to test a local reading reminder. Quiet hours apply to server pushes when enabled. Announcement pushes require separate opt-in.",
         "sources": [
           "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView.swift",
+          "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+PushSection.swift",
           "Packages/NotificationsFeature/Sources/NotificationsFeature/NotificationSettingsView.swift",
           "Packages/AppFeature/Sources/AppFeature/SessionNotifications.swift"
         ]
       },
       "delete-export": {
         "navigation": "Settings → Export My Data or Delete Account.",
-        "instructions": "Re-enter your email-account password inside the app when prompted. Export first, and test deletion last on an expendable reviewer account or after the owner has arranged to recreate it.",
+        "instructions": "Export first, and test deletion last. Please delete only the account for testing deletion, because a deleted account cannot sign in again. Type delete my account to confirm. If the last sign-in is more than 10 minutes old, the app asks for the account password again.",
         "sources": [
           "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView.swift",
-          "Packages/SettingsFeature/Sources/SettingsFeature/AccountDeletionFlow.swift"
+          "Packages/SettingsFeature/Sources/SettingsFeature/AccountDeletionFlow.swift",
+          "Packages/SettingsFeature/Sources/SettingsFeature/DeleteAccountSheet.swift"
         ]
       },
       "web-entitlement": {
         "navigation": "With an existing web-issued entitlement, open Settings → Manage Subscription.",
-        "instructions": "The app honors the server-confirmed entitlement. Manage on the Web opens account billing for the existing subscription. The two supplied reviewer accounts cover Free and admin-granted Pro.",
+        "instructions": "The app honors the server-confirmed entitlement. Manage on the Web opens account billing for the existing subscription. The Pro account has a complimentary Pro grant from ChapterFlow, so it has no Apple purchase to manage.",
         "sources": [
           "Packages/PaywallFeature/Sources/PaywallFeature/SubscriptionManagementView.swift",
           "Packages/PaywallFeature/Sources/PaywallFeature/EntitlementService.swift"
         ]
       }
     },
-    "paste_block": "This build uses email sign-in only.\n\nSign-in\nWelcome → Log In.\nUse the Free or Pro reviewer credentials supplied in App Review Information.\n\nPro and in-app purchase\nFree reviewer account → Settings → Upgrade to ChapterFlow Pro.\nOpen the paywall, choose Monthly or Annual and complete an Apple sandbox purchase. Restore Purchases is on the paywall. The paywall links Apple's standard EULA.\n\nProfiles, reflections and moderation\nProfile → Reading Partners → open the pair → View profile. For other readers’ scenarios: open a chapter → Reflect at the chapter end → Scenarios from other readers.\nReflections are private to each account, so no other reader sees them. On the pair or the public profile, open the More actions menu to Report or Block; a pair row also offers both by swipe or long press. Each scenario from another reader has a Report button; Scenarios from other readers appears only when the chapter has approved scenarios. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action. Confirm moderation delivery and the 24-hour response target at W9.\n\nReading pairs\nProfile → Reading Partners → open the existing pair.\nTo test invitation, use Invite a Partner on one demo account and Enter Invite Code on the other after the owner resets the seeded pair. Confirm agreement if asked. Restore the seeded pair after testing.\n\nAsk the Book\nPro reviewer account → open a book → Ask.\nOn first use, review the AI processing disclosure and grant consent to send a question. Anthropic processes the request. Choose Not Now to leave processing off.\n\nBackground audio\nPro reviewer account → open a chapter with narration → Listen.\nStart playback and background the app or lock the device to check continued playback.\n\nNotifications\nSettings → Notifications.\nGrant permission on the review device to test a local reading reminder. Quiet hours apply to server pushes when enabled. Promotional pushes require separate opt-in.\n\nAccount deletion and data export\nSettings → Export My Data or Delete Account.\nRe-enter your email-account password inside the app when prompted. Export first, and test deletion last on an expendable reviewer account or after the owner has arranged to recreate it.\n\nExisting web entitlements\nWith an existing web-issued entitlement, open Settings → Manage Subscription.\nThe app honors the server-confirmed entitlement. Manage on the Web opens account billing for the existing subscription. The two supplied reviewer accounts cover Free and admin-granted Pro."
+    "paste_block": "This build uses email sign-in only.\n\nChapterFlow’s summaries, examples and quizzes are original works built around the ideas in non-fiction books; they are not the original books, and ChapterFlow is not affiliated with their authors or publishers.\n\nReviewer accounts\nFree account: in the sign-in fields of App Review Information.\nPro account: <OWNER: Pro reviewer login>\nAccount for testing deletion: <OWNER: expendable reviewer login>\n\nSign-in\nWelcome → Log In.\nUse one of the reviewer accounts above. Each one has finished onboarding.\n\nPro and in-app purchase\nFree account → Settings → Upgrade to ChapterFlow Pro.\nOpen the paywall, choose Monthly or Annual and complete an Apple sandbox purchase. Restore Purchases is on the paywall. The paywall links Apple's standard EULA.\n\nProfiles, reflections and moderation\nProfile → Reading Partners → open the pair → View profile. For other readers’ scenarios: Free account → Atomic Habits, chapter 1 → Reflect at the chapter end → Scenarios from other readers.\nReflections are private to each account, so no other reader sees them. On the pair or the public profile, open the More actions menu to Report or Block; a pair row also offers both by swipe or long press. Each scenario from another reader has a Report button; Scenarios from other readers appears only when the chapter has approved scenarios. Every report is reviewed by the ChapterFlow team. New accounts see Terms and Code of Conduct at sign-up. Existing accounts may be prompted to agree before a social action.\n\nReading pairs\nProfile → Reading Partners → open the existing pair.\nThe Free and Pro accounts are paired with each other, and an account has one partner at a time. To test an invitation, finish the profile and Report steps first. Then choose End Partnership on the Free account, choose Invite a Partner, and use the code with Enter Invite Code on the account for testing deletion. Agree to the Code of Conduct if asked.\n\nAsk the Book\nPro account → open a book → tap the sparkle button at the top of the book page. The Free account can ask about the book it has started.\nOn first use, the app names Anthropic, which processes the request, and lists what is sent. Choose Agree to send the question or Not now to send nothing. The same consent is required before feedback on a reflection or a submitted scenario. Answers are AI-generated.\n\nBackground audio\nPro account → open <OWNER: book and chapter with narration> → Listen.\nStart playback and background the app or lock the device to check continued playback.\n\nNotifications\nSettings → Notifications → Notification Preferences.\nGrant permission on the review device to test a local reading reminder. Quiet hours apply to server pushes when enabled. Announcement pushes require separate opt-in.\n\nAccount deletion and data export\nSettings → Export My Data or Delete Account.\nExport first, and test deletion last. Please delete only the account for testing deletion, because a deleted account cannot sign in again. Type delete my account to confirm. If the last sign-in is more than 10 minutes old, the app asks for the account password again.\n\nExisting web entitlements\nWith an existing web-issued entitlement, open Settings → Manage Subscription.\nThe app honors the server-confirmed entitlement. Manage on the Web opens account billing for the existing subscription. The Pro account has a complimentary Pro grant from ChapterFlow, so it has no Apple purchase to manage."
   },
   "demo_accounts": {
     "creator": "Owner",
     "timing": "After the W8 backend deploy (OD-26)",
-    "verification": "In W9, sign in to each account on the TestFlight build and confirm onboarding is complete, a book is in progress, a reflection is visible, and the second account appears in Reading Partners. Confirm Free opens the Apple sandbox paywall and Pro sees the server-confirmed admin grant. Use the owner-managed App Review fields for access details.",
+    "steps": [
+      "Create the Free, Pro and Deletion accounts. On each, finish onboarding and start Atomic Habits.",
+      "Grant Pro to the Pro account in admin. Pair the Free and Pro accounts. Leave the Deletion account unpaired.",
+      "Write one reflection on the Free account and one on the Pro account.",
+      "From the Pro account, submit one scenario on Atomic Habits, chapter 1. Approve it in admin if it is waiting for review.",
+      "In the server’s prod environment, set the secret APPLE_IAP_TESTFLIGHT_QA_USER_IDS to the Cognito user IDs of the three accounts and of any account used to test purchases, separated by commas.",
+      "Then set the variable APPLE_IAP_TESTFLIGHT_SANDBOX_ENABLED to 1. The server deploy stops if the switch is on and the list is missing or invalid.",
+      "Run one app-only server deploy. From then on a sandbox purchase on a listed account unlocks Pro.",
+      "Type the Free login into the sign-in fields of App Review Information, and the Pro and Deletion logins into the Notes, in App Store Connect only.",
+      "After a review, pair the Free and Pro accounts again if the pair was ended. If the Deletion account was used, create a new one and add its ID to the list."
+    ],
+    "verification": "In W9, sign in to each account on the TestFlight build and confirm onboarding is complete and Atomic Habits is in progress. On Free and Pro, confirm a reflection is visible and the other account appears in Reading Partners. On Free, confirm Atomic Habits, chapter 1, shows the approved scenario with its Report button and that a sandbox purchase from the paywall unlocks Pro. On Pro, confirm the server-confirmed admin grant, then open the book and chapter the review notes name for background audio, tap Listen and confirm the narration plays. Use the owner-managed App Review fields for access details.",
     "source": "Packages/PaywallFeature/Sources/PaywallFeature/ProSourceKind.swift",
     "accounts": {
       "Free": {
         "onboarding": "Complete",
-        "books_in_progress": 1,
+        "book_in_progress": "Atomic Habits",
         "reflections": 1,
         "paired_with": "Pro",
         "grant": "Free plan",
@@ -177,13 +211,38 @@
       },
       "Pro": {
         "onboarding": "Complete",
-        "books_in_progress": 1,
+        "book_in_progress": "Atomic Habits",
         "reflections": 1,
         "paired_with": "Free",
         "grant": "Admin Pro grant",
         "proSource": "admin"
+      },
+      "Deletion": {
+        "onboarding": "Complete",
+        "book_in_progress": "Atomic Habits",
+        "reflections": 0,
+        "paired_with": null,
+        "grant": "Free plan",
+        "proSource": null
       }
+    },
+    "scenario": {
+      "book": "Atomic Habits",
+      "chapter": 1,
+      "author": "Pro",
+      "reader": "Free",
+      "state": "Approved",
+      "source": "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift"
+    },
+    "sandbox_purchases": {
+      "allowlist_secret": "APPLE_IAP_TESTFLIGHT_QA_USER_IDS",
+      "switch_variable": "APPLE_IAP_TESTFLIGHT_SANDBOX_ENABLED",
+      "switch_value": "1"
     }
+  },
+  "age_rating_basis": {
+    "statement": "The content answers were checked against two lists: a July 2026 snapshot of 110 titles, cited below, and the library’s 140 prepared guides, whose text was searched for each subject. Dopamine Nation, The Year of Less, The Molecule of More, The Willpower Instinct and Think and Grow Rich are only in the second list. Dopamine Nation weighs most on two answers: alcohol, tobacco or drugs, and sexual content. Both stay Infrequent without it. Frequent for either one would give 18+.",
+    "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
   },
   "age_rating": {
     "Parental controls": {
@@ -204,10 +263,24 @@
       "reason": "Other readers’ approved scenarios appear with a Report button and, when set, the author’s name; reading partners see each other’s display names. Reflections stay private.",
       "source": "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift"
     },
+    "Social media": {
+      "answer": "No",
+      "reason": "Approved scenarios are a plain list inside one chapter. The app has no feed, follows, likes, comments or resharing.",
+      "source": "Packages/EngagementFeature/Sources/EngagementFeature/Scenarios/ScenariosView.swift"
+    },
+    "Social media disabled for users under 13": {
+      "answer": "No",
+      "reason": "The app has no social media feature to turn off and does not read an age range."
+    },
     "Messaging and chat": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Pair nudges and AI questions ship. Confirm how the current questionnaire classifies those controls.",
+      "answer": "Yes",
+      "reason": "Apple’s definition includes public posting, and an approved scenario is posted to other readers. Reading partners can also send a nudge, which carries no text. There is no chat.",
       "source": "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairsView.swift"
+    },
+    "Shared location": {
+      "answer": "No",
+      "reason": "The app has no feature that shows one reader’s location to another.",
+      "source": "Packages/SocialFeature/Sources/SocialFeature/Views/PublicProfileView.swift"
     },
     "Advertising": {
       "answer": "No",
@@ -215,86 +288,251 @@
       "source": "Packages/PaywallFeature/Sources/PaywallFeature/PaywallView.swift"
     },
     "Profanity or crude humor": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Check the launch text and narration for profanity and account for text entered by readers.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+      "answer": "Infrequent",
+      "reason": "Two titles by Mark Manson contain a masked swear word, one of their guides spells it out in a chapter title, and Games People Play covers a game with an insult in its name. Strong language is rare in the guides.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Horror or fear themes": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Review the launch catalog for horror or fear themes in excerpts and narration.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+      "answer": "Infrequent",
+      "reason": "The Denial of Death and The Gift of Fear discuss fear and mortality as subjects. No guide is written to frighten.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Alcohol, tobacco, or drug use or references": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Check the launch excerpts and narration for references and how often they occur.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+      "answer": "Infrequent",
+      "reason": "Dopamine Nation is about addiction and refers to opioids, heroin, cannabis and alcohol throughout. The Year of Less, a memoir, returns to drinking, blackouts and sobriety in many of its chapters. The Molecule of More has a chapter on drugs, and guides such as Atomic Habits, The Tipping Point and The Willpower Instinct use smoking, drinking or addiction as examples. They treat it as behavior to understand or change. Infrequent is proposed because only a few guides in the whole catalog return to the subject.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
+    },
+    "Dating and relationships": {
+      "answer": "No",
+      "reason": "Reading partners join by invite code to follow each other’s reading. The app has no dating profiles, matching or companion character.",
+      "source": "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/InvitePairView.swift"
+    },
+    "Medical or treatment information": {
+      "answer": "Infrequent",
+      "reason": "Dopamine Nation discusses addiction treatment and medication through patient stories, and some other psychology and habit guides mention therapy or medication. Ask the Book can answer questions about them. They explain ideas from the books and are not written as care instructions.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
+    },
+    "Health or wellness topics": {
+      "answer": "Yes",
+      "reason": "Guides such as The 5 AM Club, Limitless and The Power of Habit discuss sleep, exercise, stress and routines.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Mature or suggestive themes": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Check the books, launch excerpts and generated answers for mature themes.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+      "answer": "Infrequent",
+      "reason": "A small part of the catalog deals with abuse, war or politics, for example Can’t Hurt Me, Man’s Search for Meaning, The 33 Strategies of War and The Righteous Mind.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Sexual content or nudity": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Review the launch excerpts and images and confirm the treatment of reader posts.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+      "answer": "Infrequent",
+      "reason": "Dopamine Nation discusses pornography and compulsive sexual behavior as a clinical subject, and its first chapter is titled Our Masturbation Machines. Think and Grow Rich has a chapter called The Mystery of Sex Transmutation, and Predictably Irrational describes a study of sexual choices. Infrequent is proposed because these are short passages in a few guides of the whole catalog. None describes a sexual act in detail or shows nudity.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Graphic sexual content and nudity": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Check launch artwork and content moderation against this item’s live definition.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+      "answer": "None",
+      "reason": "The guides are text. None has an explicit, detailed description of sexual activity, including Dopamine Nation, and none shows nudity.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Cartoon or fantasy violence": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Review launch illustrations and book content for cartoon or fantasy violence.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+      "answer": "None",
+      "reason": "The catalog is non-fiction and has no cartoon or fantasy story.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Realistic violence": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Check the launch excerpts and narration for descriptions of realistic violence.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+      "answer": "Infrequent",
+      "reason": "Extreme Ownership recounts combat, and The Gift of Fear discusses violent threats. The accounts are short and written as lessons.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Prolonged graphic or sadistic realistic violence": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Check the catalog against the live definition of prolonged or graphic violence.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
+      "answer": "None",
+      "reason": "The guides are short text summaries without detailed injury or gore.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Guns or other weapons": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Confirm launch titles and illustrations against the live descriptions of weapon content.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
-    },
-    "Simulated gambling": {
-      "answer": "None",
-      "reason": "Review cards and quizzes use chapter questions without betting mechanics.",
-      "source": "Packages/QuizFeature/Sources/QuizFeature/Views/QuizView.swift"
+      "answer": "Infrequent",
+      "reason": "Guides on war and combat, such as Extreme Ownership and The Art of War, mention weapons in text.",
+      "source": "Packages/Models/Tests/ModelsTests/Resources/prod_catalog.json"
     },
     "Gambling": {
       "answer": "No",
       "reason": "The app has no real-money betting flow."
     },
+    "Simulated gambling": {
+      "answer": "None",
+      "reason": "Thinking in Bets uses betting as a metaphor for decisions. The app has no betting or wagering, and quizzes use chapter questions.",
+      "source": "Packages/QuizFeature/Sources/QuizFeature/Views/QuizView.swift"
+    },
     "Contests": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Check whether the live form includes reading journeys or seasonal challenges in its contest definition."
+      "answer": "Infrequent",
+      "reason": "A seasonal event lets a reader join a chapter goal and earn a badge and points. It has no ranking against other readers.",
+      "source": "Packages/EngagementFeature/Sources/EngagementFeature/SeasonalEvent/SeasonalEventView.swift"
     },
     "Loot boxes": {
       "answer": "No",
-      "reason": "The in-app shop offers known rewards rather than randomized purchases."
+      "reason": "The in-app shop offers known rewards rather than randomized purchases.",
+      "source": "Packages/EngagementFeature/Sources/EngagementFeature/FlowPoints/ShopItemCardView.swift"
+    }
+  },
+  "app_privacy": {
+    "collects_data": "Yes",
+    "tracking": "No",
+    "data_types": {
+      "EmailAddress": {
+        "linked": true,
+        "tracking": false,
+        "purposes": [
+          "AppFunctionality",
+          "DeveloperAdvertising"
+        ],
+        "reason": "The address used to sign in and to reach the account holder about the account. It also receives reminder, digest and announcement emails while email notifications are on.",
+        "source": "Packages/AuthKit/Sources/AuthKit/LogInView.swift"
+      },
+      "Name": {
+        "linked": true,
+        "tracking": false,
+        "purposes": [
+          "AppFunctionality"
+        ],
+        "reason": "The display name on the reader’s profile, which reading partners see.",
+        "source": "Packages/SocialFeature/Sources/SocialFeature/Views/EditProfileView.swift"
+      },
+      "UserID": {
+        "linked": true,
+        "tracking": false,
+        "purposes": [
+          "AppFunctionality"
+        ],
+        "reason": "The account identifier that ties requests to the account. Crash reports do not carry it.",
+        "source": "Packages/AuthKit/Sources/AuthKit/SessionIdentity.swift"
+      },
+      "DeviceID": {
+        "linked": true,
+        "tracking": false,
+        "purposes": [
+          "AppFunctionality",
+          "DeveloperAdvertising"
+        ],
+        "reason": "An identifier the server gives the device to prevent abuse, and the push token when notifications are allowed. The token also carries announcements while Announcement Pushes is on.",
+        "source": "Packages/Networking/Sources/Networking/APIURLSessionConfiguration.swift"
+      },
+      "PurchaseHistory": {
+        "linked": true,
+        "tracking": false,
+        "purposes": [
+          "AppFunctionality",
+          "DeveloperAdvertising"
+        ],
+        "reason": "App Store transactions and subscription status, used to unlock Pro. The plan and how it was obtained can also decide who receives an announcement.",
+        "source": "Packages/PaywallFeature/Sources/PaywallFeature/AppleVerifyReply.swift"
+      },
+      "OtherUserContent": {
+        "linked": true,
+        "tracking": false,
+        "purposes": [
+          "AppFunctionality"
+        ],
+        "reason": "Notes, highlights, reflections, scenarios, reports and Ask the Book questions.",
+        "source": "Packages/EngagementFeature/Sources/EngagementFeature/Notebook/NotebookView.swift"
+      },
+      "ProductInteraction": {
+        "linked": true,
+        "tracking": false,
+        "purposes": [
+          "Analytics",
+          "AppFunctionality",
+          "DeveloperAdvertising",
+          "ProductPersonalization"
+        ],
+        "reason": "Reading progress and quiz results that keep the account in sync. The server also records events such as quiz attempts to understand how the app is used. App usage events and reading-session analytics are added only while Share Usage Analytics is on. Quiz results and reading time also decide which reading depth the app recommends. Books completed, points, badges, onboarding, and the sign-up and last-active dates can also decide who receives an announcement.",
+        "source": "Packages/SettingsFeature/Sources/SettingsFeature/SettingsView+PrivacySafetySection.swift"
+      },
+      "CoarseLocation": {
+        "linked": true,
+        "tracking": false,
+        "purposes": [
+          "Analytics",
+          "DeveloperAdvertising"
+        ],
+        "reason": "An approximate place the server derives from the IP address and stores only while Share Usage Analytics is on. The country can also decide who receives an announcement.",
+        "source": "docs/ios/SECURITY-PRIVACY-AUDIT.md"
+      },
+      "CrashData": {
+        "linked": false,
+        "tracking": false,
+        "purposes": [
+          "AppFunctionality"
+        ],
+        "reason": "Crash reports sent to Sentry without an account identifier.",
+        "source": "Packages/CoreKit/Sources/CoreKit/Crash/SentryCrashReporter.swift"
+      },
+      "PerformanceData": {
+        "linked": false,
+        "tracking": false,
+        "purposes": [
+          "AppFunctionality"
+        ],
+        "reason": "Performance measurements declared by the Sentry library.",
+        "source": "Packages/CoreKit/Sources/CoreKit/Crash/SentryCrashReporter.swift"
+      },
+      "OtherDiagnosticData": {
+        "linked": false,
+        "tracking": false,
+        "purposes": [
+          "AppFunctionality"
+        ],
+        "reason": "Diagnostic details declared by the Sentry and AWS libraries.",
+        "source": "Packages/CoreKit/Sources/CoreKit/Crash/SentryCrashReporter.swift"
+      },
+      "OtherDataTypes": {
+        "linked": false,
+        "tracking": false,
+        "purposes": [
+          "Analytics"
+        ],
+        "reason": "Declared by the Amplify sign-in library in its own privacy manifest.",
+        "source": "docs/ios/SDK-PRIVACY-MANIFESTS.json"
+      }
     },
-    "Medical or treatment information": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Check launch titles and generated answers for treatment advice or descriptions.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
-    },
-    "Health or wellness topics": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Review the launch catalog for health and wellness books and supporting material.",
-      "source": "Packages/LibraryFeature/Sources/LibraryFeature/Views/BookDetailView.swift"
-    },
-    "AI-generated content": {
-      "answer": "CONFIRM IN ASC (W9)",
-      "reason": "Ask the Book returns AI-generated answers. Confirm the exact question and answer choices in ASC.",
-      "source": "Packages/AIFeature/Sources/AIFeature/Views/AskTheBookSheet.swift"
+    "manifest_purposes": {
+      "EmailAddress": [
+        "AppFunctionality",
+        "DeveloperAdvertising"
+      ],
+      "Name": [
+        "AppFunctionality"
+      ],
+      "UserID": [
+        "AppFunctionality"
+      ],
+      "DeviceID": [
+        "AppFunctionality",
+        "DeveloperAdvertising"
+      ],
+      "PurchaseHistory": [
+        "AppFunctionality",
+        "DeveloperAdvertising"
+      ],
+      "OtherUserContent": [
+        "AppFunctionality"
+      ],
+      "ProductInteraction": [
+        "Analytics",
+        "AppFunctionality",
+        "DeveloperAdvertising",
+        "ProductPersonalization"
+      ],
+      "CoarseLocation": [
+        "Analytics",
+        "DeveloperAdvertising"
+      ],
+      "CrashData": [
+        "AppFunctionality"
+      ],
+      "PerformanceData": [
+        "AppFunctionality"
+      ],
+      "OtherDiagnosticData": [
+        "AppFunctionality"
+      ]
     }
   },
   "checklist": {
@@ -304,7 +542,8 @@
       "bundle_id": "com.chapterflow.ios",
       "apple_id": "6787864558",
       "subscription_group_id": "22211821",
-      "subscription_group_name": "ChapterFlow Pro"
+      "subscription_group_name": "ChapterFlow Pro",
+      "subscription_group_display_name": "ChapterFlow Pro"
     },
     "bundles": {
       "com.chapterflow.ios": {
@@ -409,12 +648,28 @@
     "assn": {
       "status": "TODO (owner)",
       "production": "https://app.chapterflow.ca/app/api/book/me/billing/apple/notifications",
-      "sandbox": "https://<OWNER: staging host>/app/api/book/me/billing/apple/notifications"
+      "sandbox": "https://app.chapterflow.ca/app/api/book/me/billing/apple/notifications"
     },
     "tasks": {
+      "paid_apps_agreement": {
+        "status": "TODO (owner)",
+        "instructions": "Before any sandbox purchase test, open Business → Agreements as Account Holder, accept the Paid Apps Agreement, and complete the bank and tax forms. Apple allows sandbox purchases only while the agreement is Active."
+      },
+      "trader_status": {
+        "status": "TODO (owner)",
+        "instructions": "Open Business → Agreements → Compliance → Digital Services Act → Complete Compliance Requirements and declare whether this is a trader account. Apple asks for the declaration even without distribution in the EU. A trader verifies an email address and a phone number, uploads a document that proves the business name and address, and has the contact details shown on the product page in the EU."
+      },
+      "digital_goods": {
+        "status": "TODO (owner)",
+        "instructions": "Open App Information → Digital Goods and Services in Your Apps → Get Started. Proposed answers: Yes, customers can consume digital goods, and Yes, the app uses Apple In-App Purchase exclusively. The app sells Pro only through In-App Purchase; it also honors a subscription that already exists on the web. The choices for the EU stay locked for 12 months. No action is needed if the section does not appear."
+      },
+      "subscription_group": {
+        "status": "TODO (owner)",
+        "instructions": "Open Subscriptions → ChapterFlow Pro → Display Name and Description → Add, choose English (U.S.) and enter the group display name ChapterFlow Pro. Apple reviews the group name separately from the two products."
+      },
       "availability": {
         "status": "TODO (owner)",
-        "instructions": "In W9, enter the English (U.S.) subscription copy for both existing products, choose their launch storefronts and add subscription review notes."
+        "instructions": "In W9, enter the English (U.S.) display name, description and review note for both existing products. In Pricing and Availability, choose Specific Countries or Regions, select the launch storefronts and leave China mainland unselected: apps with book content need a publishing permit there."
       },
       "provisioning": {
         "status": "TODO (owner)",
@@ -422,11 +677,11 @@
       },
       "review_screenshots": {
         "status": "TODO (owner)",
-        "instructions": "Add the subscription review screenshot and both listing screenshot sets in W9. Coordinate the listing images with W7-SCREENSHOTS-EULA."
+        "instructions": "In W9, first enter the display names of both subscriptions. Then take the picture of the purchase screen, which shows those names. Then upload docs/appstore/subscription-review/paywall.png as the App Review screenshot of both, and add both listing screenshot sets. Coordinate the listing images with W7-SCREENSHOTS-EULA."
       },
       "review_contact": {
         "status": "TODO (owner)",
-        "instructions": "After the W8 deployment, create both reviewer accounts and enter the App Review contact in App Store Connect. Confirm <OWNER: support address> for the support page."
+        "instructions": "After the W8 deployment, create the three reviewer accounts and enter the App Review contact in App Store Connect. Confirm <OWNER: support address> for the support page. Send a test report and check that it reaches the moderation inbox."
       },
       "asc_api_key": {
         "status": "TODO (owner)",

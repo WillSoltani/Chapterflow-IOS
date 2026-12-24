@@ -49,9 +49,8 @@ or manual `full` run after W8). Like every CI — Required job, they run only wh
 > W8-CONTRACT-REPIN (2026-12-15) committed what those numbers pin: `contracts/native-ios/v1/ios-source-inventory-manifest.json`
 > records iOS source revision `f74fe9ba7ea7e077d34ab8ecd719b88574107733` (H), committed alone as
 > `7e0d98cd51ae3087ecba3e1ed8f5994e38dca9de` (M), and `contracts/native-ios/v1/contract-bundle.json` records backend
-> `sourceRevision` `de94b4f4b14831cf98f0c4f20e074a47cd4adf69` (B2) with `sourceRevisionPhase`
-> `merged_backend`; W8-TESTFLIGHT Phase C re-pinned it after the backend merges
-> (2026-12-18).
+> `sourceRevision` `3574cb443e3a0085834f9e3bb3bded0d295d7462` with `sourceRevisionPhase`
+> `merged_backend`; it was last re-pinned after the backend merge of 2026-12-23.
 
 When Native Contract Semantics runs: it runs on every plan that sets `run_contract_semantics`, which
 `scripts/ci/plan.py` does on every force-full plan plus any pull request that changes Swift source
@@ -85,10 +84,10 @@ GitHub. CI — Required enforcement on GitHub requires RP-01, the owner-authoriz
 
 | Secret | Read by (step) | Where it comes from, and the rule the lane applies |
 |---|---|---|
-| `ASC_KEY_ID` | Check signing secrets (the `guard` job); Install App Store Connect API key; Archive; Export IPA; Upload to TestFlight | App Store Connect → Users and Access → Integrations → App Store Connect API → key ID (8-character string). Its absence skips the whole release with a warning. |
-| `ASC_ISSUER_ID` | Archive; Export IPA; Upload to TestFlight | Same page, "Issuer ID" (UUID string) |
-| `ASC_API_KEY_P8` | Install App Store Connect API key | The **full contents** of the downloaded `.p8` file, including its BEGIN and END header and footer lines |
-| `APPLE_TEAM_ID` | Prepare ExportOptions.plist; Archive | Developer portal → Membership → Team ID (10-character alphanumeric string). The repository holds no Team ID: `Config/ExportOptions.plist` keeps `TEAM_ID_PLACEHOLDER`, and the archive verifier fails the job if the prepared plist's `teamID` is missing, a placeholder or not 10 characters. |
+| `ASC_KEY_ID` | Check signing secrets (the `guard` job); Install App Store Connect API key; Archive (Release); Export IPA; Validate IPA with App Store Connect; Upload to TestFlight; Delete temporary keychain | App Store Connect → Users and Access → Integrations → App Store Connect API → key ID (8-character string). Its absence skips the whole release with a warning. |
+| `ASC_ISSUER_ID` | Archive (Release); Export IPA; Validate IPA with App Store Connect; Upload to TestFlight | Same page, "Issuer ID" (UUID string) |
+| `ASC_API_KEY_P8` | Install App Store Connect API key, which writes it to the key file that Archive (Release), Export IPA, Validate IPA with App Store Connect and Upload to TestFlight use (Upload to TestFlight also signs its App Store Connect API token with it); Delete temporary keychain deletes that file | The **full contents** of the downloaded `.p8` file, including its BEGIN and END header and footer lines |
+| `APPLE_TEAM_ID` | Prepare ExportOptions.plist; Archive (Release); Verify signed entitlements | Developer portal → Membership → Team ID (10-character alphanumeric string). The repository holds no Team ID: `Config/ExportOptions.plist` keeps `TEAM_ID_PLACEHOLDER`, and the archive verifier fails the job if the prepared plist's `teamID` is missing, a placeholder or not 10 characters. |
 | `DISTRIBUTION_CERT_P12_BASE64` | Import distribution certificate | See [Exporting the distribution certificate](#exporting-the-distribution-certificate-p12) |
 | `DISTRIBUTION_CERT_PASSWORD` | Import distribution certificate | The password you chose when exporting the `.p12` |
 | `CF_API_BASE_URL` | Write Secrets.xcconfig (`API_BASE_URL`) | Exactly `https://app.chapterflow.ca/app/api`. The app joins every endpoint path (`/book/...`) onto this base by string, and the deployed API routes are served under `/app/api/book/...`; on the bare origin, `/book/...` is the web app's pages. The writer refuses host `app.chapterflow.ca` with any path other than `/app/api`, and any non-https URL or one with a query, fragment or credentials. |
@@ -185,8 +184,13 @@ The build number (`CURRENT_PROJECT_VERSION`, shown as `CFBundleVersion`) is `git
 GitHub keeps for this workflow and increases with each new run. Both values are passed to `xcodebuild archive` as
 build-setting overrides, so the app and all five extensions carry them; `project.pbxproj` keeps `1.0` / `1` for
 local builds. A **re-run** of the same workflow run ("Re-run jobs") reuses that run's number, so re-running a run
-that already uploaded produces a duplicate build number, which App Store Connect rejects. Start a new run (push a
-new tag or dispatch again) instead.
+that already uploaded produces a duplicate build number, which App Store Connect rejects.
+
+After any failed or cancelled run, without exception, do not re-run it or start a new one straight away.
+Read App Store Connect first (your app → **TestFlight** → iOS builds): a run that failed or was cancelled once its
+upload had started may already have put its build there, and a new run would upload a second build. If the run's
+build is there and processes, do not upload again. Start a new run (push a new tag or dispatch again), never a
+re-run, only when the build is not there or App Store Connect marks it invalid.
 
 ### Post-upload steps
 
@@ -194,7 +198,8 @@ After the workflow uploads the build:
 
 1. Log into [App Store Connect](https://appstoreconnect.apple.com).
 2. Navigate to your app → **TestFlight**.
-3. The build appears under **iOS Builds** (may take 5–30 min to process).
+3. The build appears under **iOS Builds**. The workflow's **Upload to TestFlight** step has already read from the
+   App Store Connect API that it processed (`VALID`).
 4. Add testers and submit for Beta App Review if required.
 
 > **Not yet run:** no TestFlight upload has been made by this workflow. The first live run belongs to
@@ -206,9 +211,10 @@ After the workflow uploads the build:
 ## What the release lane checks
 
 These checks live only in `release.yml`, so they run **at release time** (a `v*` tag push or a manual dispatch,
-with `ASC_KEY_ID` set), **not on every pull request**. On a pull request only the Python tests in
-`scripts/tests/test_ci_release_lane.py` run: they read the workflow text and run the two scripts on synthetic
-inputs, without Xcode, signing or secrets. In step order:
+with `ASC_KEY_ID` set), **not on every pull request**. On a pull request, and only while `pr-v2.yml` is enabled on GitHub,
+the step "Run planner and repository-check unit tests" runs every `scripts/tests/test_*.py` module, among them
+`test_ci_release_lane.py` and `test_ci_testflight_release.py`: they read the workflow text and run its scripts and
+steps on synthetic inputs with stubs, without Xcode, signing, secrets or a call to Apple. In step order:
 
 1. **Derive version and build number** fails on a tag or `version` input that is not `X.Y.Z`
    ([above](#triggering-a-testflight-upload)).
@@ -217,7 +223,11 @@ inputs, without Xcode, signing or secrets. In step order:
 3. **Import distribution certificate** runs `security set-key-partition-list -S apple-tool:,apple:,codesign:`
    directly after `security import`, so `codesign` can use the key without a prompt, and keeps the login keychain
    in the user search list beside the temporary one.
-4. **Archive (Release)** passes the version and build number as overrides.
+4. **Archive (Release)** passes the version and build number as overrides. It runs under the Xcode that
+   **Select Xcode 26.6** selected: exactly `/Applications/Xcode_26.6.app`, and the job fails if that install is
+   absent. **Check the archive was built by a release Xcode** then reads `DTXcodeBuild` from the archived app's
+   `Info.plist` and fails when it is unreadable or not a release build number (a beta ends in a lowercase letter,
+   as in `17A5285i`).
 5. **Verify archive and ExportOptions.plist** runs `scripts/release/verify_release_archive.py` on the archived
    `ChapterFlow.app` with `--config-check`, `--export-options` and `--dsyms`, before the dSYM upload, Export and
    Upload. It fails when a built
@@ -232,24 +242,84 @@ inputs, without Xcode, signing or secrets. In step order:
    `SmithyCodegenCLI.dSYM`, which an unsigned Release archive of this app holds) neither satisfy nor fail the check, and the symbols of embedded frameworks are
    not checked. One framework is allowlisted in
    `scripts/release/verifier-allowlist.json`: the Sentry stub (`MinimumOSVersion 100.0`, loaded by nothing because
-   Sentry is linked statically). W8-TESTFLIGHT runs App Store validate on the first signed archive and removes the
-   stub if Apple rejects it.
+   Sentry is linked statically). Step 10 runs App Store validation on the exported IPA, stub included, before
+   the upload.
 6. **Upload dSYMs to Sentry** installs `@sentry/cli@2.58.6` (pinned, from npm) and uploads the archive's `dSYMs/`
    with `sentry-cli debug-files upload`. A missing `SENTRY_*` secret, no `dSYMs/` directory, zero `.dSYM` bundles
    or a non-zero `sentry-cli` exit fails the job. Because step 5 and this step both run before Export, no build is
    exported or uploaded unless the app and every extension had a dSYM matching its binary's UUIDs and
    `sentry-cli debug-files upload` of that directory exited 0. The lane does not query Sentry afterwards to confirm
    the files were processed.
-7. **Export IPA** and **Upload to TestFlight**.
+7. **Export IPA** exports with the prepared copy `$RUNNER_TEMP/ExportOptions.plist`, which **Prepare
+   ExportOptions.plist** made from `Config/ExportOptions.plist` with the Team ID filled in: `method`
+   `app-store-connect` and `manageAppVersionAndBuildNumber` `false`, so the export does not change the version or
+   build number.
+8. **Verify the exported IPA** fails unless the export directory holds exactly one `.ipa`. It unzips that IPA under
+   `$RUNNER_TEMP` and runs `scripts/release/verify_release_archive.py` again on `Payload/ChapterFlow.app` with
+   `--config-check`, so the app and every extension in the IPA carry exactly this run's version and build number.
+9. **Verify signed entitlements** runs `scripts/release/verify_signed_ipa.py` on that app. For the app and every
+   `PlugIns/*.appex` it fails when the bundle is unsigned or ad-hoc signed, is signed by a team other than
+   `APPLE_TEAM_ID`, sets `get-task-allow` to anything but `false`, has an `aps-environment` other than
+   `production` (or none while its entitlements file declares one), or has app groups, associated domains or
+   keychain access groups that differ from its entitlements file (found through `project.pbxproj`, with
+   `$(AppIdentifierPrefix)` expanded to the team). One exception: a bundle whose entitlements file declares no
+   keychain access group may carry none, or exactly Xcode's default `<TEAM>.<its bundle identifier>`. A bundle
+   whose bundle identifier maps to no entitlements file fails as `unmapped-bundle`. Violations exit 1; input it
+   cannot read (an `Info.plist`, the project file, or signed entitlements `codesign` cannot read or that are not a
+   plist) exits 2. Both fail the job. It prints key names and the team ID, never a value.
+10. **Validate IPA with App Store Connect** runs `xcrun altool --validate-app` on the IPA. A non-zero exit or an
+    `ERROR ITMS-` line fails the job before anything is uploaded.
+11. **Upload to TestFlight** first checks that `PROCESSING_BUDGET_MINUTES` is a positive whole number and that
+    `scripts/release/wait_for_build_processing.py` is a file in the checkout; either failing ends the step with an
+    error before anything is uploaded. It reads the bundle identifier from the `Info.plist` of the app step 8
+    unzipped, then runs `xcrun altool --upload-app` with `--api-key` / `--api-issuer`. No verdict comes from text
+    that altool prints: its exit code alone decides the upload. The delivery UUID is logged when the upload output
+    names exactly one; when it names none or several, a warning says so and the step goes on. Then
+    `scripts/release/wait_for_build_processing.py` confirms processing through the App Store Connect API with two
+    read-only calls: `GET /v1/apps` filtered by the bundle identifier (exactly one app must have it), then
+    `GET /v1/builds` filtered by that app, the build number, the marketing version and the processing states
+    `PROCESSING`, `FAILED`, `INVALID` and `VALID`. It signs an ES256 token of at most 15 minutes with the system
+    `openssl` and the installed key file, renews it before it expires, and reads the key ID and issuer ID from the
+    step's environment, never from its command line. It exits 0 only when exactly one build matches and its
+    `processingState` is `VALID`. `FAILED` or `INVALID` exits 1 at once, and so does more than one matching build.
+    No build yet, `PROCESSING` or a state it does not know is polled again every 45 seconds; HTTP 429, other HTTP
+    errors and network errors are retried the same way. With no verdict by its deadline it exits 1. HTTP 401 or 403,
+    or a key file it cannot read or sign with, exits 2 at once, without a retry. It prints the states it saw, the
+    poll count, the HTTP status codes, the build's App Store Connect ID and the rate-limit headroom, never the token,
+    the key, the key ID or the issuer ID. Any non-zero exit fails the step, and the step ends 0 only when the
+    script exits 0. The deadline is `PROCESSING_BUDGET_MINUTES` (79) after the step starts; past it the script
+    finishes at most one poll, under a minute, and ends by itself. When the upload ends within the budget, the wait
+    ends at least 10 minutes before the step's 90-minute timeout. Only the wait is bounded by this budget, not the
+    upload: a hung upload is bounded only by the step's `timeout-minutes`, and when GitHub then kills the step it
+    may print nothing. Once the upload has started, every failing exit of the step's own script, and an INT or
+    TERM signal it receives, prints one error saying the build may already be in App Store Connect and that App
+    Store Connect must be read before any new dispatch or re-run. A step that GitHub kills outright may print
+    nothing. After any failed or cancelled run, read App Store Connect first, without exception
+    ([Build number](#build-number)).
+
+    For a read-only rehearsal with a local key, `--probe` (with `--bundle-id`, `--version` and `--build`) makes one
+    app lookup and one builds listing, prints the app's bundle identifier and how many builds match (and their
+    states), and exits 0; it exits 2 when access fails and 1 on any other failure. Like the check itself, it reads
+    the key ID and issuer ID from the environment variables `ASC_KEY_ID` and `ASC_ISSUER_ID` and signs with the key
+    file `$HOME/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8`, or with the file `--key-file` names.
+
+    **Delete temporary keychain** runs last with `if: always()`, whatever happened before it: it deletes the
+    temporary keychain (a failed keychain delete is silent), then the App Store Connect key file and the
+    certificate file by exact path; only a failed file delete warns.
+
+Release runs share one concurrency group (`release-testflight`) with `cancel-in-progress: false`: a second run
+waits for the first and never cancels it. GitHub keeps at most one running and one pending run in a group: when
+another run is queued while one is pending, the newer run replaces the older pending one, which GitHub cancels.
 
 ### Export compliance (OD-23)
 
 `Config/Info.plist` declares `ITSAppUsesNonExemptEncryption` as `false`, so uploads do not wait on the "Missing
-Compliance" question. The determination is **exempt**: the app uses only standard HTTPS/TLS and the platform's
-own cryptography for authentication and transport, and no proprietary or non-standard encryption. **Owner
-confirmation of OD-23 is pending.** If the owner's determination changes, change this key and the App Store
-Connect answers together. The verifier (step 5) fails a build whose Info.plist lacks the key or carries anything
-but `false`.
+Compliance" question. The determination is **exempt**: all encryption of data (HTTPS, Keychain, file protection)
+is Apple's. The linked sign-in library, Amplify Auth, also contains the published SRP sign-in method: its big-number
+arithmetic is a third-party library and runs at email-and-password sign-in, with hashing by CryptoKit. The AWS
+SDK's request-signing code is linked too. There is no proprietary encryption. **Owner confirmation of OD-23 is
+pending.** If the owner's determination changes, change this key and the App Store Connect answers together. The
+verifier (step 5) fails a build whose Info.plist lacks the key or carries anything but `false`.
 
 ---
 

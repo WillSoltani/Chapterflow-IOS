@@ -21,7 +21,7 @@ extensions. Each is a well-formed plist (`plutil -lint` passes).
 
 | Target | File | Tracking | Collected data | Required-reason APIs |
 |---|---|---|---|---|
-| ChapterFlow (app) | `ChapterFlow/PrivacyInfo.xcprivacy` | none | email, name, user ID, purchases, other user content, product interaction, coarse location, crash/perf/other diagnostics | UserDefaults `CA92.1`, `1C8F.1`; FileTimestamp `C617.1`; DiskSpace `E174.1`, `85F4.1` |
+| ChapterFlow (app) | `ChapterFlow/PrivacyInfo.xcprivacy` | none | email, name, user ID, device ID, purchases, other user content, product interaction, coarse location, crash/perf/other diagnostics | UserDefaults `CA92.1`, `1C8F.1`; FileTimestamp `C617.1`; DiskSpace `E174.1`, `85F4.1` |
 | ChapterflowWidgets | `ChapterflowWidgets/PrivacyInfo.xcprivacy` | none | — (read-only display) | UserDefaults `1C8F.1` |
 | ShareExtension | `ShareExtension/PrivacyInfo.xcprivacy` | none | — (writes App-Group outbox) | UserDefaults `1C8F.1` |
 | ActionExtension | `ActionExtension/PrivacyInfo.xcprivacy` | none | — (writes App-Group outbox) | UserDefaults `1C8F.1` |
@@ -88,13 +88,14 @@ The label (owned by **P10.7**) must match the manifest above. Actual flows:
 
 | Data | Where it goes | Linked to identity | Purpose | Tracking |
 |---|---|---|---|---|
-| Email address | AWS Cognito / REST API (account) | yes | App Functionality | no |
+| Email address | AWS Cognito / REST API (account); also receives announcement emails while email notifications are on | yes | App Functionality, Developer's Advertising or Marketing | no |
 | Name / display name | REST API (profile) | yes | App Functionality | no |
 | User ID (Cognito subject) | REST API only (never sent to Sentry) | yes | App Functionality | no |
-| Purchase history (sub status) | REST API (StoreKit → backend) | yes | App Functionality | no |
+| Device ID (identifier the API issues to the device; push token when notifications are on) | REST API: stored with the account for abuse prevention and, for the push token, notification delivery, announcements included | yes | App Functionality, Developer's Advertising or Marketing | no |
+| Purchase history (sub status) | REST API (StoreKit → backend); the plan can decide who receives an announcement | yes | App Functionality, Developer's Advertising or Marketing | no |
 | Other user content (notebook, highlights, "Ask", social) | REST API | yes | App Functionality | no |
-| Product interaction (funnel events, no PII) | REST API analytics beacon | yes | Analytics, App Functionality | no |
-| Coarse location (IP-derived) | REST API: derived server-side from the request IP address and CDN headers, stored with reading sessions only while Share Usage Analytics is on | yes | Analytics | no |
+| Product interaction (funnel events, no PII; reading progress and quiz results) | REST API and its analytics beacon; activity can decide who receives an announcement, and quiz results and reading time decide the recommended reading depth | yes | Analytics, App Functionality, Developer's Advertising or Marketing, Product Personalization | no |
+| Coarse location (IP-derived) | REST API: derived server-side from the request IP address and CDN headers, stored with reading sessions only while Share Usage Analytics is on; the country can decide who receives an announcement | yes | Analytics, Developer's Advertising or Marketing | no |
 | Crash / performance / other diagnostics | Sentry | no | App Functionality | no |
 
 **SDK-declared data.** The privacy report App Store Connect builds also

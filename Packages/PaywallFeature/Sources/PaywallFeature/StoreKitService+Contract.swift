@@ -27,7 +27,7 @@ public enum RestoreResult: Sendable, Equatable {
     /// ``AppleVerifyReply/confirmsPro`` is `true`, or by a later entitlement read.
     case restored([AppleVerifyReply])
     /// StoreKit reported no entitling transaction for the configured products
-    /// for this Apple ID.
+    /// for this Apple Account.
     case nothingToRestore
     /// An entitling transaction was found but the server did not confirm it on
     /// this attempt (a transient verify failure). Retrying may succeed.

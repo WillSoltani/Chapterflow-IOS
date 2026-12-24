@@ -442,6 +442,25 @@ struct ReflectionFeedbackTests {
         }
     }
 
+    /// What asking sends is readable on screen, not only spoken. The sentence is
+    /// drawn inside the control, whose accessibility label replaces what it
+    /// draws, so VoiceOver reads the sentence once: as the hint.
+    @Test("the request control shows what it sends, and VoiceOver reads it once")
+    func requestSaysWhatItSendsOnce() throws {
+        let file = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/SocialFeature/Views/Reflections/ReflectionsView.swift")
+        let source = try String(contentsOf: file, encoding: .utf8)
+        let start = try #require(source.range(of: "private var requestButton: some View {"))
+        let end = try #require(source.range(of: "private func arriving(", range: start.upperBound..<source.endIndex))
+        let request = source[start.upperBound..<end.lowerBound]
+        #expect(request.components(separatedBy: ".accessibilityHint(ReflectionFeedbackCopy.requestHint)").count == 2)
+        let shown = try #require(request.range(of: "Text(ReflectionFeedbackCopy.requestHint)"), "the sentence is not drawn")
+        let style = try #require(request.range(of: ".buttonStyle("))
+        #expect(shown.upperBound < style.lowerBound, "drawn outside the control, the sentence is a second VoiceOver stop")
+        #expect(request[style.upperBound...].contains(".accessibilityLabel(ReflectionFeedbackCopy.requestAccessibility)"))
+    }
+
     // Invariant 7: the route caches the feedback server-side, but no read returns it.
     @Test("no feedback copy claims the feedback was saved")
     func copyNeverClaimsSaved() {

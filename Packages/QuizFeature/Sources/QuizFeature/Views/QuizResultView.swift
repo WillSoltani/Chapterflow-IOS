@@ -62,6 +62,7 @@ public struct QuizResultView: View {
             .padding(.cfSpacing20)
             .padding(.bottom, .cfSpacing48)
         }
+        .background(QuizSurface.page)
         .overlay(alignment: .top) {
             // Confetti runs on top of everything, non-interactive; suppressed when Reduce Motion is on.
             if let result, result.passed, !reduceMotion {
@@ -144,13 +145,8 @@ public struct QuizResultView: View {
     private func passActions(_ result: QuizAttemptResult) -> some View {
         Button(action: onContinue) {
             Label("Continue", systemImage: "arrow.right")
-                .font(.cfHeadline)
-                .frame(maxWidth: .infinity)
-                .padding(.cfSpacing16)
-                .background(Color.cfAccent, in: RoundedRectangle(cornerRadius: .cfRadius12))
-                .foregroundStyle(.white)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(QuizPrimaryButtonStyle())
         .accessibilityLabel(Text(Self.continueAccessibilityLabel(nextChapterExists: nextChapterExists)))
     }
 
@@ -181,16 +177,8 @@ public struct QuizResultView: View {
 
                 Button(action: { Task { await model.retry() } }) {
                     Label("Try Again", systemImage: "arrow.clockwise")
-                        .font(.cfHeadline)
-                        .frame(maxWidth: .infinity)
-                        .padding(.cfSpacing16)
-                        .background(
-                            canRetry ? Color.cfAccent : Color.cfSecondaryBackground,
-                            in: RoundedRectangle(cornerRadius: .cfRadius12)
-                        )
-                        .foregroundStyle(canRetry ? .white : Color.cfTertiaryLabel)
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(QuizPrimaryButtonStyle())
                 .disabled(!canRetry)
                 .accessibilityLabel(Text(Self.retryAccessibilityLabel(canRetry: canRetry, remaining: remaining)))
             }
@@ -306,7 +294,7 @@ struct CooldownBanner: View {
         .padding(.cfSpacing12)
         .background(
             RoundedRectangle(cornerRadius: .cfRadius12)
-                .fill(Color.cfSecondaryBackground)
+                .fill(QuizSurface.card)
         )
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text("Retry available in \(Self.spokenCountdown(remaining))"))

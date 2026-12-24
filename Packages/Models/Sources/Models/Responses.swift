@@ -223,13 +223,24 @@ public struct QuizResponse: Codable, Sendable {
     }
 }
 
+/// The entitlement is authority and decodes strictly. The paywall only decorates
+/// the upgrade screen, so one that cannot be read is `nil` and never costs the
+/// reader the plan beside it.
 public struct EntitlementResponse: Codable, Sendable {
     public let entitlement: Entitlement
     public let paywall: Paywall?
 
+    private enum CodingKeys: String, CodingKey { case entitlement, paywall }
+
     public init(entitlement: Entitlement, paywall: Paywall?) {
         self.entitlement = entitlement
         self.paywall = paywall
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        entitlement = try container.decode(Entitlement.self, forKey: .entitlement)
+        paywall = container.decodeFirst(Paywall.self, keys: [.paywall])
     }
 }
 

@@ -201,6 +201,17 @@ struct AnalyticsConsentPromptSupportTests {
 @Suite("AI processing consent — the Settings row")
 struct AIProcessingConsentSettingsRowTests {
 
+    /// One agreement covers three features, so taking it back is about all three.
+    @Test("the withdrawal texts name everything the agreement covers")
+    func withdrawalTextsNameEveryFeature() {
+        for text in [SettingsView.aiConsentWithdrawnMessage, SettingsView.aiConsentWithdrawHint] {
+            for feature in ["Ask the Book", "reflection feedback", "scenarios"] {
+                #expect(text.contains(feature), "\(text) leaves out \(feature)")
+            }
+            #expect(text.contains("consent"))
+        }
+    }
+
     @Test("the withdraw row is offered only while consent is granted, and withdrawing re-gates Ask")
     @MainActor
     func withdrawFromSettingsReGatesAsk() async throws {

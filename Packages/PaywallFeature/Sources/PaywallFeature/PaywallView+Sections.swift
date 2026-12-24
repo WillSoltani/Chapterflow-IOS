@@ -176,60 +176,78 @@ extension PaywallView {
     }
 }
 
+// MARK: - BenefitRow
+
+/// One line of the benefits list, from the server or built in. The symbol sits
+/// beside the words, and above them at accessibility sizes, where the words
+/// need the whole width. The words arrive finished: written by the server, or
+/// already localized.
+struct BenefitRow: View {
+    let iconName: String
+    let title: String
+    var subtitle: String?
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    /// Grows with the symbol, so the symbol never runs into the words.
+    @ScaledMetric(relativeTo: .body) private var symbolWidth: CGFloat = .cfIconSmall
+
+    var body: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: .cfSpacing4) {
+                symbol
+                words
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, .cfSpacing4)
+        } else {
+            HStack(spacing: .cfSpacing12) {
+                symbol.frame(width: symbolWidth)
+                words
+            }
+        }
+    }
+
+    private var symbol: some View {
+        Image(systemName: iconName)
+            .foregroundStyle(Color.cfAccent)
+            .accessibilityHidden(true)
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: .cfSpacing2) {
+            Text(verbatim: title)
+                .font(.cfHeadline)
+                .foregroundStyle(Color.cfLabel)
+            if let subtitle {
+                Text(verbatim: subtitle)
+                    .font(.cfFootnote)
+                    .foregroundStyle(Color.cfSecondaryLabel)
+            }
+        }
+    }
+}
+
 // MARK: - ProductOptionRow
 
+/// One plan to choose. The price stands at the trailing edge; at accessibility
+/// sizes every part takes its own line, so no word is broken.
 struct ProductOptionRow: View {
     let info: StoreProductInfo
     let isSelected: Bool
     let savingsPercent: Int?
     let onTap: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var hasBadges: Bool { info.isPopular || (savingsPercent ?? 0) > 0 }
+
     var body: some View {
         Button(action: onTap) {
-            HStack(spacing: .cfSpacing12) {
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(isSelected ? Color.cfAccent : Color.cfTertiaryLabel)
-                    .font(.title3)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: .cfSpacing8) {
-                        Text(info.displayName)
-                            .font(.cfHeadline)
-                            .foregroundStyle(Color.cfLabel)
-                        if info.isPopular {
-                            Text("Popular")
-                                .font(.cfCaption2)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, .cfSpacing8)
-                                .padding(.vertical, 2)
-                                .background(Color.cfAccent, in: Capsule())
-                        }
-                        if let pct = savingsPercent, pct > 0 {
-                            Text("Save \(pct)%")
-                                .font(.cfCaption2)
-                                .foregroundStyle(Color.cfAccent)
-                                .padding(.horizontal, .cfSpacing8)
-                                .padding(.vertical, 2)
-                                .background(Color.cfAccent.opacity(0.12), in: Capsule())
-                        }
-                    }
-                    if let intro = info.introductoryOfferText {
-                        Text(intro)
-                            .font(.cfCaption)
-                            .foregroundStyle(Color.cfAccent)
-                    }
-                }
-
-                Spacer()
-
-                VStack(alignment: .trailing, spacing: 2) {
-                    Text(info.displayPrice)
-                        .font(.cfHeadline)
-                        .foregroundStyle(Color.cfLabel)
-                    Text("/ \(info.periodLabel)")
-                        .font(.cfCaption)
-                        .foregroundStyle(Color.cfSecondaryLabel)
+            Group {
+                if dynamicTypeSize.isAccessibilitySize {
+                    stackedContent
+                } else {
+                    inlineContent
                 }
             }
             .padding(.cfSpacing16)
@@ -253,40 +271,157 @@ struct ProductOptionRow: View {
         )
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
+
+    /// The marks stand beside the name, or under it when they do not fit. The
+    /// price stays on the name's line, so the parts read in order either way.
+    private var inlineContent: some View {
+        HStack(spacing: .cfSpacing12) {
+            selectionSymbol
+            VStack(alignment: .leading, spacing: .cfSpacing2) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: .cfSpacing8) {
+                        name
+                        badges
+                        Spacer(minLength: .cfSpacing4)
+                        VStack(alignment: .trailing, spacing: .cfSpacing2) {
+                            price
+                            period
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: .cfSpacing4) {
+                        HStack(alignment: .firstTextBaseline, spacing: .cfSpacing12) {
+                            name.frame(maxWidth: .infinity, alignment: .leading)
+                            price.fixedSize()
+                        }
+                        HStack(spacing: .cfSpacing12) {
+                            badges
+                            Spacer(minLength: 0)
+                            period.fixedSize()
+                        }
+                    }
+                }
+                introductoryOffer
+            }
+        }
+    }
+
+    private var stackedContent: some View {
+        VStack(alignment: .leading, spacing: .cfSpacing8) {
+            selectionSymbol
+            name
+            badges
+            introductoryOffer
+            VStack(alignment: .leading, spacing: .cfSpacing2) {
+                price
+                period
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var selectionSymbol: some View {
+        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
+            .foregroundStyle(isSelected ? Color.cfAccent : Color.cfTertiaryLabel)
+            .font(.title3)
+            .accessibilityHidden(true)
+    }
+
+    private var name: some View {
+        Text(info.displayName)
+            .font(.cfHeadline)
+            .foregroundStyle(Color.cfLabel)
+    }
+
+    @ViewBuilder private var badges: some View {
+        if hasBadges {
+            PlanBadges(isPopular: info.isPopular, savingsPercent: savingsPercent)
+        }
+    }
+
+    @ViewBuilder private var introductoryOffer: some View {
+        if let intro = info.introductoryOfferText {
+            Text(intro)
+                .font(.cfCaption)
+                .foregroundStyle(Color.cfAccent)
+        }
+    }
+
+    private var price: some View {
+        Text(info.displayPrice)
+            .font(.cfHeadline)
+            .foregroundStyle(Color.cfLabel)
+    }
+
+    private var period: some View {
+        Text("/ \(info.periodLabel)")
+            .font(.cfCaption)
+            .foregroundStyle(Color.cfSecondaryLabel)
+    }
+}
+
+// MARK: - PlanBadges
+
+/// The marks beside or under a plan's name, on one line when they fit.
+struct PlanBadges: View {
+    let isPopular: Bool
+    let savingsPercent: Int?
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: .cfSpacing8) { marks }
+            VStack(alignment: .leading, spacing: .cfSpacing4) { marks }
+        }
+        .font(.cfCaption2)
+    }
+
+    @ViewBuilder private var marks: some View {
+        if isPopular {
+            Text("Popular")
+                .foregroundStyle(.white)
+                .padding(.horizontal, .cfSpacing8)
+                .padding(.vertical, .cfSpacing2)
+                .background(Color.cfAccent, in: Capsule())
+        }
+        if let savingsPercent, savingsPercent > 0 {
+            Text("Save \(savingsPercent)%")
+                .foregroundStyle(Color.cfAccent)
+                .padding(.horizontal, .cfSpacing8)
+                .padding(.vertical, .cfSpacing2)
+                .background(Color.cfAccent.opacity(0.12), in: Capsule())
+        }
+    }
 }
 
 // MARK: - ProBenefit
 
+/// The benefits shown when the server's own list is missing. Each is something
+/// the server really keeps for Pro; highlights, notes, export, quizzes and
+/// offline reading are free. The daily question limit is the server's to change,
+/// so no number is stated.
 enum ProBenefit: CaseIterable {
-    case unlimitedBooks, offlineReading, aiInsights, quizzes, notes
+    case unlimitedBooks, narration, moreQuestions
 
     var iconName: String {
         switch self {
         case .unlimitedBooks:  return "books.vertical.fill"
-        case .offlineReading:  return "arrow.down.circle.fill"
-        case .aiInsights:      return "sparkles"
-        case .quizzes:         return "checkmark.circle.fill"
-        case .notes:           return "pencil.and.outline"
+        case .narration:       return "headphones"
+        case .moreQuestions:   return "sparkles"
         }
     }
 
     var title: String {
         switch self {
-        case .unlimitedBooks:  return "Unlimited Books"
-        case .offlineReading:  return "Offline Reading"
-        case .aiInsights:      return "AI Deep Dive"
-        case .quizzes:         return "Spaced-Repetition Quizzes"
-        case .notes:           return "Highlights & Notes"
+        case .unlimitedBooks:  return String(localized: "Unlimited Books")
+        case .narration:       return String(localized: "Narrated Chapters")
+        case .moreQuestions:   return String(localized: "More Questions")
         }
     }
 
     var subtitle: String {
         switch self {
-        case .unlimitedBooks:  return "Access our full catalogue of titles"
-        case .offlineReading:  return "Read anywhere — no internet required"
-        case .aiInsights:      return "Ask anything about any book"
-        case .quizzes:         return "Retain what you read, long-term"
-        case .notes:           return "Capture insights and export them"
+        case .unlimitedBooks:  return String(localized: "Start as many books as you like")
+        case .narration:       return String(localized: "Listen to chapters that have narration")
+        case .moreQuestions:   return String(localized: "A higher daily limit in Ask the Book")
         }
     }
 }
@@ -300,6 +435,11 @@ enum PaywallFooterLinks {
     static let appleStandardEULA = URL(
         string: "https://www.apple.com/legal/internet-services/itunes/dev/stdeula/"
     )!
+}
+
+/// The text of the overlay shown when a purchase is confirmed.
+enum PaywallPurchasedCopy {
+    static let message = String(localized: "Your subscription is active. Start any book you like.")
 }
 
 /// Copy of the already-Pro section for a non-Apple source. It names the source and

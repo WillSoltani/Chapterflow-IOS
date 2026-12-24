@@ -54,10 +54,9 @@ public struct MiniPlayerBar: View {
         HStack(spacing: .cfSpacing12) {
             // Micro artwork
             let emoji = model.plan?.coverEmoji ?? "📚"
-            let hex = model.plan?.coverColor ?? "#3B82F6"
             AudioArtworkView(
                 emoji: emoji,
-                color: Color(hex: hex),
+                color: model.plan?.artworkColor ?? .cfAccent,
                 size: 40
             )
             .clipShape(RoundedRectangle(cornerRadius: .cfRadius8))

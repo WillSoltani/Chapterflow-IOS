@@ -45,38 +45,44 @@ final class StubURLProtocol: URLProtocol {
 
     /// Returns the stub for the Nth request, or throws a `URLError` to simulate
     /// a transport failure.
-    nonisolated(unsafe) static var responder: (@Sendable (Int) throws -> Stub)?
+    static var responder: (@Sendable (Int) throws -> Stub)? {
+        get { stateLock.withLock { currentResponder } }
+        set { stateLock.withLock { currentResponder = newValue } }
+    }
     /// Requests seen so far, in order (for asserting URLs and headers).
-    nonisolated(unsafe) static var recordedRequests: [URLRequest] = []
+    static var recordedRequests: [URLRequest] { stateLock.withLock { requests } }
 
     static func reset() {
-        responder = nil
-        recordedRequests = []
-        heldLoadLock.withLock {
+        stateLock.withLock {
+            currentResponder = nil
+            requests = []
             heldLoad = nil
             stopCount = 0
         }
     }
 
-    // A held (unfinished) load, and how many loads the client cancelled. Locked:
-    // the URL loading thread writes them while the test thread reads them.
-    private static let heldLoadLock = NSLock()
+    // The responder, the requests seen, a held (unfinished) load, and how many
+    // loads the client cancelled. Locked: the URL loading thread uses them while
+    // the test thread does.
+    private static let stateLock = NSLock()
+    nonisolated(unsafe) private static var currentResponder: (@Sendable (Int) throws -> Stub)?
+    nonisolated(unsafe) private static var requests: [URLRequest] = []
     nonisolated(unsafe) private static var heldLoad: (load: StubURLProtocol, thread: Thread)?
     nonisolated(unsafe) private static var stopCount = 0
 
     /// How many loads the client stopped (`stopLoading`), i.e. URL tasks cancelled.
-    static var stopLoadingCount: Int { heldLoadLock.withLock { stopCount } }
+    static var stopLoadingCount: Int { stateLock.withLock { stopCount } }
 
     /// Sends more bytes on the held load (a stub with `finishes: false`), on the
     /// thread that started it, as `URLProtocol` requires.
     static func pushChunk(_ data: Data) {
-        guard let held = heldLoadLock.withLock({ heldLoad }) else { return }
+        guard let held = stateLock.withLock({ heldLoad }) else { return }
         held.load.perform(#selector(deliverChunk(_:)), on: held.thread, with: data as NSData, waitUntilDone: true)
     }
 
     /// Ends the held load normally.
     static func finishHeldLoad() {
-        guard let held = heldLoadLock.withLock({ heldLoad }) else { return }
+        guard let held = stateLock.withLock({ heldLoad }) else { return }
         held.load.perform(#selector(finishLoad), on: held.thread, with: nil, waitUntilDone: true)
     }
 
@@ -91,7 +97,7 @@ final class StubURLProtocol: URLProtocol {
     }
 
     private var isStopped: Bool {
-        Self.heldLoadLock.withLock { Self.heldLoad?.load !== self }
+        Self.stateLock.withLock { Self.heldLoad?.load !== self }
     }
 
     static var requestCount: Int { recordedRequests.count }
@@ -100,8 +106,10 @@ final class StubURLProtocol: URLProtocol {
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
-        let index = Self.recordedRequests.count
-        Self.recordedRequests.append(request)
+        let index = Self.stateLock.withLock {
+            Self.requests.append(request)
+            return Self.requests.count - 1
+        }
         guard let responder = Self.responder else {
             client?.urlProtocol(self, didFailWithError: URLError(.unknown))
             return
@@ -115,7 +123,7 @@ final class StubURLProtocol: URLProtocol {
                 headerFields: stub.headers
             )!
             if stub.silent || !stub.finishes {
-                Self.heldLoadLock.withLock { Self.heldLoad = (self, Thread.current) }
+                Self.stateLock.withLock { Self.heldLoad = (self, Thread.current) }
             }
             if stub.silent { return }
             client?.urlProtocol(self, didReceive: http, cacheStoragePolicy: .notAllowed)
@@ -131,7 +139,7 @@ final class StubURLProtocol: URLProtocol {
     }
 
     override func stopLoading() {
-        Self.heldLoadLock.withLock {
+        Self.stateLock.withLock {
             Self.stopCount += 1
             if Self.heldLoad?.load === self { Self.heldLoad = nil }
         }

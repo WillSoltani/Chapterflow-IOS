@@ -49,6 +49,16 @@ enum CoverTilePalette {
         return Color(red: rgb.red, green: rgb.green, blue: rgb.blue)
     }
 
+    /// Fill and glyph for one book's tile: the server's cover colour when it is
+    /// usable, otherwise the book's own colour (``CFCoverPalette``), whose glyph
+    /// is light in both schemes.
+    static func tile(forCoverHex hex: String?, bookId: String) -> (fill: Color, glyph: CoverGlyphTreatment) {
+        guard let server = CFCoverPalette.usableServerHex(hex) else {
+            return (CFCoverPalette.tint(forBook: bookId).color, .onDarkFill)
+        }
+        return (fill(forCoverHex: server), glyphTreatment(forCoverHex: server))
+    }
+
     /// Glyph treatment that contrasts with ``fill(forCoverHex:)``.
     static func glyphTreatment(forCoverHex hex: String?) -> CoverGlyphTreatment {
         guard let rgb = Self.rgb(forCoverHex: hex) else { return .onNeutralSurface }

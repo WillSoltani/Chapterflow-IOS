@@ -26,6 +26,7 @@ struct RedeemConfirmationSheet: View {
                 buyButton
             }
             .padding(.cfSpacing24)
+            .background(Color.cfGroupedBackground.ignoresSafeArea())
             .navigationTitle("Confirm Purchase")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)

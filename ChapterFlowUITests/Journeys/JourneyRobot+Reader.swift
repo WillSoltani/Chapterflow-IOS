@@ -345,13 +345,59 @@ extension JourneyRobot {
         }
     }
 
-    /// Turns one page forward in paginated mode.
+    /// The part of the reading column the reader's floating chrome leaves
+    /// uncovered: the whole column while it is hidden, and the band above it
+    /// while it is shown.
+    ///
+    /// The chrome draws on top of the page and takes the touches that land on
+    /// it. "Position" is the title of the toolbar's first row, and the other
+    /// label is the first row of the chapter-end panel.
+    var uncoveredPageFrame: CGRect {
+        let column = readingColumn.frame
+        let firstRows = [
+            app.staticTexts["Position"],
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", "Chapter complete — nice work!"))
+                .firstMatch,
+        ]
+        let bottom = firstRows.filter(\.exists).map(\.frame.minY).reduce(column.maxY, min)
+        return CGRect(
+            x: column.minX,
+            y: column.minY,
+            width: column.width,
+            height: max(0, bottom - column.minY)
+        )
+    }
+
+    /// Turns one page forward in paginated mode, and says where it swiped.
     ///
     /// A horizontal swipe is what a reader does to a `TabView(.page)`; it does
-    /// not touch the scrolling column's layout at all.
-    func turnPageForward(file: StaticString = #filePath, line: UInt = #line) {
-        guard checkBudget("turning a page forward", file: file, line: line) else { return }
-        app.swipeLeft()
+    /// not touch the scrolling column's layout at all. It is made on the page
+    /// and not at the centre of the column or of the app: the controls can cover
+    /// both, and a swipe on the controls does not turn a page.
+    @discardableResult
+    func turnPageForward(file: StaticString = #filePath, line: UInt = #line) -> String {
+        guard checkBudget("turning a page forward", file: file, line: line) else {
+            return "no swipe: the journey budget was spent"
+        }
+        return swipePage(fromX: 0.85, toX: 0.15)
+    }
+
+    /// One fast horizontal drag at the middle height of ``uncoveredPageFrame``,
+    /// between two fractions of its width.
+    private func swipePage(fromX: CGFloat, toX: CGFloat) -> String {
+        let page = uncoveredPageFrame
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        func point(_ fraction: CGFloat) -> XCUICoordinate {
+            origin.withOffset(CGVector(dx: page.minX + page.width * fraction, dy: page.midY))
+        }
+        point(fromX).press(
+            forDuration: 0.02,
+            thenDragTo: point(toX),
+            withVelocity: .fast,
+            thenHoldForDuration: 0
+        )
+        return "the uncovered page at \(AccessibilityRules.rect(page))"
     }
 
     /// The reader's page indicator, when it is reporting `page` (1-based).
@@ -376,7 +422,7 @@ extension JourneyRobot {
     /// forward-only journey cannot tell apart from every page claiming them.
     func turnPageBackward(file: StaticString = #filePath, line: UInt = #line) {
         guard checkBudget("turning a page back", file: file, line: line) else { return }
-        app.swipeRight()
+        _ = swipePage(fromX: 0.15, toX: 0.85)
     }
 
     /// A chapter block, by the fixture text it renders. Used to prove which part

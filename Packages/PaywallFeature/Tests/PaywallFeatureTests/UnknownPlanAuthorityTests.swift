@@ -188,7 +188,7 @@ struct PaywallNoticeCopyLocalizationTests {
             (.purchaseNotConfirmed, ["Confirming your purchase",
                                      "The App Store completed your purchase, but ChapterFlow hasn't confirmed Pro for your account yet.",
                                      "Check Again"]),
-            (.restoreNothingFound, ["Nothing to restore", "No previous purchase was found for this Apple ID.", nil]),
+            (.restoreNothingFound, ["Nothing to restore", "No previous purchase was found for this Apple Account.", nil]),
             (.restoreNotConfirmed, ["Purchase found",
                                     "We found a previous purchase, but ChapterFlow couldn't confirm it yet.", "Try Again"]),
             (.restoreFailed, ["Restore didn't finish",

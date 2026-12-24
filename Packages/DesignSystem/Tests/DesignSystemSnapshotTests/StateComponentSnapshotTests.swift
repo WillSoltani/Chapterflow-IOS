@@ -33,6 +33,30 @@ struct StateComponentSnapshotTests {
 #endif
     }
 
+    /// A card's fill is its own colour: nothing behind it shows through.
+    @Test("a card is opaque", arguments: [ColorScheme.light, .dark])
+    func cardIsOpaque(scheme: ColorScheme) throws {
+        func colour(of view: some View) throws -> [UInt8] {
+            let renderer = ImageRenderer(content: view.frame(width: 120, height: 120).environment(\.colorScheme, scheme))
+            let image = try #require(renderer.cgImage)
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let context = try #require(CGContext(
+                data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            // The one pixel in the middle of the image.
+            let size = CGSize(width: image.width, height: image.height)
+            context.draw(image, in: CGRect(origin: CGPoint(x: -size.width / 2, y: -size.height / 2), size: size))
+            return pixel
+        }
+        func card(on page: Color) -> some View {
+            CFCard { Color.clear }.padding(.cfSpacing16).background(page)
+        }
+        let onItsPage = try colour(of: card(on: .cfGroupedBackground))
+        #expect(try colour(of: card(on: .red)) == onItsPage)
+        #expect(try colour(of: card(on: .blue)) == onItsPage)
+    }
+
     /// A panel bundling every feedback / state component for one render pass.
     private var statesPanel: some View {
         VStack(spacing: .cfSpacing20) {

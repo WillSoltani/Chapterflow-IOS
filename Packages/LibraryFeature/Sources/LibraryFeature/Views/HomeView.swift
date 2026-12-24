@@ -410,7 +410,6 @@ public struct HomeView: View {
     private var savedBooksSection: some View {
         VStack(alignment: .leading, spacing: 0) {
             sectionHeader("Your Library")
-                .padding(.horizontal, Space.md)
             Divider().padding(.leading, Space.md)
             ForEach(model.savedBooks) { book in
                 BookCardView(
@@ -439,7 +438,6 @@ public struct HomeView: View {
     private var discoverSection: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             sectionHeader("Discover")
-                .padding(.horizontal, Space.md)
             ForEach(model.booksByCategory, id: \.category) { group in
                 categoryTitle(group.category)
                 ForEach(group.books) { book in

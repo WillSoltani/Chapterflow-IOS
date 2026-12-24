@@ -232,8 +232,44 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
 
     // MARK: - Certification
 
-    /// Captures `element` as `surface`, evaluates every rule, and records the
-    /// result for the certificate.
+    /// How far apart the two captures that decide "at rest" are taken.
+    private static let restInterval: TimeInterval = 0.5
+    /// The longest one surface may take to come to rest. A push at a tenth of
+    /// the normal speed takes about five seconds.
+    private static let restBound: TimeInterval = 10
+
+    /// Captures `element` once the screen has come to rest (``AXRest``).
+    ///
+    /// Existence becomes true while the incoming screen is still arriving, and
+    /// the outgoing one is in the tree until the transition ends. Bounded, by
+    /// ``restBound`` and by what is left of the journey's budget: a surface that
+    /// never comes to rest is still captured and judged, and the log says so.
+    private func captureAtRest(_ surface: String, of element: XCUIElement) throws -> AXNode {
+        let started = Date()
+        let bound = min(Self.restBound, budget.limit - budget.elapsed)
+        var earlier = try AXNode.capture(element)
+        while true {
+            _ = XCTWaiter.wait(
+                for: [XCTestExpectation(description: "the interval between two captures")],
+                timeout: Self.restInterval
+            )
+            let later = try AXNode.capture(element)
+            let verdict = AXRest.verdict(from: earlier, to: later)
+            if verdict == .atRest { return later }
+            let waited = Date().timeIntervalSince(started)
+            if waited >= bound {
+                print(
+                    "CF-AX-NOT-AT-REST: \(surface) at \(typeSize.rawValue) never came to rest in "
+                        + String(format: "%.1f", waited) + " s (\(verdict)); captured as it was"
+                )
+                return later
+            }
+            earlier = later
+        }
+    }
+
+    /// Captures `element` as `surface` once it has come to rest, evaluates every
+    /// rule, and records the result for the certificate.
     ///
     /// Capturing the application element rather than a subtree is deliberate:
     /// the frame the rules measure "on screen" against is then the device's, and
@@ -248,7 +284,7 @@ class AccessibilityMatrixTestCase: JourneyTestCase {
         guard checkBudget(for: surface, file: file, line: line) else { return }
         let root: AXNode
         do {
-            root = try AXNode.capture(element ?? app)
+            root = try captureAtRest(surface, of: element ?? app)
         } catch {
             XCTFail(
                 "Could not read the accessibility tree for \(surface): \(error). "

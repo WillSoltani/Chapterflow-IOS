@@ -3,12 +3,14 @@ import SwiftUI
 /// The one-time AI-processing disclosure shown before anything is sent to
 /// ChapterFlow's AI processor (NL-app-store-submission-07; OD-09, OD-21).
 ///
-/// It names the processor (Anthropic), says what is sent (the question, the
-/// recent questions and answers in this book's thread, the book, and the chapter
-/// when the app knows it), says answers are AI-generated and can be wrong, links
-/// to the privacy policy, and offers **Agree** and **Not now**. It lives in
-/// DesignSystem so every AI path (Ask today; reflection feedback once it is
-/// drawn) presents the same disclosure against the same `AIProcessingConsent`.
+/// It names the processor (Anthropic) and, because one agreement unlocks every AI
+/// feature, each action that sends text there and what it sends: a question (with
+/// the recent questions and answers in that book's thread, the book, and the
+/// chapter when the app knows it), a reflection the reader asks feedback on, and
+/// a submitted scenario (with its book and chapter). It says the results are
+/// AI-generated and can be wrong, links to the privacy policy, and offers
+/// **Agree** and **Not now**. It lives in DesignSystem so every AI path presents
+/// the same disclosure against the same `AIProcessingConsent`.
 ///
 /// It records nothing itself: the presenter records consent in `onAgree` and
 /// sends nothing in `onNotNow`. The copy is fixed (OD-21 owner approval pending)
@@ -39,25 +41,24 @@ public struct AIProcessingDisclosureView: View {
                     .foregroundStyle(Color.cfAccent)
                     .accessibilityHidden(true)
 
-                Text("Before you ask")
+                Text("Before you use AI features")
                     .font(.cf(.title))
                     .foregroundStyle(Color.cfLabel)
                     .accessibilityAddTraits(.isHeader)
 
-                Text("Ask the Book uses Anthropic, an AI company, to write its answers. To answer, ChapterFlow sends Anthropic:")
+                Text("Some features use Anthropic, an AI company. ChapterFlow sends text to Anthropic only when you:")
                     .font(.cf(.body))
                     .foregroundStyle(Color.cfLabel)
                     .fixedSize(horizontal: false, vertical: true)
 
                 VStack(alignment: .leading, spacing: .cfSpacing8) {
-                    DisclosureBullet(text: Text("Your question"))
-                    DisclosureBullet(text: Text("Your recent questions and answers about this book"))
-                    DisclosureBullet(text: Text("Which book you're asking about"))
-                    DisclosureBullet(text: Text("The chapter you're on, when the app knows it"))
+                    DisclosureBullet(text: Text("Ask about a book: your question, your recent questions and answers about it, and the book and chapter"))
+                    DisclosureBullet(text: Text("Ask for feedback on a reflection: the reflection"))
+                    DisclosureBullet(text: Text("Submit a scenario: the scenario, with its book and chapter"))
                 }
                 .accessibilityElement(children: .combine)
 
-                Text("Answers are AI-generated and can be wrong. Check anything important against the book.")
+                Text("Answers and feedback are AI-generated and can be wrong. Check anything important against the book.")
                     .font(.cf(.body))
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .fixedSize(horizontal: false, vertical: true)

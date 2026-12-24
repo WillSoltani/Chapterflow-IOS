@@ -11,36 +11,60 @@ import Persistence
 ///
 /// Initialise with no arguments for a successful load using the built-in
 /// EMH chapter fixture, or pass a custom `Result` to simulate any state.
+///
+/// The reader calls it from background tasks while a test reads its records on
+/// the main actor, so every stored variable is ``Guarded``.
 public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
+
+    /// A variable that may be read on one thread while another changes it.
+    ///
+    /// `_modify` holds the lock for the whole change, so an `append` or a `+=`
+    /// is one step and never works on storage another thread is replacing.
+    @propertyWrapper
+    public final class Guarded<Value> {
+        private let lock = NSLock()
+        private var value: Value
+
+        public init(wrappedValue: Value) { value = wrappedValue }
+
+        public var wrappedValue: Value {
+            get { lock.withLock { value } }
+            _modify {
+                lock.lock()
+                defer { lock.unlock() }
+                yield &value
+            }
+        }
+    }
 
     // MARK: - Configuration
 
     /// Chapter to return from `getChapter`. Override to inject errors.
-    public var chapterResponse: Result<ChapterResponse, Error>
+    @Guarded public var chapterResponse: Result<ChapterResponse, Error>
 
     /// Book manifest to return from `getBookManifest`. Override to inject errors.
-    public var manifestResponse: Result<BookManifest, Error>
+    @Guarded public var manifestResponse: Result<BookManifest, Error>
 
     /// Book state to return from `getBookState`. Override to inject specific states.
-    public var bookStateResponse: Result<BookStateResponse, Error>
+    @Guarded public var bookStateResponse: Result<BookStateResponse, Error>
 
     /// Per-chapter answers, consulted before `chapterResponse`, so a test can
     /// move a reader between chapters with distinct `chapterId`s.
-    public var chapterResponsesByNumber: [Int: Result<ChapterResponse, Error>] = [:]
+    @Guarded public var chapterResponsesByNumber: [Int: Result<ChapterResponse, Error>] = [:]
 
     /// Every chapter number requested through `getChapter`, in call order.
-    public private(set) var chapterRequests: [Int] = []
+    @Guarded public private(set) var chapterRequests: [Int] = []
 
     /// The answer to `fetchBookProgress` (`GET /book/me/progress`); `nil` = no row.
-    public var bookProgressResponse: Result<BookProgress?, Error> = .success(nil)
+    @Guarded public var bookProgressResponse: Result<BookProgress?, Error> = .success(nil)
 
     /// How many times `fetchBookProgress` was called.
-    public private(set) var bookProgressCalls = 0
+    @Guarded public private(set) var bookProgressCalls = 0
 
     /// One ordered log of the reading-session calls across all chapters
     /// (`start:`, `heartbeat:`, `end:`, `outbox:` followed by the chapterId),
     /// so a test can prove one chapter's writes precede another's start.
-    public private(set) var sessionEventLog: [String] = []
+    @Guarded public private(set) var sessionEventLog: [String] = []
 
     /// Whether a post answers "not recorded" when its task has been cancelled.
     ///
@@ -49,60 +73,60 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// never cancels a post in flight — has to hold against that repository too,
     /// because a controller that leans on the repository's cancellation policy is
     /// one policy change away from billing the same minutes twice.
-    public var incrementIsUnrecordedWhenCancelled = false
+    @Guarded public var incrementIsUnrecordedWhenCancelled = false
 
     /// Whether a post observed its task cancelled. The controller guarantees
     /// teardown never cancels a post in flight; this is how that is asserted
     /// rather than assumed.
-    public private(set) var postSawCancellation = false
+    @Guarded public private(set) var postSawCancellation = false
 
     /// The sessionId returned by `startReadingSession` (nil simulates a server
     /// that issues none — which is what the deployed route actually does).
-    public var startSessionId: String? = "fake-session-id"
+    @Guarded public var startSessionId: String? = "fake-session-id"
 
     /// Recorded calls to `patchBookCursor` for assertion in unit tests.
-    public private(set) var patchCursorCalls: [(bookId: String, chapterId: String)] = []
+    @Guarded public private(set) var patchCursorCalls: [(bookId: String, chapterId: String)] = []
 
     /// Recorded calls to `startReadingSession`.
-    public private(set) var startSessionCalls: [(bookId: String, chapterId: String)] = []
+    @Guarded public private(set) var startSessionCalls: [(bookId: String, chapterId: String)] = []
 
     /// Recorded calls to `postReadingHeartbeat`.
-    public private(set) var heartbeatCalls: [HeartbeatCall] = []
+    @Guarded public private(set) var heartbeatCalls: [HeartbeatCall] = []
 
     /// When non-nil, `patchBookCursor` records the call and then throws this error.
     /// Set to `nil` to let a later attempt succeed (retry-after-failure tests).
-    public var patchCursorError: AppError?
+    @Guarded public var patchCursorError: AppError? = nil
 
     /// Durable writes this fake reports as queued in the outbox.
     /// Answered by ``pendingWriteCount()``.
-    public var queuedWrites = 0
+    @Guarded public var queuedWrites = 0
 
     /// When `true`, `patchBookCursor` behaves like `LiveReaderRepository` offline:
     /// the advance is durably queued instead of applied, so it does not throw and
     /// ``queuedWrites`` grows.
-    public var patchCursorQueuesInsteadOfApplying = false
+    @Guarded public var patchCursorQueuesInsteadOfApplying = false
 
     /// Awaited inside `postReadingHeartbeat` and `endReadingSession` after the
     /// call is recorded and before it answers, so a test can hold a post
     /// genuinely IN FLIGHT and interleave another sender (teardown, a re-load)
     /// against it.
-    public var heartbeatBarrier: (@Sendable () async -> Void)?
+    @Guarded public var heartbeatBarrier: (@Sendable () async -> Void)? = nil
 
     /// Awaited inside `getBookManifest` before it answers, so a test can hold
     /// the manifest genuinely in flight and change the world underneath it —
     /// the account signing out while the reader's own book name is still on the
     /// wire (WP-LIVEACTIVITY-01).
-    public var manifestBarrier: (@Sendable () async -> Void)?
+    @Guarded public var manifestBarrier: (@Sendable () async -> Void)? = nil
 
     /// How many times `getBookManifest` has answered.
-    public private(set) var manifestCalls = 0
+    @Guarded public private(set) var manifestCalls = 0
 
     /// Recorded calls to `endReadingSession`.
-    public private(set) var endSessionCalls: [SessionEventCall] = []
+    @Guarded public private(set) var endSessionCalls: [SessionEventCall] = []
 
     /// Number of times `getBookState` has been called — used in tests to poll
     /// for book-state task completion without a fixed sleep.
-    public private(set) var getBookStateCalls: Int = 0
+    @Guarded public private(set) var getBookStateCalls: Int = 0
 
     /// One reported window of active reading time.
     public struct HeartbeatCall: Sendable {
@@ -123,16 +147,16 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
 
     /// Whether simulated posts are accepted. Set to `false` to exercise the
     /// caller's "keep the time banked" path.
-    public var acceptsIncrements = true
+    @Guarded public var acceptsIncrements = true
 
     /// Every attempted `enqueueUnpostedReadingSession` — the durable hand-off
     /// of reading time the server did not take. Recorded whether or not the
     /// simulated outbox accepts it.
-    public private(set) var outboxEnqueues: [OutboxEnqueue] = []
+    @Guarded public private(set) var outboxEnqueues: [OutboxEnqueue] = []
 
     /// Whether the simulated outbox accepts the hand-off. `false` exercises the
     /// caller's "keep it banked, do not report it recorded" path.
-    public var acceptsOutboxEnqueue = true
+    @Guarded public var acceptsOutboxEnqueue = true
 
     public struct OutboxEnqueue: Sendable {
         public let bookId: String
@@ -157,7 +181,7 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// The double-count assertion reads this: with ONE owner driving posts a
     /// measured interval appears exactly once, and a second owner measuring the
     /// same wall-clock stretch shows up as a second entry.
-    public private(set) var readingTimeReports: [ReadingTimeReport] = []
+    @Guarded public private(set) var readingTimeReports: [ReadingTimeReport] = []
 
     /// The deltas of ``readingTimeReports``, in order.
     public var postedDeltasMs: [Int] { readingTimeReports.map(\.deltaMs) }
@@ -166,7 +190,7 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     public var totalReportedMs: Int { postedDeltasMs.reduce(0, +) }
 
     /// In-memory position storage keyed by `"\(bookId).\(chapterNumber)"`.
-    private var positions: [String: Int] = [:]
+    @Guarded private var positions: [String: Int] = [:]
 
     // MARK: - Init
 
@@ -272,10 +296,10 @@ public final class FakeReaderRepository: ReaderRepository, @unchecked Sendable {
     /// offered live (the background order, CL-018). Recorded in call order in
     /// `sessionEventLog` as `stage:<chapterId>`; answered by
     /// ``acceptsOutboxEnqueue``, because it is the same simulated outbox.
-    public private(set) var stagedReadingSessions: [OutboxEnqueue] = []
+    @Guarded public private(set) var stagedReadingSessions: [OutboxEnqueue] = []
 
     /// Every `retireStagedReadingSession`, logged as `retire:<chapterId>`.
-    public private(set) var retiredReadingSessions: [OutboxEnqueue] = []
+    @Guarded public private(set) var retiredReadingSessions: [OutboxEnqueue] = []
 
     public func stageReadingSession(
         bookId: String, chapterId: String, sessionId: String, post: ReadingSessionAccrual.PendingPost

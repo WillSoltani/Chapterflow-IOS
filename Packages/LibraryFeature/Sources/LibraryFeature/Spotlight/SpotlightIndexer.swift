@@ -1,4 +1,5 @@
 import CoreSpotlight
+import DesignSystem
 import Foundation
 import Models
 import CoreKit
@@ -166,7 +167,10 @@ public actor SpotlightIndexer {
         for book in books {
             let domain = domainIdentifier(bookId: book.bookId)
             // One render per book, shared by the book item and every chapter item.
-            let thumbnail = renderThumbnail(book.cover?.emoji, book.cover?.color)
+            let thumbnail = renderThumbnail(
+                book.cover?.emoji,
+                CFCoverPalette.hex(serverHex: book.cover?.color, bookId: book.bookId)
+            )
 
             // One item per book
             let bookItem = CSSearchableItem(

@@ -51,7 +51,7 @@ public enum PurchaseState: Sendable, Equatable {
 public enum PaywallRestoreOutcome: Sendable, Equatable {
     /// The server confirmed Pro for this account.
     case restored
-    /// StoreKit reported no entitling transaction for this Apple ID.
+    /// StoreKit reported no entitling transaction for this Apple Account.
     case nothingToRestore
     /// A purchase was found but the server did not confirm Pro on this attempt.
     case foundButNotConfirmed
@@ -155,7 +155,7 @@ public struct PaywallNotice: Sendable, Equatable, Identifiable {
             return PaywallNotice(
                 kind: kind, tone: .warning,
                 title: String(localized: "Nothing to restore"),
-                message: String(localized: "No previous purchase was found for this Apple ID."),
+                message: String(localized: "No previous purchase was found for this Apple Account."),
                 action: nil
             )
         case .restoreNotConfirmed:

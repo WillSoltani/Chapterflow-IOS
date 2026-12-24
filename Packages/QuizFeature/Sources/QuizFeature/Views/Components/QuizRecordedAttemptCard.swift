@@ -28,7 +28,7 @@ struct QuizRecordedAttemptCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.cfSpacing16)
-        .background(Color.cfSecondaryBackground, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
+        .background(QuizSurface.card, in: RoundedRectangle(cornerRadius: CFCornerRadius.control))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(Self.spokenSummary(attempt)))
         .accessibilityIdentifier("quiz.recordedAttempt")

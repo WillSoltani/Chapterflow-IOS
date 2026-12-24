@@ -55,10 +55,12 @@ nonisolated final class CFStubURLProtocol: URLProtocol, @unchecked Sendable {
         let path   = request.url?.path ?? ""
         let method = request.httpMethod ?? "GET"
 
-        // The Ask route (POST `/book/books/{id}/ask` only; nil otherwise), then the
-        // narration overlay (`CF_STUB_AUDIO=1` only; nil otherwise), then the quiz
+        // The App Store listing library (`CF_STUB_LISTING=1` only; nil otherwise),
+        // then the Ask route (POST `/book/books/{id}/ask` only; nil otherwise), then
+        // the narration overlay (`CF_STUB_AUDIO=1` only; nil otherwise), then the quiz
         // and review overlay (its knobs only; nil otherwise), then the table.
-        if let response = CFStubAskRoutes.response(for: path, method: method)
+        if let response = CFStubListingRoutes.response(for: path, method: method, query: request.url?.query)
+            ?? CFStubAskRoutes.response(for: path, method: method)
             ?? CFStubAudioRoutes.response(for: path, method: method, query: request.url?.query)
             ?? CFStubQuizReviewRoutes.response(for: path, method: method, query: request.url?.query)
             ?? CFStubRoutes.response(for: path, method: method, query: request.url?.query) {

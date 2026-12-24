@@ -3,9 +3,15 @@
   "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <!-- Distribution method for App Store / TestFlight -->
+    <!-- Distribution method for App Store / TestFlight (app-store is the
+         deprecated alias of app-store-connect) -->
     <key>method</key>
-    <string>app-store</string>
+    <string>app-store-connect</string>
+
+    <!-- Keep the version and build number the release workflow verified;
+         the IPA is verified again after export. -->
+    <key>manageAppVersionAndBuildNumber</key>
+    <false/>
 
     <!-- Replaced by the release workflow with the APPLE_TEAM_ID secret -->
     <key>teamID</key>

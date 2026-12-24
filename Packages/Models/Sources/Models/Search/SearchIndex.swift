@@ -85,7 +85,7 @@ public struct SearchIndexBook: Codable, Sendable, Identifiable {
         self.author = author
         self.categories = categories
         self.tags = tags
-        self.cover = cover
+        self.cover = cover?.identified(as: bookId)
         self.reportedChapters = chapters
     }
 
@@ -98,7 +98,7 @@ public struct SearchIndexBook: Codable, Sendable, Identifiable {
         author = container.decodeFirst(String.self, keys: [.author]) ?? ""
         categories = (try? container.decode([String].self, forKey: .categories)) ?? []
         tags = (try? container.decode([String].self, forKey: .tags)) ?? []
-        cover = try? container.decodeIfPresent(Cover.self, forKey: .cover) ?? nil
+        cover = (try? container.decodeIfPresent(Cover.self, forKey: .cover))?.identified(as: bookId)
         // The canonical `{"books": […]}` shape is the client's own (caches,
         // fixtures; the deployed route sends documents). A cached entry without a
         // list still decodes, so a missing or mistyped list is unknown (V5-01).
