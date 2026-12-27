@@ -78,12 +78,18 @@ final class AccessibilityNotificationsMatrixTests: AccessibilityMatrixTestCase {
                 let email = robot.preferenceSwitch("Email notifications off")
                 robot.scrollUntilHittable(email, "the email switch")
                 robot.flip(email, "the email switch")
-                robot.waitUntil("the email switch to read on", timeout: 30) {
-                    self.robot.preferenceSwitch("Email notifications on").exists
-                }
+                // The notice is inserted above the switch, and at AX5 it pushes the
+                // switch out of the lazily built form, so the notice comes first and
+                // the flipped switch is scrolled back to. The notice normally appears
+                // in place; the scroll covers an insertion above the visible rows.
                 let retry = app.buttons["Retry syncing notification settings"]
+                settle(for: 10) { retry.exists }
                 robot.scrollDownUntilHittable(retry, "the not-yet-synced notice's Retry")
                 certify("Notifications — not-yet-synced notice with Retry")
+                robot.scrollUntilHittable(
+                    robot.preferenceSwitch("Email notifications on"),
+                    "the email switch, still reading on after the failed write"
+                )
             }
         }
         recordNotCertified(
