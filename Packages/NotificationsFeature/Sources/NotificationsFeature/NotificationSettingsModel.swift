@@ -94,6 +94,14 @@ public final class NotificationSettingsModel {
     /// The current OS authorization status (updated on appear and foreground resume).
     public private(set) var permissionStatus: NotificationPermissionStatus = .notDetermined
 
+    /// Asks iOS for permission through the session's one asking path. `nil`: nothing can ask, so no button shows.
+    public var systemPermissionRequest: (@MainActor () async -> Void)?
+
+    /// Whether the screen offers to ask iOS: only after the permission was read and found never asked.
+    public var offersPermissionRequest: Bool {
+        permissionStatus == .notDetermined && loadState != .notLoaded && systemPermissionRequest != nil
+    }
+
     /// Whether the load is running.
     public var isLoading: Bool { loadState == .loading }
 
@@ -200,6 +208,13 @@ public final class NotificationSettingsModel {
         await refreshPermissionStatus(generation: generation)
         guard lifecycleGeneration == generation, !Task.isCancelled else { return }
         resendRetainedChangeIfAllowed(generation: generation)
+    }
+
+    /// The screen's Turn On Notifications: asks iOS, then shows its answer.
+    public func requestPermission() async {
+        let generation = lifecycleGeneration
+        await systemPermissionRequest?()
+        await refreshPermissionStatus(generation: generation)
     }
 
     /// The screen's Retry: reloads after a failed load, otherwise sends the
@@ -573,19 +588,6 @@ public final class NotificationSettingsModel {
         }
         #endif
     }
-}
-
-// MARK: - Retained change record
-
-/// The durable record of a change the server has not confirmed: the changed server keys to send, and the
-/// keys the server permanently refused (``held``, with its ``rejection``), which stay shown and unsent across
-/// launches. A record an earlier build wrote with a rejection and no `held` holds its whole patch refused.
-struct PendingPreferenceChange: Codable, Equatable {
-    var patch: NotificationPreferencesPatch
-    var rejection: NotificationSettingsModel.Failure?
-    var held: NotificationPreferencesPatch?
-    /// What the screen lays over the confirmed values: a later edit wins over a refused value.
-    var shown: NotificationPreferencesPatch { (held ?? NotificationPreferencesPatch()).merging(patch) }
 }
 
 extension NotificationSettingsModel.Failure: Codable {}

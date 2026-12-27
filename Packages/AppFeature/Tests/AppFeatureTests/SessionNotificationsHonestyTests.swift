@@ -112,4 +112,41 @@ struct SessionNotificationsHonestyTests {
         #expect(streak.returnedAfterCancel == 2, "the pass was not reading its inputs when the session ended")
         #expect(harness.owner.completedPasses == passes, "a pass cancelled at session end reached the scheduler")
     }
+
+    @Test("the session wires Turn On Notifications to its registration manager, and only a tap asks iOS")
+    func turnOnNotificationsReachesTheRegistrationManager() async throws {
+        let authorizer = GrantingTestAuthorizer()
+        let harness = NotificationOwnerHarness(preferences: NotificationPreferences(), authorizer: authorizer)
+        // A token an earlier launch stored: the registration path sends it to the
+        // server again, so a run of that path is visible without APNs.
+        harness.seedAcknowledgedToken("ab12")
+        harness.owner.activate()
+        await harness.owner.waitUntilIdle()
+        await harness.owner.apnsManager.waitForPendingOperations()
+        #expect(harness.owner.settingsModel.offersPermissionRequest)
+        #expect(await authorizer.requests == 0, "iOS was asked without a tap")
+
+        await harness.owner.settingsModel.requestPermission()
+        await harness.owner.apnsManager.waitForPendingOperations()
+
+        #expect(await authorizer.requests == 1)
+        #expect(harness.owner.apnsManager.pushStatus == .authorized)
+        #expect(harness.owner.apnsManager.registrationState == .registered)
+        #expect(harness.owner.settingsModel.permissionStatus == .authorized)
+        await harness.owner.invalidate()
+    }
+}
+
+/// A permission iOS was never asked for, which the reader grants when asked.
+actor GrantingTestAuthorizer: NotificationAuthorizerProtocol {
+    private(set) var requests = 0
+
+    func currentStatus() async -> NotificationPermissionStatus { requests == 0 ? .notDetermined : .authorized }
+
+    func requestAuthorization() async -> NotificationAuthorizationOutcome {
+        requests += 1
+        return .granted
+    }
+
+    func requestProvisionalAuthorization() async -> NotificationAuthorizationOutcome { .denied }
 }

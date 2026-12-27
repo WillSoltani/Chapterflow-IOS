@@ -67,6 +67,17 @@ public struct NotificationSettingsView: View {
             .accessibilityElement(children: .combine)
             .accessibilityLabel("Push permission status: \(permissionLabel)")
 
+            if model.offersPermissionRequest {
+                Button {
+                    Task { await model.requestPermission() }
+                } label: {
+                    Label("Turn On Notifications", systemImage: "bell.badge")
+                        .foregroundStyle(Color.cfAccent)
+                        .cfTapTarget()
+                }
+                .accessibilityLabel("Turn On Notifications")
+            }
+
             if model.permissionStatus == .denied {
                 Button {
                     model.openSystemNotificationSettings()
@@ -514,6 +525,16 @@ private struct NotificationSwitchRowStyle: ToggleStyle {
         )
     }
     .preferredColorScheme(.dark)
+}
+
+#Preview("Notification Settings — permission not set") {
+    let model = NotificationSettingsModel(
+        repository: FakeNotificationPreferencesRepository(),
+        authorizer: PreviewNotificationAuthorizer(status: .notDetermined),
+        pendingStore: KeyValueStore()
+    )
+    model.systemPermissionRequest = {}
+    return NavigationStack { NotificationSettingsView(model: model) }
 }
 
 #Preview("Notification Settings — load failed") {

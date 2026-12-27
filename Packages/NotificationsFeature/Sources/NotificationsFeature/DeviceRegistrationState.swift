@@ -82,6 +82,9 @@ public struct PushDeliverySummary: Sendable, Equatable {
     public let isDelivering: Bool
     /// True when the user can act to move the state forward inside the app.
     public let showsRetry: Bool
+    /// True only when iOS has been read and was never asked for permission, so
+    /// the app can still ask. False before the first read: unknown offers nothing.
+    public let showsTurnOn: Bool
     /// True when the only way forward is the iOS Settings app.
     public let showsSystemSettings: Bool
 
@@ -89,6 +92,7 @@ public struct PushDeliverySummary: Sendable, Equatable {
         permission: NotificationPermissionStatus,
         registration: DeviceRegistrationState
     ) {
+        showsTurnOn = permission == .notDetermined && registration != .unknown
         // Permission is checked first: without it the backend row is irrelevant.
         switch permission {
         case .denied:

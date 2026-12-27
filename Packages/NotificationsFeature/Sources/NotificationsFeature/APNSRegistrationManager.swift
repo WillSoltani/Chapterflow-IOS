@@ -70,6 +70,7 @@ public final class APNSRegistrationManager {
 
     private var isStarted = false
     private var isPaused = false
+    private var isRequestingPermission = false
     private var lifecycleGeneration = 0
     private var statusObserverTask: Task<Void, Never>?
     private var authorizationRefreshTask: Task<Void, Never>?
@@ -159,7 +160,21 @@ public final class APNSRegistrationManager {
         registrationState = .unknown
     }
 
-    // MARK: - User-initiated retry
+    // MARK: - User-initiated actions
+
+    /// Asks iOS for permission, once per tap; only while iOS says it was never
+    /// asked. The answer then runs the same refresh as every start and foreground.
+    public func requestPermission() async {
+        let generation = lifecycleGeneration
+        guard isCurrent(generation), !isRequestingPermission, deliverySummary.showsTurnOn else { return }
+        isRequestingPermission = true
+        defer { isRequestingPermission = false }
+        _ = await authorizer.requestAuthorization()
+        let answer = await authorizer.currentStatus()
+        guard isCurrent(generation) else { return }
+        pushStatus = answer
+        scheduleAuthorizationRefresh(generation: generation)
+    }
 
     /// Re-attempts the retained registration claim after a failure.
     ///

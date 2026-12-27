@@ -9,10 +9,15 @@ NotificationsFeature screen or coordinator that production never constructs.
 
 ## Permission
 
-- Onboarding's notifications step owns the one system prompt:
+- Onboarding's notifications step asks first:
   `NotificationPromptCoordinator` (OnboardingFeature) asks
   `UNUserNotificationCenter.requestAuthorization` at most once, from the step the
   reader reached.
+- A reader iOS was never asked for (they chose Not Now, skipped setup, or finished
+  onboarding on the web) gets one Turn On Notifications button in Settings and in
+  Notification Settings, only while iOS reports the permission as not determined. Both
+  buttons call `APNSRegistrationManager.requestPermission()`, which asks iOS once, then
+  re-reads the status and runs the normal registration. Nothing asks without a tap.
 - Everything else only reads permission. `NotificationAuthorizer.currentStatus()`
   feeds `APNSRegistrationManager` (it registers a device token only while permission
   is authorized or provisional) and `NotificationSettingsModel` (Notification Settings

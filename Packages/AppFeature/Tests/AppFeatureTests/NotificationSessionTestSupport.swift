@@ -240,7 +240,7 @@ struct NotificationOwnerHarness {
 
     init(
         preferences prefs: NotificationPreferences,
-        authorized: Bool = true,
+        authorized: Bool = true, authorizer: any NotificationAuthorizerProtocol = DeniedTestAuthorizer(),
         snooze: NotificationSnoozeResponder? = nil,
         presentation: NotificationPresentationGate? = nil,
         now: Date = NotificationOwnerHarness.morning(),
@@ -276,14 +276,14 @@ struct NotificationOwnerHarness {
         apnsNamespace = "owner-\(suite)"
         owner = SessionNotifications(
             apnsManager: APNSRegistrationManager(
-                authorizer: DeniedTestAuthorizer(),
+                authorizer: authorizer,
                 repository: devices,
                 storageNamespace: "owner-\(suite)",
                 defaults: defaults
             ),
             settingsModel: NotificationSettingsModel(
                 repository: settingsRepository ?? preferences,
-                authorizer: DeniedTestAuthorizer(),
+                authorizer: authorizer,
                 pendingStore: KeyValueStore(defaults: defaults, keyPrefix: "account.owner.")
             ),
             inboxModel: NotificationInboxModel(repository: inbox, badgeSink: badge),

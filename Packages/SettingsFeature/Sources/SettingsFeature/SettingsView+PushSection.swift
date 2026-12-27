@@ -30,6 +30,15 @@ extension SettingsView {
                         .accessibilityHidden(true)
                 }
 
+                if summary.showsTurnOn, let model = notificationSettingsModel {
+                    Button { Task { await model.requestPermission() } } label: {
+                        Label("Turn On Notifications", systemImage: "bell.badge")
+                            .foregroundStyle(Color.cfAccent)
+                            .cfTapTarget()
+                    }
+                    .accessibilityLabel("Turn On Notifications")
+                }
+
                 if summary.showsSystemSettings {
                     Button(action: { onManagePushSettings?() }) {
                         Label("Enable in Settings", systemImage: "arrow.up.right")

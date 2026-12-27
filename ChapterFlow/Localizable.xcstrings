@@ -13700,6 +13700,16 @@
         }
       }
     },
+    "Turn On Notifications" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn On Notifications"
+          }
+        }
+      }
+    },
     "Type \"%@\" to confirm" : {
       "localizations" : {
         "en" : {

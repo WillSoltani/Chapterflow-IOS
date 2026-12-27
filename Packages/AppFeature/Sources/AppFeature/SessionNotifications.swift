@@ -114,6 +114,8 @@ final class SessionNotifications {
         self.account = account
         self.apnsManager = apnsManager
         self.settingsModel = settingsModel
+        // One asking path: the manager that registers the device is the one that asks iOS.
+        settingsModel.systemPermissionRequest = { [weak apnsManager] in await apnsManager?.requestPermission() }
         self.inboxModel = inboxModel
         self.sources = sources
         self.environment = environment

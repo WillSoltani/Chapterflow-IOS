@@ -59,7 +59,13 @@ import NotificationsFeature
     SettingsView(
         isPro: false,
         remainingFreeStarts: 0,
-        pushStatus: NotificationPermissionStatus.notDetermined
+        pushStatus: NotificationPermissionStatus.notDetermined,
+        pushRegistrationState: .permissionMissing,
+        notificationSettingsModel: NotificationSettingsModel(
+            repository: FakeNotificationPreferencesRepository(),
+            authorizer: PreviewNotificationAuthorizer(status: .notDetermined),
+            pendingStore: KeyValueStore()
+        )
     )
 }
 

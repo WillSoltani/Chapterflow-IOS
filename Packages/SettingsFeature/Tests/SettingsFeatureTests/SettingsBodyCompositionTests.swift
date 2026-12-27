@@ -135,6 +135,27 @@ struct SettingsBodyCompositionTests {
         #expect(mounted == documented, "SettingsView.body no longer mounts the sections in the documented order")
     }
 
+    /// The Notifications section is the way back for a reader iOS was never asked
+    /// for: it offers the button from the delivery summary, only while the
+    /// permission is open, and asks through the session's notification model.
+    @Test("the Notifications section offers Turn On Notifications only while the permission is open")
+    func pushSectionOffersTurnOn() throws {
+        let open = SettingsView(isPro: false, pushStatus: .notDetermined, pushRegistrationState: .permissionMissing)
+        #expect(open.pushDeliverySummary(.notDetermined).showsTurnOn)
+        #expect(!open.pushDeliverySummary(.denied).showsTurnOn)
+        #expect(!open.pushDeliverySummary(.authorized).showsTurnOn)
+
+        let section = try declarationBody(
+            named: "var push" + "Section",
+            in: try settingsSource("SettingsView+PushSection.swift")
+        )
+        let row = try declarationBody(named: "if summary.shows" + "TurnOn", in: section)
+        #expect(row.contains("await model.request" + "Permission()"), "the button does not ask iOS")
+        #expect(row.contains("Label(\"Turn On Notifications\""))
+        #expect(row.contains(".cfTap" + "Target()"))
+        #expect(row.contains(".accessibilityLabel(\"Turn On Notifications\")"))
+    }
+
     /// CR2-…-12, red-team P: an export failure is rendered in Settings, in the
     /// Data section where the export was asked for.
     @Test("an export failure is rendered in the Data section")
