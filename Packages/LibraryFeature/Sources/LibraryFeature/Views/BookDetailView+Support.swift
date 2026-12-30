@@ -469,11 +469,22 @@ extension BookDetailView {
                 onRetry: { dismiss() }
             )
             .accessibilityIdentifier("book-detail-route-unavailable-notice")
+        } else if Self.startErrorOffersSupport(error) {
+            // The copy names support, so the notice carries the way there.
+            inlineErrorNotice(error, actionTitle: "Contact Support") {
+                openURL(ChapterFlowWebLinks.support)
+            }
         } else {
             inlineErrorNotice(error) {
                 Task { await model.performPrimaryAction() }
             }
         }
+    }
+
+    /// Whether a refused start is one only support can help with: the check in
+    /// front of a free book, which no retry can clear.
+    static func startErrorOffersSupport(_ error: UserFacingError) -> Bool {
+        error.category == .freeBookNotOpened || error.category == .emailNotVerified
     }
 
     /// Book Detail's spelling of the shared ``InlineFailureNotice``. The visual
