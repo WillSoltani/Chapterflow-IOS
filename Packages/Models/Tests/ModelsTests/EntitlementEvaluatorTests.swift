@@ -73,24 +73,31 @@ struct IsProTests {
         #expect(eval.isPro(makeEntitlement(plan: .pro, proStatus: "active")))
     }
 
-    @Test("pro plan with canceled status is not pro")
-    func proCanceled() {
-        #expect(!eval.isPro(makeEntitlement(plan: .pro, proStatus: "canceled")))
+    /// Every server gate reads the plan alone (`start-book`, the audio route,
+    /// `ask`), and the server itself turns the plan to FREE when access ends. A
+    /// failed card is `PRO` + `past_due` while the provider retries; a comp can
+    /// carry any stored status.
+    @Test("a PRO plan is pro whatever its status", arguments: [
+        "past_due", "canceled", "inactive", "trialing", "some_future_status", nil,
+    ])
+    func proPlanDecides(status: String?) {
+        #expect(eval.isPro(makeEntitlement(plan: .pro, proStatus: status)))
     }
 
-    @Test("pro plan with nil status is not pro")
-    func proNilStatus() {
-        #expect(!eval.isPro(makeEntitlement(plan: .pro, proStatus: nil)))
+    @Test("a FREE or unrecognised plan is never pro, whatever its status", arguments: [
+        "active", "past_due", "canceled", "inactive", nil,
+    ])
+    func otherPlansNeverPro(status: String?) {
+        #expect(!eval.isPro(makeEntitlement(plan: .free, proStatus: status)))
+        #expect(!eval.isPro(makeEntitlement(plan: .unknown("TEAM"), proStatus: status)))
     }
 
-    @Test("pro plan with past_due status is not pro")
-    func proPastDue() {
-        #expect(!eval.isPro(makeEntitlement(plan: .pro, proStatus: "past_due")))
-    }
-
-    @Test("pro plan with trialing status is not pro (must be active)")
-    func proTrialing() {
-        #expect(!eval.isPro(makeEntitlement(plan: .pro, proStatus: "trialing")))
+    @Test("good standing needs a PRO plan and the active status")
+    func goodStanding() {
+        #expect(eval.isProInGoodStanding(makeEntitlement(plan: .pro, proStatus: "active")))
+        #expect(!eval.isProInGoodStanding(makeEntitlement(plan: .pro, proStatus: "past_due")))
+        #expect(!eval.isProInGoodStanding(makeEntitlement(plan: .pro, proStatus: nil)))
+        #expect(!eval.isProInGoodStanding(makeEntitlement(plan: .free, proStatus: "active")))
     }
 }
 

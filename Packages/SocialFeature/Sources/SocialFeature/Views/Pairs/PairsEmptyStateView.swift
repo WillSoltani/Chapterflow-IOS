@@ -78,7 +78,7 @@ struct PairsEmptyStateView: View {
                 Text("No Reading Partners")
                     .font(.cfHeadline)
                     .foregroundStyle(Color.cfLabel)
-                Text("Invite a friend to stay accountable and see each other's progress.")
+                Text("Invite a friend to stay accountable. You can nudge each other and choose what to share.")
                     .font(.cfBody)
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .multilineTextAlignment(.center)

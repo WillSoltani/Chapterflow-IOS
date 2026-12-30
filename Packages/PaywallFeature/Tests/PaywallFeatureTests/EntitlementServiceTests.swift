@@ -133,22 +133,22 @@ struct EntitlementServiceIsProTests {
         #expect(!fixture.service.isAwaitingBackendVerification)
     }
 
-    @Test("false — Pro plan but proStatus is past_due, not active")
+    @Test("true — Pro plan with proStatus past_due, as every server gate has it")
     func isProPastDue() async throws {
         let fixture = try await makeSUT(
             entitlement: makeEntitlement(plan: .pro, proStatus: "past_due")
         )
         await fixture.service.refresh()
-        #expect(!fixture.service.isPro)
+        #expect(fixture.service.isPro)
     }
 
-    @Test("false — Pro plan but proStatus is nil")
+    @Test("true — Pro plan without a proStatus")
     func isProNilStatus() async throws {
         let fixture = try await makeSUT(
             entitlement: makeEntitlement(plan: .pro, proStatus: nil)
         )
         await fixture.service.refresh()
-        #expect(!fixture.service.isPro)
+        #expect(fixture.service.isPro)
     }
 
     @Test("false — backend free, local subscribed waits for backend verification")

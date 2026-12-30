@@ -169,31 +169,26 @@ struct FirstShelfView: View {
 
     /// The reminder line is the honesty test of this screen: it reports the
     /// answer the user actually gave, including the case where they declined,
-    /// and it repeats ``NotificationsStepView``'s standing limitation rather
-    /// than implying a notification will arrive tonight.
+    /// and it names the permission the reminder still depends on rather than
+    /// implying a notification will arrive tonight.
     ///
-    /// It reads the *pre-prompt decision*, not `notificationsAuthorized`. On the
-    /// accepting path the system dialog has not been spent yet — that happens on
-    /// the closing tap below — so the authorization verdict is still unknown
-    /// here, and unknown must not be drawn as "off".
+    /// It reads ``OnboardingModel/expectsDailyReminder``. On the accepting path the
+    /// system dialog has not been spent yet — that happens on the closing tap
+    /// below — so the authorization verdict is still unknown here, and unknown
+    /// must not be drawn as "off". A refusal must: the shelf stays on screen when
+    /// the completion write fails.
     @ViewBuilder
     private var reminder: some View {
         FirstShelfFactRow(
-            symbol: acceptedReminders ? "bell.badge" : "bell.slash",
+            symbol: model.expectsDailyReminder ? "bell.badge" : "bell.slash",
             identifier: "onboarding-first-shelf-reminder"
         ) {
-            if acceptedReminders {
-                Text("Daily reminder saved — reminders aren't sending yet.")
+            if model.expectsDailyReminder {
+                Text("Daily reminder saved. It starts if you allow notifications.")
             } else {
                 Text("No daily reminder. You can turn one on in Settings.")
             }
         }
-    }
-
-    /// `true` when the user said yes at streak setup, whether or not iOS has
-    /// been asked yet.
-    private var acceptedReminders: Bool {
-        model.notificationPrePromptDecision == .accepted || model.notificationsAuthorized == true
     }
 
     private var actions: some View {
@@ -226,6 +221,18 @@ struct FirstShelfView: View {
             .accessibilityIdentifier("onboarding-first-shelf-start")
             .accessibilityLabel("Start Reading — finish setup and open the library")
         }
+    }
+}
+
+// MARK: - Reminder answer
+
+extension OnboardingModel {
+    /// `true` while the reader's yes can still become a daily reminder: iOS has
+    /// not answered yet, or it said yes. After Don't Allow the answer handed on
+    /// is "no reminder", so the shelf may not call it saved.
+    var expectsDailyReminder: Bool {
+        let refused = promptCoordinator.systemAuthorizationGranted == false
+        return (notificationPrePromptDecision == .accepted && !refused) || notificationsAuthorized == true
     }
 }
 

@@ -30,6 +30,15 @@ extension SettingsView {
                         .accessibilityHidden(true)
                 }
 
+                if summary.showsTurnOn, let model = notificationSettingsModel {
+                    Button { Task { await model.requestPermission() } } label: {
+                        Label("Turn On Notifications", systemImage: "bell.badge")
+                            .foregroundStyle(Color.cfAccent)
+                            .cfTapTarget()
+                    }
+                    .accessibilityLabel("Turn On Notifications")
+                }
+
                 if summary.showsSystemSettings {
                     Button(action: { onManagePushSettings?() }) {
                         Label("Enable in Settings", systemImage: "arrow.up.right")
@@ -73,10 +82,15 @@ extension SettingsView {
         }
     }
 
-    /// The single derivation of the delivery claim: OS permission AND the
-    /// backend-acknowledged registration state, never permission alone.
+    /// The single derivation of the delivery claim: OS permission, the
+    /// backend-acknowledged registration state AND the account's push switch,
+    /// never permission alone.
     func pushDeliverySummary(_ status: NotificationPermissionStatus) -> PushDeliverySummary {
-        PushDeliverySummary(permission: status, registration: pushRegistrationState)
+        PushDeliverySummary(
+            permission: status,
+            registration: pushRegistrationState,
+            accountPush: notificationSettingsModel?.accountPushSwitch ?? .unknown
+        )
     }
 
     func pushStatusColor(_ summary: PushDeliverySummary) -> Color {

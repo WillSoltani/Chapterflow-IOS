@@ -3,6 +3,8 @@ import Testing
 import CoreKit
 import Persistence
 @testable import OnboardingFeature
+import Observation
+import Synchronization
 
 // MARK: - Recording request
 
@@ -14,6 +16,8 @@ import Persistence
 private final class SystemPromptSpy {
     private(set) var requestCount = 0
     var granted = true
+    /// Runs while iOS is asking, before its answer is handed back.
+    var whileAsking: (() -> Void)?
 
     /// The closure handed to the coordinator. Every increment here is a real
     /// `requestAuthorization` in production — that is the whole point of
@@ -22,6 +26,7 @@ private final class SystemPromptSpy {
         { [self] in
             await MainActor.run {
                 self.requestCount += 1
+                self.whileAsking?()
                 return self.granted
             }
         }
@@ -200,6 +205,51 @@ struct NotificationPrePromptTests {
         #expect(model.notificationsAuthorized == true)
         #expect(sink.appliedEnabled == true)
         #expect(account.preferences.onboardingCompleted)
+    }
+
+    /// The shelf stays on screen when the completion write fails. After Don't
+    /// Allow the recorded answer is "no reminder", so it may not say "saved".
+    @Test("the shelf promises a daily reminder only while one can still start")
+    func shelfReminderFollowsTheAnswer() async {
+        for (granted, promised) in [(true, true), (false, false)] {
+            let env = OnboardingTestEnvironment(); defer { env.tearDown() }
+            let account = env.account("a")
+            let spy = SystemPromptSpy()
+            spy.granted = granted
+            let repository = MockOnboardingRepository()
+            await repository.setCompleteShouldThrow(AppError.offline)
+            let model = OnboardingModel(
+                preferences: account.preferences,
+                repository: repository,
+                goalStore: account.goalStore,
+                draftStore: account.draftStore,
+                workPermit: SessionWorkPermit(),
+                requestNotificationAuthorization: spy.request()
+            )
+            model.currentStep = .notifications
+            #expect(!model.expectsDailyReminder, "nothing was answered yet")
+
+            // A change of mind counts: the last answer decides.
+            model.declineNotificationPrePrompt()
+            #expect(!model.expectsDailyReminder)
+            model.acceptNotificationPrePrompt()
+            #expect(model.expectsDailyReminder)
+
+            // Asking iOS already redraws the shelf once, so the watch for the
+            // answer starts while iOS is still asking.
+            let redraws = Mutex(0)
+            spy.whileAsking = {
+                withObservationTracking {
+                    _ = model.expectsDailyReminder
+                } onChange: {
+                    redraws.withLock { $0 += 1 }
+                }
+            }
+            await model.requestNotificationsAndAdvance()
+            #expect(!account.preferences.onboardingCompleted, "the shelf must still be on screen")
+            #expect(model.expectsDailyReminder == promised)
+            #expect(redraws.withLock { $0 } == 1, "the shelf was never told that iOS answered")
+        }
     }
 
     /// The strongest form of the acceptance criterion: even the accept-and-

@@ -51,9 +51,10 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
     public var knownTotalChapters: Int? { reportedTotalChapters.flatMap { $0 > 0 ? $0 : nil } }
 
     /// ``knownTotalChapters``, else `totalChapterHint` (the catalog's
-    /// `chapterCount`) when it is a real count, else `nil`.
+    /// `chapterCount`) when it is a real count, else `nil`. A hint below the
+    /// chapters this reader finished is out of date, so it is no count either.
     public func knownTotalChapters(totalChapterHint: Int?) -> Int? {
-        knownTotalChapters ?? totalChapterHint.flatMap { $0 > 0 ? $0 : nil }
+        knownTotalChapters ?? totalChapterHint.flatMap { $0 > 0 && $0 >= completedChapterCount ? $0 : nil }
     }
 
     /// ``completionFraction`` when a total is known from this row or from
@@ -61,8 +62,8 @@ public struct ProgressOverviewItem: Codable, Sendable, Identifiable {
     /// over an unknown total would be a made-up 0%.
     public func knownCompletionFraction(totalChapterHint: Int?) -> Double? {
         if knownTotalChapters != nil { return completionFraction }
-        guard let hint = totalChapterHint, hint > 0 else { return nil }
-        return completionFraction(totalChapterHint: hint)
+        guard let total = knownTotalChapters(totalChapterHint: totalChapterHint) else { return nil }
+        return completionFraction(totalChapterHint: total)
     }
 
     /// 0…1 fraction of chapters completed.

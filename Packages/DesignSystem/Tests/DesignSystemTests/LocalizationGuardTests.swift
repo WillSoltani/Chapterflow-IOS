@@ -482,7 +482,7 @@ extension LocalizationGuardTests {
         // of one message, one of them translatable.
         "Packages/OnboardingFeature/Sources/OnboardingFeature/OnboardingFlowView.swift": 1,
         "Packages/SocialFeature/Sources/SocialFeature/Views/Pairs/PairDetailView.swift": 1,
-        "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/BlockedPeopleView.swift": 3,
+        "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/BlockedPeopleView.swift": 2,
         "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/PairingConsentView.swift": 1,
         "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/ReportView.swift": 1,
     ]

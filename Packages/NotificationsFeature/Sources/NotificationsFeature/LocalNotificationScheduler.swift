@@ -86,7 +86,7 @@ public struct LocalSchedulerInput: Sendable {
     public let cards: [FsrsCard]
     /// The user's active commitments.
     public let commitments: [Commitment]
-    /// `true` when at least one reading session has completed today.
+    /// `true` when the server's last active day is today: a passed chapter quiz moves it, reading alone never does.
     public let readToday: Bool
     /// The streak the SERVER confirmed (`GET /book/me/streak` `currentStreak`),
     /// or `nil` when this caller has no confirmed streak to state. A
@@ -194,7 +194,7 @@ public final class LocalNotificationScheduler {
 
     // MARK: - Targeted cancellations
 
-    /// Cancel the streak-at-risk reminder (call when the user starts reading today).
+    /// Cancel the streak-at-risk reminder (call when the server counts today for the streak).
     public func cancelAtRiskReminder() async {
         removeKind(LocalNotificationID.streakAtRisk)
         log.info("Cancelled streak-at-risk reminder")
@@ -213,7 +213,7 @@ public final class LocalNotificationScheduler {
     }
 
     /// Removes a kind's pending request together with its snoozed copy: a
-    /// reminder whose claim stopped being true (the user read today, no card is
+    /// reminder whose claim stopped being true (the streak is kept for today, no card is
     /// due, the kind was switched off) must not come back through Snooze.
     private func removeKind(_ identifier: String) {
         center.removeRequests(withIdentifiers: [
@@ -416,7 +416,7 @@ public final class LocalNotificationScheduler {
 
         let content = UNMutableNotificationContent()
         content.title = String(localized: "Your streak is at risk")
-        content.body  = String(localized: "Read something today to keep your streak alive.")
+        content.body  = String(localized: "Pass a chapter quiz today to keep your streak alive.")
         content.sound = .default
         content.categoryIdentifier = PushNotificationType.streakAtRisk.categoryIdentifier
         content.threadIdentifier   = "cf.streak"

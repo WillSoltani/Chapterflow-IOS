@@ -48,10 +48,7 @@ public struct BlockedPeopleView: View {
                 }
                 Button("Cancel", role: .cancel) { model.unblockTarget = nil }
             } message: { _ in
-                Text(
-                    "They'll be able to pair with you, nudge you, and see your progress again. "
-                        + "You can block them again at any time."
-                )
+                Text("They'll be able to pair with you again. You can block them again at any time.")
             }
             .alert("Couldn't unblock", isPresented: errorAlert) {
                 Button("OK", role: .cancel) { model.dismissError() }

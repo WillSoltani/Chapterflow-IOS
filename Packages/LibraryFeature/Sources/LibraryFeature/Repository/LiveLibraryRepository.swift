@@ -167,7 +167,8 @@ public actor LiveLibraryRepository: LibraryRepository {
     /// reconciliation): fill it from the cached catalog's `chapterCount` so
     /// progress rings and "x of y ch." labels stay meaningful. A row neither
     /// source can total stays unknown (`knownTotalChapters == nil`); a catalog
-    /// count of 0 is no total either, so it never becomes a known "of 0".
+    /// count of 0, or one below the chapters already finished, is no total
+    /// either, so it never becomes a known "of 0" or "3 of 1".
     private func enrichWithChapterTotals(
         _ response: ProgressOverviewResponse
     ) -> ProgressOverviewResponse {
@@ -178,7 +179,9 @@ public actor LiveLibraryRepository: LibraryRepository {
             catalog.compactMap { book in book.chapterCount.map { (book.bookId, $0) } },
             uniquingKeysWith: { first, _ in first })
         let enriched = response.progress.map { item -> ProgressOverviewItem in
-            guard item.knownTotalChapters == nil, let total = counts[item.bookId], total > 0 else { return item }
+            guard item.knownTotalChapters == nil,
+                  let total = item.knownTotalChapters(totalChapterHint: counts[item.bookId])
+            else { return item }
             return ProgressOverviewItem(
                 bookId: item.bookId,
                 currentChapterNumber: item.currentChapterNumber,

@@ -18,6 +18,7 @@ public struct Entitlement: Codable, Sendable {
 
     public let plan: Plan
     /// `"active"`, `"trialing"`, `"past_due"`, `"canceled"`, etc. `nil` for free users.
+    /// Billing detail for display: ``plan`` decides access, not this.
     public let proStatus: String?
     /// `"stripe"`, `"apple"`, `"license"`, `"flow_points"`, `"gift_code"`, `"admin"`. `nil` for free.
     public let proSource: String?

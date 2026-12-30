@@ -27,6 +27,12 @@ public struct UserFacingError: Error, Sendable, Equatable {
         /// is not a validation error (`already_owned`, `insufficient_points`, …).
         /// Not retryable: the same request gets the same answer (V2-12).
         case requestNotCompleted
+        /// The check in front of a free book refused this device or network
+        /// (429 `free_access_review_required`). Lasts from hours to weeks.
+        case freeBookNotOpened
+        /// A free book needs a verified email first
+        /// (403 `email_verification_required`).
+        case emailNotVerified
     }
 
     public enum Recovery: Sendable, Equatable {
@@ -46,6 +52,8 @@ public struct UserFacingError: Error, Sendable, Equatable {
         case lockedContent = "CF-BD-LOCKED-001"
         case dailyLimitReached = "CF-BD-LIMIT-001"
         case requestNotCompleted = "CF-BD-REQUEST-001"
+        case freeBookNotOpened = "CF-BD-FREEBOOK-001"
+        case emailNotVerified = "CF-BD-EMAIL-001"
     }
 
     public let category: Category
@@ -81,6 +89,11 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return forbiddenRefusal(appError.forbiddenReason, requestId: requestId)
         case .rateLimited(_, _, .daily):
             return UserFacingError(category: .dailyLimitReached, recovery: .none)
+        case .rateLimited(_, let envelope, .freeBookReview):
+            return UserFacingError(category: .freeBookNotOpened, recovery: .none, requestId: envelope?.requestId)
+        case .rateLimited(_, let envelope, .quizAttempts):
+            // The quiz screen words this one itself; elsewhere it is a plain refusal.
+            return UserFacingError(category: .requestNotCompleted, recovery: .none, requestId: envelope?.requestId)
         case .offline:
             return UserFacingError(category: .connection)
         case .notFound:
@@ -108,12 +121,21 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return UserFacingError(category: .lockedContent, recovery: .none, requestId: requestId)
         case .proRequired?:
             return UserFacingError(category: .upgradeRequired, recovery: .none, requestId: requestId)
-        case .emailVerificationRequired?, .accountDeleted?, nil:
+        case .emailVerificationRequired?:
+            return UserFacingError(category: .emailNotVerified, recovery: .none, requestId: requestId)
+        case .accountDeleted?, nil:
             return UserFacingError(category: .permission, recovery: .none, requestId: requestId)
         }
     }
 
     public static let compatibility = UserFacingError(category: .compatibility)
+
+    /// Whether the check in front of a free book refused this. No retry clears it
+    /// in a moment and its copy names support, so a screen offers support in place
+    /// of a retry.
+    public var isFreeBookRefusal: Bool {
+        category == .freeBookNotOpened || category == .emailNotVerified
+    }
 
     /// Approved, fixed copy only. Callers never pass arbitrary backend text.
     public var title: String {
@@ -140,6 +162,10 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return "Daily Limit Reached"
         case .requestNotCompleted:
             return "Request Not Completed"
+        case .freeBookNotOpened:
+            return "Free Book Not Opened"
+        case .emailNotVerified:
+            return "Email Not Verified"
         }
     }
 
@@ -168,6 +194,10 @@ public struct UserFacingError: Error, Sendable, Equatable {
             return "You've reached today's limit for this."
         case .requestNotCompleted:
             return "ChapterFlow couldn't complete this request."
+        case .freeBookNotOpened:
+            return "We can't open this free book right now. Please try again later, or contact support if you share this device or network."
+        case .emailNotVerified:
+            return "We need a verified email address before we can open a free book. Please contact support for help."
         }
     }
 
@@ -208,6 +238,8 @@ private extension UserFacingError.Category {
         case .lockedContent:      return .lockedContent
         case .dailyLimitReached:  return .dailyLimitReached
         case .requestNotCompleted: return .requestNotCompleted
+        case .freeBookNotOpened:  return .freeBookNotOpened
+        case .emailNotVerified:   return .emailNotVerified
         }
     }
 }

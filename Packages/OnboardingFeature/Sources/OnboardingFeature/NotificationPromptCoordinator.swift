@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 // MARK: - Pre-prompt decision
 
@@ -46,8 +47,10 @@ public enum NotificationPrePromptDecision: String, Sendable, Equatable, Codable 
 /// acceptance criterion asks for: *declining did not itself spend the dialog*.
 ///
 /// `@MainActor` because the flow that owns it is; the injected request closure
-/// is the only part that leaves the actor.
+/// is the only part that leaves the actor. `@Observable` because the last screen
+/// draws from this state and stays up when finishing fails.
 @MainActor
+@Observable
 public final class NotificationPromptCoordinator {
 
     /// The user's answer to ChapterFlow's own ask.
@@ -61,7 +64,7 @@ public final class NotificationPromptCoordinator {
     /// The verdict iOS returned, or `nil` while the dialog is unspent.
     public private(set) var systemAuthorizationGranted: Bool?
 
-    private let requestSystemAuthorization: @Sendable () async -> Bool
+    @ObservationIgnored private let requestSystemAuthorization: @Sendable () async -> Bool
 
     public init(requestSystemAuthorization: @escaping @Sendable () async -> Bool) {
         self.requestSystemAuthorization = requestSystemAuthorization

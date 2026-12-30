@@ -91,12 +91,6 @@ public struct PaywallView: View {
         .cfAnnouncement(
             showSuccessOverlay ? String(localized: "Purchase successful. You're now a Pro member.") : nil
         )
-        #if os(iOS)
-        .offerCodeRedemption(isPresented: Bindable(model).showOfferCodeRedemption) { _ in
-            // Resulting transaction flows through Transaction.updates in StoreKitService,
-            // which posts to the backend and fires entitlementChanges automatically.
-        }
-        #endif
     }
 
     // MARK: - Header
@@ -288,16 +282,12 @@ public struct PaywallView: View {
                 }
                 .disabled(model.purchaseState.isInProgress)
                 .accessibilityLabel("Restore previous purchases")
-
-                Button {
-                    model.redeemOfferCode()
-                } label: {
-                    Text("Redeem Offer Code")
-                        .font(.cfFootnote)
-                        .foregroundStyle(Color.cfAccent)
-                        .cfTapTarget()
-                }
-                .accessibilityLabel("Redeem a promotional offer code")
+                // No code redemption here or on the Subscription screen: a
+                // subscription started from a redeemed code carries no account
+                // token, and the server refuses it unless this account already
+                // owns that Apple subscription. The reader would pay Apple and
+                // get no Pro. It can return once the server can link a redeemed
+                // code to the signed-in account.
             }
 
             ViewThatFits(in: .horizontal) {

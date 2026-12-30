@@ -47,11 +47,12 @@ import UIKit
 /// then nothing is touched). The streak: the account's engagement repository,
 /// the source `StreakModel` reads (W0-ENGAGE02), accepted only when the server
 /// answered it today, so `readToday` and `confirmedStreak` are the server's
-/// (V0-08), re-read from the server on every pass (a cached answer is not a
+/// (V0-08; its last active day, which a passed chapter quiz moves and reading
+/// alone does not), re-read on every pass (a cached answer is not a
 /// confirmation). Reviews: the server's total of cards due now
-/// (`GET /book/me/reviews?mode=stats` through the same repository, re-read on
-/// every pass); the reminder fires a while after the pass that found cards
-/// waiting (`LocalNotificationScheduler.reviewsWaitingDelay`). No deployed
+/// (`GET /book/me/reviews?mode=stats`, re-read on every pass); the reminder
+/// fires a while after the pass that found cards waiting
+/// (`LocalNotificationScheduler.reviewsWaitingDelay`). No deployed
 /// producer this package may call names a card's FUTURE due date (the
 /// `?mode=all` deck needs a new producer, an owner question). Active commitments:
 /// `GET /book/me/commitments`. A source that failed leaves its kind's request
@@ -114,6 +115,8 @@ final class SessionNotifications {
         self.account = account
         self.apnsManager = apnsManager
         self.settingsModel = settingsModel
+        // One asking path: the manager that registers the device is the one that asks iOS.
+        settingsModel.systemPermissionRequest = { [weak apnsManager] in await apnsManager?.requestPermission() }
         self.inboxModel = inboxModel
         self.sources = sources
         self.environment = environment

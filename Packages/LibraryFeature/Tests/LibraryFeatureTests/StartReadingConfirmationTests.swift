@@ -1,7 +1,7 @@
 import CoreKit
 import Foundation
 import Models
-import Networking
+@testable import Networking
 import os
 import Testing
 @testable import LibraryFeature
@@ -241,6 +241,32 @@ struct StartReadingConfirmationTests {
         #expect(model.startError?.category == category)
         #expect(model.primaryAction == .startReading, "the control stays a live Start for a retry")
         #expect(await repository.stateReadsAfterStart == 0, "no state re-read without a confirmed start")
+    }
+
+    // `_lib/abuse.ts:232-246`: the free-book check in front of a first start.
+    @Test(
+        "a free-book refusal says what it is and never offers a retry",
+        arguments: [
+            (429, "free_access_review_required", "Free Book Not Opened"),
+            (403, "email_verification_required", "Email Not Verified"),
+        ]
+    )
+    func freeBookRefusalOffersNoRetry(_ status: Int, _ code: String, _ title: String) async throws {
+        let body = Data(#"{"error":{"code":"\#(code)","message":"m","requestId":"r-1"}}"#.utf8)
+        let repository = makeRepository(
+            startReply: .failure(ErrorMapper.map(status: status, data: body, retryAfter: nil)),
+            statesAfterStart: [.success(Self.startedState)]
+        )
+        let (model, log) = await model(repository)
+
+        await model.performPrimaryAction()
+
+        let error = try #require(model.startError)
+        #expect(error.title == title)
+        #expect(error.recovery == .none)
+        #expect(error.isFreeBookRefusal, "the copy names support, so the notice links to it")
+        #expect(log.opened.isEmpty)
+        #expect(!model.isStartConfirmed)
     }
 
     @Test("one tap sends at most one start request while the start is in flight")

@@ -42,6 +42,7 @@ public struct BookDetailView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) var dismiss
+    @Environment(\.openURL) var openURL
     /// The served kill switches (OD-19): Ask's toolbar entry reads `ai_tutor`.
     @Environment(\.featureFlags) private var featureFlags
     /// The book-titled paywall the shell set once (CL-169); handed to the model.

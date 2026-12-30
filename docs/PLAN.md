@@ -1373,6 +1373,9 @@ explicit (App Review requirement).
 Definition of Done: builds; an eligible user sees the trial/intro offer with correct terms; an offer code
 redeems and grants Pro; win-back offers appear for lapsed users; pricing is always StoreKit-localized.
 ```
+> **Removed for now:** the app has no offer code entry. A subscription started from a redeemed code carries no
+> account token, and the server refuses it unless the account already owns that Apple subscription. Bring the
+> entry back only when the server can link a redeemed code to the signed-in account.
 
 #### P4.6 — Subscription management & status `[PARALLEL: Track C, after P4.2]` · package: PaywallFeature/SettingsFeature
 ```

@@ -13,8 +13,8 @@ public enum NotificationAuthorizationOutcome: Sendable, Equatable {
 /// Testable interface over UNUserNotificationCenter authorization.
 ///
 /// `APNSRegistrationManager` and `NotificationSettingsModel` read permission
-/// through it. Onboarding's `NotificationPromptCoordinator` owns the one system
-/// prompt.
+/// through it. After onboarding, whose `NotificationPromptCoordinator` asks for
+/// itself, only `APNSRegistrationManager.requestPermission()` asks iOS, on a tap.
 public protocol NotificationAuthorizerProtocol: Sendable {
     func currentStatus() async -> NotificationPermissionStatus
     func requestAuthorization() async -> NotificationAuthorizationOutcome

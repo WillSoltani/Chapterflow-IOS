@@ -108,7 +108,7 @@ public struct PrivacySettingsView: View {
     // MARK: - Copy
 
     /// What each toggle controls, word for word (V1-05, OD-33). A partner sees
-    /// a figure the reader hid as "Hidden by your partner", never as 0.
+    /// a figure whose toggle is off as "Not shared", never as 0.
     enum Copy {
         static let streakSubtitle = String(
             localized: "Your reading partner sees your streak and last active day on the Reading Partners screens, and your streak on your public profile."
@@ -117,7 +117,7 @@ public struct PrivacySettingsView: View {
             localized: "Your reading partner sees how many books you're reading on the Reading Partners screens, and how many you've finished on your public profile."
         )
         static let footer = String(
-            localized: "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. A setting that is off shows as hidden. All fields are hidden by default."
+            localized: "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. When a setting is off, your partner doesn't see that information. Both settings are off by default."
         )
     }
 

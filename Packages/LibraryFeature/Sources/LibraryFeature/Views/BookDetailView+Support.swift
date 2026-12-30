@@ -469,6 +469,11 @@ extension BookDetailView {
                 onRetry: { dismiss() }
             )
             .accessibilityIdentifier("book-detail-route-unavailable-notice")
+        } else if error.isFreeBookRefusal {
+            // The copy names support, so the notice carries the way there.
+            inlineErrorNotice(error, actionTitle: "Contact Support") {
+                openURL(ChapterFlowWebLinks.support)
+            }
         } else {
             inlineErrorNotice(error) {
                 Task { await model.performPrimaryAction() }

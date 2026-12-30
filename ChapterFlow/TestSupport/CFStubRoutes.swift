@@ -429,8 +429,10 @@ nonisolated enum CFStubRoutes {
     {"questionId":"q1","isCorrect":true,"correctChoiceId":"c1a"}
     """
 
+    /// The deployed route pays the chapter-complete points and names no chapter:
+    /// `me/chapters/[bookId]/[chapterNumber]/unlock/route.ts`.
     private static let unlockOK = """
-    {"unlocked":true,"chapterNumber":2}
+    {"awarded":true,"amount":40,"alreadyClaimed":false,"balance":120}
     """
 
     private static let progress = """

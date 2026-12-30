@@ -102,9 +102,12 @@ public struct OnboardingPendingCompletionSync {
             return false
         }
 
+        // Read again: the flow may have delivered the answer itself while the
+        // request was in flight (``OnboardingDraftStore/clearDeliveredReminderAnswer()``).
+        let answered = draftStore.load()
         draftStore.clear()
         preferences.onboardingCompleted = true
-        await deliverReminderChoice(from: draft)
+        if let answered { await deliverReminderChoice(from: answered) }
         return true
     }
 

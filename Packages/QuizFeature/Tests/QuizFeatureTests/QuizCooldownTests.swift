@@ -9,7 +9,7 @@ import CoreKit
 // at exactly the eligible instant, with no model mutation in between.
 
 /// A clock a test moves by hand.
-private final class ManualClock: @unchecked Sendable {
+final class ManualClock: @unchecked Sendable {
     private let lock = NSLock()
     private var current: Date
 

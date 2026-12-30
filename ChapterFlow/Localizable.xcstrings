@@ -283,7 +283,7 @@
       }
     },
     "%@, streak: %@, %@" : {
-      "comment" : "VoiceOver label for a reading-partner row: first %@ is the partner's name, second is the streak text ('Hidden by your partner' when hidden), third is the pairing status.",
+      "comment" : "VoiceOver label for a reading-partner row: first %@ is the partner's name, second is the streak text ('Not shared' when the setting is off), third is the pairing status.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -4370,13 +4370,13 @@
         }
       }
     },
-    "Daily reminder saved — reminders aren't sending yet." : {
+    "Daily reminder saved. It starts if you allow notifications." : {
       "comment" : "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Daily reminder saved — reminders aren't sending yet."
+            "value" : "Daily reminder saved. It starts if you allow notifications."
           }
         }
       }
@@ -4387,16 +4387,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Daily reminder time"
-          }
-        }
-      }
-    },
-    "Daily reminders aren't sending yet — your time is saved and ready for them." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Daily reminders aren't sending yet — your time is saved and ready for them."
           }
         }
       }
@@ -6165,17 +6155,6 @@
         }
       }
     },
-    "Hidden by your partner" : {
-      "comment" : "Shown in place of a reading partner's figure (streak, books, last active) the partner chose not to share. Hidden, not zero.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hidden by your partner"
-          }
-        }
-      }
-    },
     "Hide Contents" : {
       "localizations" : {
         "en" : {
@@ -6519,12 +6498,12 @@
         }
       }
     },
-    "Invite a friend to stay accountable and see each other's progress." : {
+    "Invite a friend to stay accountable. You can nudge each other and choose what to share." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Invite a friend to stay accountable and see each other's progress."
+            "value" : "Invite a friend to stay accountable. You can nudge each other and choose what to share."
           }
         }
       }
@@ -7974,6 +7953,17 @@
         }
       }
     },
+    "Not shared" : {
+      "comment" : "Shown in place of a reading partner's figure (streak, books, last active) whose privacy setting is off. It is off by default. Not zero.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not shared"
+          }
+        }
+      }
+    },
     "Not yet synced: ^[%lld change](inflect: true) from your last session, kept on this device for that account." : {
       "localizations" : {
         "en" : {
@@ -8488,16 +8478,6 @@
         }
       }
     },
-    "Opens the App Store offer code redemption sheet" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opens the App Store offer code redemption sheet"
-          }
-        }
-      }
-    },
     "Opens the Settings app" : {
       "localizations" : {
         "en" : {
@@ -8776,6 +8756,26 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Partners since %@"
+          }
+        }
+      }
+    },
+    "Pass a chapter quiz today to keep your %lld-day streak." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pass a chapter quiz today to keep your %lld-day streak."
+          }
+        }
+      }
+    },
+    "Pass a chapter quiz today to keep your streak alive." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pass a chapter quiz today to keep your streak alive."
           }
         }
       }
@@ -9400,26 +9400,6 @@
         }
       }
     },
-    "Read something today to keep your %lld-day streak." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Read something today to keep your %lld-day streak."
-          }
-        }
-      }
-    },
-    "Read something today to keep your streak alive." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Read something today to keep your streak alive."
-          }
-        }
-      }
-    },
     "Read the Privacy Policy" : {
       "comment" : "Link in the AI-processing disclosure that opens the Privacy Policy in the browser.",
       "localizations" : {
@@ -9712,36 +9692,6 @@
         }
       }
     },
-    "Redeem Offer Code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redeem Offer Code"
-          }
-        }
-      }
-    },
-    "Redeem Promo Code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redeem Promo Code"
-          }
-        }
-      }
-    },
-    "Redeem a promotional offer code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redeem a promotional offer code"
-          }
-        }
-      }
-    },
     "Reduce Motion" : {
       "localizations" : {
         "en" : {
@@ -9840,6 +9790,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Refresh this quiz to get a valid server attempt before submitting."
+          }
+        }
+      }
+    },
+    "Refresh this quiz when you're ready to try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh this quiz when you're ready to try again."
           }
         }
       }
@@ -11155,12 +11115,12 @@
         }
       }
     },
-    "Share the link below. Once they accept, you'll see each other's streaks and progress." : {
+    "Share the link below. Once they accept, each of you can share your streak and progress from Privacy Settings in Profile." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Share the link below. Once they accept, you'll see each other's streaks and progress."
+            "value" : "Share the link below. Once they accept, each of you can share your streak and progress from Privacy Settings in Profile."
           }
         }
       }
@@ -11195,12 +11155,12 @@
         }
       }
     },
-    "Shields protect your streak when life gets in the way. Missing a day consumes one shield automatically — your streak stays alive. Shields are earned by reaching reading milestones and maintaining long streaks." : {
+    "Shields protect your streak when life gets in the way. Missing a day consumes one shield automatically — your streak stays alive." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shields protect your streak when life gets in the way. Missing a day consumes one shield automatically — your streak stays alive. Shields are earned by reaching reading milestones and maintaining long streaks."
+            "value" : "Shields protect your streak when life gets in the way. Missing a day consumes one shield automatically — your streak stays alive."
           }
         }
       }
@@ -11946,12 +11906,12 @@
         }
       }
     },
-    "Streak at risk. Read something today to keep your %lld-day streak." : {
+    "Streak at risk. Pass a chapter quiz today to keep your %lld-day streak." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Streak at risk. Read something today to keep your %lld-day streak."
+            "value" : "Streak at risk. Pass a chapter quiz today to keep your %lld-day streak."
           }
         }
       }
@@ -12970,13 +12930,13 @@
         }
       }
     },
-    "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. A setting that is off shows as hidden. All fields are hidden by default." : {
-      "comment" : "Privacy settings footer: what the toggles control; off means hidden; hidden by default.",
+    "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. When a setting is off, your partner doesn't see that information. Both settings are off by default." : {
+      "comment" : "Privacy settings footer: what the toggles control; both are off until the reader turns them on.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. A setting that is off shows as hidden. All fields are hidden by default."
+            "value" : "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. When a setting is off, your partner doesn't see that information. Both settings are off by default."
           }
         }
       }
@@ -13007,6 +12967,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "They won't be able to pair with you, send nudges, or view your profile. You can unblock them at any time from your blocked users list."
+          }
+        }
+      }
+    },
+    "They'll be able to pair with you again. You can block them again at any time." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "They'll be able to pair with you again. You can block them again at any time."
           }
         }
       }
@@ -13696,6 +13666,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Try this now. %@"
+          }
+        }
+      }
+    },
+    "Turn On Notifications" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turn On Notifications"
           }
         }
       }
@@ -14702,12 +14682,12 @@
         }
       }
     },
-    "You and %@ can now see each other's progress." : {
+    "You and %@ can each share your streak and progress from Privacy Settings in Profile." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You and %@ can now see each other's progress."
+            "value" : "You and %@ can each share your streak and progress from Privacy Settings in Profile."
           }
         }
       }
@@ -14813,12 +14793,12 @@
         }
       }
     },
-    "You won't be able to see each other's progress any more. This can't be undone." : {
+    "You'll no longer see each other's profile or anything you share. This can't be undone." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You won't be able to see each other's progress any more. This can't be undone."
+            "value" : "You'll no longer see each other's profile or anything you share. This can't be undone."
           }
         }
       }
@@ -14994,6 +14974,26 @@
         }
       }
     },
+    "You've tried this quiz several times in the last hour. Please try again in about an hour." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You've tried this quiz several times in the last hour. Please try again in about an hour."
+          }
+        }
+      }
+    },
+    "You've tried this quiz several times in the last hour. Please try again in about an hour. Your answers are saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You've tried this quiz several times in the last hour. Please try again in about an hour. Your answers are saved."
+          }
+        }
+      }
+    },
     "Your ChapterFlow account didn't confirm the change, so usage analytics is still off." : {
       "localizations" : {
         "en" : {
@@ -15100,6 +15100,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your daily goal builds a consistent reading habit. Adjust it whenever your schedule changes."
+          }
+        }
+      }
+    },
+    "Your daily reminder starts if you allow notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your daily reminder starts if you allow notifications."
           }
         }
       }

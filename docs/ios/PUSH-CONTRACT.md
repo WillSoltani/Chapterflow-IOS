@@ -9,10 +9,31 @@ NotificationsFeature screen or coordinator that production never constructs.
 
 ## Permission
 
-- Onboarding's notifications step owns the one system prompt:
+- Onboarding's notifications step asks first:
   `NotificationPromptCoordinator` (OnboardingFeature) asks
   `UNUserNotificationCenter.requestAuthorization` at most once, from the step the
   reader reached.
+- A reader iOS was never asked for (they chose Not Now, skipped setup, or finished
+  onboarding on the web) gets one Turn On Notifications button in Settings and in
+  Notification Settings, only while iOS reports the permission as not determined. Both
+  buttons call `APNSRegistrationManager.requestPermission()`, which asks iOS once, then
+  re-reads the status and runs the normal registration. Nothing asks without a tap.
+- The server pushes only while the account's `settings.notifications.channels.push` is
+  `true`. When iOS allows notifications after either action (the onboarding step or a
+  Turn On Notifications tap, also when iOS had allowed them already), the app turns that
+  switch on as an ordinary preference change: retained in the account's own store, sent
+  once the server's values have loaded, re-sent after a failure or a relaunch. A refusal
+  changes nothing. No launch, refresh or foreground turns the switch on, so a reader who
+  turned Push Notifications off stays off until they act again.
+- iOS can allow notifications without either action: in iOS Settings, or in an app
+  version older than this rule. The switch then stays off, so Settings shows
+  "Reminders only" instead of "On", says that other push notifications are off for the
+  account, and offers the same Turn On Notifications button. That tap turns the switch
+  on; iOS is not asked again. Settings says "Turning on" while that change is on its way
+  and "On" after the server has confirmed it. If the server refuses the change, Settings
+  goes back to "Reminders only", and another tap sends it again. While the account's
+  settings cannot be loaded and no change is waiting, the row shows only what this device
+  knows: "On" for a registered device.
 - Everything else only reads permission. `NotificationAuthorizer.currentStatus()`
   feeds `APNSRegistrationManager` (it registers a device token only while permission
   is authorized or provisional) and `NotificationSettingsModel` (Notification Settings
@@ -48,7 +69,9 @@ Guests have no session graph, so they schedule nothing.
   unsynced change laid over them; nothing is touched while they are unknown); the
   streak from the account's engagement repository, re-read from the server on every
   pass and accepted only when the server answered it today, never from a cached copy
-  (`readToday`, `confirmedStreak`); the server's total of cards due now from
+  (`readToday`, `confirmedStreak`; `readToday` is the server's last active day being
+  today, which a passed chapter quiz moves and reading alone does not, so reading alone
+  never cancels the streak warning); the server's total of cards due now from
   `GET /book/me/reviews?mode=stats` through the same repository, also re-read on every
   pass (the review-due reminder fires two hours after a pass that found cards due, and a
   pass that finds none withdraws it; no deployed producer this app calls names a card's

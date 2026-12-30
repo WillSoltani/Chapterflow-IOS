@@ -176,6 +176,7 @@ func verifiedCandidate(
     originalTransactionID: UInt64? = nil,
     productID: String = "com.chapterflow.pro.monthly",
     ownership: StoreKitOwnership = .purchased,
+    expirationDate: Date? = nil,
     finishes: FinishCounter
 ) -> StoreKitCandidateResult {
     .verified(StoreKitTransactionCandidate(
@@ -184,6 +185,7 @@ func verifiedCandidate(
             originalTransactionID: originalTransactionID ?? transactionID,
             productID: productID,
             ownership: ownership,
+            expirationDate: expirationDate,
             jwsRepresentation: "test-header.test-payload-\(transactionID).test-signature"
         ),
         finish: { await finishes.bump() }

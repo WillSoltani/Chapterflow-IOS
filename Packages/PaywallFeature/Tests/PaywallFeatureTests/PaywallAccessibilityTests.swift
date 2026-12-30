@@ -6,10 +6,10 @@ import Testing
 #if canImport(AppKit)
 import AppKit
 
-// Target L (CL-133, CL-059): the footer's Restore Purchases and Redeem Offer
-// Code measure at least 44x44 pt in the rendered paywall, and a completed
-// purchase is announced exactly once — only when the server confirmed Pro
-// (`.success`), never for a pending, cancelled or failed purchase.
+// Target L (CL-133, CL-059): the footer's Restore Purchases measures at least
+// 44x44 pt in the rendered paywall, and a completed purchase is announced exactly
+// once, only when the server confirmed Pro (`.success`), never for a pending,
+// cancelled or failed purchase.
 
 @MainActor
 private final class PaywallProbe {
@@ -65,16 +65,16 @@ private final class HostedPaywall {
 @Suite("Paywall — footer targets and the purchase announcement")
 struct PaywallAccessibilityTests {
 
-    @Test("Restore Purchases and Redeem Offer Code each measure at least 44x44 pt", arguments: [
+    @Test("Restore Purchases measures at least 44x44 pt", arguments: [
         DynamicTypeSize.large, .accessibility5,
     ])
-    func restoreAndRedeemMeetTheTouchMinimum(size: DynamicTypeSize) async throws {
+    func restoreMeetsTheTouchMinimum(size: DynamicTypeSize) async throws {
         let paywall = HostedPaywall(size: size)
         defer { paywall.close() }
         try await paywall.settle()
 
         let regions = paywall.probe.regions
-        #expect(regions.count == 2, "expected Restore and Redeem to report a tap target each, got \(regions)")
+        #expect(regions.count == 1, "expected Restore alone to report a tap target, got \(regions)")
         for region in regions {
             #expect(region.width >= 44 && region.height >= 44, "a footer control measures \(region) pt at \(size)")
         }

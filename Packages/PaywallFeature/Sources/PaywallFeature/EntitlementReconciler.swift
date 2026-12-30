@@ -35,7 +35,10 @@ public struct EntitlementReconciler: Sendable {
     ///   (backend already reflects the active Apple subscription).
     /// - Backend is Pro **and** StoreKit expiry > backend period end → `.triggerAppleVerify`
     ///   (StoreKit processed a renewal before the backend webhook fired).
-    /// - Backend is free/non-pro **and** StoreKit shows an active Apple subscription
+    ///   Both rules hold for a past-due Pro too: in Apple's billing grace period
+    ///   the backend period end is the end of the grace, so the expired transaction
+    ///   is not sent, and a recovered payment is.
+    /// - Backend is not Pro **and** StoreKit shows an active Apple subscription
     ///   → `.triggerAppleVerify` (purchase or restore not yet processed by backend).
     ///
     /// - Parameters:
@@ -54,7 +57,7 @@ public struct EntitlementReconciler: Sendable {
         backendPeriodEndDate: Date?,
         knownAppleProductIds: Set<String>
     ) -> Action {
-        let backendIsPro = backend.plan == .pro && backend.proStatus == "active"
+        let backendIsPro = EntitlementEvaluator().isPro(backend)
         let activeAppleProductIds = storeKitActiveProductIds.intersection(knownAppleProductIds)
 
         guard !activeAppleProductIds.isEmpty else {
@@ -72,7 +75,7 @@ public struct EntitlementReconciler: Sendable {
             return .useBackend
         }
 
-        // Backend says free/non-pro, but StoreKit has an active Apple subscription.
+        // Backend says not Pro, but StoreKit has an active Apple subscription.
         // The transaction hasn't been processed by the backend yet.
         return .triggerAppleVerify(productIds: activeAppleProductIds)
     }

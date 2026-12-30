@@ -74,8 +74,11 @@ public struct AppleVerifyReply: Decodable, Sendable, Equatable {
     }
 
     /// `true` only when the server confirmed an active Pro entitlement for this
-    /// account in this reply (`plan == "PRO"` and `proStatus == "active"`), the
-    /// same rule `EntitlementService` gates on.
+    /// account in this reply (`plan == "PRO"` and `proStatus == "active"`).
+    ///
+    /// Stricter than the access rule on purpose: an accepted purchase is always
+    /// written as active, so a past-due Pro here is the older subscription and
+    /// says nothing about the transaction that was just posted.
     public var confirmsPro: Bool {
         entitlement.plan == .pro && entitlement.proStatus == "active"
     }

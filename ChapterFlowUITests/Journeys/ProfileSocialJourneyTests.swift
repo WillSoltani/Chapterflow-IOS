@@ -94,8 +94,8 @@ final class ProfileSocialJourneyTests: JourneyTestCase {
 ///
 /// `CF_STUB_PARTNER_HIDDEN=1` serves one active pair in the V1-02 shape with
 /// `visibility {showStreak:false, showBooksFinished:false}` and null figures
-/// (`CFStubJourneyFixtures.pairsPartnerHidden`). Each figure must read "Hidden
-/// by your partner": never 0, and never the unknown "not available", which
+/// (`CFStubJourneyFixtures.pairsPartnerHidden`). Each figure must read "Not
+/// shared": never 0, and never the unknown "not available", which
 /// would mean the app ignored the partner's setting.
 final class ProfilePartnerHiddenJourneyTests: JourneyTestCase {
 
@@ -116,7 +116,7 @@ final class ProfilePartnerHiddenJourneyTests: JourneyTestCase {
         }
 
         // The list row states the streak as the partner's choice.
-        let row = steps.labelled("\(name), streak: Hidden by your partner, Active")
+        let row = steps.labelled("\(name), streak: Not shared, Active")
         robot.waitUntil("the partner row stating a hidden streak", timeout: 30) {
             row.exists
         }
@@ -131,7 +131,7 @@ final class ProfilePartnerHiddenJourneyTests: JourneyTestCase {
         }
         for figure in ["Streak", "Reading", "Last active"] {
             robot.waitUntil("the \(figure) card stating it is hidden", timeout: 20) {
-                steps.labelled("Hidden by your partner \(figure)").exists
+                steps.labelled("Not shared \(figure)").exists
             }
             XCTAssertFalse(
                 steps.labelled("\(figure): not available").exists,

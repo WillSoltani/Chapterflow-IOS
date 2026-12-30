@@ -84,15 +84,18 @@ struct WinBackDisplayInfoTests {
 @MainActor
 struct PaywallModelOfferSurfaceTests {
 
-    @Test("redeemOfferCode sets showOfferCodeRedemption to true")
-    func redeemOfferCodeSetsFlag() {
-        let model = PaywallModel(
-            storeKitService: StubStoreKitService(),
-            apiClient: MockAPIClient()
-        )
-        #expect(!model.showOfferCodeRedemption)
-        model.redeemOfferCode()
-        #expect(model.showOfferCodeRedemption)
+    /// The server refuses a redeemed code on an account without an Apple claim
+    /// (`apple-purchase-policy-core.ts` `account_token_required`): Apple would
+    /// bill a subscription that never becomes Pro.
+    @Test("no billing screen offers a code redemption")
+    func noScreenRedeemsOfferCodes() throws {
+        let sources = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Sources/PaywallFeature")
+        for file in ["PaywallView.swift", "SubscriptionManagementView.swift"] {
+            let source = try String(contentsOf: sources.appendingPathComponent(file), encoding: .utf8)
+            #expect(!source.contains(".offerCodeRedemption("), "\(file)")
+        }
     }
 
     @Test("purchaseWinBack with no winBackDisplay sets errorMessage")

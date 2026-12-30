@@ -234,3 +234,16 @@ struct NotificationSettingsUpdate: Encodable, Sendable {
         try body.encodeIfPresent(patch.marketingPush, forKey: .marketingPush)
     }
 }
+
+// MARK: - Retained change record
+
+/// The durable record of a change the server has not confirmed: the changed server keys to send, and the
+/// keys the server permanently refused (``held``, with its ``rejection``), which stay shown and unsent across
+/// launches. A record an earlier build wrote with a rejection and no `held` holds its whole patch refused.
+struct PendingPreferenceChange: Codable, Equatable {
+    var patch: NotificationPreferencesPatch
+    var rejection: NotificationSettingsModel.Failure?
+    var held: NotificationPreferencesPatch?
+    /// What the screen lays over the confirmed values: a later edit wins over a refused value.
+    var shown: NotificationPreferencesPatch { (held ?? NotificationPreferencesPatch()).merging(patch) }
+}

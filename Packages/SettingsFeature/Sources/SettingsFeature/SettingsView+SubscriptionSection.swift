@@ -16,8 +16,8 @@ public enum SettingsPlanState: Sendable, Equatable {
     case unknown
     /// The server said FREE.
     case free(remainingFreeStarts: Int)
-    /// The server said PRO. `isActive` is false for a past-due or otherwise
-    /// non-active Pro, which shows a needs-attention row instead of renewal dates.
+    /// The server said PRO. `isActive` is false for a past-due Pro, which shows
+    /// a needs-attention row instead of renewal dates.
     case pro(isActive: Bool, currentPeriodEnd: Date?, cancelAtPeriodEnd: Bool?)
 }
 
@@ -31,7 +31,7 @@ enum SettingsSubscriptionRow: Equatable {
     case retry
     /// The server's period end (renewal or cancellation).
     case periodEnd(Date, cancelling: Bool)
-    /// A Pro the server reports as not active.
+    /// A Pro whose payment failed.
     case planNeedsAttention
     /// Opens the Subscription screen.
     case manage

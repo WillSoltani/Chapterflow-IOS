@@ -15,7 +15,7 @@ import Foundation
 ///   ``ForbiddenReason``). Such a value is not retryable. It is `nil` for every
 ///   other `.server` value, including one constructed without it.
 /// - `.rateLimited`'s `envelope` keeps the server's code, message and request id,
-///   and `scope` says whether the 429 is a daily cap (not retryable today).
+///   and `scope` says how long the 429 lasts; only a `.burst` is retryable.
 /// - `.invalidInput`'s `envelope` keeps the server's code and request id.
 public enum AppError: Error, LocalizedError {
     /// No valid session/token is present; the user must sign in.
@@ -27,8 +27,8 @@ public enum AppError: Error, LocalizedError {
     case verifierUnavailable
     /// The server rate-limited the request. `retryAfter` is the suggested wait
     /// in seconds, when the server provides a `Retry-After` header. `envelope`
-    /// is the server's error body when it sent one; `scope` is `.daily` for a
-    /// daily cap, which no retry can clear before the server's day rolls over.
+    /// is the server's error body when it sent one; `scope` says which limit it
+    /// is. Only a `.burst` clears within moments; no retry can clear the others.
     case rateLimited(retryAfter: TimeInterval?, envelope: ServerEnvelope? = nil, scope: RateLimitScope = .burst)
     /// The authenticated user is not allowed to perform this action (HTTP 403).
     case forbidden
@@ -58,6 +58,11 @@ public enum AppError: Error, LocalizedError {
             // The server's own words ("… Try again tomorrow."), never "going a little fast".
             if let message = envelope?.message, !message.isEmpty { return message }
             return "You've reached today's limit for this. Please try again later."
+        case .rateLimited(_, _, .quizAttempts):
+            return "You've tried this quiz several times in the last hour. Please try again in about an hour."
+        case .rateLimited(_, _, .freeBookReview):
+            // The server's own words speak of a browser.
+            return UserFacingError(category: .freeBookNotOpened).message
         case .rateLimited(let retryAfter, _, .burst):
             if let seconds = retryAfter, seconds > 0 {
                 return "You're going a little fast. Try again in \(Int(seconds.rounded(.up))) seconds."
@@ -109,8 +114,8 @@ public enum AppError: Error, LocalizedError {
 
     /// Whether retrying the same request could plausibly succeed later.
     ///
-    /// A server refusal (``ClientRefusal``) and a daily cap are not retryable:
-    /// the server would answer the same request the same way.
+    /// A server refusal (``ClientRefusal``) and every 429 but a burst are not
+    /// retryable: the server would answer the same request the same way.
     public var isRetryable: Bool {
         switch self {
         case .offline, .verifierUnavailable: return true
@@ -139,7 +144,7 @@ extension AppError {
         }
     }
 
-    /// Whether a 429 is a short burst limit or a daily cap.
+    /// Which limit a 429 reports, and so how long it lasts.
     public enum RateLimitScope: Sendable, Equatable {
         /// Retryable; `Retry-After` is honoured when present (today's behaviour).
         case burst
@@ -147,6 +152,14 @@ extension AppError {
         /// `submission_limit`, `nudge_limit`). Not retryable until the server's day
         /// rolls over.
         case daily
+        /// Too many tries of one chapter quiz within a sliding hour
+        /// (`attempt_rate_limited`). Lasts up to an hour; the server names only
+        /// that upper bound, never the exact end.
+        case quizAttempts
+        /// The check in front of a free book refused this device or network
+        /// (`free_access_review_required`). Lasts from hours to weeks; the server
+        /// does not say how long.
+        case freeBookReview
     }
 
     /// The HTTP status of a request the server refused before acting on it.
@@ -223,10 +236,15 @@ extension AppError {
         return ForbiddenReason(rawValue: code)
     }
 
+    /// Which limit a 429 reports; `nil` for every other error.
+    public var rateLimitScope: RateLimitScope? {
+        if case .rateLimited(_, _, let scope) = self { return scope }
+        return nil
+    }
+
     /// `true` for a daily-cap 429.
     public var isDailyLimit: Bool {
-        if case .rateLimited(_, _, .daily) = self { return true }
-        return false
+        rateLimitScope == .daily
     }
 }
 

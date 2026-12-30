@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import os
 @testable import EngagementFeature
 import Models
 import Networking
@@ -87,6 +88,31 @@ struct FlowPointsModelTests {
         #expect(balance == 750)
         #expect(model.balance == 750)
         #expect(ledger.count == 1)
+    }
+
+    /// The model lives as long as the session, so opening the screen again after
+    /// a passed quiz used to show the balance from before the quiz.
+    @Test("opening the screen again asks the server again and keeps the old balance until it answers")
+    func reopeningReadsTheBalanceAgain() async {
+        let answers = OSAllocatedUnfairLock(initialState: 0)
+        let client = StubClient { endpoint in
+            guard endpoint.path == "/book/me/flow-points" else { throw AppError.notFound }
+            let count = answers.withLock { $0 += 1; return $0 }
+            return deployedFlowPointsBody(balance: count == 1 ? 100 : 240)
+        }
+        let model = FlowPointsModel(repository: EngagementRepository(apiClient: client))
+        model.load()
+        await waitUntil { model.balance == 100 }
+        #expect(model.balance == 100)
+
+        model.load()
+        guard case .loaded = model.loadState else {
+            Issue.record("The balance on screen was replaced by a loading state")
+            return
+        }
+        await waitUntil { model.balance == 240 }
+        #expect(model.balance == 240)
+        #expect(client.recorded.count == 2)
     }
 
     /// Red-team L (CL-111, invariant 16): the balance used to read 0 before load.

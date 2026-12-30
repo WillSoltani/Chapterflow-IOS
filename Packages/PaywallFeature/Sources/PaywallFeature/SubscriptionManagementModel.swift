@@ -72,6 +72,17 @@ public enum SubscriptionDetailState: Sendable, Equatable {
         }
     }
 
+    /// `true` when the Subscription screen has something to list under Details.
+    ///
+    /// A past-due Stripe plan has not: the server's date is the end of a billing
+    /// period, which says neither when billing stopped nor when access ends.
+    var hasDetails: Bool {
+        switch self {
+        case .stripePastDue, .free, .unknown: return false
+        default: return true
+        }
+    }
+
     /// `true` when a billing-attention banner should be prominently shown.
     public var requiresBillingAttention: Bool {
         switch self {
@@ -96,7 +107,7 @@ public enum SubscriptionDetailState: Sendable, Equatable {
             // `admin`, `flow_points`, or a source this client does not know.
             return ProSourceKind(rawSource: rawSource)
         case .free:
-            return .apple // no source; App Store offer codes are open to free users
+            return .apple // no source; Free can only subscribe through the App Store here
         case .unknown:
             return .unknown
         }
@@ -166,10 +177,6 @@ public final class SubscriptionManagementModel {
     /// Drives `.manageSubscriptionsSheet` presentation.
     public var showManageSubscriptionsSheet = false
 
-    /// Drives the system offer-code redemption sheet.
-    /// Resulting transaction is handled by `StoreKitService.Transaction.updates`.
-    public var showOfferCodeRedemption = false
-
     // MARK: - Dependencies
 
     private let storeKitService: any StoreKitServicing
@@ -238,7 +245,7 @@ public final class SubscriptionManagementModel {
             let (response, skStatus) = try await (entitlementFetch, skStatusFetch)
             detailState = Self.computeState(entitlement: response.entitlement, skStatus: skStatus)
             activeTransactionID = await storeKitService.currentTransactionID()
-            if response.entitlement.plan == .pro, response.entitlement.proStatus == "active" {
+            if EntitlementEvaluator().isProInGoodStanding(response.entitlement) {
                 // The server confirmed Pro: the needs-help state clears and the
                 // records are marked resolved, never forgotten (invariants 12-13).
                 needsHelp = nil
@@ -266,14 +273,6 @@ public final class SubscriptionManagementModel {
     /// Presents the system App Store manage-subscriptions sheet.
     public func manageAppleSubscription() {
         showManageSubscriptionsSheet = true
-    }
-
-    /// Triggers the system offer-code redemption sheet.
-    ///
-    /// The resulting transaction flows through `Transaction.updates` in
-    /// `StoreKitService` and is posted to the backend automatically.
-    public func redeemOfferCode() {
-        showOfferCodeRedemption = true
     }
 
     /// Presents the in-app refund-request sheet.
@@ -354,17 +353,18 @@ public final class SubscriptionManagementModel {
         let source = ProSourceKind(rawSource: entitlement.proSource)
         let periodEnd = parseDate(entitlement.currentPeriodEnd)
         let cancelAtEnd = entitlement.cancelAtPeriodEnd ?? false
+        let isPastDue = entitlement.proStatus == "past_due"
 
         switch source {
         case .apple:
             return computeAppleState(
                 skStatus: skStatus,
                 backendPeriodEnd: periodEnd,
-                backendCancelAtEnd: cancelAtEnd
+                backendCancelAtEnd: cancelAtEnd,
+                backendIsPastDue: isPastDue
             )
         case .stripe:
-            let isProStatusPastDue = entitlement.proStatus == "past_due"
-            if isProStatusPastDue {
+            if isPastDue {
                 return .stripePastDue(renewsAt: periodEnd)
             }
             return .stripeActive(renewsAt: periodEnd, cancelsAtPeriodEnd: cancelAtEnd)
@@ -383,11 +383,14 @@ public final class SubscriptionManagementModel {
     private nonisolated static func computeAppleState(
         skStatus: SubscriptionStatus,
         backendPeriodEnd: Date?,
-        backendCancelAtEnd: Bool
+        backendCancelAtEnd: Bool,
+        backendIsPastDue: Bool
     ) -> SubscriptionDetailState {
         switch skStatus {
-        case .inGracePeriod(let pid, let exp):
-            return .appleGracePeriod(productID: pid, expiresAt: exp)
+        case .inGracePeriod(let pid, _):
+            // StoreKit's date is the failed renewal's, already past. The grace
+            // end comes from the server once it has recorded the failure.
+            return .appleGracePeriod(productID: pid, expiresAt: backendIsPastDue ? backendPeriodEnd : nil)
         case .inBillingRetry(let pid):
             return .appleBillingRetry(productID: pid)
         case .revoked:
@@ -403,6 +406,10 @@ public final class SubscriptionManagementModel {
             return .appleActive(productID: pid, renewsAt: exp ?? backendPeriodEnd)
         case .notSubscribed, .unknown:
             // Backend confirms Apple Pro but SK hasn't synced yet — trust backend.
+            // A past-due Apple Pro is always its billing grace period.
+            if backendIsPastDue {
+                return .appleGracePeriod(productID: "", expiresAt: backendPeriodEnd)
+            }
             if backendCancelAtEnd {
                 return .applyCancelling(productID: "", expiresAt: backendPeriodEnd)
             }

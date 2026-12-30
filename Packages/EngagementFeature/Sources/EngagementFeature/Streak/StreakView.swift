@@ -124,7 +124,7 @@ public struct StreakView: View {
                 Text("Streak at Risk")
                     .font(.cfSubheadline.weight(.semibold))
                     .foregroundStyle(.orange)
-                Text("Read something today to keep your \(streak.currentStreak)-day streak.")
+                Text("Pass a chapter quiz today to keep your \(streak.currentStreak)-day streak.")
                     .font(.cfCaption)
                     .foregroundStyle(Color.cfSecondaryLabel)
             }
@@ -139,7 +139,7 @@ public struct StreakView: View {
                         .strokeBorder(Color.orange.opacity(0.3), lineWidth: 1)
                 }
         }
-        .accessibilityLabel("Streak at risk. Read something today to keep your \(streak.currentStreak)-day streak.")
+        .accessibilityLabel("Streak at risk. Pass a chapter quiz today to keep your \(streak.currentStreak)-day streak.")
     }
 
     // MARK: - Heatmap
@@ -219,7 +219,7 @@ public struct StreakView: View {
                         Text("What are Streak Shields?")
                             .font(.cfSubheadline.weight(.medium))
                             .foregroundStyle(Color.cfLabel)
-                        Text("Shields protect your streak when life gets in the way. Missing a day consumes one shield automatically — your streak stays alive. Shields are earned by reaching reading milestones and maintaining long streaks.")
+                        Text("Shields protect your streak when life gets in the way. Missing a day consumes one shield automatically — your streak stays alive.")
                             .font(.cfCaption)
                             .foregroundStyle(Color.cfSecondaryLabel)
                             .fixedSize(horizontal: false, vertical: true)

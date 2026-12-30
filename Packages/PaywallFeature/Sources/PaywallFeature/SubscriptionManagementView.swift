@@ -44,7 +44,6 @@ public struct SubscriptionManagementView: View {
                 billingAttentionSection
                 detailsSection
                 actionsSection
-                promoCodeSection
                 recoverySection
             }
             #if os(iOS)
@@ -79,9 +78,6 @@ public struct SubscriptionManagementView: View {
                 model.handleRefundResult(result)
             }
         )
-        // System offer-code redemption sheet; resulting transaction is handled
-        // by StoreKitService.Transaction.updates and posts to the backend automatically.
-        .offerCodeRedemption(isPresented: $model.showOfferCodeRedemption) { _ in }
         #endif
         .alert(refundAlertTitle, isPresented: Binding(
             get: { showRefundAlert },
@@ -169,8 +165,7 @@ public struct SubscriptionManagementView: View {
 
     @ViewBuilder
     private var detailsSection: some View {
-        // Nothing to detail before a plan is confirmed, or for the server's FREE.
-        if model.detailState != .unknown && model.detailState != .free {
+        if model.detailState.hasDetails {
             Section("Details") {
                 switch model.detailState {
                 case .appleActive(_, let renewsAt):
@@ -191,8 +186,6 @@ public struct SubscriptionManagementView: View {
                 case .stripeActive(let renewsAt, let cancels):
                     dateRow(label: cancels ? "Cancels" : "Renews", date: renewsAt, tint: cancels ? .orange : nil)
                     autoRenewRow(autoRenews: !cancels)
-                case .stripePastDue(let renewsAt):
-                    dateRow(label: "Billing paused since", date: renewsAt, tint: .red)
                 case .licenseActive(let key, let expiresAt):
                     if let key {
                         LabeledContent("License Key", value: key)
@@ -206,7 +199,7 @@ public struct SubscriptionManagementView: View {
                 case .adminOrOther(_, let expiresAt):
                     sourceRow(source: model.detailState.proSourceKind)
                     dateRow(label: "Expires", date: expiresAt)
-                case .free, .unknown:
+                case .stripePastDue, .free, .unknown:
                     EmptyView()
                 }
             }
@@ -239,32 +232,6 @@ public struct SubscriptionManagementView: View {
             case .giftActive, .adminOrOther, .free, .unknown:
                 EmptyView()
             }
-        }
-    }
-
-    // MARK: - Promo code section
-
-    /// "Redeem Promo Code" entry point shown for all Apple users.
-    ///
-    /// Offer code redemption is available to both free and paying Apple users —
-    /// a code may grant or extend Pro access. Non-Apple users (Stripe, license, gift)
-    /// manage codes via the web app so this section is hidden for them.
-    @ViewBuilder
-    private var promoCodeSection: some View {
-        switch model.detailState.proSourceKind {
-        case .apple:
-            Section {
-                Button {
-                    model.redeemOfferCode()
-                } label: {
-                    Label("Redeem Promo Code", systemImage: "tag")
-                        .foregroundStyle(Color.cfAccent)
-                }
-                .accessibilityLabel("Redeem a promotional offer code")
-                .accessibilityHint("Opens the App Store offer code redemption sheet")
-            }
-        default:
-            EmptyView()
         }
     }
 

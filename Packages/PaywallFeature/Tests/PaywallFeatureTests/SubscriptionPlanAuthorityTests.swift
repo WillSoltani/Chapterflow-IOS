@@ -496,7 +496,7 @@ struct EntitlementPlanAuthorityTests {
         #expect(service.isPro)
     }
 
-    @Test("a past-due PRO is still the server's PRO for display, but never gates as Pro")
+    @Test("a past-due PRO gates as Pro and is not active for display")
     func pastDueProIsNotFree() async {
         let api = MockAPIClient()
         await stubEntitlements(api, body: Self.proPastDueBody)
@@ -505,7 +505,7 @@ struct EntitlementPlanAuthorityTests {
         await service.refresh()
 
         #expect(service.planAuthority == .pro(isActive: false))
-        #expect(!service.isPro)
+        #expect(service.isPro)
     }
 
     @Test("a local StoreKit subscription never turns a server FREE into Pro or a start")

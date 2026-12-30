@@ -1,6 +1,7 @@
 import SwiftUI
 import Testing
 import Foundation
+import CoreKit
 import DesignSystem
 import Models
 import Persistence
@@ -139,6 +140,31 @@ struct ReaderViewMountingTests {
             firstView(CFErrorState.self, in: view) != nil,
             "a reader that could not load its chapter showed no failure treatment"
         )
+    }
+
+    /// The button label `CFErrorState` was given; it draws no button without one.
+    private func failureAction(_ error: AppError, suite: String) async throws -> String? {
+        let model = await reader(suite: suite, chapterResponse: .failure(error), isOffline: false)
+        let state = try #require(firstView(CFErrorState.self, in: ReaderView(readerModel: model).body))
+        let label = Mirror(reflecting: state).children.first { $0.label == "retryLabel" }
+        return try #require(label).value as? String
+    }
+
+    // The chapter GET runs the free-book check too, and its copy names support.
+    @Test("a free-book refusal offers support, not a retry")
+    func freeBookRefusalOffersSupport() async throws {
+        let refusals: [AppError] = [
+            .rateLimited(retryAfter: nil, scope: .freeBookReview),
+            .server(code: "email_verification_required", message: "m", requestId: nil, refusal: .forbidden),
+        ]
+        for refusal in refusals {
+            #expect(try await failureAction(refusal, suite: "cf.test.mount.freebook") == "Contact Support")
+        }
+        #expect(try await failureAction(.offline, suite: "cf.test.mount.retry") == "Try Again")
+        #expect(try await failureAction(
+            .server(code: "chapter_locked", message: "m", requestId: nil, refusal: .forbidden),
+            suite: "cf.test.mount.locked"
+        ) == nil)
     }
 }
 

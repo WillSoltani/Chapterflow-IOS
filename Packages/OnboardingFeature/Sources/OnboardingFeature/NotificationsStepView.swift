@@ -23,13 +23,10 @@ import DesignSystem
 /// `readingReminderEnabled`, syncs them to the account, and shows them on the
 /// Notification Settings screen.
 ///
-/// What the app cannot currently do is *deliver*.
-/// `LocalNotificationScheduler.scheduleReadingReminder` is reachable only via
-/// `reschedule(input:)`, which has no production caller — the P9.3 wiring note
-/// in `NotificationsFeature.swift` is an unexecuted instruction — so no daily
-/// `UNCalendarNotificationTrigger` is created on any current path. The copy
-/// below therefore describes the preference write it performs and says plainly
-/// that delivery is not switched on yet.
+/// Delivery is real too: `SessionNotifications` reschedules
+/// `LocalNotificationScheduler`, which creates the daily reminder on the device
+/// from that preference. iOS shows it only with permission, so the copy below
+/// names that one condition.
 struct NotificationsStepView: View {
     @Bindable var model: OnboardingModel
 
@@ -116,11 +113,8 @@ struct NotificationsStepView: View {
                 subtitle: "Change or disable notifications any time in Settings."
             )
 
-            // Says exactly what the app can do with this answer today. The
-            // scheduler that would fire the reminder has no production caller
-            // yet, so claiming a daily notification here would be a promise the
-            // app cannot keep.
-            Text("Daily reminders aren't sending yet — your time is saved and ready for them.")
+            // The one condition left after "Yes": iOS has to allow notifications.
+            Text("Your daily reminder starts if you allow notifications.")
                 .cfTextStyle(.footnote)
                 .foregroundStyle(Color.cfContentSecondary)
                 .fixedSize(horizontal: false, vertical: true)

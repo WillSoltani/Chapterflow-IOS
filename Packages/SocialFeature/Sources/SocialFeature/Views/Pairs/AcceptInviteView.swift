@@ -318,7 +318,7 @@ public struct AcceptInviteView: View {
     private func partnerLine(_ pair: ReadingPair) -> some View {
         let who = Self.safetyActionSubject(for: pair)
         return Text(
-            "You and \(pair.partnerDisplayName ?? "your partner") can now see each other's progress."
+            "You and \(pair.partnerDisplayName ?? "your partner") can each share your streak and progress from Privacy Settings in Profile."
         )
         .font(.cfBody)
         .foregroundStyle(Color.cfSecondaryLabel)
