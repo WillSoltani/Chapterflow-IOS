@@ -176,8 +176,8 @@ extension LocalizationComponentGuardTests {
         "VerificationCodeField": ["code"],
     ]
 
-    /// String literals currently passed to those parameters, by file: 74 sites
-    /// in 19 files, none of them catalog-backed and none of them convertible
+    /// String literals currently passed to those parameters, by file: 73 sites
+    /// in 18 files, none of them catalog-backed and none of them convertible
     /// without changing the components' public signatures first.
     ///
     /// This is the honest scope statement WP-L10N-02 owes: the sweep converted
@@ -202,7 +202,6 @@ extension LocalizationComponentGuardTests {
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/GlobalSearchView.swift": 8,
         "Packages/LibraryFeature/Sources/LibraryFeature/Views/HomeView.swift": 4,
         "Packages/OnboardingFeature/Sources/OnboardingFeature/OnboardingCompletionState.swift": 4,
-        "Packages/ReaderFeature/Sources/ReaderFeature/Views/ReaderView.swift": 1,
         "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/BlockConfirmationView.swift": 1,
         "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/BlockedPeopleView.swift": 4,
         "Packages/SocialFeature/Sources/SocialFeature/Views/Safety/ReportView.swift": 1,

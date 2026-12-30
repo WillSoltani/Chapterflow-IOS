@@ -24,6 +24,7 @@ public struct ReaderView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.openURL) private var openURL
 
     public init(readerModel: ReaderModel) {
         _readerModel = State(initialValue: readerModel)
@@ -78,12 +79,20 @@ public struct ReaderView: View {
     /// say they are offline and offer the way back, and no transport description,
     /// backend message, or URL ever reaches the screen.
     private func errorView(error: UserFacingError) -> some View {
-        CFErrorState(
+        let action: (label: String, run: () -> Void)? = if error.recovery == .retry {
+            (String(localized: "Try Again"), { readerModel.load() })
+        } else if error.isFreeBookRefusal {
+            // The copy names support, so the screen carries the way there.
+            (String(localized: "Contact Support"), { openURL(ChapterFlowWebLinks.support) })
+        } else {
+            nil
+        }
+        return CFErrorState(
             title: error.title,
             message: error.message,
             systemImage: error.category == .connection ? "wifi.slash" : "exclamationmark.triangle",
-            retryLabel: error.recovery == .retry ? "Try Again" : nil,
-            retry: error.recovery == .retry ? { readerModel.load() } : nil
+            retryLabel: action?.label,
+            retry: action?.run
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color.cfBackground)
