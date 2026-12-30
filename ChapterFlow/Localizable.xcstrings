@@ -15004,16 +15004,6 @@
         }
       }
     },
-    "Your daily reminder starts if you allow notifications." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Your daily reminder starts if you allow notifications."
-          }
-        }
-      }
-    },
     "Your Pro access comes from your %@." : {
       "localizations" : {
         "en" : {
@@ -15110,6 +15100,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your daily goal builds a consistent reading habit. Adjust it whenever your schedule changes."
+          }
+        }
+      }
+    },
+    "Your daily reminder starts if you allow notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your daily reminder starts if you allow notifications."
           }
         }
       }
