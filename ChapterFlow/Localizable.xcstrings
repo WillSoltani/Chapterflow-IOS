@@ -8780,6 +8780,26 @@
         }
       }
     },
+    "Pass a chapter quiz today to keep your %lld-day streak." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pass a chapter quiz today to keep your %lld-day streak."
+          }
+        }
+      }
+    },
+    "Pass a chapter quiz today to keep your streak alive." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pass a chapter quiz today to keep your streak alive."
+          }
+        }
+      }
+    },
     "Passed" : {
       "localizations" : {
         "en" : {
@@ -9396,26 +9416,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Reach the required tier to buy this item."
-          }
-        }
-      }
-    },
-    "Read something today to keep your %lld-day streak." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Read something today to keep your %lld-day streak."
-          }
-        }
-      }
-    },
-    "Read something today to keep your streak alive." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Read something today to keep your streak alive."
           }
         }
       }
@@ -11205,12 +11205,12 @@
         }
       }
     },
-    "Shields protect your streak when life gets in the way. Missing a day consumes one shield automatically — your streak stays alive. Shields are earned by reaching reading milestones and maintaining long streaks." : {
+    "Shields protect your streak when life gets in the way. Missing a day consumes one shield automatically — your streak stays alive." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Shields protect your streak when life gets in the way. Missing a day consumes one shield automatically — your streak stays alive. Shields are earned by reaching reading milestones and maintaining long streaks."
+            "value" : "Shields protect your streak when life gets in the way. Missing a day consumes one shield automatically — your streak stays alive."
           }
         }
       }
@@ -11956,12 +11956,12 @@
         }
       }
     },
-    "Streak at risk. Read something today to keep your %lld-day streak." : {
+    "Streak at risk. Pass a chapter quiz today to keep your %lld-day streak." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Streak at risk. Read something today to keep your %lld-day streak."
+            "value" : "Streak at risk. Pass a chapter quiz today to keep your %lld-day streak."
           }
         }
       }

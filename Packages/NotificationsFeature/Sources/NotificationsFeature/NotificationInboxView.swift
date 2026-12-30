@@ -376,7 +376,7 @@ private let sampleNotifications: [AppNotification] = [
         notificationId: "n3",
         type: .streakReminder,
         title: "Don't break your streak!",
-        body: "You're on a 5-day streak. Read something today to keep it going.",
+        body: "You're on a 5-day streak. Pass a chapter quiz today to keep it going.",
         isRead: true,
         createdAt: "2024-01-15T18:00:00.000Z",
         deepLink: "chapterflow://library"

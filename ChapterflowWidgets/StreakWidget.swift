@@ -61,7 +61,7 @@ struct StreakSmallView: View {
 
             if snapshot.streakAtRisk {
                 Spacer(minLength: .wS4)
-                Label("Read today!", systemImage: "exclamationmark.circle.fill")
+                Label("Pass a quiz!", systemImage: "exclamationmark.circle.fill")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(.orange)
                     .labelStyle(.titleAndIcon)
@@ -119,7 +119,7 @@ struct StreakMediumView: View {
                 Spacer()
 
                 if snapshot.streakAtRisk {
-                    Label("Read today to keep your streak!", systemImage: "exclamationmark.triangle.fill")
+                    Label("Pass a quiz today to keep your streak!", systemImage: "exclamationmark.triangle.fill")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.orange)
                         .labelStyle(.titleAndIcon)

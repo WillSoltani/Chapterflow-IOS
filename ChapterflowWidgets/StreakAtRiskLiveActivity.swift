@@ -5,8 +5,9 @@ import WidgetKit
 // MARK: - Streak-at-Risk Live Activity
 //
 // An evening countdown shown when the user's reading streak is about to reset
-// at midnight. The activity ends when the user reads (markStreakSaved) or at
-// midnight (dismissAtMidnight) via StreakAtRiskActivityManager.
+// at midnight. The activity ends when the server counts today for the streak
+// (a passed chapter quiz, markStreakSaved) or at midnight (dismissAtMidnight)
+// via StreakAtRiskActivityManager.
 
 // MARK: - Lock Screen / Banner
 

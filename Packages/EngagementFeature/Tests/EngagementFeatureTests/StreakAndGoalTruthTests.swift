@@ -198,3 +198,58 @@ struct DailyGoalUnknownRingTests {
         #expect(source.contains(".accessibilityValue(state.ringAccessibilityValue"))
     }
 }
+
+/// The server moves a streak only when a chapter quiz is passed
+/// (`updateStreakOnLoopComplete`), and it sells shields for points. No text may
+/// say that reading alone keeps the streak, or that shields come by themselves.
+@Suite("Streak copy follows what the server does")
+struct StreakCopyTruthTests {
+
+    private func text(_ path: String) throws -> String {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<5 { root.deleteLastPathComponent() }
+        return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
+    }
+
+    @Test("the at-risk banner, its label and the widgets ask for a passed quiz", arguments: [
+        ("Packages/EngagementFeature/Sources/EngagementFeature/Streak/StreakView.swift", [
+            #"Text("Pass a chapter quiz today to keep your \(streak.currentStreak)-day streak.")"#,
+            #"accessibilityLabel("Streak at risk. Pass a chapter quiz today to keep your \(streak.currentStreak)-day streak.")"#,
+        ]),
+        ("ChapterFlow/Localizable.xcstrings", [
+            #""Pass a chapter quiz today to keep your %lld-day streak." :"#,
+            #""Streak at risk. Pass a chapter quiz today to keep your %lld-day streak." :"#,
+            #""Pass a chapter quiz today to keep your streak alive." :"#,
+        ]),
+        ("ChapterflowWidgets/StreakWidget.swift", [
+            #"Label("Pass a quiz!""#, #"Label("Pass a quiz today to keep your streak!""#,
+        ]),
+        ("ChapterflowWidgets/Localizable.xcstrings", [
+            #""Pass a quiz!" :"#, #""Pass a quiz today to keep your streak!" :"#,
+        ]),
+    ])
+    func surfacesAskForAPassedQuiz(path: String, required: [String]) throws {
+        let source = try text(path)
+        // Read into a Bool first: a failure then prints the sentence, not the file.
+        for sentence in required {
+            let says = source.contains(sentence)
+            #expect(says, "\(path): \(sentence)")
+        }
+        for claim in ["Read something today", "Read today"] {
+            let claims = source.contains(claim)
+            #expect(!claims, "\(path) still says '\(claim)'")
+        }
+    }
+
+    @Test("the shields paragraph does not say that shields are earned by reading")
+    func shieldsAreNotPromised() throws {
+        let kept = "Missing a day consumes one shield automatically — your streak stays alive."
+        for path in ["Packages/EngagementFeature/Sources/EngagementFeature/Streak/StreakView.swift", "ChapterFlow/Localizable.xcstrings"] {
+            let source = try text(path)
+            let endsAfterWhatIsTrue = source.contains(kept + "\"")
+            let promisesEarning = source.contains("Shields are earned")
+            #expect(endsAfterWhatIsTrue, "\(path)")
+            #expect(!promisesEarning, "\(path)")
+        }
+    }
+}

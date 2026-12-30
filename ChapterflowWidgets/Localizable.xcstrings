@@ -391,6 +391,26 @@
         }
       }
     },
+    "Pass a quiz today to keep your streak!" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pass a quiz today to keep your streak!"
+          }
+        }
+      }
+    },
+    "Pass a quiz!" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pass a quiz!"
+          }
+        }
+      }
+    },
     "Pause audio" : {
       "localizations" : {
         "en" : {
@@ -437,26 +457,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Playing"
-          }
-        }
-      }
-    },
-    "Read today to keep your streak!" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Read today to keep your streak!"
-          }
-        }
-      }
-    },
-    "Read today!" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Read today!"
           }
         }
       }

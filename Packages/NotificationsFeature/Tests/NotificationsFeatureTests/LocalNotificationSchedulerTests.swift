@@ -168,11 +168,11 @@ struct LocalNotificationSchedulerTests {
         await sched.reschedule(input: input)
 
         #expect(spy.hasPending(id: LocalNotificationID.streakAtRisk))
-        let trigger = spy.addedRequests
-            .first { $0.identifier == LocalNotificationID.streakAtRisk }?
-            .trigger as? UNCalendarNotificationTrigger
+        let request = spy.addedRequests.first { $0.identifier == LocalNotificationID.streakAtRisk }
+        let trigger = request?.trigger as? UNCalendarNotificationTrigger
         #expect(trigger?.repeats == false)
         #expect(trigger?.dateComponents.hour == 20)
+        #expect(request?.content.body == "Pass a chapter quiz today to keep your streak alive.")
     }
 
     @Test("cancels streak-at-risk reminder when readToday is true")

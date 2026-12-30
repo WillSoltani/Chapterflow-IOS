@@ -24,9 +24,9 @@ public struct StreakAtRiskAttributes: ActivityAttributes, Sendable {
 // MARK: - StreakAtRiskStatus (dynamic)
 
 public struct StreakAtRiskStatus: Codable, Hashable, Sendable {
-    /// The local midnight deadline by which the user must read to keep the streak.
+    /// The local midnight deadline by which the user must pass a chapter quiz to keep the streak.
     public var midnightDeadline: Date
-    /// Whether the user has already read today (activity should end if true).
+    /// Whether the server already counts today for the streak (activity should end if true).
     public var isStreakSaved: Bool
 
     public init(midnightDeadline: Date, isStreakSaved: Bool = false) {
