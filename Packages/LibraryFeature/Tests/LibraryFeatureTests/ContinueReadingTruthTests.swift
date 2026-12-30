@@ -161,6 +161,20 @@ struct ContinueReadingTruthTests {
         #expect(bookCard.accessibilityLabel == "Listed Book, by A. Author, 2 of 10 chapters complete")
     }
 
+    @Test("a listed count below the finished chapters: the current chapter, no ring and no '2 of 1'")
+    func disprovenCatalogCountIsNotDrawn() throws {
+        let row = try #require(try Self.deployedProgress().progress.first)
+        let book = BookCatalogItem(
+            bookId: "b-unlisted", title: "New Book", author: "A. Author",
+            categories: [], tags: [], cover: nil, variantFamily: .emh, chapterCount: 1
+        )
+
+        let card = ContinueReadingCard(book: book, progress: row, onTap: {})
+        #expect(card.ringFraction == nil)
+        #expect(card.accessibilityLabel == "New Book, chapter 3")
+        #expect(BookCardView(book: book, progress: row).progressCaption(row) == .currentChapter(3))
+    }
+
     @Test("a catalog chapterCount is a known total when the progress row has none")
     func catalogCountIsAKnownTotal() throws {
         let row = try #require(try Self.deployedProgress().progress.first)

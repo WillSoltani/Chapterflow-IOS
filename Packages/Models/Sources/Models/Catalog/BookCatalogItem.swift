@@ -29,7 +29,9 @@ public struct BookCatalogItem: Codable, Sendable, Identifiable, Equatable {
     /// Cosmetic — sorts the "New & Updated" shelf; absent on the wire today.
     public let updatedAt: String?
     /// Chapter count from the web catalog shape; used to derive progress
-    /// fractions when the progress endpoint omits totals.
+    /// fractions when the progress endpoint omits totals. `nil` when unknown,
+    /// which on the wire is also a count of 1: the list route floors a book its
+    /// presentation index does not hold yet to "1 chapter".
     public let chapterCount: Int?
 
     public var id: String { bookId }
@@ -94,7 +96,7 @@ public struct BookCatalogItem: Codable, Sendable, Identifiable, Equatable {
         currentPublishedVersion = c.decodeFirst(
             Int.self, keys: [.currentPublishedVersion, .publishedVersion])
         updatedAt = c.decodeFirst(String.self, keys: [.updatedAt])
-        chapterCount = c.decodeFirst(Int.self, keys: [.chapterCount])
+        chapterCount = c.decodeFirst(Int.self, keys: [.chapterCount]).flatMap { $0 > 1 ? $0 : nil }
     }
 
     /// Always encodes the canonical shape (caches must stay stable even
