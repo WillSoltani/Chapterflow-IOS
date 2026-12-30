@@ -103,7 +103,7 @@ struct OnboardingCopyGuardTests {
     /// The five comments that state a limitation and stay as they are.
     private static let truthClaimKeys = [
         "Yes, remind me — iOS will ask for permission next",
-        "Daily reminder saved — reminders aren't sending yet.",
+        "Daily reminder saved. It starts once you allow notifications.",
         "No daily reminder. You can turn one on in Settings.",
         "iOS will ask you to allow notifications next.",
         "This becomes your daily reminder setting.",
@@ -139,6 +139,23 @@ struct OnboardingCopyGuardTests {
         for key in Self.approvedKeys where key != "Start Reading" {
             #expect(screens.contains("\"\(key)\""), "\(key) is no longer the copy on screen")
         }
+    }
+
+    /// `SessionNotifications` schedules the daily reminder on the device, so no
+    /// first-run screen may say that reminders are not being sent.
+    @Test("first run says when the daily reminder starts, not that it is missing")
+    func firstRunSaysWhenTheReminderStarts() throws {
+        let screens = try OnboardingSources.all().values.joined()
+        let catalog = try OnboardingSources.repoFile("ChapterFlow/Localizable.xcstrings")
+        for key in [
+            "Daily reminder saved. It starts once you allow notifications.",
+            "Your daily reminder starts once you allow notifications.",
+        ] {
+            #expect(screens.contains("\"\(key)\""), "\(key) is not on screen")
+            #expect(catalog.contains("\"\(key)\" : {"), "\(key) is not in the String Catalog")
+        }
+        #expect(!screens.contains("sending yet"))
+        #expect(!catalog.contains("sending yet"))
     }
 
     // MARK: T (Invariant 19)

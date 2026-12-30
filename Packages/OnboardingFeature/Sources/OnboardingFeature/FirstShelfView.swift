@@ -169,8 +169,8 @@ struct FirstShelfView: View {
 
     /// The reminder line is the honesty test of this screen: it reports the
     /// answer the user actually gave, including the case where they declined,
-    /// and it repeats ``NotificationsStepView``'s standing limitation rather
-    /// than implying a notification will arrive tonight.
+    /// and it names the permission the reminder still depends on rather than
+    /// implying a notification will arrive tonight.
     ///
     /// It reads the *pre-prompt decision*, not `notificationsAuthorized`. On the
     /// accepting path the system dialog has not been spent yet — that happens on
@@ -183,7 +183,7 @@ struct FirstShelfView: View {
             identifier: "onboarding-first-shelf-reminder"
         ) {
             if acceptedReminders {
-                Text("Daily reminder saved — reminders aren't sending yet.")
+                Text("Daily reminder saved. It starts once you allow notifications.")
             } else {
                 Text("No daily reminder. You can turn one on in Settings.")
             }

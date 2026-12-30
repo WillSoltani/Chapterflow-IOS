@@ -4370,13 +4370,13 @@
         }
       }
     },
-    "Daily reminder saved — reminders aren't sending yet." : {
+    "Daily reminder saved. It starts once you allow notifications." : {
       "comment" : "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Daily reminder saved — reminders aren't sending yet."
+            "value" : "Daily reminder saved. It starts once you allow notifications."
           }
         }
       }
@@ -4387,16 +4387,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Daily reminder time"
-          }
-        }
-      }
-    },
-    "Daily reminders aren't sending yet — your time is saved and ready for them." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Daily reminders aren't sending yet — your time is saved and ready for them."
           }
         }
       }
@@ -15010,6 +15000,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Your ChapterFlow account didn't confirm the change, so usage analytics is still off."
+          }
+        }
+      }
+    },
+    "Your daily reminder starts once you allow notifications." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your daily reminder starts once you allow notifications."
           }
         }
       }
