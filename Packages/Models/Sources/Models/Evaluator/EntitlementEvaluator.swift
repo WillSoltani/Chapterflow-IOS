@@ -18,8 +18,8 @@ public struct EntitlementEvaluator: Sendable {
 
     /// `true` only for a Pro in good standing (`proStatus == "active"`).
     ///
-    /// Never a gate. It confirms a new purchase and tells a screen whether the
-    /// plan needs attention; access is ``isPro(_:)``.
+    /// Never a gate, only the strict check that confirms a purchase. Access is
+    /// ``isPro(_:)``.
     public func isProInGoodStanding(_ entitlement: Entitlement) -> Bool {
         isPro(entitlement) && entitlement.proStatus == "active"
     }

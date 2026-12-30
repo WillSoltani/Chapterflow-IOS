@@ -37,10 +37,13 @@ struct PastDueAccessTests {
 
     // MARK: - Access
 
-    @Test("the entitlement service gates on the server's plan", arguments: [
-        ("past_due", "stripe"), ("past_due", "apple"), ("inactive", "admin"), ("some_future_status", "stripe"),
+    /// Only a failed payment leaves the reader something to do. A complimentary
+    /// Pro is stored without a status, which the server sends as `inactive`.
+    @Test("the entitlement service gates on the server's plan and flags only a failed payment", arguments: [
+        ("past_due", "stripe", false), ("past_due", "apple", false),
+        ("inactive", "admin", true), ("some_future_status", "stripe", true),
     ])
-    func serviceKeepsPro(status: String, source: String) async {
+    func serviceKeepsPro(status: String, source: String, isActive: Bool) async {
         let api = MockAPIClient()
         await stubEntitlements(api, body: Self.body(status: status, source: source))
         let service = EntitlementService(storeKitService: ScriptedStoreKitService(), apiClient: api, store: freshStore())
@@ -48,7 +51,7 @@ struct PastDueAccessTests {
         await service.refresh()
 
         #expect(service.isPro)
-        #expect(service.planAuthority == .pro(isActive: false), "Settings still says the plan needs attention")
+        #expect(service.planAuthority == .pro(isActive: isActive))
         #expect(!service.isAwaitingBackendVerification)
     }
 
@@ -94,6 +97,32 @@ struct PastDueAccessTests {
         )
         #expect(state == .appleGracePeriod(productID: "", expiresAt: graceEnd))
         #expect(state.requiresBillingAttention)
+    }
+
+    /// StoreKit's date is the failed renewal's, already past during the grace.
+    @Test("the grace end is the server's date, never StoreKit's", arguments: [true, false])
+    func graceEndIsTheServersDate(serverKnowsOfTheFailure: Bool) {
+        let failedRenewal = Date(timeIntervalSince1970: 1_799_000_000)
+        let graceEnd = Date(timeIntervalSince1970: 1_800_000_000)
+        let state = SubscriptionManagementModel.computeState(
+            entitlement: Self.entitlement(
+                status: serverKnowsOfTheFailure ? "past_due" : "active", source: "apple",
+                periodEnd: serverKnowsOfTheFailure ? graceEnd : failedRenewal
+            ),
+            skStatus: .inGracePeriod(productID: monthly, expirationDate: failedRenewal)
+        )
+        #expect(state == .appleGracePeriod(productID: monthly, expiresAt: serverKnowsOfTheFailure ? graceEnd : nil))
+    }
+
+    /// The server's date is a period end. It says neither when billing stopped
+    /// nor when access ends, so the screen has no date to show.
+    @Test("a past-due web subscription shows no dated details")
+    func pastDueWebSubscriptionHasNoDetails() {
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(!SubscriptionDetailState.stripePastDue(renewsAt: date).hasDetails)
+        #expect(SubscriptionDetailState.stripeActive(renewsAt: date, cancelsAtPeriodEnd: false).hasDetails)
+        #expect(!SubscriptionDetailState.free.hasDetails)
+        #expect(!SubscriptionDetailState.unknown.hasDetails)
     }
 
     // MARK: - Expired transactions

@@ -72,6 +72,17 @@ public enum SubscriptionDetailState: Sendable, Equatable {
         }
     }
 
+    /// `true` when the Subscription screen has something to list under Details.
+    ///
+    /// A past-due Stripe plan has not: the server's date is the end of a billing
+    /// period, which says neither when billing stopped nor when access ends.
+    var hasDetails: Bool {
+        switch self {
+        case .stripePastDue, .free, .unknown: return false
+        default: return true
+        }
+    }
+
     /// `true` when a billing-attention banner should be prominently shown.
     public var requiresBillingAttention: Bool {
         switch self {
@@ -376,8 +387,10 @@ public final class SubscriptionManagementModel {
         backendIsPastDue: Bool
     ) -> SubscriptionDetailState {
         switch skStatus {
-        case .inGracePeriod(let pid, let exp):
-            return .appleGracePeriod(productID: pid, expiresAt: exp)
+        case .inGracePeriod(let pid, _):
+            // StoreKit's date is the failed renewal's, already past. The grace
+            // end comes from the server once it has recorded the failure.
+            return .appleGracePeriod(productID: pid, expiresAt: backendIsPastDue ? backendPeriodEnd : nil)
         case .inBillingRetry(let pid):
             return .appleBillingRetry(productID: pid)
         case .revoked:

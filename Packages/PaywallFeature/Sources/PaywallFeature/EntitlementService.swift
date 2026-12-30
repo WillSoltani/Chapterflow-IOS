@@ -51,9 +51,10 @@ public enum EntitlementPlanAuthority: Sendable, Equatable {
     case unknown
     /// The server said FREE. `remainingFreeStarts` is the server's count.
     case free(remainingFreeStarts: Int)
-    /// The server said PRO, which grants access. `isActive` is
-    /// `proStatus == "active"` and is for display only: a past-due or otherwise
-    /// non-active Pro keeps its access and shows that the plan needs attention.
+    /// The server said PRO, which grants access. `isActive` is for display only.
+    /// It is false while a failed payment is retried (`proStatus == "past_due"`),
+    /// the one status the reader can act on: that Pro keeps its access and shows
+    /// that the plan needs attention. A complimentary Pro may have no status.
     case pro(isActive: Bool)
 }
 
@@ -525,7 +526,7 @@ public final class EntitlementService {
         guard let honored else { return .unknown }
         switch honored.plan {
         case .pro:
-            return .pro(isActive: EntitlementEvaluator().isProInGoodStanding(honored))
+            return .pro(isActive: honored.proStatus != "past_due")
         case .free:
             return .free(remainingFreeStarts: honored.remainingFreeStarts)
         case .unknown:

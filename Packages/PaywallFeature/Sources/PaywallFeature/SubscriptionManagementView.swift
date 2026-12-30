@@ -165,8 +165,7 @@ public struct SubscriptionManagementView: View {
 
     @ViewBuilder
     private var detailsSection: some View {
-        // Nothing to detail before a plan is confirmed, or for the server's FREE.
-        if model.detailState != .unknown && model.detailState != .free {
+        if model.detailState.hasDetails {
             Section("Details") {
                 switch model.detailState {
                 case .appleActive(_, let renewsAt):
@@ -187,8 +186,6 @@ public struct SubscriptionManagementView: View {
                 case .stripeActive(let renewsAt, let cancels):
                     dateRow(label: cancels ? "Cancels" : "Renews", date: renewsAt, tint: cancels ? .orange : nil)
                     autoRenewRow(autoRenews: !cancels)
-                case .stripePastDue(let renewsAt):
-                    dateRow(label: "Billing paused since", date: renewsAt, tint: .red)
                 case .licenseActive(let key, let expiresAt):
                     if let key {
                         LabeledContent("License Key", value: key)
@@ -202,7 +199,7 @@ public struct SubscriptionManagementView: View {
                 case .adminOrOther(_, let expiresAt):
                     sourceRow(source: model.detailState.proSourceKind)
                     dateRow(label: "Expires", date: expiresAt)
-                case .free, .unknown:
+                case .stripePastDue, .free, .unknown:
                     EmptyView()
                 }
             }
