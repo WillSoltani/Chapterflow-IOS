@@ -187,15 +187,18 @@ public final class OnboardingModel {
         guard (try? workPermit.validate(ticket)) != nil else { return }
 
         if remote.provesCompletion {
+            let wasFinishedHere = hasQueuedCompletion
             try? workPermit.commit(ticket) {
                 completionState = .idle
                 hasQueuedCompletion = false
                 draftStore.clear()
                 preferences.onboardingCompleted = true
             }
-            // An answer this run still holds was never delivered: the
-            // completion landed, but its confirmation did not reach the device.
-            await deliverReminderChoice(ticket: ticket)
+            // A run finished here still owes its answer: the completion landed,
+            // but its confirmation did not reach the device. A run left before
+            // its end owes nothing, and the account was onboarded elsewhere:
+            // its old answer must not undo a reminder set there since.
+            if wasFinishedHere { await deliverReminderChoice(ticket: ticket) }
             return
         }
 
@@ -371,20 +374,22 @@ public final class OnboardingModel {
     /// not acknowledged completion. It is not server-owned: the reminder is a
     /// local `UNCalendarNotificationTrigger`, its sink write is durable-local,
     /// and the completion route never carries `reminderHour`/`reminderMinute` —
-    /// so an answer not delivered here is lost rather than deferred.
+    /// so an answer not delivered here is lost rather than deferred. Its record
+    /// is given up before the hand-off, which waits for a request: an app killed
+    /// during that wait must not deliver the answer again later.
     public func continueWithQueuedCompletion() async {
         guard hasQueuedCompletion, termsGate == .confirmed else { return }
         guard let ticket = try? workPermit.begin() else { return }
         do {
             try workPermit.commit(ticket) {
                 completionState = .queued
+                draftStore.clearDeliveredReminderAnswer()
                 preferences.onboardingCompleted = true
             }
         } catch {
             return
         }
         await deliverReminderChoice(ticket: ticket)
-        try? workPermit.commit(ticket) { draftStore.clearDeliveredReminderAnswer() }
     }
 
     // MARK: Private — navigation helpers

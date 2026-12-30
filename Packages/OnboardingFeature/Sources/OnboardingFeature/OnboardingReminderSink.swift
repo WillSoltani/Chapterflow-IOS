@@ -42,9 +42,10 @@ public protocol OnboardingReminderSink: AnyObject {
 /// this is a scoped hand-off rather than a fire-and-forget durable write.
 ///
 /// Delivering *before* the confirming commit was the alternative; it was
-/// rejected because the sink's first act is a network preferences fetch, which
-/// would hold the finished onboarding cover on screen for a round trip at the
-/// most important moment of the flow.
+/// rejected because the sink, once it has kept the answer on the device, also
+/// waits for a network preferences fetch, which would hold the finished
+/// onboarding cover on screen for a round trip at the most important moment of
+/// the flow.
 @MainActor
 func deliverOnboardingReminder(
     to sink: any OnboardingReminderSink,

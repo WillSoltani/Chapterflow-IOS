@@ -123,8 +123,8 @@ public struct OnboardingDraftStore {
         try? store.set(draft, forKey: Self.storageKey)
     }
 
-    /// Drops the answer from a completion still queued, once the flow has
-    /// delivered it. The replay then finds no decision and leaves the reminder
+    /// Drops the answer from a completion still queued, as the flow hands it
+    /// over itself. The replay then finds no decision and leaves the reminder
     /// and push settings as they are, so a choice the reader has changed in
     /// Settings since is never undone by a later launch.
     func clearDeliveredReminderAnswer() {
