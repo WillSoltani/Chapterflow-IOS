@@ -4370,13 +4370,13 @@
         }
       }
     },
-    "Daily reminder saved. It starts once you allow notifications." : {
+    "Daily reminder saved. It starts if you allow notifications." : {
       "comment" : "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Daily reminder saved. It starts once you allow notifications."
+            "value" : "Daily reminder saved. It starts if you allow notifications."
           }
         }
       }
@@ -15004,12 +15004,12 @@
         }
       }
     },
-    "Your daily reminder starts once you allow notifications." : {
+    "Your daily reminder starts if you allow notifications." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Your daily reminder starts once you allow notifications."
+            "value" : "Your daily reminder starts if you allow notifications."
           }
         }
       }

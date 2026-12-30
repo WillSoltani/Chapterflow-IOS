@@ -30,7 +30,7 @@
   "Topics": "Section label above the topics the user chose during onboarding. WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
   "None picked — the library opens on everything.": "WP-ONB-03 first-run copy, approved as written under OD-25 (ship as written; the owner made no catalog edit before W6).",
   "%lld minutes a day": "The user's daily reading goal on the first-run summary. The number is 10, 20 or 30.",
-  "Daily reminder saved. It starts once you allow notifications.": "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
+  "Daily reminder saved. It starts if you allow notifications.": "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
   "No daily reminder. You can turn one on in Settings.": "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
   "iOS will ask you to allow notifications next.": "WP-ONB-03 first-run copy. NOT owner-tunable: this line states a limitation the app actually has, so retuning it changes a truth claim.",
   "Start Reading": {

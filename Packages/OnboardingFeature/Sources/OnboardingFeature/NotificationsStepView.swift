@@ -114,7 +114,7 @@ struct NotificationsStepView: View {
             )
 
             // The one condition left after "Yes": iOS has to allow notifications.
-            Text("Your daily reminder starts once you allow notifications.")
+            Text("Your daily reminder starts if you allow notifications.")
                 .cfTextStyle(.footnote)
                 .foregroundStyle(Color.cfContentSecondary)
                 .fixedSize(horizontal: false, vertical: true)

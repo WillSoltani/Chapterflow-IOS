@@ -100,7 +100,7 @@ public final class OnboardingModel {
     /// ``NotificationPromptCoordinator``. The flow never calls
     /// `UNUserNotificationCenter` itself, so "the pre-prompt comes first" is a
     /// rule with an owner rather than a convention each call site keeps.
-    @ObservationIgnored private let promptCoordinator: NotificationPromptCoordinator
+    @ObservationIgnored let promptCoordinator: NotificationPromptCoordinator
 
     // MARK: Init
 
