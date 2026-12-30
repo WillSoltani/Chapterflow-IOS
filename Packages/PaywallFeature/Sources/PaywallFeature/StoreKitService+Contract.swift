@@ -53,7 +53,9 @@ public struct StoreKitTransactionOutcome: Sendable, Equatable {
         /// An automatic pass skipped it because it is in the rejection memory.
         /// Nothing was posted and nothing was finished.
         case skippedPreviouslyRejected(PermanentRejectionReason)
-        /// A transient failure (offline, 5xx, unknown code, ...). Still retryable.
+        /// A transient failure (offline, 5xx, unknown code, ...), or an expired
+        /// transaction in its billing grace period, which is not posted. Still
+        /// retryable.
         case transientFailure(code: String)
         /// Account state (signed out, re-auth, forbidden), not a verdict on the
         /// transaction. Still retryable once the account state is fixed.

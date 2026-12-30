@@ -7,9 +7,21 @@ public struct EntitlementEvaluator: Sendable {
 
     // MARK: - Pro status
 
-    /// `true` if the user holds an active Pro subscription.
+    /// `true` if the server opens Pro for this account.
+    ///
+    /// The plan decides, whatever `proStatus` says, because that is the rule of
+    /// every server gate. The server moves the plan to FREE when access ends; until
+    /// then a failed payment is `PRO` with `past_due` while it is retried.
     public func isPro(_ entitlement: Entitlement) -> Bool {
-        entitlement.plan == .pro && entitlement.proStatus == "active"
+        entitlement.plan == .pro
+    }
+
+    /// `true` only for a Pro in good standing (`proStatus == "active"`).
+    ///
+    /// Never a gate. It confirms a new purchase and tells a screen whether the
+    /// plan needs attention; access is ``isPro(_:)``.
+    public func isProInGoodStanding(_ entitlement: Entitlement) -> Bool {
+        isPro(entitlement) && entitlement.proStatus == "active"
     }
 
     // MARK: - Book access
@@ -17,7 +29,7 @@ public struct EntitlementEvaluator: Sendable {
     /// `true` if the user can start (or continue) the given book.
     ///
     /// Access is granted when ANY of the following is true:
-    /// - The user is Pro (active).
+    /// - The user is Pro.
     /// - The book is in the user's unlocked-book list.
     /// - The user has remaining free-start slots.
     public func canStart(bookId: String, entitlement: Entitlement) -> Bool {

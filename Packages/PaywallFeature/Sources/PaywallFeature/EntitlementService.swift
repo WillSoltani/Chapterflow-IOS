@@ -51,9 +51,9 @@ public enum EntitlementPlanAuthority: Sendable, Equatable {
     case unknown
     /// The server said FREE. `remainingFreeStarts` is the server's count.
     case free(remainingFreeStarts: Int)
-    /// The server said PRO. `isActive` is `proStatus == "active"`, the gating
-    /// condition of ``EntitlementService/isPro``; a past-due or otherwise
-    /// non-active Pro is still the server's PRO, not Free.
+    /// The server said PRO, which grants access. `isActive` is
+    /// `proStatus == "active"` and is for display only: a past-due or otherwise
+    /// non-active Pro keeps its access and shows that the plan needs attention.
     case pro(isActive: Bool)
 }
 
@@ -82,9 +82,9 @@ public final class EntitlementService {
 
     // MARK: - Public state
 
-    /// `true` when the user holds an active Pro subscription.
-    ///
-    /// `true` only when the backend confirms Pro with `proStatus == "active"`.
+    /// `true` when the server's gates open Pro for this account
+    /// (`EntitlementEvaluator.isPro`: the plan decides, not `proStatus`) and the
+    /// offline lease honors that answer.
     public private(set) var isPro: Bool = false
 
     /// What the server has said about the plan, for display (CL-049). Gating
@@ -499,9 +499,7 @@ public final class EntitlementService {
         )
         entitlementAuthorityHonored = evaluation.verdict == .honored
 
-        let backendIsPro = backendEntitlement.map { e in
-            e.plan == .pro && e.proStatus == "active"
-        } ?? false
+        let backendIsPro = backendEntitlement.map(EntitlementEvaluator().isPro) ?? false
         // The lease only ever NARROWS: an expired/unknown authority degrades the
         // presentation to unentitled without granting anything the server had not
         // already granted. Server authority is preserved — this never grants beyond
@@ -527,7 +525,7 @@ public final class EntitlementService {
         guard let honored else { return .unknown }
         switch honored.plan {
         case .pro:
-            return .pro(isActive: honored.proStatus == "active")
+            return .pro(isActive: EntitlementEvaluator().isProInGoodStanding(honored))
         case .free:
             return .free(remainingFreeStarts: honored.remainingFreeStarts)
         case .unknown:

@@ -8,6 +8,9 @@ import Networking
 enum ServerPlanRead: Sendable, Equatable {
     /// `plan == PRO` and `proStatus == "active"`.
     case confirmedPro
+    /// `plan == PRO` with another status, such as `past_due`. The account has Pro
+    /// access, but this does not confirm a purchase that was just made.
+    case proNeedsAttention
     /// The server answered and did not confirm Pro.
     case notPro
     /// The read failed; nothing is known (unknown ≠ FREE).
@@ -174,6 +177,8 @@ extension PaywallModel {
     /// - Server confirms Pro: StoreKit's state is preferred so billing banners
     ///   (grace period, billing retry) surface; the needs-help state clears; a
     ///   purchase waiting for approval or confirmation becomes `.success`.
+    /// - Server says Pro with another status: access is the same, but nothing that
+    ///   waits for a purchase to be confirmed changes.
     /// - Server says not Pro: a StoreKit lapsed (`.expired`/`.revoked`) or
     ///   `.inBillingRetry` status is kept so the win-back offer and the billing
     ///   banner can show (CL-050). None of them is `isPro`, so nothing is granted.
@@ -189,9 +194,14 @@ extension PaywallModel {
             return .unavailable
         }
 
-        if entitlement.plan == .pro && entitlement.proStatus == "active" {
+        let evaluator = EntitlementEvaluator()
+        if evaluator.isPro(entitlement) {
             subscriptionStatus = storeStatus.isPro ? storeStatus : .subscribed(productID: "", expirationDate: nil)
             proSource = entitlement.proSource
+            guard evaluator.isProInGoodStanding(entitlement) else {
+                syncNeedsHelpFromMemory()
+                return .proNeedsAttention
+            }
             serverConfirmedPro()
             return .confirmedPro
         }

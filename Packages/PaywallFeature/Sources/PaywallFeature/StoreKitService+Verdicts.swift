@@ -26,6 +26,7 @@ struct StoreKitTransactionSnapshot: Sendable, Equatable {
     let originalTransactionID: UInt64
     let productID: String
     let ownership: StoreKitOwnership
+    let expirationDate: Date?
     let jwsRepresentation: String
 }
 
@@ -70,6 +71,7 @@ extension StoreKitService {
                     originalTransactionID: transaction.originalID,
                     productID: transaction.productID,
                     ownership: StoreKitOwnership(transaction.ownershipType),
+                    expirationDate: transaction.expirationDate,
                     jwsRepresentation: result.jwsRepresentation
                 ),
                 finish: { await transaction.finish() }
@@ -165,7 +167,12 @@ extension StoreKitService {
         }
     }
 
-    /// Verifies every element for an automatic or explicit pass.
+    /// Verifies every `currentEntitlements` element for an automatic or explicit pass.
+    ///
+    /// StoreKit keeps an expired transaction in that list only during Apple's
+    /// billing grace period. The server reads a posted expired transaction as the
+    /// end of the subscription and would close the grace early, so it is never
+    /// posted: the grace itself reaches the server through Apple's notification.
     func outcomes(
         for candidates: [StoreKitCandidateResult],
         mode: StoreKitVerifyMode,
@@ -174,6 +181,14 @@ extension StoreKitService {
         var outcomes: [StoreKitTransactionOutcome] = []
         for candidate in candidates {
             try requireActive(generation: generation)
+            if case .verified(let verified) = candidate,
+               let expiration = verified.snapshot.expirationDate, expiration <= Date() {
+                outcomes.append(StoreKitTransactionOutcome(
+                    productID: verified.snapshot.productID,
+                    result: .transientFailure(code: "transaction_expired")
+                ))
+                continue
+            }
             outcomes.append(try await outcome(for: candidate, mode: mode))
         }
         return outcomes

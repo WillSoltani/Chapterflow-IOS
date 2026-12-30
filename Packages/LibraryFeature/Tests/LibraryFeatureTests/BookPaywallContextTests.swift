@@ -53,6 +53,30 @@ struct BookPaywallContextTests {
         return model
     }
 
+    /// The server keeps the plan PRO while a failed renewal is retried, and
+    /// `start-book` accepts it, so the book opens and is not sold.
+    @Test("A past-due Pro starts a new book and is not sold one")
+    func pastDueProStarts() async {
+        let repo = FakeBookDetailRepository(
+            manifest: Fixtures.bookManifest,
+            state: Self.notStarted,
+            entitlement: EntitlementResponse(
+                entitlement: Entitlement(
+                    plan: .pro, proStatus: "past_due", proSource: "stripe",
+                    freeBookSlots: 0, unlockedBookIds: [],
+                    unlockedBooksCount: 0, remainingFreeStarts: 0,
+                    currentPeriodEnd: nil, cancelAtPeriodEnd: nil,
+                    licenseKey: nil, licenseExpiresAt: nil
+                ),
+                paywall: nil
+            )
+        )
+        let model = BookDetailModel(bookId: Fixtures.bookManifest.bookId, repository: repo)
+        await model.fetch()
+
+        #expect(model.primaryAction == .startReading)
+    }
+
     @Test("A locked book's primary action raises the paywall named for its manifest title")
     func titledGate() async {
         let model = await Self.lockedModel()

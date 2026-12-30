@@ -234,7 +234,7 @@ public final class SubscriptionManagementModel {
             let (response, skStatus) = try await (entitlementFetch, skStatusFetch)
             detailState = Self.computeState(entitlement: response.entitlement, skStatus: skStatus)
             activeTransactionID = await storeKitService.currentTransactionID()
-            if response.entitlement.plan == .pro, response.entitlement.proStatus == "active" {
+            if EntitlementEvaluator().isProInGoodStanding(response.entitlement) {
                 // The server confirmed Pro: the needs-help state clears and the
                 // records are marked resolved, never forgotten (invariants 12-13).
                 needsHelp = nil
@@ -342,17 +342,18 @@ public final class SubscriptionManagementModel {
         let source = ProSourceKind(rawSource: entitlement.proSource)
         let periodEnd = parseDate(entitlement.currentPeriodEnd)
         let cancelAtEnd = entitlement.cancelAtPeriodEnd ?? false
+        let isPastDue = entitlement.proStatus == "past_due"
 
         switch source {
         case .apple:
             return computeAppleState(
                 skStatus: skStatus,
                 backendPeriodEnd: periodEnd,
-                backendCancelAtEnd: cancelAtEnd
+                backendCancelAtEnd: cancelAtEnd,
+                backendIsPastDue: isPastDue
             )
         case .stripe:
-            let isProStatusPastDue = entitlement.proStatus == "past_due"
-            if isProStatusPastDue {
+            if isPastDue {
                 return .stripePastDue(renewsAt: periodEnd)
             }
             return .stripeActive(renewsAt: periodEnd, cancelsAtPeriodEnd: cancelAtEnd)
@@ -371,7 +372,8 @@ public final class SubscriptionManagementModel {
     private nonisolated static func computeAppleState(
         skStatus: SubscriptionStatus,
         backendPeriodEnd: Date?,
-        backendCancelAtEnd: Bool
+        backendCancelAtEnd: Bool,
+        backendIsPastDue: Bool
     ) -> SubscriptionDetailState {
         switch skStatus {
         case .inGracePeriod(let pid, let exp):
@@ -391,6 +393,10 @@ public final class SubscriptionManagementModel {
             return .appleActive(productID: pid, renewsAt: exp ?? backendPeriodEnd)
         case .notSubscribed, .unknown:
             // Backend confirms Apple Pro but SK hasn't synced yet — trust backend.
+            // A past-due Apple Pro is always its billing grace period.
+            if backendIsPastDue {
+                return .appleGracePeriod(productID: "", expiresAt: backendPeriodEnd)
+            }
             if backendCancelAtEnd {
                 return .applyCancelling(productID: "", expiresAt: backendPeriodEnd)
             }
