@@ -54,8 +54,10 @@ struct ErrorMapperLongWaitTests {
         let rendered = try #require(UserFacingError.mapping(error))
 
         #expect(rendered.title == "Free Book Not Opened")
-        #expect(rendered.message == "We can't open another free book from this device right now. "
-            + "Please try again later, or contact support if you share this device.")
+        // The check can refuse on the network alone, and it can refuse a first free
+        // book, so the words may claim neither this device nor an earlier book.
+        #expect(rendered.message == "We can't open this free book right now. "
+            + "Please try again later, or contact support if you share this device or network.")
         #expect(rendered.recovery == .none)
         #expect(error.errorDescription == rendered.message, "one wording on every surface")
     }

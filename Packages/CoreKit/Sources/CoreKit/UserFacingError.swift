@@ -130,6 +130,13 @@ public struct UserFacingError: Error, Sendable, Equatable {
 
     public static let compatibility = UserFacingError(category: .compatibility)
 
+    /// Whether the check in front of a free book refused this. No retry clears it
+    /// in a moment and its copy names support, so a screen offers support in place
+    /// of a retry.
+    public var isFreeBookRefusal: Bool {
+        category == .freeBookNotOpened || category == .emailNotVerified
+    }
+
     /// Approved, fixed copy only. Callers never pass arbitrary backend text.
     public var title: String {
         switch category {
@@ -158,7 +165,7 @@ public struct UserFacingError: Error, Sendable, Equatable {
         case .freeBookNotOpened:
             return "Free Book Not Opened"
         case .emailNotVerified:
-            return "Verify Your Email"
+            return "Email Not Verified"
         }
     }
 
@@ -188,9 +195,9 @@ public struct UserFacingError: Error, Sendable, Equatable {
         case .requestNotCompleted:
             return "ChapterFlow couldn't complete this request."
         case .freeBookNotOpened:
-            return "We can't open another free book from this device right now. Please try again later, or contact support if you share this device."
+            return "We can't open this free book right now. Please try again later, or contact support if you share this device or network."
         case .emailNotVerified:
-            return "Please verify your email address before you open a free book. If you need help, contact support."
+            return "We need a verified email address before we can open a free book. Please contact support for help."
         }
     }
 

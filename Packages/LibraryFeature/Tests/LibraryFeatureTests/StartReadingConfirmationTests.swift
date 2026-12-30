@@ -248,7 +248,7 @@ struct StartReadingConfirmationTests {
         "a free-book refusal says what it is and never offers a retry",
         arguments: [
             (429, "free_access_review_required", "Free Book Not Opened"),
-            (403, "email_verification_required", "Verify Your Email"),
+            (403, "email_verification_required", "Email Not Verified"),
         ]
     )
     func freeBookRefusalOffersNoRetry(_ status: Int, _ code: String, _ title: String) async throws {
@@ -264,8 +264,7 @@ struct StartReadingConfirmationTests {
         let error = try #require(model.startError)
         #expect(error.title == title)
         #expect(error.recovery == .none)
-        #expect(BookDetailView.startErrorOffersSupport(error), "the copy names support, so the notice links to it")
-        #expect(!BookDetailView.startErrorOffersSupport(UserFacingError(category: .serviceUnavailable)))
+        #expect(error.isFreeBookRefusal, "the copy names support, so the notice links to it")
         #expect(log.opened.isEmpty)
         #expect(!model.isStartConfirmed)
     }

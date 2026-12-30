@@ -59,15 +59,17 @@ struct UserFacingErrorTests {
         #expect(rendered.recovery == .none)
     }
 
-    @Test("a typed email_verification_required says that the email must be verified, with no retry")
+    // No screen in the app verifies the email of a signed-in reader, so the copy
+    // names support instead of asking for a step the reader cannot take here.
+    @Test("a typed email_verification_required names the email and support, with no retry")
     func emailVerificationNamesTheEmail() throws {
         let requestId = "req-observe1234567890"
         let rendered = try mapped(.server(
             code: "email_verification_required", message: "m", requestId: requestId, refusal: .forbidden
         ))
-        #expect(rendered.title == "Verify Your Email")
-        #expect(rendered.message == "Please verify your email address before you open a free book. "
-            + "If you need help, contact support.")
+        #expect(rendered.title == "Email Not Verified")
+        #expect(rendered.message == "We need a verified email address before we can open a free book. "
+            + "Please contact support for help.")
         #expect(rendered.recovery == .none)
         #expect(rendered.requestId == requestId)
     }
@@ -117,6 +119,20 @@ struct UserFacingErrorTests {
         #expect(rendered.recovery == .none)
         #expect(rendered.requestId == requestId)
         #expect(rendered.message == UserFacingError(category: .lockedContent).message, "no new string")
+    }
+
+    @Test("only the two refusals of the free-book check count as one")
+    func freeBookRefusals() throws {
+        #expect(try mapped(.rateLimited(retryAfter: nil, scope: .freeBookReview)).isFreeBookRefusal)
+        #expect(try mapped(.server(
+            code: "email_verification_required", message: "m", requestId: nil, refusal: .forbidden
+        )).isFreeBookRefusal)
+
+        #expect(try !mapped(.rateLimited(retryAfter: nil, scope: .quizAttempts)).isFreeBookRefusal)
+        #expect(try !mapped(.server(
+            code: "chapter_locked", message: "m", requestId: nil, refusal: .forbidden
+        )).isFreeBookRefusal)
+        #expect(try !mapped(.offline).isFreeBookRefusal)
     }
 
     @Test("a daily cap has its own fixed copy and no retry; a burst 429 is unchanged")
