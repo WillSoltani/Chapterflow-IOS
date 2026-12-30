@@ -119,6 +119,20 @@ struct AppErrorTests {
         #expect(!(noMessage.errorDescription ?? "").isEmpty)
     }
 
+    @Test("only a burst 429 is retryable; every scope keeps the case's own code")
+    func rateLimitScopes() {
+        let scopes: [AppError.RateLimitScope] = [.burst, .daily, .quizAttempts, .freeBookReview]
+        for scope in scopes {
+            let error = AppError.rateLimited(retryAfter: nil, scope: scope)
+            #expect(error.rateLimitScope == scope)
+            #expect(error.isRetryable == (scope == .burst), "\(scope)")
+            #expect(error.isDailyLimit == (scope == .daily), "\(scope)")
+            #expect(error.code == "rate_limited")
+        }
+        #expect(AppError.rateLimited(retryAfter: 5).rateLimitScope == .burst, "the default is unchanged")
+        #expect(AppError.offline.rateLimitScope == nil)
+    }
+
     // MARK: W4-SESSION-NETWORK (DEGRADED, THROTTLE)
 
     @Test("the local-auth failure is a typed, non-auth, non-server value that never says signed out")

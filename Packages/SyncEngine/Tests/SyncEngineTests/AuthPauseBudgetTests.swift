@@ -100,6 +100,17 @@ struct AuthPauseBudgetTests {
         #expect(row.attemptCount == SyncStore.defaultTerminalRetryCeiling)
     }
 
+    @Test("every 429 is recorded alike; only a burst is sent again inside the pass")
+    func rateLimitScopes() {
+        let scopes: [AppError.RateLimitScope] = [.burst, .daily, .quizAttempts, .freeBookReview]
+        for scope in scopes {
+            let error = AppError.rateLimited(retryAfter: nil, scope: scope)
+            #expect(MutationFailureCode(error: error) == .rateLimited)
+            #expect(MutationFailureCode(error: error).isPassWide)
+            #expect(SyncEngine.isRetryableDispatchFailure(error) == (scope == .burst))
+        }
+    }
+
     @Test("MutationFailureCode classifies the new failures without falling to unknown")
     func failureCodes() {
         #expect(MutationFailureCode(error: AppError.localAuthUnavailable) == .localAuthUnavailable)

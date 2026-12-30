@@ -52,13 +52,24 @@ struct UserFacingErrorTests {
         }
     }
 
-    @Test("other typed 403s keep the permission category but offer no retry")
-    func otherTypedForbiddenKeepPermission() throws {
-        for code in ["email_verification_required", "account_deleted"] {
-            let rendered = try mapped(.server(code: code, message: "m", requestId: nil, refusal: .forbidden))
-            #expect(rendered.category == .permission, "\(code)")
-            #expect(rendered.recovery == .none)
-        }
+    @Test("a typed account_deleted keeps the permission category but offers no retry")
+    func accountDeletedKeepsPermission() throws {
+        let rendered = try mapped(.server(code: "account_deleted", message: "m", requestId: nil, refusal: .forbidden))
+        #expect(rendered.category == .permission)
+        #expect(rendered.recovery == .none)
+    }
+
+    @Test("a typed email_verification_required says that the email must be verified, with no retry")
+    func emailVerificationNamesTheEmail() throws {
+        let requestId = "req-observe1234567890"
+        let rendered = try mapped(.server(
+            code: "email_verification_required", message: "m", requestId: requestId, refusal: .forbidden
+        ))
+        #expect(rendered.title == "Verify Your Email")
+        #expect(rendered.message == "Please verify your email address before you open a free book. "
+            + "If you need help, contact support.")
+        #expect(rendered.recovery == .none)
+        #expect(rendered.requestId == requestId)
     }
 
     // W6-STORE-INTEGRITY (V5-19, red-team E): the two reasons the download GETs and the plan
@@ -119,6 +130,10 @@ struct UserFacingErrorTests {
         let burst = try mapped(.rateLimited(retryAfter: nil, envelope: envelope, scope: .burst))
         #expect(burst.category == .serviceUnavailable)
         #expect(burst.recovery == .retry)
+
+        let quiz = try mapped(.rateLimited(retryAfter: nil, envelope: envelope, scope: .quizAttempts))
+        #expect(quiz.category == .requestNotCompleted, "never an outage that ends in a moment")
+        #expect(quiz.recovery == .none)
     }
 
     @Test("values constructed without a refusal keep their pre-W2 categories")
@@ -134,8 +149,12 @@ struct UserFacingErrorTests {
 
     @Test("every new category has non-empty fixed copy and a distinct support code")
     func newCategoriesHaveFixedCopy() {
-        let categories: [UserFacingError.Category] = [.upgradeRequired, .lockedContent, .dailyLimitReached]
-        let expectedCodes = ["CF-BD-UPGRADE-001", "CF-BD-LOCKED-001", "CF-BD-LIMIT-001"]
+        let categories: [UserFacingError.Category] = [
+            .upgradeRequired, .lockedContent, .dailyLimitReached, .freeBookNotOpened, .emailNotVerified,
+        ]
+        let expectedCodes = [
+            "CF-BD-UPGRADE-001", "CF-BD-LOCKED-001", "CF-BD-LIMIT-001", "CF-BD-FREEBOOK-001", "CF-BD-EMAIL-001",
+        ]
         for (category, code) in zip(categories, expectedCodes) {
             let error = UserFacingError(category: category, recovery: .none)
             #expect(!error.title.isEmpty)

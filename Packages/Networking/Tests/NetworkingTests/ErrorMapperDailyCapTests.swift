@@ -78,25 +78,13 @@ let campaignQuestionLimit = DeployedRateLimit(
     provenance: "ask/route.ts:35-38 (220cc8ae)"
 )
 
-/// Deployed 429s that are NOT daily caps: they keep today's burst behaviour.
+/// Deployed 429s that a short wait clears: they keep the burst behaviour.
 let deployedBurstRateLimits: [DeployedRateLimit] = [
     // app/app/api/book/_lib/quiz-submit-service.ts:402-410 (`details.retryAfterSeconds`, no header)
     DeployedRateLimit(
         code: "attempt_cooldown",
         message: "Retake is temporarily locked after repeated failed attempts.",
         provenance: "_lib/quiz-submit-service.ts:405-407"
-    ),
-    // app/app/api/book/_lib/quiz-submit-service.ts:424-430
-    DeployedRateLimit(
-        code: "attempt_rate_limited",
-        message: "Too many quiz attempts. Please wait before trying again.",
-        provenance: "_lib/quiz-submit-service.ts:426-428"
-    ),
-    // app/app/api/book/_lib/abuse.ts:243-247
-    DeployedRateLimit(
-        code: "free_access_review_required",
-        message: "We detected unusual free-access activity from this browser. Please try again later or contact support if this is a shared device.",
-        provenance: "_lib/abuse.ts:243-247"
     ),
 ]
 
@@ -178,7 +166,7 @@ struct ErrorMapperDailyCapTests {
         #expect(error == .rateLimited(retryAfter: nil))
         #expect(!error.isDailyLimit)
         #expect(error.isRetryable)
-        #expect(error.serverEnvelope?.code == burst.code, "the quiz timers keep their code for W3")
+        #expect(error.serverEnvelope?.code == burst.code, "the quiz cooldown keeps its code")
         #expect(error.serverEnvelope?.message == burst.message)
         #expect(error.errorDescription == "You're going a little fast. Please try again in a moment.")
     }
