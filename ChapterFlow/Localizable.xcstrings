@@ -283,7 +283,7 @@
       }
     },
     "%@, streak: %@, %@" : {
-      "comment" : "VoiceOver label for a reading-partner row: first %@ is the partner's name, second is the streak text ('Hidden by your partner' when hidden), third is the pairing status.",
+      "comment" : "VoiceOver label for a reading-partner row: first %@ is the partner's name, second is the streak text ('Not shared' when the setting is off), third is the pairing status.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
@@ -6165,17 +6165,6 @@
         }
       }
     },
-    "Hidden by your partner" : {
-      "comment" : "Shown in place of a reading partner's figure (streak, books, last active) the partner chose not to share. Hidden, not zero.",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Hidden by your partner"
-          }
-        }
-      }
-    },
     "Hide Contents" : {
       "localizations" : {
         "en" : {
@@ -6519,12 +6508,12 @@
         }
       }
     },
-    "Invite a friend to stay accountable and see each other's progress." : {
+    "Invite a friend to stay accountable. You can nudge each other and choose what to share." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Invite a friend to stay accountable and see each other's progress."
+            "value" : "Invite a friend to stay accountable. You can nudge each other and choose what to share."
           }
         }
       }
@@ -7970,6 +7959,17 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Not saved. %@"
+          }
+        }
+      }
+    },
+    "Not shared" : {
+      "comment" : "Shown in place of a reading partner's figure (streak, books, last active) whose privacy setting is off. It is off by default. Not zero.",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not shared"
           }
         }
       }
@@ -11165,12 +11165,12 @@
         }
       }
     },
-    "Share the link below. Once they accept, you'll see each other's streaks and progress." : {
+    "Share the link below. Once they accept, each of you can share your streak and progress from Privacy Settings in Profile." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Share the link below. Once they accept, you'll see each other's streaks and progress."
+            "value" : "Share the link below. Once they accept, each of you can share your streak and progress from Privacy Settings in Profile."
           }
         }
       }
@@ -12980,13 +12980,13 @@
         }
       }
     },
-    "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. A setting that is off shows as hidden. All fields are hidden by default." : {
-      "comment" : "Privacy settings footer: what the toggles control; off means hidden; hidden by default.",
+    "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. When a setting is off, your partner doesn't see that information. Both settings are off by default." : {
+      "comment" : "Privacy settings footer: what the toggles control; both are off until the reader turns them on.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. A setting that is off shows as hidden. All fields are hidden by default."
+            "value" : "These settings control what your reading partner sees on the Reading Partners screens and on your public profile. When a setting is off, your partner doesn't see that information. Both settings are off by default."
           }
         }
       }
@@ -14722,12 +14722,12 @@
         }
       }
     },
-    "You and %@ can now see each other's progress." : {
+    "You and %@ can each share your streak and progress from Privacy Settings in Profile." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You and %@ can now see each other's progress."
+            "value" : "You and %@ can each share your streak and progress from Privacy Settings in Profile."
           }
         }
       }
@@ -14833,12 +14833,12 @@
         }
       }
     },
-    "You won't be able to see each other's progress any more. This can't be undone." : {
+    "You'll no longer see each other's profile or anything you share. This can't be undone." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "You won't be able to see each other's progress any more. This can't be undone."
+            "value" : "You'll no longer see each other's profile or anything you share. This can't be undone."
           }
         }
       }

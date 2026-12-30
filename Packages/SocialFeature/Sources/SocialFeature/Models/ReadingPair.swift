@@ -74,7 +74,7 @@ public struct ReadingPair: Codable, Sendable, Identifiable, Equatable {
     public let partnerDisplayName: String?
     public let partnerAvatarUrl: String?
     /// `partner.currentStreak`; `nil` when the body carried no partner summary,
-    /// the partner hid it, or the V1-02 server could not read it. The deployed
+    /// the partner does not share it, or the V1-02 server could not read it. The deployed
     /// server (`ef6f6a7ee`) sends 0 when it could not read the streak, so this
     /// is never presented as more than the number.
     public let partnerCurrentStreak: Int?
@@ -184,11 +184,12 @@ public struct ReadingPair: Codable, Sendable, Identifiable, Equatable {
 /// `_lib/pair-partner-core.ts:1-40`): a hidden figure is `null` with its
 /// visibility flag `false`; a figure whose read failed is `null` with its flag
 /// `true`; never 0. A flag that is `false` hides the figure even if a value
-/// came with it, so a toggle the partner turned off is never overridden.
+/// came with it, so the partner's setting is never overridden.
 public enum PartnerFigure<Value: Sendable & Equatable>: Sendable, Equatable {
     /// The server's value.
     case shown(Value)
-    /// The partner turned the matching privacy toggle off.
+    /// The matching privacy toggle is off. Both are off until the partner turns
+    /// them on, so this does not mean that the partner hid anything.
     case hiddenByPartner
     /// Not known: the read failed, or the body predates `visibility`.
     case unknown
@@ -216,8 +217,8 @@ public enum PartnerFigure<Value: Sendable & Equatable>: Sendable, Equatable {
 
 /// The copy for a partner figure that is not a value.
 enum PartnerFigureCopy {
-    /// A figure the partner chose not to share.
-    static let hidden = String(localized: "Hidden by your partner")
+    /// A figure whose privacy toggle is off, by choice or by default.
+    static let hidden = String(localized: "Not shared")
     /// A figure that is not known.
     static let unknown = "—"
 }

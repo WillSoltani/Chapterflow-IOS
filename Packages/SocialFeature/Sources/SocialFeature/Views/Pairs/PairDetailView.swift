@@ -140,7 +140,7 @@ public struct PairDetailView: View {
                 Button("Cancel", role: .cancel) {}
             },
             message: {
-                Text("You won't be able to see each other's progress any more. This can't be undone.")
+                Text("You'll no longer see each other's profile or anything you share. This can't be undone.")
             }
         )
         .overlay(alignment: .top) {
@@ -296,7 +296,7 @@ public struct PairDetailView: View {
     }
 
     /// The partner figures, in order: current streak, books in progress, last
-    /// active day. Each is the server's value, "Hidden by your partner" when
+    /// active day. Each is the server's value, "Not shared" when
     /// the partner's toggle is off, or the unknown placeholder (V1-05).
     /// Internal so a test can read what each card states.
     static func partnerTiles(for pair: ReadingPair) -> [ProfileStatItemView] {

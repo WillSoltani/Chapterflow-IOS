@@ -66,7 +66,7 @@ public struct InvitePairView: View {
                     .foregroundStyle(Color.cfLabel)
                     .multilineTextAlignment(.center)
 
-                Text("Share the link below. Once they accept, you'll see each other's streaks and progress.")
+                Text("Share the link below. Once they accept, each of you can share your streak and progress from Privacy Settings in Profile.")
                     .font(.cfBody)
                     .foregroundStyle(Color.cfSecondaryLabel)
                     .multilineTextAlignment(.center)

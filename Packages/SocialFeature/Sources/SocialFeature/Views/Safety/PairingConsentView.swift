@@ -383,11 +383,13 @@ public struct PairingConsentView: View {
 
     private var bulletList: some View {
         VStack(alignment: .leading, spacing: .cfSpacing12) {
-            bulletRow(icon: "chart.bar.fill", text: "See each other's reading progress and streaks")
+            // Sent to an active partner whatever the privacy settings say.
+            bulletRow(icon: "person.crop.circle.fill", text: "See each other's name, reader level and badge count")
+            // Both settings are off until the reader turns them on.
+            bulletRow(icon: "chart.bar.fill", text: "Share your streak and progress, if you choose to")
             // The only cap is the server's: one nudge per partner per day
             // (`me/pairs/[partnerId]/nudge/route.ts:30-33`).
             bulletRow(icon: "bell.badge.fill", text: "Send and receive reading nudges (one nudge per partner per day)")
-            bulletRow(icon: "person.crop.circle.fill", text: "View each other's public profiles")
             bulletRow(icon: "xmark.circle.fill", text: "Either partner can leave at any time")
         }
         .padding(.cfSpacing16)

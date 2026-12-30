@@ -179,7 +179,7 @@ nonisolated enum CFStubJourneyFixtures {
     /// `partner` is `_lib/pair-partner-core.ts` `buildPairPartnerSummary`, where a
     /// hidden figure is `null` with its flag `false`, and `lastActiveDate`
     /// follows `showStreak`. `ProfileSocialJourneyTests` requires the partner
-    /// views to say "Hidden by your partner" for it.
+    /// views to say "Not shared" for it.
     static let pairsPartnerHidden = """
     {"pair":{"PK":"BOOKUSER#uitest-user-123","SK":"PAIR#ACTIVE","entity":"BOOK_USER_PAIR","userId":"uitest-user-123","partnerId":"uitest-partner-456","pairedAt":"2026-09-01T10:00:00.000Z","status":"active","createdAt":"2026-09-01T10:00:00.000Z","updatedAt":"2026-09-01T10:00:00.000Z"},"partner":{"displayName":"Sam Rivera","currentStreak":null,"booksInProgress":null,"lastActiveDate":null,"visibility":{"showStreak":false,"showBooksFinished":false}}}
     """

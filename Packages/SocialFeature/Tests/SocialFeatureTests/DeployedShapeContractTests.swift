@@ -274,7 +274,7 @@ struct PairsPartnerVisibilityTests {
             + PairDetailView.partnerTiles(for: pair).map(\.statedContent.valueText)
     }
 
-    static let hidden = "Hidden by your partner"
+    static let hidden = "Not shared"
 
     @Test("the 68efafe registry sample decodes: a shown streak and day, hidden books")
     func registrySampleDecodes() throws {
@@ -289,7 +289,7 @@ struct PairsPartnerVisibilityTests {
         #expect(stated == ["12", "12", Self.hidden, PairDetailView.lastActiveText("2026-09-30")])
     }
 
-    @Test("a figure the partner hid reads 'Hidden by your partner', never the placeholder or 0")
+    @Test("a figure the partner does not share reads 'Not shared', never the placeholder or 0")
     func hiddenFiguresReadHidden() throws {
         let pair = try Self.pair(Self.body(partner: #"""
         {"displayName":"Sam","currentStreak":null,"booksInProgress":null,"lastActiveDate":null,
