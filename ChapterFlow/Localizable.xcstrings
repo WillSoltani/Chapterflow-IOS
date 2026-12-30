@@ -9844,6 +9844,16 @@
         }
       }
     },
+    "Refresh this quiz when you're ready to try again." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Refresh this quiz when you're ready to try again."
+          }
+        }
+      }
+    },
     "Refresh to find out whether the server recorded that attempt." : {
       "localizations" : {
         "en" : {
@@ -15000,6 +15010,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "You've reached the highest tier."
+          }
+        }
+      }
+    },
+    "You've tried this quiz several times in the last hour. Please try again in about an hour. Your answers are saved." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You've tried this quiz several times in the last hour. Please try again in about an hour. Your answers are saved."
           }
         }
       }

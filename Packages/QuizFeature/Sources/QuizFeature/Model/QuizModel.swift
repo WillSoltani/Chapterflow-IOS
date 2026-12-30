@@ -65,6 +65,9 @@ public final class QuizModel {
     /// True while a sent submission's fate is unknown — it may or may not have
     /// been graded. Never a pass, never a fail.
     public private(set) var submissionIsUnverified: Bool = false
+    /// True after the server refused a try because of its hourly limit, until the
+    /// next load: another submit right now can only be refused again.
+    public private(set) var attemptLimitReached: Bool = false
     /// Server-reported unlock that came back with a recorded attempt. Derived
     /// from `BookProgress.unlockedThroughChapterNumber`, never from a local guess.
     public private(set) var serverConfirmedUnlockedNextChapter: Bool = false
@@ -233,7 +236,8 @@ public final class QuizModel {
         }
         try? workPermit.commit(ticket) {
             selectedAnswers[questionId] = choiceId
-            submissionMessage = nil
+            // A changed answer does not end the hourly limit, so its notice stays.
+            if !attemptLimitReached { submissionMessage = nil }
         }
         scheduleDraftSave(session: session, ticket: ticket)
     }
@@ -346,16 +350,7 @@ public final class QuizModel {
                 phase = .active
             }
         } catch let error as AppError {
-            try? workPermit.commit(ticket) {
-                draftState = .saved
-                if Self.leavesSubmissionUnverified(error) {
-                    submissionIsUnverified = true
-                    submissionMessage = Self.unverifiedSubmissionMessage
-                } else {
-                    submissionMessage = error.errorDescription ?? error.code
-                }
-                phase = .active
-            }
+            try? workPermit.commit(ticket) { applySubmitFailure(error) }
         } catch {
             try? workPermit.commit(ticket) {
                 draftState = .saved
@@ -363,6 +358,20 @@ public final class QuizModel {
                 phase = .active
             }
         }
+    }
+
+    private func applySubmitFailure(_ error: AppError) {
+        draftState = .saved
+        if Self.leavesSubmissionUnverified(error) {
+            submissionIsUnverified = true
+            submissionMessage = Self.unverifiedSubmissionMessage
+        } else if error.rateLimitScope == .quizAttempts {
+            attemptLimitReached = true
+            submissionMessage = Self.attemptLimitMessage
+        } else {
+            submissionMessage = error.errorDescription ?? error.code
+        }
+        phase = .active
     }
 
     private func orderedResponses(for session: QuizClientSession) -> [QuizAnswerSubmission] {
@@ -376,6 +385,7 @@ public final class QuizModel {
     private func clearServerConfirmationState() {
         serverRecordedAttempt = nil
         submissionIsUnverified = false
+        attemptLimitReached = false
         serverConfirmedUnlockedNextChapter = false
         serverRecordedScore = nil
     }
@@ -498,11 +508,11 @@ public final class QuizModel {
     ///
     /// Wider than ``requiresSessionRefresh``: a session can still be perfectly
     /// submittable while the server's view of the attempt this device already
-    /// sent is unknown (``submissionIsUnverified``) or already recorded
-    /// (``serverRecordedAttempt``). Screens use this to keep the copy and the
-    /// offered control in agreement.
+    /// sent is unknown (``submissionIsUnverified``), already recorded
+    /// (``serverRecordedAttempt``) or refused (``attemptLimitReached``). Screens
+    /// use this to keep the copy and the offered control in agreement.
     public var requiresServerRefresh: Bool {
-        requiresSessionRefresh || submissionIsUnverified || serverRecordedAttempt != nil
+        requiresSessionRefresh || submissionIsUnverified || attemptLimitReached || serverRecordedAttempt != nil
     }
 
     private var sessionCanSubmit: Bool {

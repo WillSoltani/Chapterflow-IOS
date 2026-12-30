@@ -9,6 +9,13 @@ import CoreKit
 // grades or unlocks anything locally: it only reports fields the server sent.
 extension QuizModel {
 
+    /// The notice for the server's hourly limit on tries (429
+    /// `attempt_rate_limited`). The repository stores the draft before it sends a
+    /// try, so a refused one never loses the answers.
+    static let attemptLimitMessage = String(
+        localized: "You've tried this quiz several times in the last hour. Please try again in about an hour. Your answers are saved."
+    )
+
     /// What one server-confirmed response says about this chapter's quiz.
     struct ServerConfirmation {
         let recorded: ServerRecordedAttempt?

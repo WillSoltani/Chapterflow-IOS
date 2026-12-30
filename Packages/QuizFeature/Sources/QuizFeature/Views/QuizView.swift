@@ -308,6 +308,7 @@ public struct QuizView: View {
         Self.refreshRequiredMessage(
             isOnline: model.isOnline,
             unverified: model.submissionIsUnverified,
+            attemptLimitReached: model.attemptLimitReached,
             recorded: model.serverRecordedAttempt,
             sessionStatus: model.session?.status
         )
@@ -317,6 +318,7 @@ public struct QuizView: View {
     static func refreshRequiredMessage(
         isOnline: Bool,
         unverified: Bool,
+        attemptLimitReached: Bool = false,
         recorded: QuizModel.ServerRecordedAttempt?,
         sessionStatus: QuizSessionStatus?
     ) -> String {
@@ -330,6 +332,9 @@ public struct QuizView: View {
         }
         if unverified {
             return String(localized: "Refresh to find out whether the server recorded that attempt.")
+        }
+        if attemptLimitReached {
+            return String(localized: "Refresh this quiz when you're ready to try again.")
         }
         if recorded == .recordedAwaitingRetry, sessionStatus != .cooldown {
             return String(localized: "Refresh to see where this chapter stands.")
