@@ -27,10 +27,13 @@ NotificationsFeature screen or coordinator that production never constructs.
   turned Push Notifications off stays off until they act again.
 - iOS can allow notifications without either action: in iOS Settings, or in an app
   version older than this rule. The switch then stays off, so Settings shows
-  "Reminders only" instead of "On", says that other notifications are off for the
+  "Reminders only" instead of "On", says that other push notifications are off for the
   account, and offers the same Turn On Notifications button. That tap turns the switch
-  on; iOS is not asked again. Settings says "Turning on" until the server has confirmed
-  the change, and "On" only after that.
+  on; iOS is not asked again. Settings says "Turning on" while that change is on its way
+  and "On" after the server has confirmed it. If the server refuses the change, Settings
+  goes back to "Reminders only", and another tap sends it again. While the account's
+  settings cannot be loaded and no change is waiting, the row shows only what this device
+  knows: "On" for a registered device.
 - Everything else only reads permission. `NotificationAuthorizer.currentStatus()`
   feeds `APNSRegistrationManager` (it registers a device token only while permission
   is authorized or provisional) and `NotificationSettingsModel` (Notification Settings

@@ -16,6 +16,8 @@ import Synchronization
 private final class SystemPromptSpy {
     private(set) var requestCount = 0
     var granted = true
+    /// Runs while iOS is asking, before its answer is handed back.
+    var whileAsking: (() -> Void)?
 
     /// The closure handed to the coordinator. Every increment here is a real
     /// `requestAuthorization` in production — that is the whole point of
@@ -24,6 +26,7 @@ private final class SystemPromptSpy {
         { [self] in
             await MainActor.run {
                 self.requestCount += 1
+                self.whileAsking?()
                 return self.granted
             }
         }
@@ -232,13 +235,15 @@ struct NotificationPrePromptTests {
             model.acceptNotificationPrePrompt()
             #expect(model.expectsDailyReminder)
 
-            // What the shelf reads while it is drawn must also tell it to redraw.
+            // Asking iOS already redraws the shelf once, so the watch for the
+            // answer starts while iOS is still asking.
             let redraws = Mutex(0)
-            withObservationTracking {
-                _ = model.expectsDailyReminder
-                _ = model.owesSystemNotificationPrompt
-            } onChange: {
-                redraws.withLock { $0 += 1 }
+            spy.whileAsking = {
+                withObservationTracking {
+                    _ = model.expectsDailyReminder
+                } onChange: {
+                    redraws.withLock { $0 += 1 }
+                }
             }
             await model.requestNotificationsAndAdvance()
             #expect(!account.preferences.onboardingCompleted, "the shelf must still be on screen")

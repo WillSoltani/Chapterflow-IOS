@@ -205,6 +205,36 @@ struct NotificationPushSwitchTests {
         #expect(model.accountPushSwitch == .on)
     }
 
+    /// A refused change is kept on the phone but never sent again by itself, so
+    /// waiting for the server would never end.
+    @Test("a switch the server refused reads as off, and another tap sends it again")
+    func refusedSwitchIsOff() async {
+        let repo = FakeNotificationPreferencesRepository(preferences: Self.pushOff)
+        let model = model(repo, PromptingPermission(.authorized))
+        await model.onAppear()
+        repo.saveError = .invalidInput("invalid_notification_prefs")
+        await model.requestPermission()
+        await model.waitForPendingSave()
+        #expect(model.accountPushSwitch == .off)
+
+        repo.saveError = nil
+        await model.requestPermission()
+        await model.waitForPendingSave()
+        #expect(repo.savedPatches == [NotificationPreferencesPatch(channelsPush: true)])
+        #expect(model.accountPushSwitch == .on)
+    }
+
+    @Test("a switch turned on while the server's values are unknown waits for the server")
+    func unsentSwitchBeforeTheLoadIsTurningOn() async {
+        let repo = FakeNotificationPreferencesRepository(preferences: Self.pushOff)
+        repo.fetchError = .offline
+        let model = model(repo, PromptingPermission(.notDetermined))
+        await model.onAppear()
+        #expect(model.accountPushSwitch == .unknown)
+        await model.requestPermission()
+        #expect(model.accountPushSwitch == .turningOn)
+    }
+
     @Test("one account's grant never reaches another account on the same phone")
     func accountsAreIsolated() async {
         let system = PromptingPermission(.notDetermined)
@@ -284,7 +314,8 @@ struct PushSwitchSummaryTests {
             )
             #expect(summary.isDelivering == false)
             #expect(summary.statusLabel == "Reminders only")
-            #expect(summary.detail != nil)
+            // Email has its own switch, so only the pushes are off.
+            #expect(summary.detail?.contains("Other push notifications") == true)
             #expect(summary.showsTurnOn)
             #expect(summary.showsRetry == false)
             #expect(summary.showsSystemSettings == false)

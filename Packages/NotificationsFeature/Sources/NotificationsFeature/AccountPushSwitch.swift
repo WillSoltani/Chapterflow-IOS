@@ -1,11 +1,11 @@
 /// The account's push switch (the server's `channels.push`), as far as this device
 /// knows it. The server sends pushes only while its own value is on.
 public enum AccountPushSwitch: Sendable, Equatable {
-    /// The server's values are not loaded.
+    /// The server's values are not loaded, and this device owes it no change.
     case unknown
-    /// The server has it off.
+    /// The server has it off, also after it refused to turn it on.
     case off
-    /// The reader turned it on; the server has not confirmed that yet.
+    /// The reader turned it on; that is on its way, or waits for a connection.
     case turningOn
     /// The server has it on.
     case on
@@ -18,7 +18,7 @@ public enum AccountPushSwitch: Sendable, Equatable {
             return (
                 "Reminders only",
                 "Reminders set on this device can still arrive. "
-                    + "Other notifications, such as partner nudges, are off for your account."
+                    + "Other push notifications, such as partner nudges, are off for your account."
             )
         case .turningOn:
             return ("Turning on", "Waiting for ChapterFlow's server to confirm this change.")
@@ -32,8 +32,13 @@ extension NotificationSettingsModel {
     /// The switch by what the server confirmed, so a change that is only kept on
     /// this device is never shown as done.
     public var accountPushSwitch: AccountPushSwitch {
-        guard let shown = preferences, let confirmed = confirmedPreferences else { return .unknown }
+        // The stored change is not observable. Each write to it that the settings
+        // screens can cause also changes one of these two, so reading them here
+        // makes the screen redraw.
+        _ = (loadState, syncState)
+        let isOnItsWay = pendingChange()?.patch.channelsPush == true
+        guard let confirmed = confirmedPreferences else { return isOnItsWay ? .turningOn : .unknown }
         if confirmed.channels.push { return .on }
-        return shown.channels.push ? .turningOn : .off
+        return isOnItsWay ? .turningOn : .off
     }
 }

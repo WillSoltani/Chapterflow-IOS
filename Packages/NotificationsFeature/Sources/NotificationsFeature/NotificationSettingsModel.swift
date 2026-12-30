@@ -223,7 +223,9 @@ public final class NotificationSettingsModel {
         guard lifecycleGeneration == generation,
               permissionStatus == .authorized || permissionStatus == .provisional else { return }
         if loadState == .loaded, preferences != nil {
-            update { $0.channels.push = true }
+            // Shown as on after a refusal, so no change is left to find: the tap sends it again.
+            let owed = confirmedPreferences?.channels.push == true ? nil : true
+            update({ $0.channels.push = true }, sending: NotificationPreferencesPatch(channelsPush: owed))
         } else {
             retainUntilLoaded(NotificationPreferencesPatch(channelsPush: true))
             await load(generation: generation)
@@ -333,6 +335,10 @@ public final class NotificationSettingsModel {
     /// Applies a change to the shown preferences, retains the changed server keys
     /// durably and sends them. A no-op until the server's values have loaded.
     public func update(_ mutation: (inout NotificationPreferences) -> Void) {
+        update(mutation, sending: NotificationPreferencesPatch())
+    }
+
+    private func update(_ mutation: (inout NotificationPreferences) -> Void, sending owed: NotificationPreferencesPatch) {
         guard loadState == .loaded, let current = preferences else { return }
         var next = current
         mutation(&next)
@@ -349,7 +355,7 @@ public final class NotificationSettingsModel {
 
         let delta = NotificationPreferencesPatch.changes(
             from: current, to: next, deviceTimeZone: deviceTimeZone()
-        )
+        ).merging(owed)
         guard !delta.isEmpty else {
             preferences = next
             return
@@ -535,7 +541,7 @@ public final class NotificationSettingsModel {
 
     // MARK: - Storage
 
-    private func pendingChange() -> PendingPreferenceChange? {
+    func pendingChange() -> PendingPreferenceChange? {
         guard var change = pendingStore.value(PendingPreferenceChange.self, forKey: Self.pendingChangeKey) else { return nil }
         if change.rejection != nil, change.held == nil { (change.held, change.patch) = (change.patch, .init()) } // older record
         return change.patch.isEmpty && change.held?.isEmpty != false ? nil : change
