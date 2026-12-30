@@ -22,13 +22,15 @@ import OnboardingFeature
 /// reminders need permission. The onboarding step itself still promises no
 /// delivery (`NotificationsStepView`, owned by W6-ONBOARDING-TERMS).
 ///
-/// `onAppear()` is awaited first so that, once the preference block loads, the
-/// answer is an ordinary change laid over the server's values. When the load
-/// fails (offline, a 5xx) the answer is not dropped:
-/// `NotificationSettingsModel.applyReadingReminderAnswer` retains its keys in the
-/// account's store and sends them after the next successful load (the session
-/// owner reloads on every foreground). Durability belongs to the model, which
-/// persists the pending change before it attempts the server call.
+/// The answer is applied before anything is awaited: onboarding has already
+/// cleared its own record of it. With the server's values loaded it is an
+/// ordinary change laid over them. While they are unknown (loading, offline, a
+/// 5xx) `NotificationSettingsModel.applyReadingReminderAnswer` retains its keys
+/// in the account's store and sends them after the next successful load, which
+/// `onAppear()` starts here and the session owner starts on every foreground.
+///
+/// An accepted answer (`enabled`: the reader said yes and iOS allowed it) also
+/// turns the account's push switch on; the model owns that rule.
 @MainActor
 final class OnboardingReminderBridge: OnboardingReminderSink {
     private let settings: NotificationSettingsModel
@@ -38,10 +40,10 @@ final class OnboardingReminderBridge: OnboardingReminderSink {
     }
 
     func applyOnboardingReminder(hour: Int, minute: Int, enabled: Bool) async {
-        await settings.onAppear()
         settings.applyReadingReminderAnswer(
             reminderTimeLocal: onboardingReminderTimeString(hour: hour, minute: minute),
             enabled: enabled
         )
+        await settings.onAppear()
     }
 }

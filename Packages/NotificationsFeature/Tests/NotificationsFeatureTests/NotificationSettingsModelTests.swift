@@ -116,7 +116,7 @@ struct NotificationSettingsModelTests {
         await relaunched.waitForPendingSave()
         let sent = try #require(repo.savedPatches.last, "the answer was dropped")
         #expect(sent == NotificationPreferencesPatch(
-            readingReminderEnabled: true, reminderTimeLocal: "07:30", reminderTimezone: "America/Toronto"
+            channelsPush: true, readingReminderEnabled: true, reminderTimeLocal: "07:30", reminderTimezone: "America/Toronto"
         ))
         #expect(relaunched.syncState == .synced)
         #expect(relaunched.confirmedPreferences?.reminderTimeLocal == "07:30")

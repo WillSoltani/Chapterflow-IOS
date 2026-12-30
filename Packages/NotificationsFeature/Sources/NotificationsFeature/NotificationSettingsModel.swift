@@ -210,11 +210,24 @@ public final class NotificationSettingsModel {
         resendRetainedChangeIfAllowed(generation: generation)
     }
 
-    /// The screen's Turn On Notifications: asks iOS, then shows its answer.
+    /// The screen's Turn On Notifications: asks iOS, then shows its answer. When
+    /// iOS allows them (now, or already before the tap), the account's push
+    /// switch goes on too: the server pushes only while `channels.push` is true
+    /// (`push-fanout-core.ts`). Only this tap and the onboarding answer
+    /// (``applyReadingReminderAnswer(reminderTimeLocal:enabled:)``) turn it on;
+    /// a launch, a refresh or a foreground never does.
     public func requestPermission() async {
         let generation = lifecycleGeneration
         await systemPermissionRequest?()
         await refreshPermissionStatus(generation: generation)
+        guard lifecycleGeneration == generation,
+              permissionStatus == .authorized || permissionStatus == .provisional else { return }
+        if loadState == .loaded, preferences != nil {
+            update { $0.channels.push = true }
+        } else {
+            retainUntilLoaded(NotificationPreferencesPatch(channelsPush: true))
+            await load(generation: generation)
+        }
     }
 
     /// The screen's Retry: reloads after a failed load, otherwise sends the
@@ -359,19 +372,30 @@ public final class NotificationSettingsModel {
     /// its keys are retained in this account's store as a change made on this
     /// screen is, and the next successful load lays them over the server's values
     /// and sends them. Nothing is sent before a load succeeds.
+    ///
+    /// `enabled` is true only when the reader accepted and iOS allowed
+    /// notifications, so it turns the account's push switch on as well. `false`
+    /// says nothing about the switch and leaves it alone.
     public func applyReadingReminderAnswer(reminderTimeLocal: String, enabled: Bool) {
         if loadState == .loaded, preferences != nil {
             update { prefs in
                 prefs.reminderTimeLocal = reminderTimeLocal
                 prefs.readingReminderEnabled = enabled
+                if enabled { prefs.channels.push = true }
             }
             return
         }
-        let answer = NotificationPreferencesPatch(
-            readingReminderEnabled: enabled, reminderTimeLocal: reminderTimeLocal, reminderTimezone: deviceTimeZone()
-        )
+        retainUntilLoaded(NotificationPreferencesPatch(
+            channelsPush: enabled ? true : nil, readingReminderEnabled: enabled,
+            reminderTimeLocal: reminderTimeLocal, reminderTimezone: deviceTimeZone()
+        ))
+    }
+
+    /// Retains a change the reader made while the server's values are unknown.
+    /// The next successful load lays it over them and sends it.
+    private func retainUntilLoaded(_ answer: NotificationPreferencesPatch) {
         guard store(retainedChange(adding: answer)) else {
-            log.error("Failed to retain the onboarding reminder answer")
+            log.error("Failed to retain a change made before the preferences loaded")
             syncState = .notStored(Failure(
                 code: "local_store_unavailable",
                 message: String(localized: "This change couldn't be saved on this device.")
@@ -535,38 +559,6 @@ public final class NotificationSettingsModel {
         shown.reviewReminderEnabled = pendingStore.value(Bool.self, forKey: Self.reviewReminderKey)
             ?? NotificationPreferences.DeviceLocalDefault.reviewReminderEnabled
         return shown
-    }
-
-    // MARK: - Error classification
-
-    /// 400 `invalid_notification_prefs` / `invalid_settings_key` (and any other
-    /// 400 `invalid_*`, which Networking maps to ``AppError/invalidInput(_:envelope:)``),
-    /// 413 `payload_too_large`, and any other server refusal: the server would
-    /// answer the same body the same way (`settings-patch-core.ts:98-99,167-172`,
-    /// `http-guards-core.ts:185-248`). Everything else (offline, timeout, 5xx,
-    /// 409 `settings_write_conflict`, 401, rate limit) is transient.
-    static func isPermanentRejection(_ error: any Error) -> Bool {
-        guard let appError = error as? AppError else { return false }
-        switch appError {
-        case .invalidInput:
-            return true
-        case .server(let code, _, _, let refusal):
-            return code == "payload_too_large" || refusal != nil
-        case .unauthenticated, .reauthRequired, .verifierUnavailable, .rateLimited,
-             .forbidden, .offline, .notFound, .decoding:
-            return false
-        }
-    }
-
-    static func failure(from error: any Error) -> Failure {
-        if let appError = error as? AppError {
-            let code = appError.serverEnvelope?.code ?? appError.code
-            return Failure(code: code, message: appError.errorDescription ?? appError.code)
-        }
-        return Failure(
-            code: "transport",
-            message: String(localized: "ChapterFlow couldn't reach the server.")
-        )
     }
 
     // MARK: - Permission status

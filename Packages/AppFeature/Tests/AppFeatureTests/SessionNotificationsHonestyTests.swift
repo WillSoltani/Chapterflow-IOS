@@ -133,7 +133,52 @@ struct SessionNotificationsHonestyTests {
         #expect(harness.owner.apnsManager.pushStatus == .authorized)
         #expect(harness.owner.apnsManager.registrationState == .registered)
         #expect(harness.owner.settingsModel.permissionStatus == .authorized)
+        await harness.owner.settingsModel.waitForPendingSave()
+        #expect(harness.preferences.savedPatches == [NotificationPreferencesPatch(channelsPush: true)])
         await harness.owner.invalidate()
+    }
+
+    /// Finishing onboarding clears the durable record of the answer, so the
+    /// answer must be in the account's store before any request is waited for.
+    @Test("an onboarding answer is kept on the device before the server's settings answer")
+    func onboardingAnswerIsKeptBeforeTheSettingsAnswer() async throws {
+        let settings = NeverAnsweringPreferencesRepository()
+        let harness = NotificationOwnerHarness(preferences: NotificationPreferences(), settingsRepository: settings)
+        let model = harness.owner.settingsModel
+        harness.owner.activate()
+        #expect(await stackEventually { settings.fetches == 1 })
+
+        let handOff = Task {
+            await OnboardingReminderBridge(settings: model).applyOnboardingReminder(hour: 7, minute: 30, enabled: true)
+        }
+        #expect(await stackEventually { model.hasUnsyncedChanges }, "the answer waits for a request it may never outlive")
+        #expect(model.preferences == nil, "unknown preferences were shown")
+
+        settings.answer(with: NotificationPreferences())
+        await handOff.value
+        #expect(model.preferences?.channels.push == true)
+        #expect(model.preferences?.reminderTimeLocal == "07:30")
+        #expect(model.preferences?.readingReminderEnabled == true)
+        await harness.owner.invalidate()
+    }
+
+    /// Only the server's last active day counts, and only a passed quiz moves
+    /// it: minutes read today must not withdraw tonight's streak warning.
+    @Test("minutes read today do not count as today's streak activity")
+    func minutesReadTodayKeepTheStreakWarning() {
+        let now = NotificationOwnerHarness.morning()
+        let today = NotificationOwnerHarness.dayKey(now)
+        func confirmed(lastActive: String) -> ConfirmedStreak? {
+            ConfirmedStreak(EngagementRead(
+                value: StreakState(
+                    currentStreak: 4, longestStreak: 9, streakShieldsHeld: 0, lastActivityDate: lastActive,
+                    streakHistory: nil, consistencyLast30: [StreakDay(date: today, minutesRead: 25)]
+                ),
+                fetchedAt: now, isFromCache: false
+            ), now: now)
+        }
+        #expect(confirmed(lastActive: NotificationOwnerHarness.dayKey(now.addingTimeInterval(-86_400)))?.readToday == false)
+        #expect(confirmed(lastActive: today)?.readToday == true)
     }
 }
 

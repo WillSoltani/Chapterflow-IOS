@@ -18,6 +18,13 @@ NotificationsFeature screen or coordinator that production never constructs.
   Notification Settings, only while iOS reports the permission as not determined. Both
   buttons call `APNSRegistrationManager.requestPermission()`, which asks iOS once, then
   re-reads the status and runs the normal registration. Nothing asks without a tap.
+- The server pushes only while the account's `settings.notifications.channels.push` is
+  `true`. When iOS allows notifications after either action (the onboarding step or a
+  Turn On Notifications tap, also when iOS had allowed them already), the app turns that
+  switch on as an ordinary preference change: retained in the account's own store, sent
+  once the server's values have loaded, re-sent after a failure or a relaunch. A refusal
+  changes nothing. No launch, refresh or foreground turns the switch on, so a reader who
+  turned Push Notifications off stays off until they act again.
 - Everything else only reads permission. `NotificationAuthorizer.currentStatus()`
   feeds `APNSRegistrationManager` (it registers a device token only while permission
   is authorized or provisional) and `NotificationSettingsModel` (Notification Settings
@@ -53,7 +60,9 @@ Guests have no session graph, so they schedule nothing.
   unsynced change laid over them; nothing is touched while they are unknown); the
   streak from the account's engagement repository, re-read from the server on every
   pass and accepted only when the server answered it today, never from a cached copy
-  (`readToday`, `confirmedStreak`); the server's total of cards due now from
+  (`readToday`, `confirmedStreak`; `readToday` is the server's last active day being
+  today, which a passed chapter quiz moves and reading alone does not, so reading alone
+  never cancels the streak warning); the server's total of cards due now from
   `GET /book/me/reviews?mode=stats` through the same repository, also re-read on every
   pass (the review-due reminder fires two hours after a pass that found cards due, and a
   pass that finds none withdraws it; no deployed producer this app calls names a card's
