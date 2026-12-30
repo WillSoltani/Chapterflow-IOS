@@ -2,7 +2,8 @@
 
 The iOS app can switch off four surfaces without a release (OD-19). It reads the switches from
 `featureFlags` in `GET /book/config/ios`. The deployed route builds that object from the Lambda env
-`IOS_FEATURE_FLAGS` (`app/app/api/book/config/ios/config-core.ts:81-104`). No backend change is needed to use a switch.
+`IOS_FEATURE_FLAGS` (`app/app/api/book/config/ios/config-core.ts:81-104`). No backend code change is needed to use a
+switch, but a frontend deploy is: see "When a change reaches a device".
 
 ## Keys
 
@@ -38,6 +39,9 @@ IOS_FEATURE_FLAGS='{"shop":false,"audio_narration":false}'
 
 ## When a change reaches a device
 
+- The value reaches the server only with a deploy. Set the variable in the backend repository's GitHub Environment,
+  then run an app-only deploy of the release that is already live. The exact steps and checks are in that
+  repository's `docs/ENVIRONMENT.md`, "Using the iOS remote switches". Only then do the points below apply.
 - The route answers with `Cache-Control: public, max-age=300` (`route.ts:40-45`).
 - The app fetches the config at launch and on every return to the foreground (`AppConfigService.refresh()`).
 - The app keeps the last good config for offline launches.
