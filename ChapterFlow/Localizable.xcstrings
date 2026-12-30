@@ -8488,16 +8488,6 @@
         }
       }
     },
-    "Opens the App Store offer code redemption sheet" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Opens the App Store offer code redemption sheet"
-          }
-        }
-      }
-    },
     "Opens the Settings app" : {
       "localizations" : {
         "en" : {
@@ -9708,36 +9698,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Records that you accept the Code of Conduct, then submits"
-          }
-        }
-      }
-    },
-    "Redeem Offer Code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redeem Offer Code"
-          }
-        }
-      }
-    },
-    "Redeem Promo Code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redeem Promo Code"
-          }
-        }
-      }
-    },
-    "Redeem a promotional offer code" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Redeem a promotional offer code"
           }
         }
       }

@@ -5,8 +5,8 @@
 /// for Apple subscriptions.
 ///
 /// A missing (`nil`) or unrecognised source is ``unknown``, never Apple (CL-120,
-/// W2-PAYWALL invariant 16): no App Store manage, refund or offer-code affordance
-/// is offered for a Pro the server did not attribute to Apple, and the raw server
+/// W2-PAYWALL invariant 16): no App Store manage or refund affordance is
+/// offered for a Pro the server did not attribute to Apple, and the raw server
 /// string is never displayed.
 enum ProSourceKind: Equatable {
     case apple

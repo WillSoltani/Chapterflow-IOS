@@ -55,10 +55,6 @@ public final class PaywallModel {
     /// Shown when `subscriptionStatus` is `.expired` or `.revoked`.
     public private(set) var winBackDisplay: WinBackDisplayInfo? = nil
 
-    /// Controls the system offer-code redemption sheet.
-    /// Set to `true` by `redeemOfferCode()` and reset by the sheet on dismiss.
-    public var showOfferCodeRedemption = false
-
     // MARK: - Dependencies
 
     let storeKitService: any StoreKitServicing
@@ -228,17 +224,6 @@ public final class PaywallModel {
     /// Fetches the best eligible win-back offer for lapsed users.
     private func fetchWinBackDisplay() async {
         winBackDisplay = await storeKitService.winBackDisplayInfo()
-    }
-
-    // MARK: - Offer code redemption
-
-    /// Triggers the system offer-code redemption sheet.
-    ///
-    /// The resulting transaction arrives through `Transaction.updates` in
-    /// `StoreKitService`, which posts it to the backend and fires
-    /// `entitlementChanges` — no additional action needed here.
-    public func redeemOfferCode() {
-        showOfferCodeRedemption = true
     }
 
     // MARK: - Manage subscription
