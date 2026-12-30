@@ -82,10 +82,15 @@ extension SettingsView {
         }
     }
 
-    /// The single derivation of the delivery claim: OS permission AND the
-    /// backend-acknowledged registration state, never permission alone.
+    /// The single derivation of the delivery claim: OS permission, the
+    /// backend-acknowledged registration state AND the account's push switch,
+    /// never permission alone.
     func pushDeliverySummary(_ status: NotificationPermissionStatus) -> PushDeliverySummary {
-        PushDeliverySummary(permission: status, registration: pushRegistrationState)
+        PushDeliverySummary(
+            permission: status,
+            registration: pushRegistrationState,
+            accountPush: notificationSettingsModel?.accountPushSwitch ?? .unknown
+        )
     }
 
     func pushStatusColor(_ summary: PushDeliverySummary) -> Color {

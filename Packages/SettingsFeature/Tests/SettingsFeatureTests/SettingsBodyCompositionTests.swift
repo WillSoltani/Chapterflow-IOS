@@ -149,6 +149,13 @@ struct SettingsBodyCompositionTests {
             named: "var push" + "Section",
             in: try settingsSource("SettingsView+PushSection.swift")
         )
+        // A reader who allowed notifications in iOS Settings still has the account's
+        // switch off: the section reads that switch, and unknown stays unknown.
+        let summary = try declarationBody(
+            named: "func pushDelivery" + "Summary",
+            in: try settingsSource("SettingsView+PushSection.swift")
+        )
+        #expect(summary.contains("accountPush: notificationSettingsModel?.accountPush" + "Switch ?? .unknown"))
         let row = try declarationBody(named: "if summary.shows" + "TurnOn", in: section)
         #expect(row.contains("await model.request" + "Permission()"), "the button does not ask iOS")
         #expect(row.contains("Label(\"Turn On Notifications\""))

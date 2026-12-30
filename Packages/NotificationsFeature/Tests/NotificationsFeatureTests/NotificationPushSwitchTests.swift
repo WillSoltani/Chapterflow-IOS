@@ -180,6 +180,31 @@ struct NotificationPushSwitchTests {
         #expect(repo.savedPatches.count == sent)
     }
 
+    @Test("the switch counts as on only once the server confirmed it")
+    func switchIsOnOnlyWhenConfirmed() async {
+        let repo = FakeNotificationPreferencesRepository(preferences: Self.pushOff)
+        let model = model(repo, PromptingPermission(.authorized))
+        #expect(model.accountPushSwitch == .unknown)
+        await model.onAppear()
+        #expect(model.accountPushSwitch == .off)
+
+        repo.saveError = .offline
+        await model.requestPermission()
+        await model.waitForPendingSave()
+        #expect(model.accountPushSwitch == .turningOn)
+
+        repo.saveError = nil
+        await model.retry()
+        await model.waitForPendingSave()
+        #expect(model.accountPushSwitch == .on)
+
+        // Turned off without a connection: the server still sends until it knows.
+        repo.saveError = .offline
+        model.update { $0.channels.push = false }
+        await model.waitForPendingSave()
+        #expect(model.accountPushSwitch == .on)
+    }
+
     @Test("one account's grant never reaches another account on the same phone")
     func accountsAreIsolated() async {
         let system = PromptingPermission(.notDetermined)
@@ -241,5 +266,59 @@ struct NotificationPushSwitchTests {
             #expect(repo.savedPatches.last?.channelsPush == (allowed ? true : nil))
             #expect(model.preferences?.channels.push == allowed)
         }
+    }
+}
+
+/// iOS can allow notifications without the app turning the switch on: in iOS
+/// Settings, or in an earlier app version. Settings must not call that "On".
+@Suite("Settings says when only the account's push switch is off")
+struct PushSwitchSummaryTests {
+
+    /// The server pushes only while the account's `channels.push` is true, so a
+    /// registered device alone is not "On".
+    @Test("a registered device with the account's push switch off is not On, and offers Turn On")
+    func accountSwitchOffIsNotOn() {
+        for permission: NotificationPermissionStatus in [.authorized, .provisional] {
+            let summary = PushDeliverySummary(
+                permission: permission, registration: .registered, accountPush: .off
+            )
+            #expect(summary.isDelivering == false)
+            #expect(summary.statusLabel == "Reminders only")
+            #expect(summary.detail != nil)
+            #expect(summary.showsTurnOn)
+            #expect(summary.showsRetry == false)
+            #expect(summary.showsSystemSettings == false)
+        }
+    }
+
+    @Test("a switch the server has not confirmed yet is neither On nor offered again")
+    func unconfirmedSwitchIsTurningOn() {
+        let summary = PushDeliverySummary(permission: .authorized, registration: .registered, accountPush: .turningOn)
+        #expect(summary.isDelivering == false)
+        #expect(summary.statusLabel == "Turning on")
+        #expect(summary.detail != nil)
+        #expect(!summary.showsTurnOn)
+    }
+
+    @Test("a switch that is on, or not known yet, changes nothing")
+    func accountSwitchOnOrUnknownKeepsTheDeviceState() {
+        for known: AccountPushSwitch in [.on, .unknown] {
+            let summary = PushDeliverySummary(
+                permission: .authorized, registration: .registered, accountPush: known
+            )
+            #expect(summary == PushDeliverySummary(permission: .authorized, registration: .registered))
+            #expect(summary.statusLabel == "On")
+        }
+        // What this device still lacks is said first: the switch cannot help yet.
+        for registration: DeviceRegistrationState in [.unknown, .awaitingToken, .registering, .failed] {
+            #expect(
+                PushDeliverySummary(permission: .authorized, registration: registration, accountPush: .off)
+                    == PushDeliverySummary(permission: .authorized, registration: registration)
+            )
+        }
+        #expect(
+            PushDeliverySummary(permission: .denied, registration: .registered, accountPush: .off)
+                == PushDeliverySummary(permission: .denied, registration: .registered)
+        )
     }
 }

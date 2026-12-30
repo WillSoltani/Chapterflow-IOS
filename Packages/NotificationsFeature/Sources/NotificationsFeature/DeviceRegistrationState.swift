@@ -65,10 +65,13 @@ struct PendingDeviceRemoval: Codable, Sendable, Equatable {
 // MARK: - Push delivery summary
 
 /// The user-facing summary of push delivery for one account, derived from the OS
-/// permission status **and** the acknowledged registration state together.
+/// permission status, the acknowledged registration state **and** the account's
+/// push switch together.
 ///
-/// This is the single place the two are combined, so no screen can render
+/// This is the single place the three are combined, so no screen can render
 /// "notifications on" from a permission grant alone.
+/// The switch is the server's `channels.push`: a reader who allowed notifications
+/// in iOS Settings, or before the app turned the switch on, still has it off.
 public struct PushDeliverySummary: Sendable, Equatable {
 
     /// Short status word for a settings row value.
@@ -78,21 +81,27 @@ public struct PushDeliverySummary: Sendable, Equatable {
     public let detail: String?
     /// SF Symbol name for the row.
     public let symbolName: String
-    /// True only when the backend has acknowledged this device for this account.
+    /// True only when the backend has acknowledged this device for this account and
+    /// the account's push switch is not known to be off or unconfirmed.
     public let isDelivering: Bool
     /// True when the user can act to move the state forward inside the app.
     public let showsRetry: Bool
-    /// True only when iOS has been read and was never asked for permission, so
-    /// the app can still ask. False before the first read: unknown offers nothing.
+    /// True when a tap in the app can turn notifications on: iOS has been read and
+    /// was never asked, or iOS allows them and only the account's push switch is
+    /// off. False before the first read: unknown offers nothing.
     public let showsTurnOn: Bool
     /// True when the only way forward is the iOS Settings app.
     public let showsSystemSettings: Bool
 
+    /// - Parameter accountPush: the account's push switch. Unknown never changes
+    ///   the answer.
     public init(
         permission: NotificationPermissionStatus,
-        registration: DeviceRegistrationState
+        registration: DeviceRegistrationState,
+        accountPush: AccountPushSwitch = .unknown
     ) {
-        showsTurnOn = permission == .notDetermined && registration != .unknown
+        let deviceIsReady = (permission == .authorized || permission == .provisional) && registration == .registered
+        showsTurnOn = (deviceIsReady && accountPush == .off) || (permission == .notDetermined && registration != .unknown)
         // Permission is checked first: without it the backend row is irrelevant.
         switch permission {
         case .denied:
@@ -121,6 +130,16 @@ public struct PushDeliverySummary: Sendable, Equatable {
             return
         case .authorized, .provisional:
             break
+        }
+
+        if deviceIsReady, let pending = accountPush.pendingText {
+            statusLabel = pending.status
+            detail = pending.detail
+            symbolName = "bell"
+            isDelivering = false
+            showsRetry = false
+            showsSystemSettings = false
+            return
         }
 
         switch registration {
