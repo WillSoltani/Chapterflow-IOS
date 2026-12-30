@@ -15014,6 +15014,16 @@
         }
       }
     },
+    "You've tried this quiz several times in the last hour. Please try again in about an hour." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "You've tried this quiz several times in the last hour. Please try again in about an hour."
+          }
+        }
+      }
+    },
     "You've tried this quiz several times in the last hour. Please try again in about an hour. Your answers are saved." : {
       "localizations" : {
         "en" : {

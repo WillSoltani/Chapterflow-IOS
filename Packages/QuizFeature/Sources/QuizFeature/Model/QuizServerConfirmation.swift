@@ -9,11 +9,69 @@ import CoreKit
 // grades or unlocks anything locally: it only reports fields the server sent.
 extension QuizModel {
 
+    /// Server-confirmed disposition of this chapter's quiz.
+    ///
+    /// Only ever set from a response that genuinely reached the server — never
+    /// inferred locally, and never accompanied by a locally computed score.
+    public enum ServerRecordedAttempt: Equatable, Sendable {
+        /// The server reports this chapter's quiz as passed.
+        case passed
+        /// The server consumed the attempt and has not (yet) opened a usable one.
+        case recordedAwaitingRetry
+
+        var message: String {
+            switch self {
+            case .passed:
+                String(localized: "The server has already recorded a passing attempt for this chapter.")
+            case .recordedAwaitingRetry:
+                String(localized: "The server already recorded that attempt. Refresh to see where this chapter stands.")
+            }
+        }
+    }
+
+    static let unverifiedSubmissionMessage = String(
+        localized: "We couldn't confirm whether your answers reached the server. Refresh this quiz before submitting again."
+    )
+
+    /// What the server has told us so far about an attempt this device sent.
+    struct PendingServerConfirmation {
+        let recorded: ServerRecordedAttempt?
+        let unverified: Bool
+        let attemptLimitReached: Bool
+        let attemptLimitRefusedAt: Date?
+        let freeBookRefusal: UserFacingError?
+        let unlockedNextChapter: Bool
+        let message: String?
+
+        /// Whether a try the server may have graded still waits for an answer. A
+        /// refused try was never graded, so a refusal alone does not count.
+        var concernsSentAttempt: Bool { recorded != nil || unverified }
+    }
+
+    /// True while a refusal in force means that another submit can only be refused.
+    public var submitRefused: Bool {
+        attemptLimitReached || freeBookRefusal != nil
+    }
+
+    /// `error` as the free-book check's refusal, or `nil` for anything else.
+    static func freeBookRefusal(_ error: any Error) -> UserFacingError? {
+        UserFacingError.mapping(error).flatMap { $0.isFreeBookRefusal ? $0 : nil }
+    }
+
+    /// The longest a refused try can stay refused: the server counts tries inside
+    /// a sliding hour (`_lib/quiz-submit-service.ts:409-424`).
+    static let attemptLimitWindow: TimeInterval = 60 * 60
+
     /// The notice for the server's hourly limit on tries (429
     /// `attempt_rate_limited`). The repository stores the draft before it sends a
     /// try, so a refused one never loses the answers.
     static let attemptLimitMessage = String(
         localized: "You've tried this quiz several times in the last hour. Please try again in about an hour. Your answers are saved."
+    )
+
+    /// The same notice when the answers on screen are not in the stored draft.
+    static let attemptLimitMessageWithoutDraft = String(
+        localized: "You've tried this quiz several times in the last hour. Please try again in about an hour."
     )
 
     /// What one server-confirmed response says about this chapter's quiz.

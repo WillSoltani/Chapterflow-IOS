@@ -43,6 +43,7 @@ public struct QuizView: View {
     /// submit the repository declines to transmit — it just stops updating in
     /// between.
     @Environment(ReachabilityService.self) private var reachability: ReachabilityService?
+    @Environment(\.openURL) private var openURL
 
     public init(
         bookId: String,
@@ -147,6 +148,10 @@ public struct QuizView: View {
             VStack(spacing: .cfSpacing16) {
                 if let message = model.submissionMessage {
                     submitNotice(message)
+                }
+                if model.freeBookRefusal != nil {
+                    contactSupportButton
+                        .buttonStyle(.bordered)
                 }
                 if let recorded = model.serverRecordedScore {
                     QuizRecordedAttemptCard(attempt: recorded)
@@ -308,7 +313,7 @@ public struct QuizView: View {
         Self.refreshRequiredMessage(
             isOnline: model.isOnline,
             unverified: model.submissionIsUnverified,
-            attemptLimitReached: model.attemptLimitReached,
+            submitRefused: model.submitRefused,
             recorded: model.serverRecordedAttempt,
             sessionStatus: model.session?.status
         )
@@ -318,7 +323,7 @@ public struct QuizView: View {
     static func refreshRequiredMessage(
         isOnline: Bool,
         unverified: Bool,
-        attemptLimitReached: Bool = false,
+        submitRefused: Bool = false,
         recorded: QuizModel.ServerRecordedAttempt?,
         sessionStatus: QuizSessionStatus?
     ) -> String {
@@ -333,7 +338,7 @@ public struct QuizView: View {
         if unverified {
             return String(localized: "Refresh to find out whether the server recorded that attempt.")
         }
-        if attemptLimitReached {
+        if submitRefused {
             return String(localized: "Refresh this quiz when you're ready to try again.")
         }
         if recorded == .recordedAwaitingRetry, sessionStatus != .cooldown {
@@ -525,9 +530,25 @@ public struct QuizView: View {
         } description: {
             Text(message)
         } actions: {
-            Button("Try Again") { Task { await model.load() } }
-                .buttonStyle(.borderedProminent)
-                .tint(.cfAccent)
+            Group {
+                if model.freeBookRefusal == nil {
+                    Button("Try Again") { Task { await model.load() } }
+                } else {
+                    contactSupportButton
+                }
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(.cfAccent)
+        }
+    }
+
+    /// The free-book refusal names support, so the screen carries the way there.
+    private var contactSupportButton: some View {
+        Button {
+            openURL(ChapterFlowWebLinks.support)
+        } label: {
+            Text("Contact Support")
+                .frame(minHeight: cfMinimumTapTarget)
         }
     }
 

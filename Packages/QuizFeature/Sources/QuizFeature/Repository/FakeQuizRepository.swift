@@ -72,6 +72,11 @@ public actor FakeQuizRepository: QuizRepository {
         quizStub = quiz
     }
 
+    /// Replaces the stored answers a subsequent load brings back.
+    public func setRestoredAnswers(_ answers: [String: String]) {
+        restoredAnswers = answers
+    }
+
     /// Makes `loadQuiz` answer from "cache" — a load that confirms nothing.
     public func setLoadIsServerConfirmed(_ confirmed: Bool) {
         loadIsServerConfirmed = confirmed

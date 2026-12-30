@@ -25,30 +25,6 @@ public final class QuizModel {
         case failed(String)
     }
 
-    /// Server-confirmed disposition of this chapter's quiz.
-    ///
-    /// Only ever set from a response that genuinely reached the server — never
-    /// inferred locally, and never accompanied by a locally computed score.
-    public enum ServerRecordedAttempt: Equatable, Sendable {
-        /// The server reports this chapter's quiz as passed.
-        case passed
-        /// The server consumed the attempt and has not (yet) opened a usable one.
-        case recordedAwaitingRetry
-
-        var message: String {
-            switch self {
-            case .passed:
-                String(localized: "The server has already recorded a passing attempt for this chapter.")
-            case .recordedAwaitingRetry:
-                String(localized: "The server already recorded that attempt. Refresh to see where this chapter stands.")
-            }
-        }
-    }
-
-    static let unverifiedSubmissionMessage = String(
-        localized: "We couldn't confirm whether your answers reached the server. Refresh this quiz before submitting again."
-    )
-
     public private(set) var phase: Phase = .idle
     public private(set) var session: QuizClientSession?
     public private(set) var result: QuizAttemptResult?
@@ -56,7 +32,11 @@ public final class QuizModel {
     public private(set) var retryEligibleAt: Date?
     public private(set) var isOnline: Bool = true
     public private(set) var draftState: DraftState = .none
-    public private(set) var submissionMessage: String?
+    /// The notice at the top of the quiz. A refusal that is still in force comes
+    /// before what became of the last try.
+    public var submissionMessage: String? {
+        attemptLimitNotice ?? freeBookRefusal?.message ?? outcomeMessage
+    }
     /// Set only when a server-confirmed response proves this chapter's quiz
     /// already has a recorded outcome — whether that response arrived as a
     /// stale-submit refresh or as an ordinary load. `nil` means the server has
@@ -65,9 +45,13 @@ public final class QuizModel {
     /// True while a sent submission's fate is unknown — it may or may not have
     /// been graded. Never a pass, never a fail.
     public private(set) var submissionIsUnverified: Bool = false
-    /// True after the server refused a try because of its hourly limit, until the
-    /// next load: another submit right now can only be refused again.
+    /// True after the server refused a try because of its hourly limit, until a
+    /// load reaches the server: another submit right now can only be refused again.
     public private(set) var attemptLimitReached: Bool = false
+    /// The free-book check's refusal of the last load or submit, until a load
+    /// reaches the server. The quiz GET runs the same check, so a loaded quiz
+    /// proves the check passed.
+    public private(set) var freeBookRefusal: UserFacingError?
     /// Server-reported unlock that came back with a recorded attempt. Derived
     /// from `BookProgress.unlockedThroughChapterNumber`, never from a local guess.
     public private(set) var serverConfirmedUnlockedNextChapter: Bool = false
@@ -77,6 +61,13 @@ public final class QuizModel {
     /// device; `nil` for a cache-served load, a `ready` session, or a body
     /// without `result`. See ``QuizModel/serverRecordedScore(in:)``.
     public private(set) var serverRecordedScore: RecordedQuizAttempt?
+
+    /// What became of the last try, unless a refusal is still in force.
+    private var outcomeMessage: String?
+    /// When the server last refused a try for its hourly limit. Outlives
+    /// ``attemptLimitReached``: the quiz GET does not report the limit, so a
+    /// `ready` answer opens Submit but does not say that the hour is over.
+    private var attemptLimitRefusedAt: Date?
 
     public let bookId: String
     public let chapterNumber: Int
@@ -177,7 +168,6 @@ public final class QuizModel {
             result = nil
             retryEligibleAt = nil
             draftState = .none
-            submissionMessage = nil
             clearServerConfirmationState()
         }
         // NET-02: take connectivity from the repository's own probe — the same
@@ -213,15 +203,12 @@ public final class QuizModel {
                 phase = .idle
                 restore(pending)
             }
-        } catch let error as AppError {
-            try? workPermit.commit(ticket) {
-                phase = .error(error.errorDescription ?? error.code)
-                restore(pending)
-            }
         } catch {
             try? workPermit.commit(ticket) {
-                phase = .error(error.localizedDescription)
                 restore(pending)
+                // Only this load's own failure decides what the error screen offers.
+                freeBookRefusal = Self.freeBookRefusal(error)
+                phase = .error(freeBookRefusal?.message ?? error.localizedDescription)
             }
         }
     }
@@ -236,8 +223,7 @@ public final class QuizModel {
         }
         try? workPermit.commit(ticket) {
             selectedAnswers[questionId] = choiceId
-            // A changed answer does not end the hourly limit, so its notice stays.
-            if !attemptLimitReached { submissionMessage = nil }
+            outcomeMessage = nil
         }
         scheduleDraftSave(session: session, ticket: ticket)
     }
@@ -291,7 +277,6 @@ public final class QuizModel {
         try? workPermit.commit(ticket) {
             phase = .submitting
             draftState = .saving
-            submissionMessage = nil
             clearServerConfirmationState()
         }
         await pendingDraftSave?.value
@@ -346,7 +331,7 @@ public final class QuizModel {
         } catch let error as QuizDraftError {
             try? workPermit.commit(ticket) {
                 draftState = .failed(error.errorDescription ?? "The draft could not be saved.")
-                submissionMessage = error.errorDescription
+                outcomeMessage = error.errorDescription
                 phase = .active
             }
         } catch let error as AppError {
@@ -354,7 +339,7 @@ public final class QuizModel {
         } catch {
             try? workPermit.commit(ticket) {
                 draftState = .saved
-                submissionMessage = error.localizedDescription
+                outcomeMessage = error.localizedDescription
                 phase = .active
             }
         }
@@ -364,12 +349,14 @@ public final class QuizModel {
         draftState = .saved
         if Self.leavesSubmissionUnverified(error) {
             submissionIsUnverified = true
-            submissionMessage = Self.unverifiedSubmissionMessage
+            outcomeMessage = Self.unverifiedSubmissionMessage
         } else if error.rateLimitScope == .quizAttempts {
             attemptLimitReached = true
-            submissionMessage = Self.attemptLimitMessage
+            attemptLimitRefusedAt = now()
+        } else if let refusal = Self.freeBookRefusal(error) {
+            freeBookRefusal = refusal
         } else {
-            submissionMessage = error.errorDescription ?? error.code
+            outcomeMessage = error.errorDescription ?? error.code
         }
         phase = .active
     }
@@ -386,35 +373,45 @@ public final class QuizModel {
         serverRecordedAttempt = nil
         submissionIsUnverified = false
         attemptLimitReached = false
+        attemptLimitRefusedAt = nil
+        freeBookRefusal = nil
         serverConfirmedUnlockedNextChapter = false
         serverRecordedScore = nil
+        outcomeMessage = nil
     }
 
-    /// What the server has told us so far about an attempt this device sent.
-    private struct PendingServerConfirmation {
-        let recorded: ServerRecordedAttempt?
-        let unverified: Bool
-        let unlockedNextChapter: Bool
-        let message: String?
-
-        var isEmpty: Bool { recorded == nil && !unverified }
+    /// The hourly-limit notice, for as long as the refused try can keep the limit
+    /// in force. It claims saved answers only while the draft really is stored.
+    private var attemptLimitNotice: String? {
+        guard let refusedAt = attemptLimitRefusedAt,
+              now() < refusedAt.addingTimeInterval(Self.attemptLimitWindow) else { return nil }
+        switch draftState {
+        case .saving, .saved, .savedRequiresConnection: return Self.attemptLimitMessage
+        case .none, .failed: return Self.attemptLimitMessageWithoutDraft
+        }
     }
 
     private var pendingServerConfirmation: PendingServerConfirmation {
         PendingServerConfirmation(
             recorded: serverRecordedAttempt,
             unverified: submissionIsUnverified,
+            attemptLimitReached: attemptLimitReached,
+            attemptLimitRefusedAt: attemptLimitRefusedAt,
+            freeBookRefusal: freeBookRefusal,
             unlockedNextChapter: serverConfirmedUnlockedNextChapter,
-            message: submissionMessage
+            message: outcomeMessage
         )
     }
 
     private func restore(_ pending: PendingServerConfirmation) {
-        guard !pending.isEmpty else { return }
+        attemptLimitReached = pending.attemptLimitReached
+        attemptLimitRefusedAt = pending.attemptLimitRefusedAt
+        freeBookRefusal = pending.freeBookRefusal
+        guard pending.concernsSentAttempt else { return }
         serverRecordedAttempt = pending.recorded
         submissionIsUnverified = pending.unverified
         serverConfirmedUnlockedNextChapter = pending.unlockedNextChapter
-        submissionMessage = pending.message
+        outcomeMessage = pending.message
     }
 
     /// Reads what the server confirmed about this chapter, from the one
@@ -443,7 +440,10 @@ public final class QuizModel {
         serverRecordedAttempt = confirmation.recorded
         submissionIsUnverified = false
         serverConfirmedUnlockedNextChapter = confirmation.unlockedNextChapter
-        submissionMessage = pending.isEmpty ? nil : confirmation.recorded?.message
+        outcomeMessage = pending.concernsSentAttempt ? confirmation.recorded?.message : nil
+        // A `ready` answer does not say that the hour is over; a pass or a
+        // cooldown has its own copy.
+        attemptLimitRefusedAt = confirmation.recorded == nil ? pending.attemptLimitRefusedAt : nil
     }
 
     /// Applies a server session fetched because the submitted attempt was stale.
@@ -464,7 +464,7 @@ public final class QuizModel {
         serverRecordedAttempt = confirmation.recorded
         submissionIsUnverified = false
         serverConfirmedUnlockedNextChapter = confirmation.unlockedNextChapter
-        submissionMessage = confirmation.recorded?.message
+        outcomeMessage = confirmation.recorded?.message
             ?? String(localized: "The quiz changed on the server. Review it before submitting again.")
     }
 
@@ -509,10 +509,10 @@ public final class QuizModel {
     /// Wider than ``requiresSessionRefresh``: a session can still be perfectly
     /// submittable while the server's view of the attempt this device already
     /// sent is unknown (``submissionIsUnverified``), already recorded
-    /// (``serverRecordedAttempt``) or refused (``attemptLimitReached``). Screens
+    /// (``serverRecordedAttempt``) or refused (``submitRefused``). Screens
     /// use this to keep the copy and the offered control in agreement.
     public var requiresServerRefresh: Bool {
-        requiresSessionRefresh || submissionIsUnverified || attemptLimitReached || serverRecordedAttempt != nil
+        requiresSessionRefresh || submissionIsUnverified || submitRefused || serverRecordedAttempt != nil
     }
 
     private var sessionCanSubmit: Bool {
