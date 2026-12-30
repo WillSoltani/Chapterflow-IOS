@@ -92,9 +92,16 @@ public final class FlowPointsModel {
 
     // MARK: - Intents
 
-    /// Called on view appear and by "Try Again". No-op while loaded.
+    /// Called on view appear and by "Try Again". This model lives as long as the
+    /// session, so once loaded it asks the server again (a passed quiz may have
+    /// paid points since) and keeps showing the last answer meanwhile.
     public func load() {
-        if case .loaded = loadState { return }
+        if case .loaded = loadState {
+            loadSlot.start { [weak self] in
+                await self?.performFetch(forceRefresh: true)
+            }
+            return
+        }
         loadState = .loading
         loadSlot.start { [weak self] in
             await self?.performFetch(forceRefresh: false)
