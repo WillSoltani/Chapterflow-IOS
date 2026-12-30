@@ -193,6 +193,9 @@ public final class OnboardingModel {
                 draftStore.clear()
                 preferences.onboardingCompleted = true
             }
+            // An answer this run still holds was never delivered: the
+            // completion landed, but its confirmation did not reach the device.
+            await deliverReminderChoice(ticket: ticket)
             return
         }
 
@@ -381,6 +384,7 @@ public final class OnboardingModel {
             return
         }
         await deliverReminderChoice(ticket: ticket)
+        try? workPermit.commit(ticket) { draftStore.clearDeliveredReminderAnswer() }
     }
 
     // MARK: Private — navigation helpers
