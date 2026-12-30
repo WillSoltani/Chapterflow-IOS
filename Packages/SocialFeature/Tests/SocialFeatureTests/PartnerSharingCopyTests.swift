@@ -27,10 +27,13 @@ struct PartnerSharingCopyTests {
         "Views/Pairs/PairsEmptyStateView.swift",
         "Views/Pairs/PairDetailView.swift",
         "Views/Safety/PairingConsentView.swift",
+        "Views/Safety/BlockedPeopleView.swift",
     ])
     func noScreenPromisesTheFigures(file: String) throws {
         let source = try Self.source(file)
-        for promise in ["each other's progress", "each other's streak", "each other's reading progress"] {
+        for promise in [
+            "each other's progress", "each other's streak", "each other's reading progress", "see your progress again",
+        ] {
             #expect(!source.contains(promise), "\(file) promises \"\(promise)\"")
         }
     }

@@ -12981,6 +12981,16 @@
         }
       }
     },
+    "They'll be able to pair with you again. You can block them again at any time." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "They'll be able to pair with you again. You can block them again at any time."
+          }
+        }
+      }
+    },
     "This App Store purchase couldn't be linked to your account." : {
       "localizations" : {
         "en" : {
