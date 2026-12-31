@@ -40,6 +40,11 @@ public struct SignUpView: View {
                     )
                     .onChange(of: model.signUpPassword) { model.updatePasswordStrength() }
 
+                    Text(PasswordStrength.rules)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
                     if !model.signUpPassword.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             PasswordStrengthBar(model.signUpPasswordStrength)

@@ -5,6 +5,13 @@ import CoreKit
 
 @Suite("PasswordStrength")
 struct PasswordStrengthTests {
+    @Test(
+        "a password the pool would refuse is never called strong",
+        arguments: ["Zebrastripes42", "zebra-stripes-42", "ZEBRA-STRIPES-42", "Zebra-stripes", "Password123", "Ab1!xyz", "Écran-۲۰۲۶-large"]
+    )
+    func refusedPasswordsAreNotStrong(_ password: String) {
+        #expect(PasswordStrength.evaluate(password).level == .fair)
+    }
 
     @Test("weak for passwords under 6 characters")
     func weakShort() {
@@ -20,13 +27,13 @@ struct PasswordStrengthTests {
 
     @Test("strong for 8+ characters with 2 or more character types")
     func strongComplex() {
-        #expect(PasswordStrength.evaluate("Abcd1234").level == .strong)
-        #expect(PasswordStrength.evaluate("abcd1234").level == .strong)
+        #expect(PasswordStrength.evaluate("Abcd123!").level == .strong)
+        #expect(PasswordStrength.evaluate("Zebra~42").level == .strong)
     }
 
     @Test("very strong for 12+ characters with 3 or more character types")
     func veryStrongLong() {
-        #expect(PasswordStrength.evaluate("Abcdefg12345").level == .veryStrong)
+        #expect(PasswordStrength.evaluate("Abcdefg-12345").level == .veryStrong)
         #expect(PasswordStrength.evaluate("Abcd1234!@#$").level == .veryStrong)
     }
 

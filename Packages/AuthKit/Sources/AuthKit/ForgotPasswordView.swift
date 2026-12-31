@@ -91,6 +91,11 @@ public struct ForgotPasswordView: View {
                 textContentType: .newPassword
             )
 
+            Text(PasswordStrength.rules)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
             CFPrimaryButton("Reset Password", isLoading: model.isLoading) {
                 model.performConfirmPasswordReset()
             }

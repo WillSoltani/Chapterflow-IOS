@@ -20,7 +20,7 @@ public struct VerifyEmailView: View {
 
                     // True on every way here: Cognito emailed a code at sign-up,
                     // and a failed log-in or a relaunch sends none of its own.
-                    Text("Enter the 6-digit code we emailed to\n**\(model.pendingUsername)**")
+                    Text("Enter the 6-digit code we emailed to\n**\(model.pendingEmail)**")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -55,7 +55,7 @@ public struct VerifyEmailView: View {
 #if DEBUG
 #Preview("Verify Email") {
     NavigationStack {
-        VerifyEmailView(model: previewAuthFlowModel(pendingUsername: "you@example.com"))
+        VerifyEmailView(model: previewAuthFlowModel(pendingEmail: "you@example.com"))
     }
 }
 #endif

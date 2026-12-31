@@ -209,7 +209,7 @@ public struct VerificationCodeField: View {
                 .accessibilityLabel("Verification code")
                 .accessibilityValue(Text(verbatim: code.map(String.init).joined(separator: " ")))
                 .onChange(of: code) {
-                    code = String(code.filter(\.isNumber).prefix(6))
+                    code = AuthFlowModel.codeDigits(in: code)
                 }
 
             HStack(spacing: 8) {

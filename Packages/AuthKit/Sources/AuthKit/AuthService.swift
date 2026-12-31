@@ -60,6 +60,7 @@ public final class AuthService {
         try AmplifyConfigurator.configure(with: config)
     }
 
+    /// Creates an account. `username` must be random: nobody chooses or sees it.
     public func signUp(
         username: String,
         password: String,
@@ -68,6 +69,10 @@ public final class AuthService {
     ) async throws -> SignUpStep {
         do {
             return try await sessionClient.signUp(username: username, password: password, email: email, name: name)
+        } catch let error as AuthError where AmplifyFailureShape.cognitoCause(of: error) == .usernameExists {
+            // Nobody else can hold a random username, so an earlier copy of this
+            // very request took it: its answer was lost and the SDK asked again.
+            return .confirmationRequired
         } catch {
             throw mapAuthRequestError(error, path: .accountRequest)
         }
@@ -284,9 +289,7 @@ private func mapCognitoError(_ error: AWSCognitoAuthError) -> AppError? {
     case .usernameExists, .aliasExists:
         return .invalidInput(String(localized: "An account with this email already exists."))
     case .invalidPassword:
-        return .invalidInput(String(
-            localized: "That password doesn't meet the rules. Try a longer one with a mix of letters, numbers and symbols."
-        ))
+        return .invalidInput(PasswordStrength.rules)
     case .userNotFound:
         return .invalidInput(String(localized: "We couldn't find an account with this email."))
     case .userNotConfirmed:

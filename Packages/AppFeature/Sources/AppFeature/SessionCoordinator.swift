@@ -1160,11 +1160,8 @@ final class SessionCoordinator {
             displayName = profile.displayName
             return
         }
-        // 2. Optional display username from the verified Cognito identity.
-        if case .signedIn(let user) = environment.session.authState, !user.username.isEmpty {
-            displayName = user.username
-            return
-        }
-        displayName = "Reader"
+        // 2. Never the Cognito username: for an account made in the app, or with
+        //    Apple or Google, it is a machine's identifier and not a name.
+        displayName = UserProfile.fallbackDisplayName
     }
 }
