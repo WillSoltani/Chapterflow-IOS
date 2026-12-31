@@ -42,20 +42,25 @@ public struct PasswordStrength: Equatable, Sendable {
         }
     }
 
-    /// Evaluates password strength from character composition and length.
+    /// The user pool's rules in one sentence: shown where a password is chosen,
+    /// and again when the pool refuses one.
+    public static var rules: String {
+        String(localized: "Use at least 8 characters, with a capital letter, a small letter, a number and a symbol.")
+    }
+
+    /// Evaluates password strength from character composition and length. A
+    /// password the pool would refuse is never better than fair.
     public static func evaluate(_ password: String) -> PasswordStrength {
-        let length = password.count
-        guard length >= 6 else { return PasswordStrength(level: .weak) }
+        guard password.count >= 6 else { return PasswordStrength(level: .weak) }
 
-        let hasUppercase  = password.contains(where: \.isUppercase)
-        let hasLowercase  = password.contains(where: \.isLowercase)
-        let hasDigit      = password.contains(where: \.isNumber)
-        let hasSpecial    = password.contains(where: { "!@#$%^&*()_+-=[]{}|;':\",./<>?".contains($0) })
-        let mixCount = [hasUppercase, hasLowercase, hasDigit, hasSpecial].filter { $0 }.count
+        let ascii = password.filter(\.isASCII)
+        let hasEveryKind = ascii.contains(where: \.isUppercase)
+            && ascii.contains(where: \.isLowercase)
+            && ascii.contains(where: \.isNumber)
+            && ascii.contains(where: { "^$*.[]{}()?-\"!@#%&/\\,><':;|_~`+=".contains($0) })
 
-        if length >= 12 && mixCount >= 3 { return PasswordStrength(level: .veryStrong) }
-        if length >= 8  && mixCount >= 2 { return PasswordStrength(level: .strong) }
-        return PasswordStrength(level: .fair)
+        guard password.count >= 8, hasEveryKind else { return PasswordStrength(level: .fair) }
+        return PasswordStrength(level: password.count >= 12 ? .veryStrong : .strong)
     }
 }
 
@@ -188,13 +193,14 @@ public final class AuthFlowModel {
     }
 
     func _signUp() async {
+        signUpEmail = Self.trimmed(signUpEmail)
         guard !signUpEmail.isEmpty, !signUpPassword.isEmpty else { return }
         isLoading = true
         defer { isLoading = false }
         let account = PendingVerification(username: Self.makeUsername(), email: signUpEmail)
         let password = signUpPassword
         // The pool requires a name, and the form lets a reader leave it out.
-        let name = signUpName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let name = Self.trimmed(signUpName)
         do {
             let step = try await authService.signUp(
                 username: account.username,
@@ -335,6 +341,7 @@ public final class AuthFlowModel {
     }
 
     func _logIn() async {
+        logInEmail = Self.trimmed(logInEmail)
         guard !logInEmail.isEmpty, !logInPassword.isEmpty else { return }
         isLoading = true
         defer { isLoading = false }
@@ -356,7 +363,7 @@ public final class AuthFlowModel {
     /// Signs in with what the reader typed. An email whose code was never entered
     /// names no account yet, so Cognito refuses it like a wrong password. When it
     /// is the email of the account waiting on this device, that account is asked
-    /// by its username, whose answer says that only the code is missing.
+    /// by its username, and its answer is the one that counts.
     private func signIn(as login: String, password: String) async throws {
         do {
             try await sessionManager.signIn(username: login, password: password)
@@ -364,12 +371,7 @@ public final class AuthFlowModel {
             guard case .invalidInput = refusal,
                   let account = pendingVerification, account.isNamed(by: login),
                   account.username.caseInsensitiveCompare(login) != .orderedSame else { throw refusal }
-            do {
-                try await sessionManager.signIn(username: account.username, password: password)
-            } catch let error as AppError {
-                if case .invalidInput = error { throw refusal }
-                throw error
-            }
+            try await sessionManager.signIn(username: account.username, password: password)
         }
     }
 
@@ -403,16 +405,39 @@ public final class AuthFlowModel {
     // MARK: - Forgot password
 
     public func performForgotPasswordRequest() {
-        Task {
-            guard !forgotEmail.isEmpty else { return }
-            isLoading = true
-            defer { isLoading = false }
-            do {
-                try await authService.forgotPassword(username: forgotEmail)
-                isResetCodeSent = true
-            } catch {
-                showToast(userMessage(for: error), isError: true)
+        Task { await _requestPasswordReset() }
+    }
+
+    func _requestPasswordReset() async {
+        forgotEmail = Self.trimmed(forgotEmail)
+        guard !forgotEmail.isEmpty else { return }
+        isLoading = true
+        defer { isLoading = false }
+        do {
+            // No reset code reaches an email whose first code was never entered,
+            // and Cognito may not say so. That reader needs the code screen.
+            if let account = pendingVerification, account.isNamed(by: forgotEmail),
+               try await sendFreshCode(to: account) {
+                openVerification(for: account)
+                showToast(userMessage(for: AppError.userNotConfirmed), isError: false)
+                return
             }
+            try await authService.forgotPassword(username: forgotEmail)
+            isResetCodeSent = true
+        } catch {
+            showToast(userMessage(for: error), isError: true)
+        }
+    }
+
+    /// Whether `account` still waits for its code; if so, a new one is on its way.
+    /// The record on this device cannot tell: the answer that confirmed the
+    /// account may have been lost, and then a reset is exactly what works.
+    private func sendFreshCode(to account: PendingVerification) async throws -> Bool {
+        do {
+            try await authService.resendCode(username: account.username)
+            return true
+        } catch AppError.invalidInput {
+            return false
         }
     }
 
@@ -449,7 +474,18 @@ public final class AuthFlowModel {
 
     public nonisolated static func isValidEmail(_ email: String) -> Bool {
         let regex = /^[A-Z0-9a-z._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$/
-        return email.wholeMatch(of: regex) != nil
+        return trimmed(email).wholeMatch(of: regex) != nil
+    }
+
+    /// The first six digits of what was typed or pasted, as 0 to 9: a keyboard
+    /// in another script types its own digits, and Cognito expects these.
+    nonisolated static func codeDigits(in text: String) -> String {
+        text.compactMap(\.wholeNumberValue).filter { (0...9).contains($0) }.prefix(6).map(String.init).joined()
+    }
+
+    /// A pasted or suggested address often ends in a space.
+    private nonisolated static func trimmed(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     // MARK: - Private helpers

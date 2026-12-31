@@ -24,7 +24,22 @@ private actor EmailAliasPoolClient: CognitoSessionClient {
     private(set) var accounts: [String: Account] = [:]
     private(set) var signInUsernames: [String] = []
     private(set) var resentUsernames: [String] = []
+    private(set) var resetUsernames: [String] = []
     private var signInFailure: Error?
+    private var losesNextSignUpAnswer = false
+    private var unknownLoginAnswer = UnknownLogin.wrongPassword
+
+    /// What a login that names no account is answered with. The pool's client
+    /// can be set to either, and the app must not depend on which.
+    enum UnknownLogin: String, CaseIterable { case wrongPassword, noSuchUser }
+
+    func answerUnknownLogins(with answer: UnknownLogin) { unknownLoginAnswer = answer }
+    func loseNextSignUpAnswer() { losesNextSignUpAnswer = true }
+
+    /// The code reached the pool, and the pool's answer never reached the app.
+    func confirmEveryAccount() {
+        for username in accounts.keys { accounts[username]?.isConfirmed = true }
+    }
 
     func addConfirmedAccount(username: String, email: String, password: String) {
         accounts[username] = Account(email: email, password: password, name: "Web Reader", isConfirmed: true)
@@ -46,6 +61,11 @@ private actor EmailAliasPoolClient: CognitoSessionClient {
         guard !username.contains("@"), let name, !name.isEmpty else { throw refusal(.invalidParameter) }
         guard accounts[username] == nil else { throw refusal(.usernameExists) }
         accounts[username] = Account(email: email, password: password, name: name, isConfirmed: false)
+        if losesNextSignUpAnswer {
+            // The SDK repeats the request when its answer is lost.
+            losesNextSignUpAnswer = false
+            throw refusal(.usernameExists)
+        }
         return .confirmationRequired
     }
 
@@ -56,14 +76,19 @@ private actor EmailAliasPoolClient: CognitoSessionClient {
     }
 
     func resendCode(username: String) async throws {
-        guard accounts[username] != nil else { throw refusal(.userNotFound) }
+        guard let account = accounts[username] else { throw refusal(.userNotFound) }
+        guard !account.isConfirmed else { throw refusal(.invalidParameter) }
         resentUsernames.append(username)
     }
 
     func signIn(username login: String, password: String) async throws -> CognitoSignInOutcome {
         signInUsernames.append(login)
         if let signInFailure { throw signInFailure }
-        guard let username = username(for: login), let account = accounts[username], account.password == password else {
+        guard let username = username(for: login), let account = accounts[username] else {
+            if unknownLoginAnswer == .noSuchUser { throw refusal(.userNotFound) }
+            throw AuthError.notAuthorized("Incorrect username or password.", "Check", nil)
+        }
+        guard account.password == password else {
             throw AuthError.notAuthorized("Incorrect username or password.", "Check", nil)
         }
         return account.isConfirmed ? .signedIn : .confirmSignUp
@@ -79,7 +104,7 @@ private actor EmailAliasPoolClient: CognitoSessionClient {
 
     func signOut() async -> CognitoSignOutOutcome { .signedOutLocally }
     func signInWithHostedUI(_ provider: ChapterFlowAuthProvider) async throws -> CognitoHostedUISignInOutcome { .cancelled }
-    func resetPassword(username: String) async throws {}
+    func resetPassword(username: String) async throws { resetUsernames.append(username) }
     func confirmResetPassword(username: String, newPassword: String, code: String) async throws {}
 }
 
@@ -204,9 +229,10 @@ struct EmailAliasSignUpTests {
         #expect(harness.session.currentIdentity?.subject == subjectA)
     }
 
-    @Test("a wrong password before the code says so and keeps the account waiting")
-    func wrongPasswordBeforeTheCode() async throws {
+    @Test("a wrong password before the code says so and keeps the account waiting", arguments: EmailAliasPoolClient.UnknownLogin.allCases)
+    fileprivate func wrongPasswordBeforeTheCode(_ answer: EmailAliasPoolClient.UnknownLogin) async throws {
         let harness = try Harness()
+        await harness.client.answerUnknownLogins(with: answer)
         _ = await signUp(harness)
         let relaunched = harness.makeModel()
 
@@ -215,6 +241,93 @@ struct EmailAliasSignUpTests {
         #expect(relaunched.toastMessage == "The email or password is incorrect.")
         #expect(relaunched.pendingEmail == email)
         #expect(relaunched.navigationPath.isEmpty)
+    }
+
+    @Test("a sign-up whose answer was lost still leads to the code screen")
+    func lostSignUpAnswer() async throws {
+        let harness = try Harness()
+        await harness.client.loseNextSignUpAnswer()
+        let model = await signUp(harness)
+        #expect(model.navigationPath == [.verifyEmail])
+        await enterCode(model)
+        #expect(harness.session.currentIdentity?.subject == subjectA)
+    }
+
+    @Test("Forgot Password for the waiting email opens the code screen, and for any other asks for a reset")
+    func forgotPasswordBeforeTheCode() async throws {
+        let harness = try Harness()
+        _ = await signUp(harness)
+        let model = harness.makeModel()
+        model.navigationPath = [.logIn, .forgotPassword]
+
+        model.forgotEmail = "Reader@example.com "
+        await model._requestPasswordReset()
+        #expect(model.navigationPath == [.logIn, .forgotPassword, .verifyEmail])
+        #expect(!model.isResetCodeSent)
+        #expect(model.toastMessage == "Please verify your email before signing in.")
+        #expect(await harness.client.resentUsernames.count == 1)
+        #expect(await harness.client.resetUsernames.isEmpty)
+
+        model.forgotEmail = "someone.else@example.com"
+        await model._requestPasswordReset()
+        #expect(model.isResetCodeSent)
+        #expect(await harness.client.resetUsernames == ["someone.else@example.com"])
+    }
+
+    @Test("Forgot Password asks for a reset when the account was confirmed and only this device does not know")
+    func forgotPasswordWithAnOutdatedRecord() async throws {
+        let harness = try Harness()
+        _ = await signUp(harness)
+        await harness.client.confirmEveryAccount()
+        let model = harness.makeModel()
+        #expect(model.hasPendingVerification)
+
+        model.forgotEmail = email
+        await model._requestPasswordReset()
+
+        #expect(model.isResetCodeSent)
+        #expect(model.navigationPath.isEmpty)
+        #expect(await harness.client.resetUsernames == [email])
+    }
+
+    @Test("a web reader who signed up again by mistake still gets to a password reset")
+    func forgotPasswordAfterAMistakenSignUp() async throws {
+        let harness = try Harness()
+        await harness.client.addConfirmedAccount(username: "webreader", email: email, password: "Web-password-1")
+        let model = await signUp(harness)
+        model.forgotEmail = email
+        await model._requestPasswordReset()
+        #expect(!model.isResetCodeSent)
+
+        await enterCode(model)
+        #expect(model.navigationPath == [.logIn])
+        await model._requestPasswordReset()
+
+        #expect(model.isResetCodeSent)
+        #expect(await harness.client.resetUsernames == [email])
+    }
+
+    @Test("a space after a pasted email changes nothing")
+    func pastedEmailWithASpace() async throws {
+        #expect(AuthFlowModel.isValidEmail("reader@example.com "))
+        let harness = try Harness()
+        let model = harness.makeModel()
+        model.signUpEmail = " reader@example.com "
+        model.signUpPassword = password
+        await model._signUp()
+        #expect(model.pendingEmail == email)
+        await enterCode(model)
+        #expect(harness.session.currentIdentity?.subject == subjectA)
+
+        let web = try Harness()
+        await web.client.addConfirmedAccount(username: "webreader", email: email, password: password)
+        await logIn(web.makeModel(), as: "reader@example.com ")
+        #expect(web.session.currentIdentity?.subject == subjectA)
+    }
+
+    @Test("a code typed in another script's digits is sent as 0 to 9", arguments: ["123456", "۱۲۳۴۵۶", "١٢٣٤٥٦", "12 34-567"])
+    func codeDigits(_ typed: String) {
+        #expect(AuthFlowModel.codeDigits(in: typed) == "123456")
     }
 
     @Test("signing up again for the same unconfirmed email starts a new account")

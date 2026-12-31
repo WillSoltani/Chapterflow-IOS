@@ -111,11 +111,11 @@ struct PendingVerificationTests {
     @Test("a sign-up Cognito refused leaves nothing pending and says why")
     func refusedSignUpLeavesNothingPending() async throws {
         let harness = try makeHarness()
-        await harness.client.failAccountOperations(with: amplifyShape(.usernameExists))
+        await harness.client.failAccountOperations(with: amplifyShape(.invalidPassword))
         let model = await signedUpModel(harness)
         #expect(!model.hasPendingVerification)
         #expect(model.navigationPath.isEmpty)
-        #expect(model.toastMessage == "An account with this email already exists.")
+        #expect(model.toastMessage == PasswordStrength.rules)
     }
 
     @Test("a confirmed code clears the pending username")

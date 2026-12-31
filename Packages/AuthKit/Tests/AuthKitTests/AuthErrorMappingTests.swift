@@ -46,7 +46,7 @@ struct AuthErrorMappingTests {
         ),
         Category(
             name: "invalidPassword", cognito: .invalidPassword, group: "password policy",
-            message: "That password doesn't meet the rules. Try a longer one with a mix of letters, numbers and symbols."
+            message: "Use at least 8 characters, with a capital letter, a small letter, a number and a symbol."
         ),
         Category(
             name: "userNotConfirmed", cognito: .userNotConfirmed, group: "not confirmed",
