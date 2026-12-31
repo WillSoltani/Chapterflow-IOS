@@ -36,23 +36,23 @@ func previewFederatedAuthService() -> AuthService {
 
 #if DEBUG
 @MainActor
-func previewAuthFlowModel(pendingUsername: String? = nil, federated: Bool = false) -> AuthFlowModel {
+func previewAuthFlowModel(pendingEmail: String? = nil, federated: Bool = false) -> AuthFlowModel {
     let service = federated ? previewFederatedAuthService() : previewAuthService()
     return AuthFlowModel(
         authService: service,
         sessionManager: SessionManager(authService: service),
-        pendingVerificationStore: PreviewPendingVerificationStore(username: pendingUsername)
+        pendingVerificationStore: PreviewPendingVerificationStore(email: pendingEmail)
     )
 }
 
-/// Answers with a fixed username and writes nothing, so a preview never touches
+/// Answers with a fixed account and writes nothing, so a preview never touches
 /// the device's real pending verification.
 @MainActor
 private struct PreviewPendingVerificationStore: PendingVerificationStoring {
-    let username: String?
+    let email: String?
 
-    func load() -> String? { username }
-    func save(username: String) {}
+    func load() -> PendingVerification? { email.map { PendingVerification(username: "app-preview", email: $0) } }
+    func save(_ pending: PendingVerification) {}
     func clear() {}
 }
 #endif

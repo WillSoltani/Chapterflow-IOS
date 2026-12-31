@@ -52,9 +52,9 @@ public struct WelcomeView: View {
                 model.openPendingVerification()
             }
             .disabled(model.isLoading)
-            .accessibilityValue(model.pendingUsername)
+            .accessibilityValue(model.pendingEmail)
 
-            Text(model.pendingUsername)
+            Text(model.pendingEmail)
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
@@ -177,7 +177,7 @@ public struct WelcomeView: View {
 }
 
 #Preview("Welcome, verification pending") {
-    WelcomeView(model: previewAuthFlowModel(pendingUsername: "you@example.com"))
+    WelcomeView(model: previewAuthFlowModel(pendingEmail: "you@example.com"))
 }
 #endif
 #endif // os(iOS)

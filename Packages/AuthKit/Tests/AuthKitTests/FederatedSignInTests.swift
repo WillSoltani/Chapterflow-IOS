@@ -144,7 +144,7 @@ struct FederatedSignInTests {
     func federatedSignInClearsMatchingPendingVerification() async throws {
         let harness = makeHarness(tokens: makeSessionTokens(email: "reader@example.com"))
         let pending = try makePendingStore()
-        pending.save(username: "Reader@Example.com")
+        pending.save(PendingVerification(username: "app-1", email: "Reader@Example.com"))
         let model = makeModel(harness, pending: pending)
         #expect(model.hasPendingVerification)
 
@@ -159,14 +159,14 @@ struct FederatedSignInTests {
     func federatedSignInKeepsOtherPendingVerification() async throws {
         let harness = makeHarness(tokens: makeSessionTokens(email: "someone@example.com"))
         let pending = try makePendingStore()
-        pending.save(username: "reader@example.com")
+        pending.save(PendingVerification(username: "app-1", email: "reader@example.com"))
         let model = makeModel(harness, pending: pending)
 
         await model._federatedSignIn(.google)
 
         #expect(harness.session.currentIdentity != nil)
         #expect(model.hasPendingVerification)
-        #expect(pending.load() == "reader@example.com")
+        #expect(pending.load()?.email == "reader@example.com")
     }
 
     // MARK: Terms and Conduct (V5-23, red-team target W)

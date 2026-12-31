@@ -8,6 +8,9 @@ import Foundation
 ///   3. `email` prefix before `@`
 ///   4. Fallback: `"Reader"`
 public struct UserProfile: Sendable, Equatable {
+    /// The name of a reader who gave none.
+    public static let fallbackDisplayName = "Reader"
+
     public let sub: String
     public let email: String
     public let displayName: String
@@ -55,13 +58,13 @@ public struct UserProfile: Sendable, Equatable {
                   !prefix.isEmpty {
             resolvedName = String(prefix)
         } else {
-            resolvedName = "Reader"
+            resolvedName = fallbackDisplayName
         }
 
         return UserProfile(
             sub: claims.sub ?? "",
             email: claims.email ?? "",
-            displayName: resolvedName.isEmpty ? "Reader" : resolvedName
+            displayName: resolvedName.isEmpty ? fallbackDisplayName : resolvedName
         )
     }
 }

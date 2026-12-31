@@ -131,13 +131,16 @@ public final class AuthFlowModel {
     // MARK: - Verify-email form
 
     public var verifyCode = ""
-    /// The username (email) waiting for a verification code. Durable through
+    /// The account waiting for a verification code. Durable through
     /// `pendingVerificationStore`: it survives relaunch and Back, and it clears on
-    /// a confirmed code, a sign-in as that username, or an explicit dismiss.
-    public private(set) var pendingUsername = ""
+    /// a confirmed code, a sign-in as that account, or an explicit dismiss.
+    private(set) var pendingVerification: PendingVerification?
+
+    /// The email the code went to: the only part of the record a reader sees.
+    public var pendingEmail: String { pendingVerification?.email ?? "" }
 
     /// True while Welcome must offer its one "Verify your email" entry.
-    public var hasPendingVerification: Bool { !pendingUsername.isEmpty }
+    public var hasPendingVerification: Bool { pendingVerification != nil }
 
     // MARK: - Forgot-password form
 
@@ -165,7 +168,7 @@ public final class AuthFlowModel {
         self.lifecycleNotice = lifecycleNoticeStore.takePending()
         self.unsyncedRetainedWriteCount = sessionManager.takeUnsyncedRetentionWarning()?.retainedWriteCount
         self.pendingVerificationStore = pendingVerificationStore
-        self.pendingUsername = pendingVerificationStore.load() ?? ""
+        self.pendingVerification = pendingVerificationStore.load()
     }
 
     // MARK: - Navigation helpers
@@ -188,24 +191,35 @@ public final class AuthFlowModel {
         guard !signUpEmail.isEmpty, !signUpPassword.isEmpty else { return }
         isLoading = true
         defer { isLoading = false }
+        let account = PendingVerification(username: Self.makeUsername(), email: signUpEmail)
+        let password = signUpPassword
+        // The pool requires a name, and the form lets a reader leave it out.
+        let name = signUpName.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
             let step = try await authService.signUp(
-                username: signUpEmail,
-                password: signUpPassword,
-                email: signUpEmail,
-                name: signUpName.isEmpty ? nil : signUpName
+                username: account.username,
+                password: password,
+                email: account.email,
+                name: name.isEmpty ? UserProfile.fallbackDisplayName : name
             )
             switch step {
             case .confirmationRequired:
-                openVerification(for: signUpEmail)
+                openVerification(for: account)
             case .done:
                 // Auto sign-in if pool skips verification
-                try await sessionManager.signIn(username: signUpEmail, password: signUpPassword)
-                clearPendingVerification(ifSignedInAs: signUpEmail)
+                try await sessionManager.signIn(username: account.username, password: password)
+                clearPendingVerification(ifSignedInAs: account.email)
             }
         } catch {
             showToast(userMessage(for: error), isError: true)
         }
+    }
+
+    /// The username of an account made in the app. Nobody sees or types it: the
+    /// reader logs in with the email. It is random because the pool refuses an
+    /// email address here, and so that it says nothing about the person.
+    private static func makeUsername() -> String {
+        "app-\(UUID().uuidString.lowercased())"
     }
 
     // MARK: - Confirm email
@@ -215,12 +229,17 @@ public final class AuthFlowModel {
     }
 
     func _confirmEmail() async {
-        guard verifyCode.count == 6, hasPendingVerification else { return }
+        guard verifyCode.count == 6, let account = pendingVerification else { return }
         isLoading = true
         defer { isLoading = false }
-        let username = pendingUsername
         do {
-            try await authService.confirmSignUp(username: username, code: verifyCode)
+            try await authService.confirmSignUp(username: account.username, code: verifyCode)
+        } catch let error as AppError where error.isEmailAlreadyRegistered {
+            // Another account owns this email, so this one can never be
+            // confirmed. The way in is the account that already exists.
+            clearPendingVerification()
+            routeToLogIn(email: account.email, message: userMessage(for: error), isError: true)
+            return
         } catch {
             showToast(userMessage(for: error), isError: true)
             return
@@ -230,15 +249,15 @@ public final class AuthFlowModel {
         // record goes now; the name stays on screen while the sign-in runs.
         pendingVerificationStore.clear()
         defer { clearPendingVerification() }
-        guard let password = heldPassword(for: username) else {
-            routeToLogIn(verifiedEmail: username)
+        guard let password = heldPassword(for: account) else {
+            routeToLogIn(verifiedEmail: account.email)
             return
         }
         do {
             // Auto sign-in after verification so the user lands directly in the app.
-            try await sessionManager.signIn(username: username, password: password)
+            try await sessionManager.signIn(username: account.username, password: password)
         } catch {
-            routeToLogIn(verifiedEmail: username)
+            routeToLogIn(verifiedEmail: account.email)
         }
     }
 
@@ -247,18 +266,18 @@ public final class AuthFlowModel {
     }
 
     func _resendCode() async {
-        guard hasPendingVerification else { return }
+        guard let account = pendingVerification else { return }
         isLoading = true
         defer { isLoading = false }
         do {
-            try await authService.resendCode(username: pendingUsername)
-            showToast(String(localized: "Code resent to \(pendingUsername)."), isError: false)
+            try await authService.resendCode(username: account.username)
+            showToast(String(localized: "Code resent to \(account.email)."), isError: false)
         } catch {
             showToast(userMessage(for: error), isError: true)
         }
     }
 
-    /// Opens the code screen for the pending username, from Welcome's entry.
+    /// Opens the code screen for the pending account, from Welcome's entry.
     public func openPendingVerification() {
         guard hasPendingVerification else { return }
         verifyCode = ""
@@ -270,35 +289,43 @@ public final class AuthFlowModel {
         clearPendingVerification()
     }
 
-    private func openVerification(for username: String) {
-        pendingVerificationStore.save(username: username)
-        pendingUsername = username
+    private func openVerification(for account: PendingVerification) {
+        pendingVerificationStore.save(account)
+        pendingVerification = account
         openPendingVerification()
     }
 
     private func clearPendingVerification() {
         pendingVerificationStore.clear()
-        pendingUsername = ""
+        pendingVerification = nil
         verifyCode = ""
     }
 
-    private func clearPendingVerification(ifSignedInAs username: String) {
-        guard username.caseInsensitiveCompare(pendingUsername) == .orderedSame else { return }
+    private func clearPendingVerification(ifSignedInAs login: String) {
+        guard pendingVerification?.isNamed(by: login) == true else { return }
         clearPendingVerification()
     }
 
-    /// The password typed this session for exactly this username, if any. Only
+    /// The password typed this session for exactly this account, if any. Only
     /// these in-memory fields ever hold it, so after a relaunch there is none.
-    private func heldPassword(for username: String) -> String? {
-        if username == signUpEmail, !signUpPassword.isEmpty { return signUpPassword }
-        if username == logInEmail, !logInPassword.isEmpty { return logInPassword }
+    private func heldPassword(for account: PendingVerification) -> String? {
+        if account.isNamed(by: signUpEmail), !signUpPassword.isEmpty { return signUpPassword }
+        if account.isNamed(by: logInEmail), !logInPassword.isEmpty { return logInPassword }
         return nil
     }
 
     private func routeToLogIn(verifiedEmail email: String) {
+        routeToLogIn(
+            email: email,
+            message: String(localized: "Your email is verified. Log in to continue."),
+            isError: false
+        )
+    }
+
+    private func routeToLogIn(email: String, message: String, isError: Bool) {
         logInEmail = email
         navigationPath = [.logIn]
-        showToast(String(localized: "Your email is verified. Log in to continue."), isError: false)
+        showToast(message, isError: isError)
     }
 
     // MARK: - Log in
@@ -312,13 +339,37 @@ public final class AuthFlowModel {
         isLoading = true
         defer { isLoading = false }
         do {
-            try await sessionManager.signIn(username: logInEmail, password: logInPassword)
+            try await signIn(as: logInEmail, password: logInPassword)
             clearPendingVerification(ifSignedInAs: logInEmail)
         } catch let error as AppError where error.isUserNotConfirmed {
-            openVerification(for: logInEmail)
+            if let account = pendingVerification, account.isNamed(by: logInEmail) {
+                openVerification(for: account)
+            } else {
+                openVerification(for: PendingVerification(username: logInEmail, email: logInEmail))
+            }
             showToast(userMessage(for: error), isError: false)
         } catch {
             showToast(userMessage(for: error), isError: true)
+        }
+    }
+
+    /// Signs in with what the reader typed. An email whose code was never entered
+    /// names no account yet, so Cognito refuses it like a wrong password. When it
+    /// is the email of the account waiting on this device, that account is asked
+    /// by its username, whose answer says that only the code is missing.
+    private func signIn(as login: String, password: String) async throws {
+        do {
+            try await sessionManager.signIn(username: login, password: password)
+        } catch let refusal as AppError {
+            guard case .invalidInput = refusal,
+                  let account = pendingVerification, account.isNamed(by: login),
+                  account.username.caseInsensitiveCompare(login) != .orderedSame else { throw refusal }
+            do {
+                try await sessionManager.signIn(username: account.username, password: password)
+            } catch let error as AppError {
+                if case .invalidInput = error { throw refusal }
+                throw error
+            }
         }
     }
 

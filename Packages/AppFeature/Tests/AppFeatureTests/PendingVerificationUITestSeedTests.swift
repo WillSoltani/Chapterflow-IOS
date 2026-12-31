@@ -18,10 +18,10 @@ struct PendingVerificationUITestSeedTests {
         let defaults = try #require(UserDefaults(suiteName: "test.appfeature.seed.\(UUID().uuidString)"))
         let store = UserDefaultsPendingVerificationStore(defaults: defaults)
         AppModel.seedPendingVerificationForUITest(environment: environment, store: store)
-        return store.load()
+        return store.load()?.email
     }
 
-    @Test("a hermetic signed-out launch seeds the username")
+    @Test("a hermetic signed-out launch seeds the email")
     func hermeticLaunchSeeds() throws {
         #expect(try seeded(hermetic) == "reader@example.com")
     }

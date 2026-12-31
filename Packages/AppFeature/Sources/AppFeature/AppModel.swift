@@ -47,11 +47,11 @@ public final class AppModel {
         environment: [String: String] = ProcessInfo.processInfo.environment,
         store: any PendingVerificationStoring = UserDefaultsPendingVerificationStore()
     ) {
-        guard let username = environment[pendingVerificationUITestKey], !username.isEmpty,
+        guard let email = environment[pendingVerificationUITestKey], !email.isEmpty,
               environment["CF_STUB_SERVER"] == "1",
               environment["CF_HERMETIC_TEST_CONFIGURATION"] == "1",
               environment["CF_UITEST_BYPASS_AUTH"] != "1" else { return }
-        store.save(username: username)
+        store.save(PendingVerification(username: "app-uitest", email: email))
     }
     #endif
 

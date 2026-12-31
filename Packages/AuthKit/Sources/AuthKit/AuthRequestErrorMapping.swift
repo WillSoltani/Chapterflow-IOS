@@ -43,6 +43,20 @@ extension AppError {
 
     var isUserNotConfirmed: Bool { code == Self.userNotConfirmedCode }
 
+    private static let emailAlreadyRegisteredCode = "email_already_registered"
+
+    /// The code was right, but a confirmed account already owns the email. The
+    /// code screen acts on the code, never on the message.
+    static var emailAlreadyRegistered: AppError {
+        .server(
+            code: emailAlreadyRegisteredCode,
+            message: String(localized: "An account with this email already exists."),
+            requestId: nil
+        )
+    }
+
+    var isEmailAlreadyRegistered: Bool { code == Self.emailAlreadyRegisteredCode }
+
     /// The generic sentence: a Cognito failure nothing here recognises.
     static var authServiceFailure: AppError {
         .server(
@@ -105,6 +119,10 @@ func mapAuthRequestError(_ error: Error, path: AuthRequestPath) -> Error {
                     localized: "This code can't be used. Your email may already be verified. Try logging in."
                 ))
                 : AppError.authServiceFailure
+        }
+        if path == .confirmSignUp, let authError = error as? AuthError,
+           AmplifyFailureShape.cognitoCause(of: authError) == .aliasExists {
+            return AppError.emailAlreadyRegistered
         }
         // Sign-in's mapping, which shares every other Amplify case with these
         // requests. Its one sign-in-only answer is the fallback for an error

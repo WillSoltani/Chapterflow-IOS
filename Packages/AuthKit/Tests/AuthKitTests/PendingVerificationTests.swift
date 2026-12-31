@@ -74,18 +74,20 @@ struct PendingVerificationTests {
 
         let relaunched = harness.makeModel()
         #expect(relaunched.hasPendingVerification)
-        #expect(relaunched.pendingUsername == username)
+        #expect(relaunched.pendingEmail == username)
         #expect(relaunched.navigationPath.isEmpty)
 
         relaunched.openPendingVerification()
         #expect(relaunched.navigationPath == [.verifyEmail])
-        #expect(relaunched.pendingUsername == username)
+        #expect(relaunched.pendingEmail == username)
 
         // Nothing this feature wrote holds the password, under any key.
         for (key, value) in harness.defaults.dictionaryRepresentation() {
             #expect(!"\(value)".contains(password), "\(key)")
         }
-        #expect(harness.defaults.string(forKey: UserDefaultsPendingVerificationStore.key) == username)
+        let stored = try #require(UserDefaultsPendingVerificationStore(defaults: harness.defaults).load())
+        #expect(stored.email == username)
+        #expect(await harness.client.signUpUsernames == [stored.username])
     }
 
     @Test("the pending username survives Back to Welcome")
@@ -93,7 +95,7 @@ struct PendingVerificationTests {
         let model = await signedUpModel(try makeHarness())
         model.popToRoot()
         #expect(model.hasPendingVerification)
-        #expect(model.pendingUsername == username)
+        #expect(model.pendingEmail == username)
     }
 
     @Test("a sign-up that needs no confirmation leaves nothing pending")
@@ -148,7 +150,7 @@ struct PendingVerificationTests {
         model.logInPassword = password
         await model._logIn()
         #expect(model.hasPendingVerification)
-        #expect(model.pendingUsername == username)
+        #expect(model.pendingEmail == username)
     }
 
     @Test("a failed sign-in as that username leaves it in place")
@@ -171,7 +173,7 @@ struct PendingVerificationTests {
         let model = harness.makeModel()
         model.dismissPendingVerification()
         #expect(!model.hasPendingVerification)
-        #expect(model.pendingUsername.isEmpty)
+        #expect(model.pendingEmail.isEmpty)
         #expect(!harness.makeModel().hasPendingVerification)
     }
 
@@ -202,10 +204,10 @@ struct PendingVerificationTests {
         await model._logIn()
 
         #expect(model.navigationPath == [.logIn, .verifyEmail])
-        #expect(model.pendingUsername == username)
+        #expect(model.pendingEmail == username)
         #expect(model.toastIsError == false)
         #expect(harness.session.authState == .signedOut)
-        #expect(harness.makeModel().pendingUsername == username)
+        #expect(harness.makeModel().pendingEmail == username)
     }
 
     @Test("a stale code from an earlier attempt is not carried onto the code screen")
@@ -232,7 +234,7 @@ struct PendingVerificationTests {
         let relaunched = harness.makeModel()
         relaunched.openPendingVerification()
         await relaunched._resendCode()
-        #expect(await harness.client.resentUsernames == [username])
+        #expect(await harness.client.resentUsernames == harness.client.signUpUsernames)
         #expect(relaunched.toastIsError == false)
     }
 
@@ -248,7 +250,7 @@ struct PendingVerificationTests {
 
         await relaunched._confirmEmail()
 
-        #expect(await harness.client.confirmedUsernames == [username])
+        #expect(await harness.client.confirmedUsernames == harness.client.signUpUsernames)
         #expect(await harness.client.signInCallCount == 0)
         #expect(relaunched.navigationPath == [.logIn])
         #expect(relaunched.logInEmail == username)
@@ -359,13 +361,14 @@ struct PendingVerificationStoreTests {
         )
     }
 
-    @Test("it round-trips one username, and clearing leaves nothing")
+    @Test("it round-trips one account, and clearing leaves nothing")
     func roundTrip() throws {
         let store = try makeStore()
         #expect(store.load() == nil)
-        store.save(username: "a@example.com")
-        store.save(username: "b@example.com")
-        #expect(store.load() == "b@example.com")
+        let latest = PendingVerification(username: "app-b", email: "b@example.com")
+        store.save(PendingVerification(username: "app-a", email: "a@example.com"))
+        store.save(latest)
+        #expect(store.load() == latest)
         store.clear()
         #expect(store.load() == nil)
     }
@@ -373,7 +376,17 @@ struct PendingVerificationStoreTests {
     @Test("an empty stored value is no pending verification")
     func emptyIsNothingPending() throws {
         let store = try makeStore()
-        store.save(username: "")
+        store.save(PendingVerification(username: "", email: ""))
         #expect(store.load() == nil)
+    }
+
+    @Test("a record from an earlier build, which stored only what was typed, still opens the code screen")
+    func recordWithoutAnEmail() throws {
+        let defaults = try #require(UserDefaults(suiteName: "test.authkit.pending.\(UUID().uuidString)"))
+        defaults.set("webreader", forKey: UserDefaultsPendingVerificationStore.key)
+        #expect(
+            UserDefaultsPendingVerificationStore(defaults: defaults).load()
+                == PendingVerification(username: "webreader", email: "webreader")
+        )
     }
 }
